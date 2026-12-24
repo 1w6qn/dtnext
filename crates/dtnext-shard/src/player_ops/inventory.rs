@@ -98,8 +98,8 @@ player_operation! { |worker, uid, now|
             let outcome = rules::depot::use_char_voucher(
                 state, package, vouchers, now, &item_id, inst_id.as_deref(), seed,
             )?;
-            let char_get = outcome.map(serde_json::to_value).transpose()?;
-            Ok(item_list("charGet", char_get.into_iter().collect()))
+            let char_get = outcome.unwrap_or_default().into_iter().map(serde_json::to_value).collect::<Result<Vec<_>,_>>()?;
+            Ok(item_list("charGet", char_get))
         })
     }
     DepotUseMaterialVoucher { item_id: String, inst_id: Option<String>, count: Option<i64> } [Ordinary] => {
@@ -131,7 +131,10 @@ player_operation! { |uid, now|
 }
 
 fn item_list(field: &str, items: Vec<Value>) -> Value {
-    Value::Object(serde_json::Map::from_iter([(field.to_owned(), Value::Array(items))]))
+    Value::Object(serde_json::Map::from_iter([(
+        field.to_owned(),
+        Value::Array(items),
+    )]))
 }
 
 impl ShardWorker {
@@ -155,8 +158,15 @@ impl ShardWorker {
         lookup: fn(Option<&Package>, Option<&rules::VoucherTable>, &str) -> Option<Value>,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = lookup(self.resources.package.as_deref(), self.resources.voucher.as_deref(), item_id);
-        ShardReply::json(&serde_json::Map::from_iter([("info".into(), info.unwrap_or(Value::Null))]))
+        let info = lookup(
+            self.resources.package.as_deref(),
+            self.resources.voucher.as_deref(),
+            item_id,
+        );
+        ShardReply::json(&serde_json::Map::from_iter([(
+            "info".into(),
+            info.unwrap_or(Value::Null),
+        )]))
     }
 
     fn commit_depot_request(
@@ -174,7 +184,8 @@ impl ShardWorker {
         self.commit_staged_request(
             uid,
             |staged, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包缺失，无法读取凭证配置"))?;
+                let package =
+                    package.ok_or_else(|| ShardError::internal("内容包缺失，无法读取凭证配置"))?;
                 let version = staged.player.version();
                 let notices = rules::system_push::RequestNotices::capture(&mut staged.player);
                 let body = action(&mut staged.player, package, vouchers.as_deref())?;
@@ -191,7 +202,8 @@ impl ShardWorker {
                     messages.extend(worker.reward_notices(uid, staged, now)?);
                     activities::push::merge(&mut body, messages)?;
                 }
-                let reply = ShardReply::json_with_delta(&body, staged, &[], "depot 响应体不是对象")?;
+                let reply =
+                    ShardReply::json_with_delta(&body, staged, &[], "depot 响应体不是对象")?;
                 if changed {
                     worker.append_player_result(uid, now, op, staged)?;
                     if worker.store.is_none() {
@@ -204,7 +216,9 @@ impl ShardWorker {
     }
 
     fn voucher_seed(&self, uid: &str, now: i64, item_id: &str, count: i64) -> u64 {
-        let seq = self.store.as_ref()
+        let seq = self
+            .store
+            .as_ref()
             .map(ShardStore::next_seq)
             .unwrap_or(self.synthesis_seq.wrapping_add(1));
         rules::voucher_seed(uid, seq, now, item_id, count)
@@ -220,30 +234,64 @@ impl ShardWorker {
         choices: &serde_json::Value,
     ) -> ShardResult {
         if item_id == rules::shop_buy::REVIEW_SKIN_VOUCHER {
-            let selected = choices.as_array()
+            let selected = choices
+                .as_array()
                 .filter(|items| items.len() == 1 && items[0]["count"].as_i64() == Some(1))
                 .and_then(|items| items[0]["id"].as_str());
             let Some(skin) = selected.filter(|_| voucher_count.unwrap_or(1) == 1) else {
-                return Err(ShardError::from(RuleError::bad_request("必须选择一件回顾时装")));
+                return Err(ShardError::from(RuleError::bad_request(
+                    "必须选择一件回顾时装",
+                )));
             };
-            let inst_id = inst_id.map(str::parse::<i64>).transpose()
+            let inst_id = inst_id
+                .map(str::parse::<i64>)
+                .transpose()
                 .map_err(|_| RuleError::bad_request("回顾时装凭证实例 ID 无效"))?;
             let shop = self.resources.shop.clone();
-            return self.commit_user_request_checked(uid, now, persist::OP_SHOP_USE_VOUCHER_SKIN, |player, package| {
-                let outcome = rules::shop_buy::redeem_review_skin(
-                    &mut player.player, package, &shop, now, skin, inst_id,
-                )?.require_accepted()?;
-                let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
-                let body = item_list("itemGet", items);
-                ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
-            });
+            return self.commit_user_request_checked(
+                uid,
+                now,
+                persist::OP_SHOP_USE_VOUCHER_SKIN,
+                |player, package| {
+                    let outcome = rules::shop_buy::redeem_review_skin(
+                        &mut player.player,
+                        package,
+                        &shop,
+                        now,
+                        skin,
+                        inst_id,
+                    )?
+                    .require_accepted()?;
+                    let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
+                    let body = item_list("itemGet", items);
+                    ShardReply::json_with_delta(
+                        &body,
+                        &mut player.player,
+                        &[],
+                        "depot 响应体不是对象",
+                    )
+                },
+            );
         }
-        self.commit_depot_request(uid, now, persist::OP_DEPOT_USE_OPTION_VOUCHER, |state, package, vouchers| {
-            let outcome = rules::depot::use_option_voucher_with_items(
-                state, package, vouchers, now, item_id, inst_id, voucher_count, choices,
-            )?.unwrap_or_default();
-            Ok(item_list("itemGet", outcome.reward_items))
-        })
+        self.commit_depot_request(
+            uid,
+            now,
+            persist::OP_DEPOT_USE_OPTION_VOUCHER,
+            |state, package, vouchers| {
+                let outcome = rules::depot::use_option_voucher_with_items(
+                    state,
+                    package,
+                    vouchers,
+                    now,
+                    item_id,
+                    inst_id,
+                    voucher_count,
+                    choices,
+                )?
+                .unwrap_or_default();
+                Ok(item_list("itemGet", outcome.reward_items))
+            },
+        )
     }
 }
 

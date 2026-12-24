@@ -1,13 +1,13 @@
-use crate::char_grant::{CharGetOutcome, grant_char};
+use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
 };
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::item::{ITEM_TYPE_ENUM, Resource, is_consumable_type};
+use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{
-    ITEM_TABLE, ITEMS_CONTAINER, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE,
+    ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -18,15 +18,16 @@ mod history;
 mod native_text;
 mod pity;
 mod published;
+pub(crate) use published::historical_regular_union;
 
 use details::{generated_detail, kernel_target};
-pub use draw::{Draw, draw};
-use draw::{Rng, incomplete_pool_detail, validate_pool_window};
+pub use draw::{draw, Draw};
+use draw::{incomplete_pool_detail, validate_pool_window, Rng};
 use pity::guarantee;
 pub(crate) use pity::shared::reset_return_pity;
 use pity::shared::{
-    GachaPityRecord, advance_pity_v3, fresh_origin_v3, live_gacha_pity_scope, prepare_pity_v3,
-    read_pity, read_pity_record_v3, store_pity_record, write_pity,
+    advance_pity_v3, fresh_origin_v3, live_gacha_pity_scope, prepare_pity_v3, read_pity,
+    read_pity_record_v3, store_pity_record, write_pity, GachaPityRecord,
 };
 pub use pity::shared::{gacha_pity_scope, initialize_fresh_gacha_pity};
 
@@ -451,6 +452,12 @@ impl GachaTables {
         }
     }
 
+    pub(crate) fn active_pools(&self, now: i64) -> impl Iterator<Item = &PoolInfo> {
+        self.pools
+            .values()
+            .filter(move |p| p.open_time <= now && now <= p.end_time)
+    }
+
     pub fn limited_pools(&self) -> Vec<&PoolInfo> {
         let mut pools: Vec<&PoolInfo> = self
             .pools
@@ -484,6 +491,11 @@ impl GachaTables {
             .get(&(pool.pool_id.clone(), pool.lmtgsid.clone()))
             .copied()
             .filter(|end| *end > 0)
+    }
+
+    /// Contracts are the featured five/six-stars and eligible older limited six-stars, not the general draw roster.
+    pub(crate) fn limited_contract_members(&self, pool: &PoolInfo) -> Option<Vec<(String, i64)>> {
+        published::contract_members(pool)
     }
 
     pub fn pool(&self, pool_id: &str) -> Option<&PoolInfo> {
@@ -547,13 +559,11 @@ impl GachaTables {
         if let Some(ranks) = self.selections.get(id) {
             facts.insert(
                 "selectedRankRates".to_string(),
-                json!(
-                    ranks
-                        .iter()
-                        .map(|r| json!({"rank":r.rank,
+                json!(ranks
+                    .iter()
+                    .map(|r| json!({"rank":r.rank,
                 "selectCount":r.count,"groupShare":r.percent}))
-                        .collect::<Vec<_>>()
-                ),
+                    .collect::<Vec<_>>()),
             );
         }
         Value::Object(facts)

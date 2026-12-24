@@ -120,8 +120,8 @@ impl HistoricalRules {
             .filter(|(window, _, id)| window.3 == "LIMITED" && !id.is_empty())
             .map(|(window, _, id)| (window.1, (*id).to_owned()))
             .collect();
-        let first = FEATURED.iter().find(|x| x.0.0 == "NORM_6_0_4")?;
-        limited.push((first.0.1, "char_2014_nian".to_owned()));
+        let first = FEATURED.iter().find(|x| x.0 .0 == "NORM_6_0_4")?;
+        limited.push((first.0 .1, "char_2014_nian".to_owned()));
         limited.sort();
         let mut limited_seen = BTreeSet::new();
         limited.retain(|(_, c)| limited_seen.insert(c.clone()));
@@ -215,7 +215,7 @@ impl HistoricalRules {
         let mut limited = Vec::new();
         let mut texts = Vec::new();
         let id = pool.pool_id.as_str();
-        let f = FEATURED.iter().find(|x| x.0.0 == id);
+        let f = FEATURED.iter().find(|x| x.0 .0 == id);
         let mut featured = if let Some((_, [a, b, c], _)) = f {
             vec![a.to_vec(), b.to_vec(), c.to_vec()]
         } else {
@@ -555,4 +555,72 @@ fn up(rank: i64, ids: &[String], share: f64) -> Option<Value> {
     Some(
         json!({"rarityRank":rank,"charIdList":ids,"count":ids.len(),"percent":share/ids.len() as f64}),
     )
+}
+
+pub(super) fn contract_members(pool: &PoolInfo) -> Option<Vec<(String, i64)>> {
+    if pool.rule_type != "LIMITED" || pool.lmtgsid.is_empty() {
+        return None;
+    }
+    let (w, [six, five, _], limited) = FEATURED.iter().find(|r| {
+        r.0 .0 == pool.pool_id
+            && r.0 .1 == pool.open_time
+            && r.0 .2 == pool.end_time
+            && r.0 .3 == pool.rule_type
+    })?;
+    if *limited != pool.limited_char_id
+        || six.len() != 2
+        || !six.contains(limited)
+        || five.is_empty()
+    {
+        return None;
+    }
+    static OLD: std::sync::OnceLock<Option<HistoricalRules>> = std::sync::OnceLock::new();
+    let rules = OLD.get_or_init(HistoricalRules::read).as_ref()?;
+    let mut members: Vec<_> = six.iter().map(|id| (id.to_string(), 5)).collect();
+    for (start, id) in rules.limited.iter().rev() {
+        if *start < w.1
+            && season(*start) == season(w.1)
+            && unlimit(*start) <= w.1
+            && !six.contains(&id.as_str())
+        {
+            members.push((id.to_owned(), 5));
+        }
+    }
+    members.extend(five.iter().map(|id| (id.to_string(), 4)));
+    Some(members)
+}
+
+pub(crate) fn historical_regular_union(pkg: &Package, through: &str) -> Option<[Vec<String>; 3]> {
+    let native = pkg.record(GACHA_TABLE, "GachaPoolClient", through)?;
+    let w = FEATURED.iter().map(|r| &r.0).find(|w| w.0 == through)?;
+    if native.str("GachaPoolId") != Some(w.0)
+        || native.i64("OpenTime") != Some(w.1)
+        || native.i64("EndTime") != Some(w.2)
+    {
+        return None;
+    }
+    let hist = HistoricalRules::read()?;
+    let regular = hist.standard(w.1, true);
+    let selected = FEATURED.iter().find(|r| r.0 .0 == through)?;
+    let kernel = hist.cohort(w.1);
+    let mut out: [Vec<String>; 3] = Default::default();
+    for (index, rank) in (2..=4).enumerate() {
+        let mut ids = BTreeSet::new();
+        ids.extend(regular.get(&rank)?.iter().cloned());
+        if (3..=4).contains(&rank) {
+            ids.extend(
+                selected.1[(5 - rank) as usize]
+                    .iter()
+                    .map(|s| (*s).to_owned()),
+            );
+        }
+        if let Some(m) = kernel.and_then(|m| m.get(&rank)) {
+            ids.extend(m.iter().cloned())
+        }
+        if ids.is_empty() || ids.iter().any(|id| char_rarity(pkg, id) != Some(rank)) {
+            return None;
+        }
+        out[index] = ids.into_iter().collect();
+    }
+    Some(out)
 }

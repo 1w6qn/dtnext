@@ -1,0 +1,1688 @@
+{
+ "levelPacks": {
+  "GP_freeL_5": [
+   0,
+   {
+    "2001": 10,
+    "3301": 3,
+    "4001": 2000
+   }
+  ],
+  "GP_freeL_10": [
+   0,
+   {
+    "2002": 5,
+    "3003": 2,
+    "3301": 5,
+    "4001": 3000
+   }
+  ],
+  "GP_freeL_15": [
+   0,
+   {
+    "2003": 5,
+    "3003": 6,
+    "3302": 3,
+    "4001": 3000
+   }
+  ],
+  "GP_freeL_20": [
+   0,
+   {
+    "2003": 5,
+    "3301": 5,
+    "3302": 3,
+    "4001": 5000
+   }
+  ],
+  "GP_freeL_25": [
+   0,
+   {
+    "2003": 8,
+    "3302": 5,
+    "4001": 6000
+   }
+  ],
+  "GP_freeL_30": [
+   0,
+   {
+    "2003": 10,
+    "3302": 8,
+    "4001": 8000
+   }
+  ],
+  "GP_freeL_35": [
+   0,
+   {
+    "2004": 6,
+    "3302": 5,
+    "3303": 3,
+    "4001": 10000
+   }
+  ],
+  "GP_freeL_40": [
+   0,
+   {
+    "2004": 8,
+    "3303": 5,
+    "4001": 12000
+   }
+  ],
+  "GP_freeL_45": [
+   0,
+   {
+    "2004": 10,
+    "4001": 15000,
+    "7001": 5,
+    "7002": 5
+   }
+  ],
+  "GP_freeL_50": [
+   0,
+   {
+    "2004": 12,
+    "4001": 20000,
+    "7001": 10,
+    "7002": 10
+   }
+  ],
+  "GP_freeL_55": [
+   0,
+   {
+    "2004": 15,
+    "3401": 600,
+    "4001": 24000,
+    "7003": 1
+   }
+  ],
+  "GP_freeL_60": [
+   0,
+   {
+    "2004": 15,
+    "3401": 800,
+    "4001": 30000,
+    "7003": 2
+   }
+  ],
+  "GP_freeL_65": [
+   0,
+   {
+    "2004": 15,
+    "4001": 30000,
+    "7001": 10,
+    "7002": 10
+   }
+  ],
+  "GP_freeL_70": [
+   0,
+   {
+    "2004": 15,
+    "4001": 36000,
+    "7001": 10,
+    "7003": 2
+   }
+  ],
+  "GP_L_5": [
+   1,
+   {
+    "2001": 10,
+    "3401": 50,
+    "4001": 4000
+   }
+  ],
+  "GP_L_10": [
+   3,
+   {
+    "2002": 30,
+    "3401": 100,
+    "4001": 10000
+   }
+  ],
+  "GP_L_15": [
+   3,
+   {
+    "3301": 8,
+    "4001": 15000,
+    "30011": 5,
+    "30021": 5,
+    "30031": 5,
+    "30041": 4,
+    "30051": 4,
+    "30061": 4
+   }
+  ],
+  "GP_L_20": [
+   5,
+   {
+    "3302": 10,
+    "3401": 150,
+    "30012": 8,
+    "30022": 5,
+    "30062": 3
+   }
+  ],
+  "GP_L_25": [
+   5,
+   {
+    "2001": 20,
+    "2002": 10,
+    "4001": 30000,
+    "30032": 5,
+    "30042": 4,
+    "30052": 4
+   }
+  ],
+  "GP_L_30": [
+   8,
+   {
+    "3301": 15,
+    "3302": 8,
+    "3401": 200,
+    "30013": 4,
+    "30023": 3,
+    "30063": 2
+   }
+  ],
+  "GP_L_35": [
+   8,
+   {
+    "2002": 20,
+    "2003": 10,
+    "4001": 40000,
+    "30033": 3,
+    "30043": 3,
+    "30053": 3
+   }
+  ],
+  "GP_L_40": [
+   18,
+   {
+    "3302": 10,
+    "3303": 10,
+    "3401": 400,
+    "30014": 2,
+    "30044": 1,
+    "30074": 1,
+    "30084": 1,
+    "30104": 1
+   }
+  ],
+  "GP_L_50": [
+   28,
+   {
+    "2004": 20,
+    "4001": 75000,
+    "30024": 2,
+    "30034": 2,
+    "30054": 2,
+    "30064": 2,
+    "30094": 2
+   }
+  ],
+  "GP_L_60": [
+   38,
+   {
+    "2004": 20,
+    "3303": 10,
+    "3401": 500,
+    "4001": 100000,
+    "30115": 1,
+    "30125": 1,
+    "30135": 1
+   }
+  ],
+  "GP_L_65": [
+   38,
+   {
+    "2004": 25,
+    "3303": 10,
+    "4001": 120000,
+    "30013": 3,
+    "30043": 3,
+    "30073": 3,
+    "30083": 3,
+    "30103": 3,
+    "32001": 2
+   }
+  ],
+  "GP_L_70": [
+   38,
+   {
+    "2004": 25,
+    "3212": 2,
+    "3232": 2,
+    "3252": 2,
+    "3282": 2,
+    "4001": 120000,
+    "30023": 3,
+    "30033": 3,
+    "30053": 3,
+    "30063": 3,
+    "30093": 3
+   }
+  ]
+ },
+ "contracts": {
+  "DOUBLE_80_0_5": [
+   "char_4088_hodrer",
+   "char_4164_tecno"
+  ],
+  "DOUBLE_80_0_4": [
+   "char_1019_siege2",
+   "char_493_firwhl"
+  ],
+  "CLASSIC_DOUBLE_80_0_1": [
+   "char_362_saga",
+   "char_158_milu"
+  ],
+  "DOUBLE_80_0_2": [
+   "char_4082_qiubai",
+   "char_4081_warmy"
+  ],
+  "CLASSIC_DOUBLE_79_0_2": [
+   "char_264_f12yin",
+   "char_214_kafka"
+  ],
+  "DOUBLE_79_0_5": [
+   "char_4138_narant",
+   "char_4155_talr"
+  ],
+  "DOUBLE_79_0_2": [
+   "char_4098_vvana",
+   "char_4109_baslin"
+  ],
+  "CLASSIC_DOUBLE_78_0_2": [
+   "char_225_haak",
+   "char_145_prove"
+  ],
+  "DOUBLE_78_0_2": [
+   "char_4146_nymph",
+   "char_487_bobb"
+  ],
+  "CLASSIC_DOUBLE_78_0_1": [
+   "char_293_thorns",
+   "char_367_swllow"
+  ],
+  "DOUBLE_77_0_5": [
+   "char_4065_judge",
+   "char_297_hamoni"
+  ],
+  "CLASSIC_DOUBLE_77_0_2": [
+   "char_206_gnosis",
+   "char_242_otter"
+  ],
+  "DOUBLE_77_0_3": [
+   "char_1034_jesca2",
+   "char_464_cement"
+  ],
+  "CLASSIC_DOUBLE_77_0_1": [
+   "char_180_amgoat",
+   "char_174_slbell"
+  ],
+  "DOUBLE_77_0_2": [
+   "char_4145_ulpia",
+   "char_194_leto"
+  ],
+  "CLASSIC_DOUBLE_76_0_3": [
+   "char_112_siege",
+   "char_346_aosta"
+  ],
+  "DOUBLE_76_0_4": [
+   "char_2012_typhon",
+   "char_4140_lasher"
+  ],
+  "DOUBLE_76_0_2": [
+   "char_4133_logos",
+   "char_497_ctable"
+  ],
+  "CLASSIC_DOUBLE_76_0_1": [
+   "char_430_fartth",
+   "char_107_liskam"
+  ],
+  "DOUBLE_75_0_4": [
+   "char_1033_swire2",
+   "char_4014_lunacu"
+  ],
+  "CLASSIC_DOUBLE_75_0_1": [
+   "char_291_aglina",
+   "char_455_nothin"
+  ],
+  "DOUBLE_75_0_2": [
+   "char_1020_reed2",
+   "char_494_vendla"
+  ],
+  "CLASSIC_DOUBLE_74_0_2": [
+   "char_332_archet",
+   "char_129_bluep"
+  ],
+  "DOUBLE_74_0_4": [
+   "char_4132_ascln",
+   "char_4071_peper"
+  ],
+  "CLASSIC_DOUBLE_74_0_1": [
+   "char_420_flamtl",
+   "char_218_cuttle"
+  ],
+  "DOUBLE_74_0_2": [
+   "char_4072_ironmn",
+   "char_4147_mitm"
+  ],
+  "CLASSIC_DOUBLE_73_0_2": [
+   "char_472_pasngr",
+   "char_415_flint"
+  ],
+  "DOUBLE_73_0_4": [
+   "char_1032_excu2",
+   "char_4079_haini"
+  ],
+  "DOUBLE_73_0_2": [
+   "char_4121_zuole",
+   "char_4105_almond"
+  ],
+  "CLASSIC_DOUBLE_72_0_2": [
+   "char_010_chen",
+   "char_243_waaifu"
+  ],
+  "DOUBLE_72_0_3": [
+   "char_4055_bgsnow",
+   "char_488_buildr"
+  ],
+  "CLASSIC_DOUBLE_72_0_1": [
+   "char_202_demkni",
+   "char_294_ayer"
+  ],
+  "DOUBLE_72_0_2": [
+   "char_4064_mlynar",
+   "char_1036_fang2"
+  ],
+  "CLASSIC_DOUBLE_71_0_2": [
+   "char_263_skadi",
+   "char_195_glassb"
+  ],
+  "CLASSIC_DOUBLE_71_0_1": [
+   "char_485_pallas",
+   "char_166_skfire"
+  ],
+  "DOUBLE_71_0_2": [
+   "char_4048_doroth",
+   "char_4006_melnte"
+  ],
+  "CLASSIC_DOUBLE_70_0_2": [
+   "char_136_hsguma",
+   "char_401_elysm"
+  ],
+  "DOUBLE_70_0_4": [
+   "char_4116_blkkgt",
+   "char_446_aroma"
+  ],
+  "DOUBLE_70_0_2": [
+   "char_4027_heyak",
+   "char_433_windft"
+  ]
+ },
+ "redContracts": [
+  [
+   "2019-05-01",
+   "2019-11-01",
+   "char_150_snakek",
+   "char_241_panda"
+  ],
+  [
+   "2019-11-01",
+   null,
+   "char_355_ethan",
+   "char_275_breeze"
+  ],
+  [
+   "2021-11-01",
+   null,
+   "char_4004_pudd",
+   "char_449_glider"
+  ],
+  [
+   "2022-11-01",
+   null,
+   "char_4063_quartz",
+   "char_466_qanik"
+  ],
+  [
+   "2023-11-01",
+   null,
+   "char_4100_caper",
+   "char_499_kaitou"
+  ],
+  [
+   "2024-11-01",
+   null,
+   "char_4165_ctrail",
+   "char_4148_philae"
+  ],
+  [
+   "2025-11-01",
+   null,
+   "char_4051_akkord",
+   "char_394_hadiya"
+  ],
+  [
+   "2026-11-01",
+   null,
+   "char_4170_hdbell",
+   "char_4169_caledo"
+  ]
+ ],
+ "redTokens": [
+  [
+   "2019-05-01",
+   "2019-11-01",
+   "pioneer guard supporter special",
+   "tank caster",
+   "sniper medic"
+  ],
+  [
+   "2019-11-01",
+   "2021-11-01",
+   "medic tank caster sniper",
+   "guard special",
+   "pioneer supporter"
+  ],
+  [
+   "2021-11-01",
+   "2024-11-01",
+   "pioneer guard supporter special",
+   "medic sniper",
+   "tank caster"
+  ],
+  [
+   "2024-05-01",
+   "2026-05-01",
+   "tank medic caster sniper",
+   "pioneer supporter",
+   "special guard"
+  ],
+  [
+   "2026-05-01",
+   null,
+   "pioneer guard supporter special",
+   "caster medic",
+   "sniper tank"
+  ]
+ ],
+ "credit": {
+  "shelfSlots": 10,
+  "byUnlockSpend": {
+   "0": 100,
+   "200": 100,
+   "500": 120,
+   "1000": 140,
+   "1500": 160,
+   "2000": 180,
+   "3000": 200,
+   "4000": 200,
+   "5000": 200,
+   "6000": 240,
+   "7000": 240,
+   "8500": 300,
+   "10000": 300
+  }
+ },
+ "furniturePrices": {
+  "furni_cloudRestaurant_ceiling_01": [
+   1,
+   245
+  ],
+  "furni_cloudRestaurant_table_01": [
+   2,
+   300
+  ],
+  "furni_cloudRestaurant_plant_01": [
+   3,
+   655
+  ],
+  "furni_cloudRestaurant_sofa_01": [
+   2,
+   370
+  ]
+ },
+ "repRestock": {
+  "act11d7": [
+   "30064",
+   "30014"
+  ],
+  "act13d2": [
+   "30054",
+   "30024"
+  ],
+  "act14d7": [
+   "30044",
+   "30034"
+  ],
+  "act17d5": [
+   "30094",
+   "30084"
+  ],
+  "act5sre": [
+   "31024",
+   "31014"
+  ],
+  "act6sre": [
+   "30104",
+   "31034"
+  ],
+  "act7sre": [
+   "30064",
+   "30074"
+  ],
+  "act8sre": [
+   "31044",
+   "31054"
+  ],
+  "act9sre": [
+   "30014",
+   "30054"
+  ],
+  "act10sre": [
+   "30024",
+   "30044"
+  ],
+  "act11sre": [
+   "30034",
+   "30094"
+  ],
+  "act12sre": [
+   "30084",
+   "31024"
+  ],
+  "act13sre": [
+   "31014",
+   "30104"
+  ],
+  "act14sre": [
+   "30084",
+   "31024"
+  ],
+  "act15sre": [
+   "31044",
+   "31054"
+  ],
+  "act16sre": [
+   "30064",
+   "31064"
+  ],
+  "act17sre": [
+   "30014",
+   "30054"
+  ],
+  "act18sre": [
+   "30024",
+   "30044"
+  ],
+  "act19sre": [
+   "30034",
+   "30094"
+  ],
+  "act20sre": [
+   "30084",
+   "31024"
+  ],
+  "act21sre": [
+   "31014",
+   "30104"
+  ],
+  "act22sre": [
+   "30074",
+   "31044"
+  ],
+  "act23sre": [
+   "31034",
+   "31054"
+  ],
+  "act1r6sre": [
+   "31074",
+   "31084"
+  ],
+  "act25sre": [
+   "30014",
+   "31064"
+  ],
+  "act26sre": [
+   "30024",
+   "30044"
+  ],
+  "act27sre": [
+   "30054",
+   "30034"
+  ],
+  "act28sre": [
+   "30064",
+   "30074"
+  ],
+  "act29sre": [
+   "30094",
+   "30084"
+  ],
+  "act30sre": [
+   "31014",
+   "30104"
+  ],
+  "act31sre": [
+   "31024",
+   "31034"
+  ],
+  "act33sre": [
+   "31044",
+   "31054"
+  ],
+  "act34sre": [
+   "31074",
+   "31064"
+  ],
+  "act35sre": [
+   "30034",
+   "31084"
+  ],
+  "act37sre": [
+   "30054",
+   "31094"
+  ],
+  "act38sre": [
+   "30014",
+   "30044"
+  ],
+  "act39sre": [
+   "30024",
+   "31084"
+  ],
+  "act40sre": [
+   "30064",
+   "30074"
+  ],
+  "act41sre": [
+   "30094",
+   "30084"
+  ],
+  "act42sre": [
+   "31014",
+   "30104"
+  ],
+  "act24sre": [
+   "31024",
+   "31054"
+  ],
+  "act43sre": [
+   "31074",
+   "31094"
+  ],
+  "act44sre": [
+   "31064",
+   "31104"
+  ],
+  "act46sre": [
+   "31064",
+   "31044"
+  ],
+  "act47sre": [
+   "31034",
+   "31074"
+  ]
+ },
+ "rotations": {
+  "DOUBLE_80_0_4": {
+   "tokens": [
+    "pioneer",
+    "caster"
+   ],
+   "materials": {
+    "30034": 10,
+    "30064": 20,
+    "31024": 15,
+    "31034": 15,
+    "31084": 15,
+    "31094": 15
+   }
+  }
+ },
+ "giftContents": {
+  "GP_Once_526": {
+   "classic_gacha_10": 1
+  },
+  "GP_Once_527": {
+   "4002": 51,
+   "4003": 2100,
+   "7004": 1,
+   "mod_unlock_token": 4
+  },
+  "GP_Once_528": {
+   "voucher_elite_II_5": 2,
+   "voucher_elite_II_6": 1
+  }
+ },
+ "contractReductions": {
+  "char_113_cqbw": "LIMITED_50_0_1",
+  "char_391_rosmon": "LIMITED_56_0_1",
+  "char_2014_nian": "LIMITED_58_0_1",
+  "char_1012_skadi2": "LIMITED_61_0_1",
+  "char_1013_chen2": "LIMITED_64_0_1",
+  "char_1014_nearl2": "LIMITED_67_0_1",
+  "char_2015_dusk": "LIMITED_70_0_1",
+  "char_1023_ghost2": "LIMITED_73_0_1",
+  "char_1026_gvial2": "LIMITED_76_0_1",
+  "char_1028_texas2": "LIMITED_79_0_1"
+ },
+ "crisisPermanent": {
+  "v1": {
+   "char_002_amiya@winter#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_0_1",
+    false
+   ],
+   "furni_contract_s0_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_1_1",
+    false
+   ],
+   "char_215_mantic@epoque#4": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_1_1",
+    true
+   ],
+   "char_181_flower@daily#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_1_1",
+    false
+   ],
+   "furni_contract_s1_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_1_1",
+    false
+   ],
+   "char_117_myrrh@wild#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_2_1",
+    false
+   ],
+   "furni_contract_s2_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_2_1",
+    false
+   ],
+   "char_222_bpipe@race#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_3_1",
+    true
+   ],
+   "char_199_yak@summer#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_3_1",
+    false
+   ],
+   "furni_contract_s3_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_3_1",
+    false
+   ],
+   "char_286_cast3@summer#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_4_1",
+    false
+   ],
+   "furni_contract_s4_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_4_1",
+    false
+   ],
+   "char_129_bluep@marthe#3": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_5_1",
+    true
+   ],
+   "char_208_melan@epoque#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_5_1",
+    false
+   ],
+   "furni_contract_s5_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_5_1",
+    false
+   ],
+   "char_171_bldsk@summer#7": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_6_1",
+    true
+   ],
+   "char_236_rope@witch#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_6_1",
+    false
+   ],
+   "furni_contract_s6_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_6_1",
+    false
+   ],
+   "char_225_haak@nian#5": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_7_1",
+    true
+   ],
+   "char_112_siege@wild#2": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_7_1",
+    false
+   ],
+   "furni_contract_s7_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_7_1",
+    false
+   ],
+   "char_378_asbest@whirlwind#3": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_8_1",
+    true
+   ],
+   "char_209_ardign@snow#1": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_8_1",
+    false
+   ],
+   "furni_contract_s8_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_8_1",
+    false
+   ],
+   "char_235_jesica@nian#2": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_9_1",
+    false
+   ],
+   "furni_contract_s9_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_9_1",
+    false
+   ],
+   "char_356_broca@marthe#4": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_10_1",
+    true
+   ],
+   "char_109_fmout@epoque#2": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_10_1",
+    false
+   ],
+   "furni_contract_s10_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_10_1",
+    false
+   ],
+   "char_366_acdrop@whirlwind#4": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_11_1",
+    true
+   ],
+   "char_253_greyy@epoque#8": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_11_1",
+    false
+   ],
+   "furni_contract_s11_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_11_1",
+    false
+   ],
+   "char_274_astesi@epoque#23": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_12_1",
+    true
+   ],
+   "char_002_amiya@epoque#4": [
+    -1,
+    300,
+    1,
+    "CHAR_SKIN",
+    "rune_season_12_1",
+    false
+   ],
+   "furni_contract_s12_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_12_1",
+    false
+   ],
+   "furni_contractyear1_flag_01": [
+    -1,
+    100,
+    1,
+    "FURN",
+    "rune_season_12_1",
+    false
+   ],
+   "char_252_bibeak": [
+    -1,
+    300,
+    1,
+    "CHAR",
+    "rune_season_0_1",
+    true
+   ],
+   "char_336_folivo": [
+    -1,
+    300,
+    1,
+    "CHAR",
+    "rune_season_2_1",
+    true
+   ],
+   "char_402_tuye": [
+    -1,
+    300,
+    1,
+    "CHAR",
+    "rune_season_4_1",
+    true
+   ],
+   "char_4043_erato": [
+    -1,
+    300,
+    1,
+    "CHAR",
+    "rune_season_9_1",
+    true
+   ],
+   "tier5_sniper": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_0_1",
+    true
+   ],
+   "tier5_tank": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_0_1",
+    true
+   ],
+   "tier6_pioneer": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_1_1",
+    true
+   ],
+   "tier6_guard": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_3_1",
+    true
+   ],
+   "tier6_special": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_5_1",
+    true
+   ],
+   "tier5_guard": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_6_1",
+    true
+   ],
+   "tier5_medic": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_6_1",
+    true
+   ],
+   "tier6_sniper": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_7_1",
+    true
+   ],
+   "tier5_special": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_8_1",
+    true
+   ],
+   "tier5_supporter": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_8_1",
+    true
+   ],
+   "tier6_caster": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_9_1",
+    true
+   ],
+   "tier5_pioneer": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_10_1",
+    true
+   ],
+   "tier5_caster": [
+    -1,
+    125,
+    4,
+    "MATERIAL",
+    "rune_season_10_1",
+    true
+   ],
+   "tier6_supporter": [
+    -1,
+    500,
+    4,
+    "MATERIAL",
+    "rune_season_11_1",
+    true
+   ]
+  },
+  "v2": {
+   "30013": [
+    -1,
+    45,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30023": [
+    -1,
+    45,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30033": [
+    -1,
+    45,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30043": [
+    -1,
+    60,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30053": [
+    -1,
+    60,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30063": [
+    -1,
+    75,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30073": [
+    -1,
+    45,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30083": [
+    -1,
+    60,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30093": [
+    -1,
+    60,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "30103": [
+    -1,
+    75,
+    -1,
+    "MATERIAL",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "char_215_mantic@epoque#4": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_222_bpipe@race#1": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_129_bluep@marthe#3": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_171_bldsk@summer#7": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_225_haak@nian#5": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_378_asbest@whirlwind#3": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_356_broca@marthe#4": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_366_acdrop@whirlwind#4": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_274_astesi@epoque#23": [
+    1700832600,
+    980,
+    1,
+    "CHAR_SKIN",
+    "",
+    true
+   ],
+   "char_131_flameb@whirlwind#6": [
+    -2,
+    2000,
+    1,
+    "CHAR_SKIN",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "furni_contract2_s1_01": [
+    -2,
+    1800,
+    1,
+    "FURN",
+    "crisis_v2_season_1_1",
+    false
+   ],
+   "char_192_falco@marthe#6": [
+    -2,
+    2000,
+    1,
+    "CHAR_SKIN",
+    "crisis_v2_season_2_1",
+    false
+   ],
+   "furni_contract2_s2_01": [
+    -2,
+    1800,
+    1,
+    "FURN",
+    "crisis_v2_season_2_1",
+    false
+   ],
+   "char_4063_quartz@epoque#39": [
+    -2,
+    2000,
+    1,
+    "CHAR_SKIN",
+    "crisis_v2_season_3_1",
+    false
+   ],
+   "furni_contract2_s3_01": [
+    -2,
+    1800,
+    1,
+    "FURN",
+    "crisis_v2_season_3_1",
+    false
+   ],
+   "char_366_acdrop@summer#21": [
+    -2,
+    2000,
+    1,
+    "CHAR_SKIN",
+    "crisis_v2_season_4_1",
+    false
+   ],
+   "furni_contract2_s4_01": [
+    -2,
+    1800,
+    1,
+    "FURN",
+    "crisis_v2_season_4_1",
+    false
+   ],
+   "char_336_folivo@wild#11": [
+    -2,
+    2000,
+    1,
+    "CHAR_SKIN",
+    "crisis_v2_season_5_1",
+    false
+   ],
+   "furni_contract2_s5_01": [
+    -2,
+    1800,
+    1,
+    "FURN",
+    "crisis_v2_season_5_1",
+    false
+   ],
+   "char_252_bibeak": [
+    1700832600,
+    980,
+    1,
+    "CHAR",
+    "",
+    true
+   ],
+   "char_336_folivo": [
+    1700832600,
+    980,
+    1,
+    "CHAR",
+    "",
+    true
+   ],
+   "char_402_tuye": [
+    1700832600,
+    980,
+    1,
+    "CHAR",
+    "",
+    true
+   ],
+   "char_4043_erato": [
+    1700832600,
+    980,
+    1,
+    "CHAR",
+    "",
+    true
+   ],
+   "tier5_sniper": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_tank": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_pioneer": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_guard": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_special": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_guard": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_medic": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_sniper": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_special": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_supporter": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_caster": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_pioneer": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier5_caster": [
+    1700832600,
+    200,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_supporter": [
+    1700832600,
+    750,
+    4,
+    "MATERIAL",
+    "",
+    true
+   ],
+   "tier6_tank": [
+    -1,
+    750,
+    4,
+    "MATERIAL",
+    "crisis_v2_season_2_1",
+    false
+   ],
+   "tier6_medic": [
+    -1,
+    750,
+    4,
+    "MATERIAL",
+    "crisis_v2_season_4_1",
+    false
+   ]
+  }
+ },
+ "specialRecruit": [
+  {
+   "standardThrough": "SINGLE_68_0_1",
+   "rarityRates": [
+    40,
+    50,
+    8,
+    2
+   ],
+   "top": [
+    [
+     "char_4132_ascln",
+     "char_2012_typhon",
+     "char_4027_heyak"
+    ],
+    [
+     "char_4193_lemuen",
+     "char_4146_nymph",
+     "char_1034_jesca2"
+    ],
+    [
+     "char_377_gdglow",
+     "char_1020_reed2",
+     "char_206_gnosis"
+    ]
+   ],
+   "offers": [
+    {
+     "id": "GP_NpOne_nc_0_7",
+     "voucherPrefix": "2026recruitment10_register_",
+     "type": 4,
+     "registeredBefore": 1777608000,
+     "open": 1777608000,
+     "end": 1778788800,
+     "expires": 1781467200,
+     "price": 168,
+     "limit": 2
+    },
+    {
+     "id": "GP_NpOne_nc_7",
+     "voucherPrefix": "2026recruitment10_new_",
+     "type": 5,
+     "registeredFrom": 1777608000,
+     "registeredBefore": 1798747200,
+     "offerDays": 14,
+     "validDays": 30,
+     "price": 168,
+     "limit": 2
+    }
+   ]
+  }
+ ],
+ "conditionPacks": {
+  "GP_Condition_1": [
+   6,
+   1
+  ],
+  "GP_Condition_2": [
+   98,
+   1,
+   {
+    "2004": 100,
+    "4001": 300000,
+    "7004": 1,
+    "32001": 4
+   }
+  ],
+  "GP_Condition_3": [
+   6,
+   1
+  ],
+  "GP_Condition_4": [
+   68,
+   2,
+   {
+    "classic_gacha_10": 1
+   }
+  ],
+  "GP_Condition_5": [
+   6,
+   1
+  ],
+  "GP_Condition_6": [
+   6,
+   1
+  ]
+ }
+}

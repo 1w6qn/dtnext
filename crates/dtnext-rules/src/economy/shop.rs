@@ -1,21 +1,24 @@
 // GP 分组沿用客户端字段拼写 condtionTriggerGroup。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-pub use dtnext_data::shop_schedule::ShopListKind;
-use dtnext_rules_core::backflow::{pack_offer, PackOffer};
-use dtnext_data::shop_schedule::{ListWindowPolicy, ShopSchedule};
-use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
 use crate::gacha::GachaTables;
 use crate::ConfigBlobs;
+pub use dtnext_data::shop_schedule::ShopListKind;
+use dtnext_data::shop_schedule::{ListWindowPolicy, ShopSchedule};
+use dtnext_rules_core::backflow::{pack_offer, PackOffer};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
 
-mod availability;
+pub(crate) mod availability;
 mod catalog;
+mod recurring;
 pub use catalog::{credit_shop, limited_shop};
-use catalog::{describe_local_free_gift_expiry, gp_good_known, level_gp_series, low_local, supplement_local_level_gp};
+use catalog::{
+    describe_rename_expiry, gp_good_known, level_gp_series, low_local, supplement_local_level_gp,
+};
 
-pub use dtnext_rules_core::character::{SKIN_TABLE, SKINS_CONTAINER as SKIN_CONTAINER};
+pub use dtnext_rules_core::character::{SKINS_CONTAINER as SKIN_CONTAINER, SKIN_TABLE};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
 const SHOP_GP_CONTAINER: &str = "ShopGPDataDict";
 
@@ -51,6 +54,8 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
 
 #[derive(Debug, Clone, Default)]
 pub struct ShopTables {
+    original: bool,
+    exchange_facts: Value,
     low: Value,
     low_local: Value,
     credit_local: Option<availability::CreditShelf>,
@@ -77,6 +82,8 @@ impl ShopTables {
         let low = load_source(src, FILE_LOW)?;
         let low_local = load_source(src, low_local::FILE)?;
         Ok(Self {
+            original: false,
+            exchange_facts: Value::Null,
             low,
             low_local,
             credit_local: None,
@@ -92,6 +99,10 @@ impl ShopTables {
             furni: load_source(src, FILE_FURNI)?,
             schedule,
         })
+    }
+
+    pub fn original_catalog(&self) -> bool {
+        self.original
     }
 
     pub(crate) fn table(&self, kind: ShopListKind) -> &Value {
@@ -114,27 +125,36 @@ impl ShopTables {
     /// 复刻补货增加既有商品的总限购量，继续使用同一 goodId 的累计购买记录。
     pub(crate) fn rep_list_at(&self, now: i64) -> Value {
         let mut out = self.rep.clone();
-        let increases = some_or!(out.as_object_mut().and_then(|table| table.remove("stockIncreases")), return out);
-        let goods = some_or!(out.get_mut("goodList").and_then(Value::as_array_mut), return out);
+        let increases = some_or!(
+            out.as_object_mut()
+                .and_then(|table| table.remove("stockIncreases")),
+            return out
+        );
+        let goods = some_or!(
+            out.get_mut("goodList").and_then(Value::as_array_mut),
+            return out
+        );
         for increase in increases.array_items() {
-            let Some(changes) = increase.field_object("goods")
-                .filter(|_| {
-                    increase.field_i64("startTime")
-                        .is_some_and(|start| (1..=now).contains(&start))
-                })
-            else {
+            let Some(changes) = increase.field_object("goods").filter(|_| {
+                increase
+                    .field_i64("startTime")
+                    .is_some_and(|start| (1..=now).contains(&start))
+            }) else {
                 continue;
             };
             for good in goods.iter_mut() {
-                let count = good.field_str("goodId")
+                let count = good
+                    .field_str("goodId")
                     .and_then(|id| changes.get(id))
                     .and_then(Value::as_i64);
-                let avail = good.field_i64("availCount")
-                    .filter(|avail| *avail >= 0);
+                let avail = good.field_i64("availCount").filter(|avail| *avail >= 0);
                 if let Some((avail, count)) = avail.zip(count.filter(|count| *count > 0)) {
                     good["availCount"] = json!(avail.saturating_add(count));
                 }
             }
+        }
+        if self.original {
+            goods.retain(|r| r["availCount"].as_i64() != Some(0));
         }
         out
     }
@@ -164,7 +184,10 @@ impl ShopTables {
         state: &mut PlayerState,
         now: i64,
     ) -> Result<Value, &'static str> {
-        let credit = self.credit_local.as_ref().ok_or("信用交易所没有与当前资源匹配的信用商品与合同价目表。")?;
+        let credit = self
+            .credit_local
+            .as_ref()
+            .ok_or("信用交易所没有与当前资源匹配的信用商品与合同价目表。")?;
         crate::credit_shop::social_good_list(state, package, now, credit)
     }
 
@@ -185,9 +208,10 @@ impl ShopTables {
                 out
             }
             ShopListKind::High | ShopListKind::Classic => {
-                let mut out = copy_good_list(self.table(kind), |rows| {
+                let effective = self.exchange_at(kind, package, gacha, now);
+                let mut out = copy_good_list(&effective, |rows| {
                     rows.iter()
-                        .filter(|row| !good_window_ended(row, now))
+                        .filter(|row| good_window_open(row, now))
                         .filter(|row| voucher_skin_offer_visible(row, package, state))
                         .cloned()
                         .collect()
@@ -203,7 +227,7 @@ impl ShopTables {
                 out
             }
             ShopListKind::Extra => {
-                let mut out = self.extra.clone();
+                let mut out = self.exchange_at(kind, package, gacha, now).into_owned();
                 ensure_array(&mut out, "goodList");
                 // PRTS 采购凭证区按批次追加信物，缺少下一批货单时不能顺延旧商品。
                 let last_click = state.get_i64_or_zero(&["shop", "ES", "lastClick"]);
@@ -215,28 +239,42 @@ impl ShopTables {
             ShopListKind::Epgs => {
                 // 官方 EPGS 载荷只有 goodList（无 newFlag），字段原样透传。
                 let mut out = self.epgs.clone();
+                retain_open_goods(&mut out, now);
                 ensure_array(&mut out, "goodList");
                 out
             }
             ShopListKind::Rep => {
                 let mut out = self.rep_list_at(now);
+                retain_open_goods(&mut out, now);
                 ensure_array(&mut out, "goodList");
                 raise_avail_to_bought(&mut out, state, "REP");
                 out
             }
             ShopListKind::Skin => {
-                let mut out = copy_good_list(&self.skin, |rows| skin_goods(rows, package, false));
+                let mut out =
+                    copy_good_list(&self.skin, |rows| skin_goods(rows, package, false, now));
                 let voucher = crate::shop_buy::review_skin_voucher_detail(package, self, now);
                 let mut blindboxes = Vec::new();
                 if let Some(rows) = self.skin.field_array("gachaGoodList") {
-                    for row in rows.iter().filter(|row| crate::shop_buy::blindbox_open(package, row, now)) {
-                        if rows.iter().filter(|other| other["goodId"] == row["goodId"]).count() != 1 {
+                    for row in rows
+                        .iter()
+                        .filter(|row| crate::shop_buy::blindbox_open(package, row, now))
+                    {
+                        if rows
+                            .iter()
+                            .filter(|other| other["goodId"] == row["goodId"])
+                            .count()
+                            != 1
+                        {
                             continue;
                         }
                         let mut row = row.clone();
                         if let Some(fields) = row.as_object_mut() {
                             fields.remove("weights");
-                            fields.insert("chooseSkinVoucherInfo".into(), voucher.clone().unwrap_or(Value::Null));
+                            fields.insert(
+                                "chooseSkinVoucherInfo".into(),
+                                voucher.clone().unwrap_or(Value::Null),
+                            );
                         }
                         if voucher.is_some() {
                             blindboxes.push(row);
@@ -266,7 +304,7 @@ impl ShopTables {
             ShopListKind::Social => self.social_list(package, state, now)?,
             ShopListKind::VoucherSkin => {
                 let goods = match self.skin.get("goodList") {
-                    Some(Value::Array(rows)) => Value::Array(skin_goods(rows, package, true)),
+                    Some(Value::Array(rows)) => Value::Array(skin_goods(rows, package, true, now)),
                     Some(other) => other.clone(),
                     None => Value::Array(Vec::new()),
                 };
@@ -278,11 +316,20 @@ impl ShopTables {
     }
 
     pub(crate) fn low_at(&self, now: i64) -> std::borrow::Cow<'_, Value> {
-        if !shop_window_ended(&self.low, now) && self.low["groups"].as_array().is_some_and(|groups| !groups.is_empty()) {
+        if self.original {
+            return std::borrow::Cow::Owned(recurring::low(&self.low, now));
+        }
+        if !shop_window_ended(&self.low, now)
+            && self.low["groups"]
+                .as_array()
+                .is_some_and(|groups| !groups.is_empty())
+        {
             return std::borrow::Cow::Borrowed(&self.low);
         }
-        low_local::catalog(&self.low_local, now)
-            .map_or(std::borrow::Cow::Borrowed(&self.low), std::borrow::Cow::Owned)
+        low_local::catalog(&self.low_local, now).map_or(
+            std::borrow::Cow::Borrowed(&self.low),
+            std::borrow::Cow::Owned,
+        )
     }
 
     pub(crate) fn low_shop_unavailable(&self, now: i64) -> bool {
@@ -305,7 +352,10 @@ impl ShopTables {
             ListWindowPolicy::PassThrough => {}
             ListWindowPolicy::ShopEnd => {
                 if shop_window_ended(value, now) {
-                    let goods = some_or!(value.get_mut("goodList").and_then(Value::as_array_mut), return);
+                    let goods = some_or!(
+                        value.get_mut("goodList").and_then(Value::as_array_mut),
+                        return
+                    );
                     // The client builds its group views from these rows and subtracts its purchase counts.
                     for good in goods {
                         if let Some(id) = good.field_str("goodId") {
@@ -325,7 +375,7 @@ impl ShopTables {
 
     /// 客户端要求 PeriodicityGroup 非空，回归条件组仅展示可售配置。
     pub fn gp_list(&self, package: Option<&Package>, state: &mut PlayerState, now: i64) -> Value {
-        let mut out = self.gp.clone();
+        let mut out = self.gp_at(now).into_owned();
         if !out.is_object() {
             out = json!({});
         }
@@ -334,13 +384,21 @@ impl ShopTables {
             ensure_gp_group(group);
             let group_id = group["groupId"].str_or_empty().to_owned();
             let open = gp_window_open(group, now);
-            let packages = group["packages"].as_object_mut().expect("normalized GP packages");
+            let packages = group["packages"]
+                .as_object_mut()
+                .expect("normalized GP packages");
             packages.retain(|good_id, pack| {
                 open && self.gp_pack_sellable(package, state, now, good_id, pack, sub)
-                    && pack.field_str("groupId").is_none_or(|id| group_id.is_empty() || id == group_id)
+                    && pack
+                        .field_str("groupId")
+                        .is_none_or(|id| group_id.is_empty() || id == group_id)
             });
         }
-        for (key, sub) in [("monthlySub", "monthlySub"), ("levelGP", "level"), ("oneTimeGP", "oneTime")] {
+        for (key, sub) in [
+            ("monthlySub", "monthlySub"),
+            ("levelGP", "level"),
+            ("oneTimeGP", "oneTime"),
+        ] {
             if let Some(packages) = out.get_mut(key).and_then(Value::as_array_mut) {
                 packages.retain(|pack| {
                     let id = pack.field_str("goodId").unwrap_or_default();
@@ -349,7 +407,7 @@ impl ShopTables {
                 if sub == "oneTime" {
                     if let Some(package) = package {
                         for pack in packages.iter_mut() {
-                            describe_local_free_gift_expiry(package, pack);
+                            describe_rename_expiry(package, pack);
                         }
                     }
                 }
@@ -357,20 +415,32 @@ impl ShopTables {
                 set_field(&mut out, key, Value::Array(Vec::new()));
             }
         }
-        set_field(&mut out, "chooseGroup", json!([]));
-        let conditional = out["condtionTriggerGroup"].array_items()
+        let choices = package
+            .filter(|_| self.original)
+            .map(|pkg| crate::depot::special_recruit::groups(pkg, state, now))
+            .unwrap_or_default();
+        set_field(&mut out, "chooseGroup", json!(choices.0));
+        let conditional = out["condtionTriggerGroup"]
+            .array_items()
             .filter_map(|row| {
                 let id = row["goodId"].as_str()?;
-                if !self.gp_pack_sellable(package,state,now,id,row,"backflow") { return None; }
-                let offer = pack_offer(state,package?,now,id)?;
+                if !self.gp_pack_sellable(package, state, now, id, row, "backflow") {
+                    return None;
+                }
+                let end = if row["type"] == 3 {
+                    crate::checkin::newbie_offer(state, package?, now, id)?.1
+                } else {
+                    match pack_offer(state, package?, now, id)? {
+                        PackOffer::Once { end, .. } | PackOffer::Progress { end } => end,
+                    }
+                };
                 let mut row = row.clone();
-                row["endDateTime"] = json!(match offer {
-                    PackOffer::Once { end, .. } | PackOffer::Progress { end } => end,
-                });
+                row["endDateTime"] = json!(end - 1);
                 Some(row)
-            }).collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
         set_field(&mut out, "condtionTriggerGroup", json!(conditional));
-        set_field(&mut out, "conditionChooseGroup", json!([]));
+        set_field(&mut out, "conditionChooseGroup", json!(choices.1));
         out
     }
 
@@ -387,14 +457,13 @@ impl ShopTables {
         if !gp_good_known(package, good_id) {
             return false;
         }
-        if matches!(sub, "weekly" | "monthly") {
-            let group_key = if sub == "weekly" {
+        if sub == "weekly" || sub == "monthly" && !self.original {
+            let key = if sub == "weekly" {
                 "weeklyGroup"
             } else {
                 "monthlyGroup"
             };
-            let group = some_or!(self.gp.get(group_key), return false);
-            if !gp_window_open(group, now) {
+            if !gp_window_open(&self.gp[key], now) {
                 return false;
             }
         }
@@ -404,10 +473,15 @@ impl ShopTables {
         match sub {
             // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
-            "backflow" => package.and_then(|pkg| pack_offer(state,pkg,now,good_id))
+            "backflow" if pack["type"] == 3 => package.is_some_and(|pkg| {
+                crate::checkin::newbie_offer(state, pkg, now, good_id).is_some()
+            }),
+            "backflow" => package
+                .and_then(|pkg| pack_offer(state, pkg, now, good_id))
                 .is_some_and(|offer| match offer {
-                    PackOffer::Once { bought, .. } =>
-                        value_i64(&pack["availCount"]).is_some_and(|max| max > bought),
+                    PackOffer::Once { bought, .. } => {
+                        value_i64(&pack["availCount"]).is_some_and(|max| max > bought)
+                    }
                     PackOffer::Progress { .. } => true,
                 }),
             "level" => {
@@ -420,48 +494,73 @@ impl ShopTables {
                 if crate::shop_buy::gp_purchase_limit_reached(state, sub, good_id, pack) {
                     return false;
                 }
-                let mut offers = self.gp["levelGP"].array_items()
+                let mut offers = self.gp["levelGP"]
+                    .array_items()
                     .filter(|row| level_gp_series(row) == Some(series) && gp_window_open(row, now))
-                    .filter_map(|row| Some((row["goodId"].as_str()?, value_i64(&row["playerLevel"])?, row)))
+                    .filter_map(|row| {
+                        Some((
+                            row["goodId"].as_str()?,
+                            value_i64(&row["playerLevel"])?,
+                            row,
+                        ))
+                    })
                     .filter(|(id, _, _)| gp_good_known(package, id));
                 // A historically sparse catalog may already have issued a
                 // later stage. Do not make that player return to earlier rows.
-                let last = offers.clone().filter(|(id, _, row)| {
-                    crate::shop_buy::gp_purchase_limit_reached(state, sub, id, row)
-                }).map(|(_, level, _)| level).max().unwrap_or(0);
+                let last = offers
+                    .clone()
+                    .filter(|(id, _, row)| {
+                        crate::shop_buy::gp_purchase_limit_reached(state, sub, id, row)
+                    })
+                    .map(|(_, level, _)| level)
+                    .max()
+                    .unwrap_or(0);
                 required > last && !offers.any(|(_, level, _)| level > last && level < required)
             }
             _ => true,
         }
     }
 
-    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: &Value) -> Value {
+    pub fn purchase_state(
+        &self,
+        state: &mut PlayerState,
+        good_id_map: &Value,
+        package: Option<&Package>,
+        gacha: Option<&GachaTables>,
+        now: i64,
+    ) -> Value {
         let mut result = Map::new();
         if let Some(map) = good_id_map.as_object() {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
                 let history = state.get(&["shop", store]);
-                let mut purchased = purchase_counts(history.as_ref());
+                let mut purchased: BTreeMap<String, i64> = purchase_counts(history.as_ref())
+                    .into_iter()
+                    .map(|(id, n)| (id.to_owned(), n))
+                    .collect();
                 let catalog = match store.as_str() {
-                    "HS" => Some(&self.high),
-                    "CLASSIC" => Some(&self.classic),
+                    "HS" => Some(self.exchange_at(ShopListKind::High, package, gacha, now)),
+                    "CLASSIC" => Some(self.exchange_at(ShopListKind::Classic, package, gacha, now)),
                     _ => None,
                 };
                 // 阶梯完成只记在 progressInfo；同一套时装也可能在另一家店取得。
                 // 两者都不能靠补写本店购买流水来表示。
                 if let Some(catalog) = catalog {
                     for good in catalog["goodList"].array_items() {
-                        let Some(id) = good["goodId"].as_str() else { continue };
-                        let completed = good["progressGoodId"].as_str()
+                        let Some(id) = good["goodId"].as_str() else {
+                            continue;
+                        };
+                        let completed = good["progressGoodId"]
+                            .as_str()
                             .and_then(|key| history.as_ref()?.get("progressInfo")?.get(key))
                             .and_then(|entry| entry["count"].as_i64())
                             .is_some_and(|count| count > 0);
                         let owned = good["item"]["type"] == "CHAR_SKIN"
-                            && good["item"]["id"].as_str().is_some_and(|skin| {
-                                crate::shop_buy::owns_skin(state, skin)
-                            });
+                            && good["item"]["id"]
+                                .as_str()
+                                .is_some_and(|skin| crate::shop_buy::owns_skin(state, skin));
                         if completed || owned {
-                            purchased.insert(id, 1);
+                            purchased.insert(id.to_owned(), 1);
                         }
                     }
                 }
@@ -513,7 +612,10 @@ pub(super) fn value_i64(value: &Value) -> Option<i64> {
 }
 
 fn sanitize_cash_goods(cash: &mut Value) {
-    let goods = some_or!(cash.get_mut("goodList").and_then(Value::as_array_mut), return);
+    let goods = some_or!(
+        cash.get_mut("goodList").and_then(Value::as_array_mut),
+        return
+    );
     goods.retain(cash_good_sellable);
 }
 
@@ -534,9 +636,9 @@ fn load_source(src: &ConfigBlobs, name: &str) -> RuleResult<Value> {
 
 fn load_schedule(src: &ConfigBlobs) -> RuleResult<Option<ShopSchedule>> {
     let bytes = some_or!(src.get(FILE_SCHEDULE), return Ok(None));
-    dtnext_json::from_slice(bytes).map(Some).map_err(|err| {
-        RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
-    })
+    dtnext_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|err| RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}")))
 }
 
 fn shop_window_ended(value: &Value, now: i64) -> bool {
@@ -570,18 +672,26 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
 }
 
 fn first_time(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| value.get(*key).and_then(value_i64))
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(value_i64))
 }
 
 /// 商品窗口的 -1、0 或缺失值表示该侧无期限。
 pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
-    first_time(good, &["goodStartTime", "startTime", "startDateTime", "saleBegin"])
-        .is_none_or(|start| start <= 0 || now >= start) && !good_window_ended(good, now)
+    first_time(
+        good,
+        &["goodStartTime", "startTime", "startDateTime", "saleBegin"],
+    )
+    .is_none_or(|start| start <= 0 || now >= start)
+        && !good_window_ended(good, now)
 }
 
 fn good_window_ended(good: &Value, now: i64) -> bool {
-    first_time(good, &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"])
-        .is_some_and(|end| end > 0 && now > end)
+    first_time(
+        good,
+        &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"],
+    )
+    .is_some_and(|end| end > 0 && now > end)
 }
 
 fn retain_open_goods(value: &mut Value, now: i64) {
@@ -626,8 +736,9 @@ pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
 /// 官服 playerDataDelta 显示，周/月礼包仅在新组开放且组 ID 改变时清空对应限购记录。
 pub fn refresh_gp_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -> RuleResult<bool> {
     let mut changed = false;
+    let effective = tables.gp_at(now);
     for (group_key, sub) in [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")] {
-        let group = some_or!(tables.gp.get(group_key), continue);
+        let group = some_or!(effective.get(group_key), continue);
         let group_id = some_or!(group.field_str("groupId"), continue);
         if group_id.is_empty() || !gp_window_open(group, now) {
             continue;
@@ -647,14 +758,35 @@ pub fn refresh_gp_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
     Ok(changed)
 }
 
-pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopTables, now: i64) -> Vec<String> {
+pub(crate) fn active_unlocked_low_groups(
+    state: &mut PlayerState,
+    tables: &ShopTables,
+    now: i64,
+) -> Vec<String> {
     let low = tables.low_at(now);
     let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
-    if end > 0 && now > end { return Vec::new() }
-    let Some(group) = state.get_str(&["shop","LS","curGroupId"]) else { return Vec::new() };
-    let Some(groups) = low.field_array("groups") else { return Vec::new() };
-    let Some(end) = groups.iter().position(|id| id.as_str() == Some(group.as_str())) else { return Vec::new() };
-    groups.iter().take(end + 1).skip(1).filter_map(Value::as_str).map(str::to_owned).collect()
+    if end > 0 && now > end {
+        return Vec::new();
+    }
+    let Some(group) = state.get_str(&["shop", "LS", "curGroupId"]) else {
+        return Vec::new();
+    };
+    let Some(groups) = low.field_array("groups") else {
+        return Vec::new();
+    };
+    let Some(end) = groups
+        .iter()
+        .position(|id| id.as_str() == Some(group.as_str()))
+    else {
+        return Vec::new();
+    };
+    groups
+        .iter()
+        .take(end + 1)
+        .skip(1)
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// 官服 getLowGoodList 的 playerDataDelta 在换期时清空购买记录和累计消费。
@@ -665,7 +797,8 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
         return Ok(false);
     }
     let low = some_or!(effective.as_object(), return Ok(false));
-    let Some(group_id) = low.field_array("groups")
+    let Some(group_id) = low
+        .field_array("groups")
         .and_then(|groups| groups.first())
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
@@ -684,11 +817,15 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
         .unwrap_or_default();
     // curGroupId 是本期已解锁组；同一期升级分组不能清空消费与购买记录。
     if cur_shop == shop_id {
-        if effective["groups"].array_items().any(|id| id.as_str() == Some(cur_group.as_str())) {
+        if effective["groups"]
+            .array_items()
+            .any(|id| id.as_str() == Some(cur_group.as_str()))
+        {
             return Ok(false);
         }
         let spent = state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]);
-        let restored = availability::unlocked_group(&effective, spent).unwrap_or(group_id);
+        let restored =
+            availability::eligible_group(state, &effective, now, spent).unwrap_or(group_id);
         state.set_value(&["shop", "LS", "curGroupId"], json!(restored))?;
         return Ok(true);
     }
@@ -703,11 +840,16 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
 fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str) {
     let history = state.get(&["shop", store]);
     let bought = purchase_counts(history.as_ref());
-    let goods = some_or!(value.get_mut("goodList").and_then(Value::as_array_mut), return);
+    let goods = some_or!(
+        value.get_mut("goodList").and_then(Value::as_array_mut),
+        return
+    );
     for good in goods {
         let map = some_or!(good.as_object_mut(), continue);
         let id = some_or!(map.field_str("goodId"), continue);
-        let Some(&count) = bought.get(id) else { continue };
+        let Some(&count) = bought.get(id) else {
+            continue;
+        };
         let static_avail = map.field_i64("availCount").unwrap_or(0);
         if static_avail > 0 && count > static_avail {
             map.insert("availCount".to_string(), json!(count));
@@ -716,27 +858,45 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
 }
 
 fn copy_good_list(table: &Value, mut project: impl FnMut(&[Value]) -> Vec<Value>) -> Value {
-    let Some(fields) = table.as_object() else { return table.clone() };
-    Value::Object(fields.iter().map(|(key, value)| {
-        let out = match (key.as_str(), value) {
-            ("goodList", Value::Array(rows)) => Value::Array(project(rows)),
-            _ => value.clone(),
-        };
-        (key.clone(), out)
-    }).collect())
+    let Some(fields) = table.as_object() else {
+        return table.clone();
+    };
+    Value::Object(
+        fields
+            .iter()
+            .map(|(key, value)| {
+                let out = match (key.as_str(), value) {
+                    ("goodList", Value::Array(rows)) => Value::Array(project(rows)),
+                    _ => value.clone(),
+                };
+                (key.clone(), out)
+            })
+            .collect(),
+    )
 }
 
-/// 普通皮肤按目录过滤后的顺序编号；凭证皮肤保留原 slotId。时间窗仍在编号后处理。
-fn skin_goods(rows: &[Value], package: Option<&Package>, voucher_only: bool) -> Vec<Value> {
+/// 普通时装按本期货架编号；凭证时装使用原槽位。
+fn skin_goods(
+    rows: &[Value],
+    package: Option<&Package>,
+    voucher_only: bool,
+    now: i64,
+) -> Vec<Value> {
     rows.iter()
+        .filter(|good| good_window_open(good, now))
         .filter(|good| !voucher_only || good.field_bool("isRedeem") == Some(true))
-        .filter(|good| good.field_str("skinId")
-            .is_some_and(|id| skin_exists(package, id)))
+        .filter(|good| {
+            good.field_str("skinId")
+                .is_some_and(|id| skin_exists(package, id))
+        })
         .cloned()
         .enumerate()
         .map(|(index, mut good)| {
             if !voucher_only {
                 good["slotId"] = json!(index + 1);
+            }
+            if let Some(fields) = good.as_object_mut() {
+                fields.remove("firstSaleAvatar");
             }
             good
         })
@@ -744,14 +904,22 @@ fn skin_goods(rows: &[Value], package: Option<&Package>, voucher_only: bool) -> 
 }
 
 // QCObject 没有已拥有标记，已持有的时装须在货架投影时排除。
-fn voucher_skin_offer_visible(good: &Value, package: Option<&Package>, state: &mut PlayerState) -> bool {
+fn voucher_skin_offer_visible(
+    good: &Value,
+    package: Option<&Package>,
+    state: &mut PlayerState,
+) -> bool {
     let item = &good["item"];
     item["type"] != "CHAR_SKIN"
-        || item["id"].as_str().is_some_and(|id| voucher_skin_can_acquire(package, state, id))
+        || item["id"]
+            .as_str()
+            .is_some_and(|id| voucher_skin_can_acquire(package, state, id))
 }
 
 pub(crate) fn voucher_skin_can_acquire(
-    package: Option<&Package>, state: &mut PlayerState, id: &str,
+    package: Option<&Package>,
+    state: &mut PlayerState,
+    id: &str,
 ) -> bool {
     !id.is_empty() && skin_exists(package, id) && !crate::shop_buy::owns_skin(state, id)
 }
@@ -767,7 +935,10 @@ pub(crate) fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
 
 /// 家具商店：`Group.imageList` 补空数组（CS 类有该字段，静态数据无）。
 fn add_furni_image_lists(value: &mut Value) {
-    let groups = some_or!(value.get_mut("groups").and_then(Value::as_array_mut), return);
+    let groups = some_or!(
+        value.get_mut("groups").and_then(Value::as_array_mut),
+        return
+    );
     for group in groups {
         if let Some(map) = group.as_object_mut() {
             map.entry("imageList".to_string())
@@ -779,7 +950,10 @@ fn add_furni_image_lists(value: &mut Value) {
 fn purchase_rows(history: &Value) -> impl Iterator<Item = &Value> {
     let direct = history.field_array("info");
     let groups = history.object_values().filter(move |_| direct.is_none());
-    direct.into_iter().flatten().chain(groups.flat_map(|group| group["info"].array_items()))
+    direct
+        .into_iter()
+        .flatten()
+        .chain(groups.flat_map(|group| group["info"].array_items()))
 }
 
 // 购买记录只要有 ID 就算已购，count 缺失或非正也不例外。
@@ -812,38 +986,62 @@ pub fn project_shop_without_payment(
     match kind {
         ShopListKind::Cash => set_field(body, "goodList", json!([])),
         ShopListKind::Gp => {
-            let prices = package.map(|package| {
-                state.object_rows(&["inventory"]).into_iter().flatten()
-                    .filter(|(_, row)| row.as_i64().is_some_and(|count| count > 0))
-                    .filter_map(|(id, _)| crate::shop_buy::gp_ticket_price(package, &id))
-                    .collect::<std::collections::BTreeSet<_>>()
-            }).unwrap_or_default();
+            let prices = package
+                .map(|package| {
+                    state
+                        .object_rows(&["inventory"])
+                        .into_iter()
+                        .flatten()
+                        .filter(|(_, row)| row.as_i64().is_some_and(|count| count > 0))
+                        .filter_map(|(id, _)| {
+                            let price = crate::shop_buy::gp_ticket_price(package, id)?;
+                            Some((id.to_string(), price))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             retain_local_gp(body, &prices);
         }
         _ => {}
     }
 }
 
-fn retain_local_gp(body: &mut Value, prices: &std::collections::BTreeSet<i64>) {
+fn retain_local_gp(body: &mut Value, prices: &[(String, i64)]) {
     let allowed = |pack: &Value, tickets: bool| {
         crate::shop_buy::is_free_gp(pack)
-            || (tickets && pack["currencyUnit"].as_str() != Some("DIAMOND")
-                && pack["price"].as_i64().is_some_and(|p| prices.contains(&p)))
+            || (tickets
+                && pack["currencyUnit"].as_str() != Some("DIAMOND")
+                && prices
+                    .iter()
+                    .any(|(id, price)| crate::shop_buy::accepts_ticket(pack, id, *price)))
     };
     for key in ["weeklyGroup", "monthlyGroup"] {
-        if let Some(packs) = body.get_mut(key).and_then(|g| g.get_mut("packages"))
+        if let Some(packs) = body
+            .get_mut(key)
+            .and_then(|g| g.get_mut("packages"))
             .and_then(Value::as_object_mut)
         {
             packs.retain(|_, pack| allowed(pack, true));
         }
     }
-    for (key, tickets) in [("levelGP", true), ("oneTimeGP", true), ("chooseGroup", true), ("condtionTriggerGroup", false)] {
+    for (key, tickets) in [
+        ("levelGP", true),
+        ("oneTimeGP", true),
+        ("chooseGroup", true),
+        ("condtionTriggerGroup", false),
+    ] {
         if let Some(packs) = body.get_mut(key).and_then(Value::as_array_mut) {
-            packs.retain(|pack| allowed(pack, tickets)
-                || (key == "levelGP"
-                    && crate::shop_buy::diamond_level_gp_price(pack, "level").is_some()));
+            packs.retain(|pack| {
+                allowed(pack, tickets)
+                    || (key == "levelGP"
+                        && crate::shop_buy::diamond_level_gp_price(pack, "level").is_some())
+            });
         }
     }
     set_field(body, "conditionChooseGroup", json!([]));
     set_field(body, "monthlySub", json!([]));
+}
+
+pub(crate) fn next_material_expiry(now: i64) -> i64 {
+    recurring::month(now).3.saturating_add(1 + 9 * 86_400)
 }

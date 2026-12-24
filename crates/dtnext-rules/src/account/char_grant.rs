@@ -1,12 +1,11 @@
-use dtnext_rules_core::prelude::*;
+use crate::char_growth::{reconcile_equips, reconcile_skills};
+use crate::equip::catalog::char_equips;
 use dtnext_rules_core::character::{
     char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use dtnext_rules_core::item::{item_type_name, Resource};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_item;
-use crate::char_growth::{reconcile_equips, reconcile_skills};
-use crate::equip::catalog::char_equips;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct CharPotent {
@@ -46,7 +45,14 @@ fn credit_compensation(
         return Ok(());
     }
     Resource::of(item_type, id, None).credit(state, count)?;
-    merge_item(items, GrantedItem { id: id.to_owned(), count, ty: item_type.to_owned() });
+    merge_item(
+        items,
+        GrantedItem {
+            id: id.to_owned(),
+            count,
+            ty: item_type.to_owned(),
+        },
+    );
     Ok(())
 }
 
@@ -143,7 +149,10 @@ pub fn seed_history_roster<'a>(
 ) -> RuleResult<usize> {
     let mut inst = 1;
     for id in ids {
-        if package.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none() {
+        if package
+            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+            .is_none()
+        {
             continue;
         }
         seed_owned_char(state, package, now, inst, id)?;
@@ -154,7 +163,11 @@ pub fn seed_history_roster<'a>(
 }
 
 fn seed_owned_char(
-    state: &mut PlayerState, package: &Package, now: i64, inst: i64, id: &str,
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    inst: i64,
+    id: &str,
 ) -> RuleResult {
     create_char(state, package, now, inst, id)?;
     state.set_i64(&["dexNav", "character", id, "charInstId"], inst)?;
@@ -163,17 +176,32 @@ fn seed_owned_char(
 }
 
 pub(crate) fn seed_starting_roster(
-    state: &mut PlayerState, package: &Package, now: i64, ids: &[&str],
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    ids: &[&str],
 ) -> RuleResult {
-    let mut next = state.get_i64(&["troop", "curCharInstId"]).unwrap_or(1).max(1);
+    let mut next = state
+        .get_i64(&["troop", "curCharInstId"])
+        .unwrap_or(1)
+        .max(1);
     for &id in ids {
         if let Some(inst) = state.get_i64(&["dexNav", "character", id, "charInstId"]) {
-            RuleError::internal_if(inst <= 0 || state.get_str(&["troop", "chars", &inst.to_string(), "charId"]).as_deref() != Some(id),
-                "开局干员与图鉴实例不一致")?;
+            RuleError::internal_if(
+                inst <= 0
+                    || state
+                        .get_str(&["troop", "chars", &inst.to_string(), "charId"])
+                        .as_deref()
+                        != Some(id),
+                "开局干员与图鉴实例不一致",
+            )?;
             next = next.max(inst.checked_add(1).or_internal("开局干员实例编号已耗尽")?);
             continue;
         }
-        RuleError::internal_if(state.contains(&["troop", "chars", &next.to_string()]), "开局干员实例已占用")?;
+        RuleError::internal_if(
+            state.contains(&["troop", "chars", &next.to_string()]),
+            "开局干员实例已占用",
+        )?;
         seed_owned_char(state, package, now, next, id)?;
         next = next.checked_add(1).or_internal("开局干员实例编号已耗尽")?;
     }
@@ -185,6 +213,17 @@ pub(crate) fn seed_starting_roster(
 enum GrantSource {
     Ordinary,
     PublicRecruit,
+    Shop,
+}
+
+pub(crate) fn grant_shop(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+    classic: bool,
+) -> RuleResult<CharGetOutcome> {
+    grant_char_inner(state, pkg, now, id, classic, GrantSource::Shop)
 }
 
 pub(crate) fn grant_public_recruit(
@@ -193,7 +232,14 @@ pub(crate) fn grant_public_recruit(
     now: i64,
     char_id: &str,
 ) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(state, package, now, char_id, false, GrantSource::PublicRecruit)
+    grant_char_inner(
+        state,
+        package,
+        now,
+        char_id,
+        false,
+        GrantSource::PublicRecruit,
+    )
 }
 
 pub fn grant_char(
@@ -203,7 +249,14 @@ pub fn grant_char(
     char_id: &str,
     from: &str,
 ) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(state, package, now, char_id, from == "CLASSIC", GrantSource::Ordinary)
+    grant_char_inner(
+        state,
+        package,
+        now,
+        char_id,
+        from == "CLASSIC",
+        GrantSource::Ordinary,
+    )
 }
 
 fn grant_char_inner(
@@ -221,7 +274,9 @@ fn grant_char_inner(
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
     let max_potential = (source == GrantSource::Ordinary && !is_new)
-        .then(|| crate::char_ops::max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置"))
+        .then(|| {
+            crate::char_ops::max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置")
+        })
         .transpose()?;
     let mut items: Vec<GrantedItem> = Vec::new();
     let mut potent: Option<CharPotent> = None;
@@ -248,21 +303,14 @@ fn grant_char_inner(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            credit_compensation(
-                state,
-                &mut items,
-                HGG_VOUCHER_ID,
-                1,
-                HGG_VOUCHER_TYPE,
-            )?;
+            credit_compensation(state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
         }
         inst_id
     } else {
         let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
-        let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"])
-            + 1;
+        let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"]) + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
-        let mut classic_count = if classic || source == GrantSource::PublicRecruit {
+        let mut classic_count = if classic || source != GrantSource::Ordinary {
             state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"])
         } else {
             0
@@ -274,7 +322,12 @@ fn grant_char_inner(
                 classic_count,
             )?;
         }
-        if let Some(potent_item) = record.nonempty_str("PotentialItemId") {
+        let token_field = if classic && source == GrantSource::Shop {
+            "ClassicPotentialItemId"
+        } else {
+            "PotentialItemId"
+        };
+        if let Some(potent_item) = record.nonempty_str(token_field) {
             let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_owned());
             credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
@@ -294,6 +347,7 @@ fn grant_char_inner(
         }
         if classic {
             let tickets = match rarity {
+                _ if source == GrantSource::Shop && classic_count == 1 => 10,
                 5 => 100,
                 4 => 50,
                 3 => 5,
@@ -312,9 +366,9 @@ fn grant_char_inner(
             let copies = count.saturating_sub(classic_count);
             let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {
-                _ if copies == 1 && source == GrantSource::PublicRecruit => credit_compensation(
-                    state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE,
-                )?,
+                _ if copies == 1 && source != GrantSource::Ordinary => {
+                    credit_compensation(state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?
+                }
                 5 => credit_compensation(
                     state,
                     &mut items,
@@ -329,27 +383,9 @@ fn grant_char_inner(
                     (5.0 * mul).ceil() as i64,
                     HGG_VOUCHER_TYPE,
                 )?,
-                3 => credit_compensation(
-                    state,
-                    &mut items,
-                    LGG_VOUCHER_ID,
-                    30,
-                    LGG_VOUCHER_TYPE,
-                )?,
-                2 => credit_compensation(
-                    state,
-                    &mut items,
-                    LGG_VOUCHER_ID,
-                    5,
-                    LGG_VOUCHER_TYPE,
-                )?,
-                _ => credit_compensation(
-                    state,
-                    &mut items,
-                    LGG_VOUCHER_ID,
-                    1,
-                    LGG_VOUCHER_TYPE,
-                )?,
+                3 => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
+                2 => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
+                _ => credit_compensation(state, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
             }
         }
         inst_id

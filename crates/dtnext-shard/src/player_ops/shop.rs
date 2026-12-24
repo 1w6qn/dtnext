@@ -18,14 +18,15 @@ mod worker {
             let gacha = self.resources.gacha.clone();
             let payment_unavailable = !self.shop_free_cash;
             let render = |player: &mut PlayerWorker| {
-                let mut body = tables.list_body(
-                    kind,
-                    package.as_deref(),
-                    &mut player.player,
-                    now,
-                    gacha.as_deref(),
-                )
-                .map_err(ShardError::unavailable)?;
+                let mut body = tables
+                    .list_body(
+                        kind,
+                        package.as_deref(),
+                        &mut player.player,
+                        now,
+                        gacha.as_deref(),
+                    )
+                    .map_err(ShardError::unavailable)?;
                 if payment_unavailable {
                     dtnext_rules::shop::project_shop_without_payment(
                         kind,
@@ -82,7 +83,7 @@ mod worker {
                         }
                     }
                     Kind::High | Kind::Classic => {
-                        dtnext_rules::template_shop::refresh_firework_exchange(state)?;
+                        dtnext_rules::crisis::shop::refresh_contracts(state, package.as_deref())?;
                     }
                     _ => {}
                 }
@@ -94,10 +95,19 @@ mod worker {
             &mut self,
             uid: &str,
             good_id_map: serde_json::Value,
+            now: i64,
         ) -> ShardResult {
             let tables = self.resources.shop.clone();
+            let package = self.resources.package.clone();
+            let gacha = self.resources.gacha.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let body = tables.purchase_state(&mut player.player, &good_id_map);
+            let body = tables.purchase_state(
+                &mut player.player,
+                &good_id_map,
+                package.as_deref(),
+                gacha.as_deref(),
+                now,
+            );
             let count = body
                 .get("result")
                 .and_then(serde_json::Value::as_object)
@@ -284,7 +294,7 @@ player_operation! { |uid, now|
 
 player_operation! {
     ShopPurchaseState { good_id_map: serde_json::Value }
-    [Skip] |worker, uid, _now| worker.shop_purchase_state(uid, good_id_map)
+    [Skip] |worker, uid, now| worker.shop_purchase_state(uid, good_id_map,now)
 }
 
 player_operation! {

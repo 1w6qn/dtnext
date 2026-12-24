@@ -102,23 +102,22 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisGetGoodList {} [Skip] => {
-        let tables = worker.crisis_tables();
-        let package = worker.resources.package.clone();
-        let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::crisis::shop::list(
-            &mut player.player, package.as_deref(), &tables, now, false,
-        )?;
-        ShardWorker::crisis_good_list_bytes(&body, &player.take_delta_part(), false)
+    CrisisGetGoodList {} [Ordinary] => {
+        let tables=worker.crisis_tables();
+        worker.commit_user_request_checked(uid,now,crate::persist::OP_CRISIS_GET_GOOD_LIST,|player,package|{
+            dtnext_rules::crisis::shop::refresh(&mut player.player,package,now,false)?;
+            let body=dtnext_rules::crisis::shop::list(&mut player.player,package,&tables,now,false)?;
+            ShardWorker::crisis_good_list_bytes(&body,&player.take_delta_part(),false)
+        })
     }
     CrisisBuyGoods { good_id: String, count: i64, perm: Option<i64> } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
-            let out = dtnext_rules::crisis::shop::buy(
+            let items = dtnext_rules::crisis::shop::buy(
                 &mut player.player, package, &tables, now, false, &good_id, count, perm,
             )?;
             Ok(ShardReply::plain(response::crisis_buy_goods_body(
-                &serde_json::to_vec(&out.items)?, player.take_delta_part().as_bytes(),
+                &serde_json::to_vec(&items)?, player.take_delta_part().as_bytes(),
             )))
         })
     }
@@ -224,7 +223,7 @@ player_operation! { |worker, uid, now|
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_V2_GET_GOOD_LIST, |player, package| {
             dtnext_rules::crisis::v2_check_entry(&mut player.player)?;
-            dtnext_rules::crisis::shop::refresh_v2_progress(&mut player.player, &tables, now)?;
+            dtnext_rules::crisis::shop::refresh(&mut player.player,package,now,true)?;
             let body = dtnext_rules::crisis::shop::list(
                 &mut player.player, package, &tables, now, true,
             )?;
@@ -235,8 +234,8 @@ player_operation! { |worker, uid, now|
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
             dtnext_rules::crisis::v2_check_entry(&mut player.player)?;
-            let items = dtnext_rules::crisis::shop::buy_v2(
-                &mut player.player, package, &tables, now, &good_id, count, perm,
+            let items = dtnext_rules::crisis::shop::buy(
+                &mut player.player, package, &tables, now, true, &good_id, count, perm,
             )?;
             let items = serde_json::to_vec(&items)?;
             Ok(ShardReply::plain(response::crisis_v2_buy_good_body(
@@ -299,15 +298,24 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         op: u16,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>, &dtnext_rules::CrisisTables) -> ShardResult,
+        action: impl FnOnce(
+            &mut PlayerWorker,
+            Option<&Package>,
+            &dtnext_rules::CrisisTables,
+        ) -> ShardResult,
     ) -> ShardResult {
         let tables = self.crisis_tables();
         self.commit_staged_request(
             uid,
             |player, package| action(player, package, &tables),
             |worker, staged, mut reply| {
-                let previous = &worker.players.get(uid).expect("crisis player prepared").player;
-                let messages = dtnext_rules::push_refresh::crisis_notices(previous, staged, &tables)?;
+                let previous = &worker
+                    .players
+                    .get(uid)
+                    .expect("crisis player prepared")
+                    .player;
+                let messages =
+                    dtnext_rules::push_refresh::crisis_notices(previous, staged, &tables)?;
                 reply.attach_pushes(messages, true)?;
                 worker.append_player_result(uid, now, op, staged)?;
                 Ok(reply)

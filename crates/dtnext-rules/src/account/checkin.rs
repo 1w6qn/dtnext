@@ -1,11 +1,11 @@
-use dtnext_rules_core::prelude::*;
+use crate::ext::{ext_get_i64, ext_set_i64};
 use dtnext_data::List;
 use dtnext_rules_core::favor::FavorCurve;
-use crate::ext::{ext_get_i64, ext_set_i64};
+use dtnext_rules_core::prelude::*;
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
 pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
-pub use dtnext_rules_core::tables::{OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS};
+pub use dtnext_rules_core::tables::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 pub const CHECKIN_GROUPS: &str = "Groups";
 pub const CHECKIN_MONTHLY_SUB: &str = "MonthlySubItem";
 pub use dtnext_rules_core::tables::HANDBOOK_TABLE as HANDBOOK_INFO_TABLE;
@@ -14,12 +14,15 @@ pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARA
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
 fn current_group(package: &Package, now: i64) -> Option<(String, Record<'_>)> {
-    package.keys(CHECKIN_TABLE, CHECKIN_GROUPS)?.into_iter().find_map(|key| {
-        let record = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &key)?;
-        let start = record.i64("SignStartTime")?;
-        let end = record.i64("SignEndTime")?;
-        (start > 0 && (start..=end).contains(&now)).then_some((key, record))
-    })
+    package
+        .keys(CHECKIN_TABLE, CHECKIN_GROUPS)?
+        .into_iter()
+        .find_map(|key| {
+            let record = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &key)?;
+            let start = record.i64("SignStartTime")?;
+            let end = record.i64("SignEndTime")?;
+            (start > 0 && (start..=end).contains(&now)).then_some((key, record))
+        })
 }
 
 fn checkin_rewards(
@@ -27,7 +30,8 @@ fn checkin_rewards(
     list: Option<List<'_>>,
     source: &str,
 ) -> RuleResult<Vec<RewardBundle>> {
-    let list = list.filter(|list| !list.is_empty())
+    let list = list
+        .filter(|list| !list.is_empty())
         .ok_or_else(|| RuleError::internal(format!("{source}奖励配置缺失")))?;
     RewardBundle::try_from_list(package, list)
         .map_err(|_| RuleError::internal(format!("{source}奖励配置无效")))
@@ -37,7 +41,9 @@ fn claim_record<'a>(
     map: &'a mut Map<String, Value>,
     key: &str,
 ) -> RuleResult<&'a mut Map<String, Value>> {
-    map.entry(key).or_insert_with(|| Value::Object(Map::new())).as_object_mut()
+    map.entry(key)
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
         .ok_or_else(|| RuleError::internal(format!("领取记录 {key} 必须是对象")))
 }
 
@@ -86,8 +92,12 @@ pub(crate) fn subscription_rewards(
     if start <= 0 || end <= 0 || now < start || now > end {
         return Ok(Vec::new());
     }
-    let root = package.root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS).or_internal("签到内容缺少月卡配置")?;
-    let current_id = root.str("CurrentMonthlySubId").or_internal("签到内容缺少当前月卡档位")?;
+    let root = package
+        .root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS)
+        .or_internal("签到内容缺少月卡配置")?;
+    let current_id = root
+        .str("CurrentMonthlySubId")
+        .or_internal("签到内容缺少当前月卡档位")?;
     // 过期内容包不能回退到最后一档，否则仍会发出月卡奖励。
     let groups = package
         .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
@@ -118,7 +128,10 @@ fn prepare_day(
     let mut map = read_partition(state);
     let stored_day = refresh_day(state);
     let day = crate::reset::game_day_key(now);
-    RuleError::reject_if(stored_day.is_some_and(|stored| stored > day), "签到时间早于已记录的游戏日")?;
+    RuleError::reject_if(
+        stored_day.is_some_and(|stored| stored > day),
+        "签到时间早于已记录的游戏日",
+    )?;
     let stored_group = map.field_str("checkInGroupId");
     let new_group = stored_group != Some(group_id);
     if new_group {
@@ -140,7 +153,8 @@ fn prepare_day(
         let next = int_of(&map, "checkInRewardIndex").saturating_add(1).max(0);
         set_int(&mut map, "checkInRewardIndex", next);
     }
-    Ok((map, day, new_group || stored_day != Some(day)))
+    let progress = project_newbie_login(state, package, now, &mut map)?;
+    Ok((map, day, progress || new_group || stored_day != Some(day)))
 }
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -156,9 +170,13 @@ pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> Ru
     Ok(())
 }
 
-pub fn check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<CheckInOutcome> {
-    let (group_id, group) = current_group(package, now)
-        .or_internal("签到内容未覆盖当前时间，请更新内容包")?;
+pub fn check_in(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> RuleResult<CheckInOutcome> {
+    let (group_id, group) =
+        current_group(package, now).or_internal("签到内容未覆盖当前时间，请更新内容包")?;
     let (mut map, day, changed) = prepare_day(state, package, now, &group_id)?;
 
     if int_of(&map, "canCheckIn") != 1 {
@@ -173,27 +191,46 @@ pub fn check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleRes
     }
 
     let index = int_of(&map, "checkInRewardIndex");
-    let reward = usize::try_from(index).ok()
+    let reward = usize::try_from(index)
+        .ok()
         .and_then(|index| group.list("Items")?.table(index))
         .and_then(|item| {
             let id = item.nonempty_str("ItemId")?;
             let count = item.i64("Count").filter(|count| *count > 0)?;
-            let ty = package.enum_name(ITEM_TYPE_ENUM, item.i64("ItemType")?).filter(|ty| *ty != "NONE")?;
+            let ty = package
+                .enum_name(ITEM_TYPE_ENUM, item.i64("ItemType")?)
+                .filter(|ty| *ty != "NONE")?;
             Some(RewardBundle::new(id, count, ty))
-        }).or_internal("签到奖励档位无效")?;
+        })
+        .or_internal("签到奖励档位无效")?;
     let subscription = subscription_rewards(state, package, now)?;
     let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
     set_int(&mut map, "showCount", show_count);
     set_int(&mut map, "checkInRewardIndex", index);
     set_int(&mut map, "canCheckIn", 0);
-    map.entry("checkInHistory").or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut().or_internal("签到历史必须是数组")?
+    map.entry("checkInHistory")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .or_internal("签到历史必须是数组")?
         .push(Value::from(0));
 
     let mut prepared = state.fork();
     let sign_in = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
     RuleError::internal_if(sign_in.is_empty(), "签到奖励未实际发放")?;
-    let subscription_items = crate::grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    let mut subscription_items =
+        crate::grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    if let Some((definition, _, _, end)) = new_pack_def(&mut prepared, package, now) {
+        if now < end
+            && definition
+                .nonempty_str("BindGpgoodId")
+                .is_some_and(|id| pack_bought(&mut prepared, id))
+        {
+            if let Some(history) = map.get("newbiePackage") {
+                let items = release_newbie_days(&mut prepared, package, now, definition, history)?;
+                dtnext_rules_core::reward::merge_items(&mut subscription_items, items);
+            }
+        }
+    }
     crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
     commit_day(state, prepared, map, day)?;
     Ok(CheckInOutcome {
@@ -211,17 +248,27 @@ pub fn long_term_check_in_reward(
 ) -> RuleResult<Vec<GrantedItem>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少累计签到档位")?;
-    let Some(data) = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
+    let Some(data) = package
+        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
         .and_then(|root| root.table("LongTermCheckInData"))
     else {
         return Ok(Vec::new());
     };
-    let Some(group) = data.list("GroupList").and_then(|groups| groups.find_by_str("GroupId", group_id))
+    let Some(group) = data
+        .list("GroupList")
+        .and_then(|groups| groups.find_by_str("GroupId", group_id))
     else {
         return Ok(Vec::new());
     };
-    let starts = [data.table("ConstData").and_then(|row| row.i64("StartTs")), group.i64("StartTs")];
-    if starts.into_iter().flatten().any(|start| start > 0 && now < start) {
+    let starts = [
+        data.table("ConstData").and_then(|row| row.i64("StartTs")),
+        group.i64("StartTs"),
+    ];
+    if starts
+        .into_iter()
+        .flatten()
+        .any(|start| start > 0 && now < start)
+    {
         return Ok(Vec::new());
     }
     let need_level = group.i64_or_zero("Level").max(0);
@@ -255,8 +302,12 @@ pub fn team_collection_reward(
     else {
         return Ok(Vec::new());
     };
-    let need = mission.i64("FavorPoint").or_internal("团队收集任务缺少信赖要求")?;
-    let power_id = mission.nonempty_str("PowerId").or_internal("团队收集任务缺少阵营")?;
+    let need = mission
+        .i64("FavorPoint")
+        .or_internal("团队收集任务缺少信赖要求")?;
+    let power_id = mission
+        .nonempty_str("PowerId")
+        .or_internal("团队收集任务缺少阵营")?;
     let item = mission.table("Item").or_internal("团队收集奖励配置缺失")?;
     let reward = RewardBundle::try_from_record(package, item, |id| !id.is_empty())
         .map_err(|_| RuleError::internal("团队收集奖励配置无效"))?;
@@ -306,13 +357,196 @@ fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> Ru
 }
 
 fn belongs_to_power(package: &Package, char_id: &str, power_id: &str) -> bool {
-    let handbook = some_or!(package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id), return false);
+    let handbook = some_or!(
+        package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id),
+        return false
+    );
     if handbook.bool("IsLimited").unwrap_or(false) {
         return false;
     }
-    let record = some_or!(package.record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id), return false);
+    let record = some_or!(
+        package.record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id),
+        return false
+    );
     let matches = |power: Record<'_>| {
-        ["NationId", "GroupId", "TeamId"].into_iter().any(|field| power.str(field) == Some(power_id))
+        ["NationId", "GroupId", "TeamId"]
+            .into_iter()
+            .any(|field| power.str(field) == Some(power_id))
     };
     matches(record) || record.table("MainPower").is_some_and(matches)
+}
+
+const NEWBIE_PURCHASE_DAYS: i64 = 14;
+const DAY: i64 = 86400;
+
+fn new_pack_def<'a>(
+    state: &mut PlayerState,
+    pkg: &'a Package,
+    now: i64,
+) -> Option<(Record<'a>, i64, i64, i64)> {
+    let reg = state.get_i64_or_zero(&["status", "registerTs"]);
+    if reg <= 0 || reg > now {
+        return None;
+    }
+    let root = pkg.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
+    let row = root
+        .records("NewbieCheckInPackageList")
+        .filter(|r| {
+            r.i64("StartTime")
+                .zip(r.i64("EndTime"))
+                .is_some_and(|(s, e)| (s..=e).contains(&now))
+                && r.i64("TrigStartTime")
+                    .zip(r.i64("TrigEndTime"))
+                    .is_some_and(|(s, e)| (s..=e).contains(&reg))
+        })
+        .max_by_key(|r| r.i64_or_zero("TrigStartTime"))?;
+    let stop = reg.checked_add(NEWBIE_PURCHASE_DAYS * DAY)?;
+    let end = reg.checked_add(row.i64("CheckInDuration")?.checked_mul(DAY)?)?;
+    Some((row, reg, stop, end))
+}
+
+fn pack_bought(state: &mut PlayerState, id: &str) -> bool {
+    state
+        .get(&["shop", "GP", "oneTime", "info"])
+        .is_some_and(|list| {
+            list.array_items().any(|row| {
+                row.field_str("id") == Some(id) && row.field_i64("count").is_some_and(|n| n > 0)
+            })
+        })
+}
+pub(crate) fn newbie_offer<'a>(
+    state: &mut PlayerState,
+    pkg: &'a Package,
+    now: i64,
+    id: &str,
+) -> Option<(Record<'a>, i64)> {
+    let (row, _, stop, end) = new_pack_def(state, pkg, now)?;
+    (row.str("BindGpgoodId") == Some(id) && now < stop && now < end && !pack_bought(state, id))
+        .then_some((row, stop))
+}
+
+fn project_newbie_login(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    map: &mut Map<String, Value>,
+) -> RuleResult<bool> {
+    let Some((def, reg, stop, end)) = new_pack_def(state, pkg, now) else {
+        return Ok(false);
+    };
+    let group = def
+        .nonempty_str("GroupId")
+        .or_internal("新人累计登录组缺少标识")?;
+    let key = "newbiePackage";
+    if now >= end {
+        if let Some(p) = map
+            .get_mut(key)
+            .filter(|v| v.field_str("groupId") == Some(group))
+        {
+            if p["open"].as_i64() == Some(1) || p["open"].as_bool() == Some(true) {
+                p["open"] = json!(0);
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    let mut current = map
+        .get(key)
+        .filter(|v| v.field_str("groupId") == Some(group))
+        .cloned()
+        .unwrap_or_else(
+            || json!({"groupId":group,"open":1,"stopSale":stop,"finish":end,"checkInHistory":[]}),
+        );
+    let history = current["checkInHistory"]
+        .as_array_mut()
+        .or_internal("新人补给签到历史不是数组")?;
+    // Only record a login observed today. Do not infer missing days from account age.
+    let day = crate::reset::game_day_key(now);
+    if history.len() < def.i64_or_zero("TotalCheckInDay").max(0) as usize
+        && !history
+            .iter()
+            .filter_map(Value::as_i64)
+            .any(|ts| ts >= reg && crate::reset::game_day_key(ts) == day)
+    {
+        history.push(json!(now));
+    }
+    current["open"] = json!(1);
+    current["stopSale"] = json!(stop);
+    current["finish"] = json!(end);
+    if map.get(key) == Some(&current) {
+        return Ok(false);
+    }
+    map.insert(key.into(), current);
+    Ok(true)
+}
+
+fn release_newbie_days(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    def: Record<'_>,
+    history: &Value,
+) -> RuleResult<Vec<GrantedItem>> {
+    let id = def
+        .nonempty_str("GroupId")
+        .or_internal("新人补给缺少组编号")?;
+    let reg = state.get_i64_or_zero(&["status", "registerTs"]);
+    let days: std::collections::BTreeSet<_> = history["checkInHistory"]
+        .array_items()
+        .filter_map(Value::as_i64)
+        .filter(|t| *t >= reg && *t <= now)
+        .map(crate::reset::game_day_key)
+        .collect();
+    let max = def.i64_or_zero("TotalCheckInDay");
+    let eligible = (days.len() as i64).min(max);
+    // The native history is a list of observed dates, not a second copy of the settlement cursor.
+    let cursor = ["checkIn", "newbiePackage", id, "deliveredDays"];
+    let sent = ext_get_i64(state, &cursor).unwrap_or(0);
+    if eligible <= sent {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    for i in sent + 1..=eligible {
+        let rewards = def
+            .records("CheckInRewardDict")
+            .find(|r| r.i64("Key") == Some(i))
+            .and_then(|r| r.list("Value"))
+            .or_internal("新人累计登录奖励档位不完整")?;
+        for wrapper in rewards.records() {
+            let raw = wrapper
+                .table("ItemBundle")
+                .or_internal("新人累计登录奖励无物品")?;
+            let bundle = RewardBundle::try_from_record(pkg, raw, |key| !key.is_empty())
+                .map_err(|_| RuleError::internal("新人累计登录奖励格式错误"))?;
+            let granted = crate::grant::grant_confirmed_bundle(state, Some(pkg), now, &bundle)?
+                .or_internal("新人累计登录奖励无法发放")?;
+            dtnext_rules_core::reward::merge_items(&mut items, granted);
+        }
+    }
+    ext_set_i64(state, &cursor, eligible)?;
+    Ok(items)
+}
+pub(crate) fn buy_newbie_pack(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+) -> RuleResult<Option<Vec<GrantedItem>>> {
+    let Some((def, _)) = newbie_offer(state, pkg, now, id) else {
+        return Ok(None);
+    };
+    let mut map = read_partition(state);
+    project_newbie_login(state, pkg, now, &mut map)?;
+    let history = map
+        .get("newbiePackage")
+        .or_internal("新人累计登录记录缺失")?;
+    let items = release_newbie_days(state, pkg, now, def, history)?;
+    let path = ["shop", "GP", "oneTime", "info"];
+    let mut info = state.get(&path).unwrap_or_else(|| json!([]));
+    info.as_array_mut()
+        .or_internal("组合包购买记录不是数组")?
+        .push(json!({"id":id,"count":1}));
+    state.set_value(&path, info)?;
+    state.set_value(&["checkIn"], Value::Object(map))?;
+    Ok(Some(items))
 }

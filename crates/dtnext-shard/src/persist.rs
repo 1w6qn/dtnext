@@ -7,7 +7,8 @@ pub(super) fn changed_partitions(
     current: &mut PlayerState,
     staged: &mut PlayerState,
 ) -> Result<ChangedPartitions, crate::ShardError> {
-    staged.changed_partitions(current, crate::partition_wal::PARTITION_DEPTH)
+    staged
+        .changed_partitions(current, crate::partition_wal::PARTITION_DEPTH)
         .map_err(crate::anyhow_to_shard)
 }
 
@@ -139,7 +140,6 @@ pub const OP_CHANGE_SALE_SOLUTION: u16 = 34;
 pub const OP_DELETE_ORDER: u16 = 35;
 
 pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;
-
 
 pub const OP_SQUAD_FORMATION: u16 = 89;
 
@@ -414,5 +414,6 @@ pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
 pub const OP_RHODES_CHANNEL: u16 = 377;
+pub const OP_CRISIS_GET_GOOD_LIST: u16 = 378;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 pub const OP_RLV2_USE_TOTEM: u16 = 361;

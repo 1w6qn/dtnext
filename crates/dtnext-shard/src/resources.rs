@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use dtnext_data::Package;
+use dtnext_rules::activity_checkin::SwitchReleases;
 use dtnext_rules::mail::MailTemplate;
 use dtnext_rules::{
     BuildingConstants, ClueConstants, ConfigBlobs, FurnitureIndex, ManufactFormula,
     TradingConstants, WorkshopFormula,
 };
-use dtnext_rules::activity_checkin::SwitchReleases;
 use sha2::{Digest, Sha256};
 
 use super::ShardOptions;
@@ -46,7 +46,10 @@ pub struct RuleCatalogs {
 
 impl RuleCatalogs {
     pub fn from_bytes(drops: &[u8], rlv2: &[u8]) -> anyhow::Result<Self> {
-        Ok(Self { drops: Arc::new(Drops::from_json(drops)?), rlv2: Arc::new(Rlv2::parse(rlv2)?) })
+        Ok(Self {
+            drops: Arc::new(Drops::from_json(drops)?),
+            rlv2: Arc::new(Rlv2::parse(rlv2)?),
+        })
     }
 
     pub fn load_drops() -> anyhow::Result<Arc<Drops>> {
@@ -60,7 +63,10 @@ impl RuleCatalogs {
     }
 
     pub fn load() -> anyhow::Result<Self> {
-        Ok(Self { drops: Self::load_drops()?, rlv2: Self::load_rlv2()? })
+        Ok(Self {
+            drops: Self::load_drops()?,
+            rlv2: Self::load_rlv2()?,
+        })
     }
 
     pub fn bind(&self, package: &Package) -> anyhow::Result<()> {
@@ -116,10 +122,13 @@ pub(super) struct ShardResources {
 
 impl ShardResources {
     pub(super) fn max_favor(&self) -> crate::ShardResult<i64> {
-        self.max_favor.ok_or_else(|| crate::ShardError::unavailable("内容包缺少信赖上限"))
+        self.max_favor
+            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少信赖上限"))
     }
 
-    pub(super) fn building_tick(&self) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
+    pub(super) fn building_tick(
+        &self,
+    ) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
         dtnext_rules::building_timeline::BuildingTickResources {
             formulas: &self.manufact_formulas,
             constants: self.building_constants.as_ref(),
@@ -130,68 +139,125 @@ impl ShardResources {
     }
 
     pub(super) fn trading(&self) -> crate::ShardResult<&TradingConstants> {
-        self.trading.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包缺少贸易站规则"))
+        self.trading
+            .as_ref()
+            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少贸易站规则"))
     }
 
     pub(super) fn begin_save_replace<'a>(
-        &'a self, uid: &'a str,
+        &'a self,
+        uid: &'a str,
     ) -> Result<Option<super::arkhub::SaveReplacement<'a>>, &'static str> {
         self.check_room_commit_before_save_replace(uid)?;
-        self.arkhub_exchanges.as_ref().map(|journal| journal.begin_save_replace(uid)).transpose()
+        self.arkhub_exchanges
+            .as_ref()
+            .map(|journal| journal.begin_save_replace(uid))
+            .transpose()
     }
 
     pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
-        anyhow::ensure!(options.custom_gameplay_inputs || (options.content_configs.is_empty()
-            && options.autochess_hidden_boss.is_none()
-            && options.autochess_season_path.is_none() && options.autochess_regulation_path.is_none()
-            && options.custom_rune_catalog_path.is_none() && options.rune_archive_day.is_none()),
-            "original-package mode cannot load external gameplay inputs");
+        anyhow::ensure!(
+            options.custom_gameplay_inputs
+                || (options.content_configs.is_empty()
+                    && options.autochess_hidden_boss.is_none()
+                    && options.autochess_season_path.is_none()
+                    && options.autochess_regulation_path.is_none()
+                    && options.custom_rune_catalog_path.is_none()
+                    && options.rune_archive_day.is_none()),
+            "original-package mode cannot load external gameplay inputs"
+        );
         if let Some(package) = options.package.as_deref() {
             if let Some(catalogs) = &options.rule_catalogs {
                 catalogs.bind(package)?;
-            } else if package.rule_input::<Drops>().is_none() || package.rule_input::<Rlv2>().is_none() {
+            } else if package.rule_input::<Drops>().is_none()
+                || package.rule_input::<Rlv2>().is_none()
+            {
                 RuleCatalogs::load()?.bind(package)?;
             }
         }
         let config_store = options.config.as_deref();
         let content = &options.content_configs;
         let load_blobs = |prefix: &str| -> ConfigBlobs {
-            content.iter().filter_map(|(key, bytes)| {
-                Some((key.strip_prefix(prefix)?.to_owned(), bytes.clone()))
-            }).collect()
+            content
+                .iter()
+                .filter_map(|(key, bytes)| {
+                    Some((key.strip_prefix(prefix)?.to_owned(), bytes.clone()))
+                })
+                .collect()
         };
         let config_row = |key: &str| -> anyhow::Result<Option<Vec<u8>>> {
             match config_store {
-                Some(store) => store.config_get(key).with_context(|| format!("读取配置 {key}")),
+                Some(store) => store
+                    .config_get(key)
+                    .with_context(|| format!("读取配置 {key}")),
                 None => Ok(None),
             }
         };
         let switch_releases = if options.custom_gameplay_inputs {
-            config_row(SWITCH_RELEASES_KEY)?.as_deref().map(parse_switch_releases)
-                .transpose().context("解析自定义签到奖励配置")?.unwrap_or_default()
+            config_row(SWITCH_RELEASES_KEY)?
+                .as_deref()
+                .map(parse_switch_releases)
+                .transpose()
+                .context("解析自定义签到奖励配置")?
+                .unwrap_or_default()
         } else {
             Default::default()
         };
-        let system_marquee = config_row(MARQUEE)?.as_deref()
-            .map(dtnext_json::from_slice).transpose().context("解析 system/marquee.json")?;
+        let system_marquee = config_row(MARQUEE)?
+            .as_deref()
+            .map(dtnext_json::from_slice)
+            .transpose()
+            .context("解析 system/marquee.json")?;
         // Locally supplied gameplay files are never evidence of a matching original shop.
         let shop_release_match = (options.custom_gameplay_inputs
             && content.keys().any(|key| key.starts_with("shop/"))
-            && options.package.as_deref().is_some_and(|pkg| pkg.release.is_some())).then_some(false);
-        let voucher = content.get(VOUCHER).map(Vec::as_slice)
-            .map(dtnext_rules::VoucherTable::from_json).transpose()
-            .context("解析凭证表")?.map(Arc::new);
+            && options
+                .package
+                .as_deref()
+                .is_some_and(|pkg| pkg.release.is_some()))
+        .then_some(false);
+        let voucher = if !options.custom_gameplay_inputs && options.package.is_some() {
+            Some(dtnext_rules::VoucherTable::native_shop_choices(
+                include_bytes!("../../../data/depot/voucher.json"),
+            ))
+        } else {
+            content
+                .get(VOUCHER)
+                .map(Vec::as_slice)
+                .map(dtnext_rules::VoucherTable::from_json)
+        }
+        .transpose()
+        .context("解析凭证表")?
+        .map(Arc::new);
         let shop_source = load_blobs("shop/");
         let mut shop = dtnext_rules::ShopTables::from_source(&shop_source)?;
-        if !options.custom_gameplay_inputs {
-            if let Some(package) = options.package.as_deref() {
+        if let Some(package) = options.package.as_deref() {
+            if options.custom_gameplay_inputs {
+                shop.bind_skin_windows(package)?;
+            } else {
                 shop.load_restored_local_shelves(package)?;
             }
         }
+        let shop_release_match = if shop.original_catalog()
+            && options
+                .package
+                .as_ref()
+                .is_some_and(|pkg| pkg.release.is_some())
+        {
+            Some(true)
+        } else {
+            shop_release_match
+        };
         let shop = Arc::new(shop);
-        let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(
-            &shop_source, options.package.as_deref().filter(|_| shop_release_match != Some(false)),
-        )?);
+        let template_shop = Arc::new(match options.package.as_deref() {
+            Some(pkg) if !options.custom_gameplay_inputs => {
+                dtnext_rules::TemplateShopTables::original(pkg)?
+            }
+            pkg => dtnext_rules::TemplateShopTables::from_source(
+                &shop_source,
+                pkg.filter(|_| shop_release_match != Some(false)),
+            )?,
+        });
         let pay = dtnext_rules::PayTables::from_source(&shop_source)?.map(Arc::new);
         tracing::info!(
             loaded = shop.loaded_lists(),
@@ -221,15 +287,26 @@ impl ShardResources {
         } else {
             None
         };
-        let rune_archive = options.custom_rune_catalog_path.as_ref().map(|path| -> anyhow::Result<_> {
-            let bytes = std::fs::read(path)
-                .with_context(|| format!("读取自定义初代合约目录 {}", path.display()))?;
-            Ok(Arc::new(dtnext_rules::rune::Tables::from_custom(&bytes, options.rune_archive_day)?))
-        }).transpose()?;
+        let rune_archive = options
+            .custom_rune_catalog_path
+            .as_ref()
+            .map(|path| -> anyhow::Result<_> {
+                let bytes = std::fs::read(path)
+                    .with_context(|| format!("读取自定义初代合约目录 {}", path.display()))?;
+                Ok(Arc::new(dtnext_rules::rune::Tables::from_custom(
+                    &bytes,
+                    options.rune_archive_day,
+                )?))
+            })
+            .transpose()?;
         let gacha = match options.package.as_deref() {
             Some(package) => {
-                let detail = content.get(GACHA_DETAIL).map(Vec::as_slice)
-                    .map(dtnext_json::from_slice).transpose().context("解析寻访详情表")?;
+                let detail = content
+                    .get(GACHA_DETAIL)
+                    .map(Vec::as_slice)
+                    .map(dtnext_json::from_slice)
+                    .transpose()
+                    .context("解析寻访详情表")?;
                 let tables = match detail.as_ref() {
                     Some(detail) => Arc::new(dtnext_rules::GachaTables::load_with_detail(
                         package,
@@ -276,19 +353,36 @@ impl ShardResources {
                 "trainingGround static tables loaded"
             );
         }
-        let mail_seed = config_row(MAIL)?.as_deref()
-            .map(dtnext_rules::mail::load_seed_bytes).transpose().context("解析种子邮件模板")?
+        let mail_seed = config_row(MAIL)?
+            .as_deref()
+            .map(dtnext_rules::mail::load_seed_bytes)
+            .transpose()
+            .context("解析种子邮件模板")?
             .unwrap_or_default();
         let package = options.package.clone();
-        let act54side = package.as_deref().and_then(dtnext_rules::act54side::compile);
-        let sandbox_v2 = package.as_deref().map(dtnext_rules::sandbox_v2::Content::load)
-            .transpose().context("加载沙洲遗闻内容")?.flatten();
-        let sandbox_v3 = package.as_deref().map(dtnext_rules::sandbox_v3::Content::load)
-            .transpose().context("加载重启锚点内容")?.flatten();
-        let autochess_gate = options.autochess_hidden_boss.clone()
-            .map(serde_json::from_value).transpose()
+        let act54side = package
+            .as_deref()
+            .and_then(dtnext_rules::act54side::compile);
+        let sandbox_v2 = package
+            .as_deref()
+            .map(dtnext_rules::sandbox_v2::Content::load)
+            .transpose()
+            .context("加载沙洲遗闻内容")?
+            .flatten();
+        let sandbox_v3 = package
+            .as_deref()
+            .map(dtnext_rules::sandbox_v3::Content::load)
+            .transpose()
+            .context("加载重启锚点内容")?
+            .flatten();
+        let autochess_gate = options
+            .autochess_hidden_boss
+            .clone()
+            .map(serde_json::from_value)
+            .transpose()
             .context("parse autochess_hidden_boss")?;
-        let autochess = package.as_deref()
+        let autochess = package
+            .as_deref()
             .and_then(dtnext_rules::autochess::AutoChessData::load)
             .map(|mut data| {
                 if let Some(gate) = autochess_gate.clone().filter(|_| !data.is_legacy()) {
@@ -297,11 +391,12 @@ impl ShardResources {
                 data
             })
             .map(Arc::new);
-        let (packed_season, autochess) = if autochess.as_deref().is_some_and(|data| data.is_legacy()) {
-            (autochess, None)
-        } else {
-            (None, autochess)
-        };
+        let (packed_season, autochess) =
+            if autochess.as_deref().is_some_and(|data| data.is_legacy()) {
+                (autochess, None)
+            } else {
+                (None, autochess)
+            };
         let autochess = if let Some(path) = &options.autochess_regulation_path {
             let package = package.as_ref().context("规程活动配置需要数据包")?;
             let bytes = std::fs::read(path)
@@ -310,8 +405,11 @@ impl ShardResources {
             hash.update(package.content_hash.as_bytes());
             hash.update(&bytes);
             let mut data = dtnext_rules::autochess::AutoChessData::load_regulation_json(
-                package, format!("{:x}", hash.finalize()), &bytes,
-            ).with_context(|| format!("解析规程 V3_1 活动表 {}", path.display()))?;
+                package,
+                format!("{:x}", hash.finalize()),
+                &bytes,
+            )
+            .with_context(|| format!("解析规程 V3_1 活动表 {}", path.display()))?;
             if let Some(gate) = autochess_gate {
                 data.hidden_boss_gate = gate;
             }
@@ -329,7 +427,8 @@ impl ShardResources {
             let data = dtnext_rules::autochess::AutoChessData::load_legacy_json(
                 format!("{:x}", hash.finalize()),
                 &bytes,
-            ).with_context(|| format!("解析历史卫戍协议活动表 {}", path.display()))?;
+            )
+            .with_context(|| format!("解析历史卫戍协议活动表 {}", path.display()))?;
             Some(Arc::new(data))
         } else {
             packed_season
@@ -338,9 +437,15 @@ impl ShardResources {
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
             .unwrap_or_default();
-        let manufact_input_capacity = package.as_deref().and_then(dtnext_rules::manufact_input_capacity);
-        let building_constants = package.as_deref().and_then(dtnext_rules::load_building_constants);
-        let trading = package.as_deref().and_then(dtnext_rules::load_trading_constants);
+        let manufact_input_capacity = package
+            .as_deref()
+            .and_then(dtnext_rules::manufact_input_capacity);
+        let building_constants = package
+            .as_deref()
+            .and_then(dtnext_rules::load_building_constants);
+        let trading = package
+            .as_deref()
+            .and_then(dtnext_rules::load_trading_constants);
         let clue = package.as_deref().and_then(|package| {
             match dtnext_rules::load_clue_constants(package) {
                 Ok(constants) => Some(constants),
@@ -389,24 +494,29 @@ impl ShardResources {
             .then(|| super::team_quest::Journal::open(options.log_dir.as_deref()))
             .transpose()?;
         let arkhub_exchanges = if let Some(dir) = &options.log_dir {
-            let enabled = package.as_deref().and_then(dtnext_rules::arkhub::configuration).is_some();
-            super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"), enabled)?.map(Arc::new)
+            let enabled = package
+                .as_deref()
+                .and_then(dtnext_rules::arkhub::configuration)
+                .is_some();
+            super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"), enabled)?
+                .map(Arc::new)
         } else {
             None
         };
         // 换包后即使没有卫戍协议目录，已有房间库仍可能留有待发布的玩家提交。
-        let (autochess_rooms, autochess_rooms_unavailable) = if let Some(path) = options.log_dir.as_deref() {
-            let create = autochess.is_some() || autochess_season.is_some();
-            match super::autochess::rooms::RoomJournal::open(path, create) {
-                Ok(journal) => (journal.map(Arc::new), false),
-                Err(error) => {
-                    tracing::warn!(%error, "AutoChess room journal unavailable");
-                    (None, true)
+        let (autochess_rooms, autochess_rooms_unavailable) =
+            if let Some(path) = options.log_dir.as_deref() {
+                let create = autochess.is_some() || autochess_season.is_some();
+                match super::autochess::rooms::RoomJournal::open(path, create) {
+                    Ok(journal) => (journal.map(Arc::new), false),
+                    Err(error) => {
+                        tracing::warn!(%error, "AutoChess room journal unavailable");
+                        (None, true)
+                    }
                 }
-            }
-        } else {
-            (None, false)
-        };
+            } else {
+                (None, false)
+            };
         Ok(Self {
             act54side,
             checkin_totals: CheckinTotals::new(shards),
@@ -468,7 +578,13 @@ impl From<ShardOptions> for ShardSettings {
         Self {
             log_dir: options.log_dir,
             database: options.shard_database,
-            cache_mib: options.cache_mib.unwrap_or(if options.max_hot_players_per_shard == 0 { 32 } else { 8 }),
+            cache_mib: options
+                .cache_mib
+                .unwrap_or(if options.max_hot_players_per_shard == 0 {
+                    32
+                } else {
+                    8
+                }),
             max_players: options.max_players_per_shard.max(1),
             max_hot_players: options.max_hot_players_per_shard,
             snapshot_interval_ms: options.snapshot_interval_ms,

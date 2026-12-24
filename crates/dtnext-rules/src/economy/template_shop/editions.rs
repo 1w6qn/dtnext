@@ -2,8 +2,8 @@
 
 pub(super) mod authored {
     // 仅为新建满档模拟有限库存兑换。补充活动币与成功购买须同时生效。
-    use dtnext_rules_core::prelude::*;
     use super::super::*;
+    use dtnext_rules_core::prelude::*;
     use std::collections::BTreeMap;
 
     type Grants = BTreeMap<String, (i64, i64)>;
@@ -26,7 +26,10 @@ pub(super) mod authored {
         ) -> RuleResult<Grants> {
             let mut totals = Grants::new();
             for (shop_id, shop) in &self.shops {
-                let edition = some_or!(self.local_act9d0_shop(Some(package), shop_id, now), continue);
+                let edition = some_or!(
+                    self.local_act9d0_shop(Some(package), shop_id, now),
+                    continue
+                );
                 if !crate::act9d0::entered(state, package, edition) {
                     continue;
                 }
@@ -55,9 +58,13 @@ pub(super) mod authored {
                                 if !group_unlocked(&entry, shop, group_id, now) {
                                     break;
                                 }
-                                let (count, price) = some_or!(remaining_exchange(&entry, group, good_id, good)?, break);
+                                let (count, price) = some_or!(
+                                    remaining_exchange(&entry, group, good_id, good)?,
+                                    break
+                                );
                                 let mut purchase = state.fork();
-                                let available = entry.field_i64("coin")
+                                let available = entry
+                                    .field_i64("coin")
                                     .unwrap_or(0)
                                     .checked_add(state.get_i64_or_zero(&["inventory", token]))
                                     .filter(|amount| *amount >= 0)
@@ -122,7 +129,8 @@ pub(super) mod authored {
             }
             let count = limit - bought;
             let price = configured_price(good)?
-                .checked_mul(count).or_internal("Authored activity exchange cost overflow")?;
+                .checked_mul(count)
+                .or_internal("Authored activity exchange cost overflow")?;
             return Ok(Some((count, price)));
         }
         let id = some_or!(good["progressGoodId"].as_str(), return Ok(None));
@@ -130,7 +138,8 @@ pub(super) mod authored {
         if complete != 0 {
             return Ok(None);
         }
-        let Some(tier) = group["progressGoods"][id].array_items()
+        let Some(tier) = group["progressGoods"][id]
+            .array_items()
             .find(|tier| tier["order"].as_i64() == Some(current))
         else {
             return Ok(None);
@@ -156,20 +165,27 @@ pub(super) mod act13side {
             return Ok(());
         }
         let package = some_or!(package, return Ok(()));
-        let entries = some_or!(super::super::replication_entries(package, "act13sre"), return Ok(()));
+        let entries = some_or!(
+            super::super::replication_entries(package, "act13sre"),
+            return Ok(())
+        );
         let mut converted = Vec::new();
         for reward in rewards
             .iter_mut()
             .filter(|reward| reward.item_type == "FURN")
         {
-            let (row, item) = some_or!(super::super::matching_replication_items(entries, &reward.id).next(), continue);
+            let (row, item) = some_or!(
+                super::super::matching_replication_items(entries, &reward.id).next(),
+                continue
+            );
             let cap = item.i64_or_zero("Count");
             if cap <= 0 {
                 continue;
             }
             let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"]);
             let purchased = original_purchases(state, original_shop, &reward.id);
-            let to_convert = dtnext_rules_core::reward::duplicate_count(reward.count, owned.max(purchased), cap);
+            let to_convert =
+                dtnext_rules_core::reward::duplicate_count(reward.count, owned.max(purchased), cap);
             if to_convert == 0 {
                 continue;
             }
@@ -179,7 +195,8 @@ pub(super) mod act13side {
                 .or_internal("长夜临光家具的情报凭证配置无效")?;
             let amount = replacement
                 .count
-                .checked_mul(to_convert).or_internal("长夜临光家具的情报凭证数量溢出")?;
+                .checked_mul(to_convert)
+                .or_internal("长夜临光家具的情报凭证数量溢出")?;
             reward.count -= to_convert;
             converted.push(RewardBundle::new(
                 replacement.id,
@@ -215,14 +232,13 @@ pub(super) mod act13side {
 pub(crate) mod act38side {
     //! 狂欢夜集市使用既有目录。首开返场商品与其他获取渠道共享持有状态。
 
+    use crate::act38side::{shop_currency, ORIGINAL, RERUN};
     use dtnext_rules_core::character::char_object;
     use dtnext_rules_core::prelude::*;
-    use crate::act38side::{shop_currency, ORIGINAL, RERUN};
 
     pub(crate) const ERATO_PROGRESS: &str = "char_erato_progress";
     pub(crate) const ERATO_CERT_PROGRESS: &str = "OLD4";
     pub(crate) const ERATO: &str = "char_4043_erato";
-    pub(crate) const PERFUMER_SKIN: &str = "char_181_flower@daily#1";
     const ERATO_TOKEN: &str = "p_char_4043_erato";
     const LAST_ORDER: i64 = 6;
     const CRISIS_PROGRESS: &[&str] = &["crisisV2", "shop", "progressInfo"];
@@ -259,7 +275,8 @@ pub(crate) mod act38side {
         if entry.field_i64("count").unwrap_or(0) > 0 {
             return LAST_ORDER + 1;
         }
-        entry.field_i64("order")
+        entry
+            .field_i64("order")
             .unwrap_or(1)
             .clamp(1, LAST_ORDER + 1)
     }
@@ -335,9 +352,9 @@ pub(crate) mod act38side {
 }
 
 pub(super) mod mainss {
+    use crate::grant::grant_activity_rewards;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
-    use crate::grant::grant_activity_rewards;
 
     pub(in super::super) const EP15_SHOP: &str = "shop_act2mainss";
     const EP15: &str = "act2mainss";
@@ -377,7 +394,11 @@ pub(super) mod mainss {
             })
         }
 
-        pub(in super::super) fn owned(&self, state: &mut PlayerState, reward: &RewardBundle) -> bool {
+        pub(in super::super) fn owned(
+            &self,
+            state: &mut PlayerState,
+            reward: &RewardBundle,
+        ) -> bool {
             match reward.item_type.as_str() {
                 "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", &reward.id]),
                 "HOME_THEME" => state.get_i64(&["homeTheme", "themes", &reward.id, "unlock"]),
@@ -396,10 +417,7 @@ pub(super) mod mainss {
             let rewards = match (reward.item_type.as_str(), reward.id.as_str()) {
                 ("HOME_THEME", "tm_mainline_1") if self.activity == EP15 && reward.count == 1 => {
                     let themes = package
-                        .root_record(
-                            DISPLAY_META_TABLE,
-                            DISPLAY_META_CLASS,
-                        )
+                        .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
                         .and_then(|root| root.table("HomeBackgroundData"))
                         .and_then(|root| root.list("ThemeList"));
                     if !themes.is_some_and(|themes| {
@@ -459,8 +477,8 @@ pub(super) mod mainss {
 }
 
 pub(super) mod preview {
-    use dtnext_rules_core::prelude::*;
     use super::super::*;
+    use dtnext_rules_core::prelude::*;
 
     pub(in super::super) struct Quote {
         pub status: &'static str,
@@ -477,36 +495,61 @@ pub(super) mod preview {
 
     fn valid_id(id: &str) -> bool {
         (1..=42).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_' | b'-'))
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     }
 
     fn name<'a>(id: &'a str, shop: &'a Value) -> &'a str {
-        shop["shopName"].as_str().filter(|s| !s.is_empty()).unwrap_or(id)
+        shop["shopName"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
     }
 
     impl TemplateShopTables {
         pub fn player_exchange(
-            &self, state: &PlayerState, package: &Package, now: i64,
-            selection: &str, allowed: impl Fn(&str) -> bool,
+            &self,
+            state: &PlayerState,
+            package: &Package,
+            now: i64,
+            selection: &str,
+            allowed: impl Fn(&str) -> bool,
         ) -> Option<Value> {
             if selection.is_empty() {
-                let mut active = self.shops.iter()
-                    .filter(|(id,shop)| valid_id(id) && shop_open(id,shop,Some(package),now))
-                    .map(|(id,shop)| json!({"id":id,"name":name(id,shop)})).collect::<Vec<_>>();
-                active.sort_by(|a,b| a["id"].as_str().cmp(&b["id"].as_str()));
-                return Some(json!({"serverTime":now,"contentHash":package.content_hash,"shops":active}));
+                let mut active = self
+                    .shops
+                    .iter()
+                    .filter(|(id, shop)| valid_id(id) && shop_open(id, shop, Some(package), now))
+                    .map(|(id, shop)| json!({"id":id,"name":name(id,shop)}))
+                    .collect::<Vec<_>>();
+                active.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+                return Some(
+                    json!({"serverTime":now,"contentHash":package.content_hash,"shops":active}),
+                );
             }
             let (offset, id) = selection.split_once('_')?;
-            let offset = offset.parse::<usize>().ok().filter(|v| *v <= 999_999 && *v % PAGE == 0)?;
+            let offset = offset
+                .parse::<usize>()
+                .ok()
+                .filter(|v| *v <= 999_999 && *v % PAGE == 0)?;
             let shop = self.shops.get(id)?;
-            if !valid_id(id) || !shop_open(id,shop,Some(package),now) {return None;}
+            if !valid_id(id) || !shop_open(id, shop, Some(package), now) {
+                return None;
+            }
             let mut goods = Vec::new();
             for (group_id, group) in shop["shopGroup"].as_object()? {
                 for (good_id, good) in group["shopGood"].object_entries() {
-                    goods.push((group["sortId"].as_i64(),group_id,good["sortId"].as_i64(),good_id,good));
+                    goods.push((
+                        group["sortId"].as_i64(),
+                        group_id,
+                        good["sortId"].as_i64(),
+                        good_id,
+                        good,
+                    ));
                 }
             }
-            goods.sort_by_key(|(a,b,c,d,_)| (*a,*b,*c,*d));
+            goods.sort_by_key(|(a, b, c, d, _)| (*a, *b, *c, *d));
             let total = goods.len();
             let rows = goods.into_iter().skip(offset).take(PAGE).map(|(_,_,_,key,good)| {
                 let mut view = Quote {
@@ -529,8 +572,10 @@ pub(super) mod preview {
                     "step":good["goodType"]=="PROGRESS","redeemed":view.redeemed,"limit":view.limit,
                     "price":view.price,"balance":view.balance,"max":max,"status":view.status})
             }).collect::<Vec<_>>();
-            Some(json!({"serverTime":now,"contentHash":package.content_hash,"id":id,"name":name(id,shop),
-                "token":shop["price"]["id"].as_str(),"offset":offset,"total":total,"pageSize":PAGE,"rows":rows}))
+            Some(
+                json!({"serverTime":now,"contentHash":package.content_hash,"id":id,"name":name(id,shop),
+                "token":shop["price"]["id"].as_str(),"offset":offset,"total":total,"pageSize":PAGE,"rows":rows}),
+            )
         }
     }
 }

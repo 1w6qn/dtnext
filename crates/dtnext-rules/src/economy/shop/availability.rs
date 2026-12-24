@@ -59,6 +59,39 @@ pub(super) fn unlocked_group(table: &Value, spent: i64) -> Option<&str> {
         .map(|(_, group)| group)
 }
 
+/// Prior to May 2026 each tier required every line of its preceding tier to sell out.
+pub(crate) fn eligible_group<'a>(
+    state: &mut PlayerState,
+    table: &'a Value,
+    now: i64,
+    spent: i64,
+) -> Option<&'a str> {
+    if now >= 1777579200 {
+        return unlocked_group(table, spent);
+    }
+    let groups = table["groups"].as_array()?;
+    let mut current = groups.first()?.as_str()?;
+    for pair in groups.windows(2) {
+        let prev = pair[0].as_str()?;
+        let goods: Vec<_> = table["goodList"]
+            .array_items()
+            .filter(|r| r["groupId"] == prev)
+            .collect();
+        if goods.is_empty()
+            || !goods.iter().all(|r| {
+                r["availCount"].as_i64().is_some_and(|n| n > 0)
+                    && r.field_str("goodId").is_some_and(|id| {
+                        super::bought_count(state, "LS", id) >= r["availCount"].i64_or_zero()
+                    })
+            })
+        {
+            break;
+        }
+        current = pair[1].as_str()?;
+    }
+    Some(current)
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct CreditShelf {
     pub(super) slots: usize,
@@ -67,79 +100,51 @@ pub(super) struct CreditShelf {
 }
 
 impl super::ShopTables {
-    /// 仓库随版本冻结的本机目录，不冒充官服个人货架或新的绿票期次。
-    /// 只装载已核对的这三家，不导入现金/付费商品、历史期次或玩家收据。
+    pub fn bind_skin_windows(&mut self, package: &Package) -> RuleResult {
+        if self.skin.get("windows").is_some() {
+            let Some((skins, _, _, _)) = super::recurring::native_offers(self, package) else {
+                return Err(RuleError::internal("时装售价表缺原包商店表"));
+            };
+            self.skin["goodList"] = Value::Array(skins);
+            self.skin.as_object_mut().unwrap().remove("windows");
+        }
+        Ok(())
+    }
+
+    /// Resolve archived non-inferable quotations against this package, not the identity of the release.
     pub fn load_restored_local_shelves(&mut self, package: &Package) -> RuleResult<()> {
-        let manifest: Value = dtnext_json::from_slice(include_bytes!(
-            "../../../../../data/rule-data/editions/26-12-16-17-03-02-23582173/manifest.json"
-        ))
-        .map_err(|err| RuleError::internal(format!("本机商店版本索引无效：{err}")))?;
-        if manifest["contentHash"].as_str() != Some(package.content_hash.as_str())
-            || !package.release.as_ref().is_some_and(|rel| {
-                rel.res_version.as_deref() == manifest["resVersion"].as_str()
-                    && rel.client_version.as_deref() == manifest["clientVersion"].as_str()
-            })
+        if package
+            .root_record(super::SHOP_TABLE, super::SHOP_CLIENT_CLASS)
+            .is_none()
         {
             return Ok(());
         }
-        let read = |bytes: &[u8]| -> RuleResult<Value> {
+        let bytes = |bytes: &[u8]| -> RuleResult<Value> {
             dtnext_json::from_slice(bytes)
-                .map_err(|err| RuleError::internal(format!("本机商店货单无效：{err}")))
+                .map_err(|e| RuleError::internal(format!("商店报价格式错误：{e}")))
         };
-        let mut low = read(include_bytes!(
-            "../../../../../data/shop/local-low-shelf.json"
-        ))?;
-        let valid_items = low["items"].as_array().is_some_and(|rows| {
-            rows.iter().all(|row| {
-                let item = &row["item"];
-                item["id"]
-                    .as_str()
-                    .and_then(|id| dtnext_rules_core::item::item_type_name(package, id))
-                    .as_deref()
-                    .is_some_and(|ty| Some(ty) == item["type"].as_str())
-            })
-        });
-        if valid_items {
-            self.low_local = low.take();
+        macro_rules! quote {
+            ($name:literal) => {
+                bytes(include_bytes!(concat!("../../../../../data/shop/", $name)))?
+            };
         }
-
-        let mut furni = read(include_bytes!(
-            "../../../../../data/shop/FurniGoodList.json"
-        ))?;
-        let known = crate::load_furniture_index(package);
-        let rows = furni["goods"]
-            .as_array_mut()
-            .or_internal("家具货单缺少单品")?;
-        rows.retain(|row| row["furniId"].as_str().is_some_and(|id| known.contains(id)));
-        let offer_ids: std::collections::BTreeSet<String> = rows
-            .iter()
-            .filter_map(|row| row["goodId"].as_str().map(str::to_owned))
-            .collect();
-        let groups = furni["groups"]
-            .as_array_mut()
-            .or_internal("家具货单缺少套装")?;
-        groups.retain(|group| {
-            group["goodList"].as_array().is_some_and(|rows| {
-                rows.iter().all(|row| {
-                    row["goodId"]
-                        .as_str()
-                        .is_some_and(|id| offer_ids.contains(id))
-                })
-            }) && group["eventGoodList"].as_array().is_none_or(|rows| {
-                rows.iter()
-                    .all(|row| row["furniId"].as_str().is_some_and(|id| known.contains(id)))
-            })
-        });
-        if !offer_ids.is_empty() {
-            self.furni = furni;
-        }
-
-        let rules = read(include_bytes!(
-            "../../../../../data/rule-data/editions/26-12-16-17-03-02-23582173/credit-shop-rules.json"
-        ))?;
-        let rows = read(include_bytes!(
-            "../../../../../data/shop/credit-shop-rows.json"
-        ))?;
+        self.original = true;
+        self.exchange_facts = quote!("recurring.json");
+        self.low = quote!("LowGoodList.json");
+        self.high = quote!("HighGoodList.json");
+        self.classic = quote!("ClassicGoodList.json");
+        self.extra = quote!("ExtraGoodList.json");
+        self.epgs = quote!("EPGSGoodList.json");
+        self.rep = quote!("RepGoodList.json");
+        self.lmtgs = quote!("LMTGSGoodList.json");
+        self.skin = quote!("SkinGoodList.json");
+        self.gp = quote!("GPGoodList.json");
+        self.furni = quote!("FurniGoodList.json");
+        self.cash = quote!("CashGoodList.json");
+        super::sanitize_cash_goods(&mut self.cash);
+        super::recurring::bind(self, package)?;
+        let rules = &self.exchange_facts["credit"];
+        let rows = quote!("credit-shop-rows.json");
         let slots = rules["shelfSlots"]
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
@@ -191,8 +196,8 @@ impl super::ShopTables {
             let Some(ty) = dtnext_rules_core::item::item_type_name(package, id) else {
                 continue;
             };
-            items.push(json!({"displayName":format!("【本机】{name}"), "originPrice":price,"price":price,"discount":0.0,
-                "availCount":1,"item":{"id":id,"count":count,"type":ty}}));
+            items.push(json!({"displayName":name, "originPrice":price,"price":price,"discount":0.0,
+                "availCount":1,"allow95":row.field_bool("allow95").unwrap_or(false),"allow99":row.field_bool("allow99").unwrap_or(false),"item":{"id":id,"count":count,"type":ty}}));
         }
         if items.len() >= slots {
             self.credit_local = Some(CreditShelf {

@@ -422,6 +422,29 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
                 config_array(list, field)?;
             }
         }
+    } else if key == "shop/SkinGoodList.json" && value.get("windows").is_some() {
+        for (id, periods) in config_object(&value["windows"], "skin sale windows")? {
+            if id.is_empty() {
+                bail!("empty skin id");
+            }
+            let mut starts = std::collections::BTreeSet::new();
+            for row in config_array(periods, "skin sale periods")? {
+                let window = config_array(row, "skin sale window")?;
+                let (Some(start), Some(end), Some(price)) =
+                    (row[0].as_i64(), row[1].as_i64(), row[2].as_i64())
+                else {
+                    bail!("invalid skin sale window: {id}")
+                };
+                if window.len() != 3
+                    || start <= 0
+                    || end != -1 && end < start
+                    || price < 0
+                    || !starts.insert(start)
+                {
+                    bail!("invalid or repeated skin sale window: {id}")
+                };
+            }
+        }
     } else if key.starts_with("shop/") && key.ends_with("GoodList.json") {
         let field = if key == "shop/FurniGoodList.json" {
             "goods"
