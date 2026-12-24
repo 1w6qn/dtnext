@@ -1,6 +1,6 @@
 use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Pos = (i64, i64);
 type Node<'a> = (&'a str, &'a Value);
@@ -27,9 +27,17 @@ pub(super) fn hidden(node: &Value) -> bool {
     node["visibility"].as_i64().is_some_and(|v| v != 0) || node["type"] == 256
 }
 
-fn name(node: &Value) -> &'static str {
+pub(super) fn display_name<'a>(value: &'a Value, id: &str) -> Option<&'a str> {
+    value.as_str().map(str::trim).filter(|s| !s.is_empty() && *s != id)
+}
+
+fn name<'a>(node: &Value, catalog: &'a Value) -> &'a str {
     if hidden(node) {
         return "迷雾";
+    }
+    let kind = node["type"].to_string();
+    if let Some(title) = display_name(&catalog["nodeNames"][&kind], &kind) {
+        return title;
     }
     match node["type"].as_i64() {
         Some(1) => "普通作战",
@@ -59,7 +67,38 @@ fn name(node: &Value) -> &'static str {
 }
 
 pub(super) fn coord(pos: &Value) -> String {
-    format!("({},{})", pos["x"], pos["y"])
+    format!("第{}列第{}行", pos["x"].as_u64().unwrap_or_default() + 1, pos["y"].as_u64().unwrap_or_default() + 1)
+}
+
+fn area_title(area: &Value, catalog: &Value, order: usize) -> String {
+    let id = string(&area["id"]);
+    display_name(&catalog["zoneNames"][id], id)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("区域 {}", order + 1))
+}
+
+#[derive(Default)]
+struct Trail {
+    visits: BTreeMap<Pos, Vec<usize>>,
+    steps: BTreeSet<(Pos, Pos)>,
+}
+
+impl Trail {
+    fn read(player: &Value, zone: i64) -> Self {
+        let mut trail = Self::default();
+        let mut previous = None;
+        for (i, step) in list(&player["trace"]).iter().enumerate() {
+            let pos = position(&step["position"]).filter(|_| step["zone"] == zone);
+            if let Some(at) = pos {
+                trail.visits.entry(at).or_default().push(i + 1);
+                if let Some(from) = previous {
+                    trail.steps.insert((from, at));
+                }
+            }
+            previous = pos;
+        }
+        trail
+    }
 }
 
 impl Preview {
@@ -75,11 +114,12 @@ impl Preview {
         let mut keys: Vec<i64> =
             zones.as_object().into_iter().flatten().filter_map(|(key, _)| key.parse().ok()).collect();
         keys.sort_unstable();
-        let active = cursor["zone"].as_i64().filter(|z| keys.contains(z));
-        let Some(zone) = self.zone.filter(|z| keys.contains(z)).or(active).or_else(|| keys.first().copied())
-        else {
+        if keys.is_empty() {
             return (label("尚未进入地图。", 13., p.muted), None);
-        };
+        }
+        let active = cursor["zone"].as_i64().and_then(|z| keys.binary_search(&z).ok());
+        let index = self.zone.and_then(|z| keys.binary_search(&z).ok()).or(active).unwrap_or(0);
+        let zone = keys[index];
         let key = zone.to_string();
         let area = &zones[&key];
         let zone_id = string(&area["id"]);
@@ -87,7 +127,7 @@ impl Preview {
             .gap(px(8.))
             .flex_wrap()
             .child(bold("地图预览", 15., p.text))
-            .child(label(format!("区域 {zone}  ·  {zone_id}"), 13., p.muted).flex_1().truncate());
+            .child(label(area_title(area, catalog, index), 13., p.muted).flex_1().truncate());
         if active.is_some() {
             header = header.child(command("map-locate", "", "定位当前", false, p, cx, |app, _, _| {
                 app.players.rogue_map = Self::default();
@@ -97,7 +137,10 @@ impl Preview {
         if keys.len() > 1 {
             let mut tabs = row().gap(px(5.)).flex_wrap();
             for (i, z) in keys.into_iter().enumerate() {
-                let title = if Some(z) == active { format!("{z} · 当前") } else { z.to_string() };
+                let mut title = area_title(&zones[z.to_string()], catalog, i);
+                if Some(i) == active {
+                    title.push_str(" · 当前");
+                }
                 let tab = row()
                     .h(px(28.))
                     .px(px(10.))
@@ -116,7 +159,7 @@ impl Preview {
             .flatten()
             .filter_map(|(id, node)| Some((position(&node["pos"])?, (id.as_str(), node))))
             .collect();
-        let here = position(&cursor["position"]).filter(|_| active == Some(zone));
+        let here = position(&cursor["position"]).filter(|_| active == Some(index));
         let chosen = self
             .selected
             .filter(|_| self.zone == Some(zone))
@@ -131,7 +174,8 @@ impl Preview {
         let floor = Floor { zone, nodes, selected: entry, cells };
         let grid = current["game"]["theme"] == "rogue_6" || sky.is_object();
         let layout = Layout::new(&floor, grid);
-        let edges = layout.edges(&floor, selected);
+        let trail = Trail::read(&current["player"], zone);
+        let edges = layout.edges(&floor, selected, &trail);
         let has_locks = edges.iter().any(|edge| edge.locked);
         let mut chart = div().relative().mx_auto().w(layout.width).h(layout.height).flex_shrink_0().child(
             canvas(
@@ -147,9 +191,17 @@ impl Preview {
             .size_full(),
         );
         for (i, (&pos, &(id, node))) in floor.nodes.iter().enumerate() {
-            let visited = node.get("fts").is_some() || cells[id]["state"] == 2 || sky[id]["state"] == 3;
+            let step = trail.visits.get(&pos).and_then(|steps| steps.first()).copied();
+            let visited = step.is_some() || node.get("fts").is_some() || sky[id]["state"] == 3;
+            let status = match step {
+                _ if here == Some(pos) => "当前".into(),
+                Some(n) => format!("第 {n} 步"),
+                None if visited => "已访".into(),
+                None if node["zone_end"] == true => "层尾".into(),
+                None => coord(&node["pos"]),
+            };
             let center = layout.centers[&pos];
-            let tile = tile_for(node, here == Some(pos), visited, pos == selected, p)
+            let tile = tile_for(node, catalog, status, here == Some(pos), visited, pos == selected, p)
                 .absolute()
                 .left(center.x - px(W / 2.))
                 .top(center.y - px(H / 2.));
@@ -181,41 +233,45 @@ impl Preview {
         let mut legend = row()
             .gap(px(12.))
             .flex_wrap()
-            .child(label("点击节点查看去向", 12., p.muted))
-            .child(bold("高亮显示所选节点的连线", 12., p.accent));
+            .child(row().gap(px(5.)).child(div().w(px(20.)).h(px(4.)).rounded_full().bg(p.good)).child(bold(
+                "已走路线",
+                12.,
+                p.good,
+            )))
+            .child(bold("选中节点的去向", 12., p.accent));
         if has_locks {
             legend = legend.child(bold("虚线需解锁", 12., p.warning));
         }
-        body = body.child(viewport).child(legend).child(details(entry.1, catalog, p));
+        let visits = trail.visits.get(&selected).map_or(&[][..], Vec::as_slice);
+        body = body.child(viewport).child(legend).child(details(entry.1, catalog, visits, p));
         (body, Some(floor))
     }
 }
 
-fn tile_for(node: &Value, here: bool, visited: bool, selected: bool, p: Palette) -> Div {
+fn tile_for(
+    node: &Value,
+    catalog: &Value,
+    status: String,
+    here: bool,
+    visited: bool,
+    selected: bool,
+    p: Palette,
+) -> Div {
     let (bg, fg) = if selected {
         (p.primary, p.on_primary)
-    } else if here {
+    } else if here || visited {
         (p.secondary_container, p.on_secondary_container)
-    } else if hidden(node) || visited {
+    } else if hidden(node) {
         (p.panel, p.muted)
     } else {
         (p.surface, p.text)
     };
-    let border = if here {
+    let border = if here || visited {
         p.good
     } else if selected {
         p.primary
     } else {
         p.border.opacity(0.55)
-    };
-    let status = if here {
-        "当前"
-    } else if visited {
-        "已访"
-    } else if node["zone_end"] == true {
-        "层尾"
-    } else {
-        ""
     };
     col()
         .items_center()
@@ -227,13 +283,13 @@ fn tile_for(node: &Value, here: bool, visited: bool, selected: bool, p: Palette)
         .border_1()
         .when(here, |d| d.border_2())
         .border_color(border)
-        .child(bold(name(node), 13., fg).line_height(px(18.)))
-        .child(label(format!("{status}{}", coord(&node["pos"])), 11., fg).line_height(px(15.)))
+        .child(bold(name(node, catalog).to_owned(), 13., fg).line_height(px(18.)).max_w_full().truncate())
+        .child(label(status, 11., fg).line_height(px(15.)).max_w_full().truncate())
 }
 
-fn details(node: &Value, catalog: &Value, p: Palette) -> Div {
+fn details(node: &Value, catalog: &Value, visits: &[usize], p: Palette) -> Div {
     let mut line = row().gap(px(8.)).flex_wrap().child(bold(
-        format!("{}  {}", coord(&node["pos"]), name(node)),
+        format!("{}  {}", coord(&node["pos"]), name(node, catalog)),
         14.,
         p.text,
     ));
@@ -243,11 +299,14 @@ fn details(node: &Value, catalog: &Value, p: Palette) -> Div {
     if !hidden(node)
         && let Some(stage) = node["stage"].as_str()
     {
-        let title = string(&catalog["stages"][node["type"].to_string()][stage]);
-        if !title.is_empty() && title != stage {
+        let title = display_name(&catalog["stageNames"][stage], stage)
+            .or_else(|| display_name(&catalog["stages"][node["type"].to_string()][stage], stage));
+        if let Some(title) = title {
             line = line.child(label(title.to_owned(), 13., p.text));
         }
-        line = line.child(label(stage.to_owned(), 13., p.muted));
+    }
+    for step in visits {
+        line = line.child(label(format!("第 {step} 步"), 13., p.good));
     }
     let edges = list(&node["next"]);
     let mut targets = row().gap(px(8.)).flex_wrap().child(label(
@@ -263,7 +322,7 @@ fn details(node: &Value, catalog: &Value, p: Palette) -> Div {
     col().gap(px(4.)).child(line).child(targets)
 }
 
-const W: f32 = 70.;
+const W: f32 = 88.;
 const H: f32 = 44.;
 const DX: f32 = W + 34.;
 const DY: f32 = H + 26.;
@@ -302,7 +361,7 @@ impl Layout {
         Self { centers, width, height }
     }
 
-    fn edges(&self, floor: &Floor<'_>, selected: Pos) -> Vec<Edge> {
+    fn edges(&self, floor: &Floor<'_>, selected: Pos, trail: &Trail) -> Vec<Edge> {
         let mut edges = Vec::new();
         for (&from, &(_, node)) in &floor.nodes {
             for edge in list(&node["next"]) {
@@ -333,10 +392,12 @@ impl Layout {
                     locked,
                     paired,
                     active: from == selected || (paired && to == selected),
+                    forward: trail.steps.contains(&(from, to)),
+                    backward: paired && trail.steps.contains(&(to, from)),
                 });
             }
         }
-        edges.sort_by_key(|edge| edge.active);
+        edges.sort_by_key(|edge| (edge.forward || edge.backward, edge.active));
         edges
     }
 }
@@ -347,6 +408,8 @@ struct Edge {
     locked: bool,
     paired: bool,
     active: bool,
+    forward: bool,
+    backward: bool,
 }
 
 impl Edge {
@@ -362,8 +425,17 @@ impl Edge {
         let inset = point(px(dx * W / 2.), px(dy * H / 2.));
         a += inset;
         b -= inset;
-        let stroke = px(if self.active { 2.8 } else { 1.6 });
-        let color = if self.locked {
+        let walked = self.forward || self.backward;
+        let stroke = px(if walked {
+            4.
+        } else if self.active {
+            2.8
+        } else {
+            1.6
+        });
+        let color = if walked {
+            p.good
+        } else if self.locked {
             p.warning
         } else if self.active {
             p.primary
@@ -384,8 +456,8 @@ impl Edge {
         if let Ok(line) = path.build() {
             window.paint_path(line, color);
         }
-        if !self.paired {
-            let tip = b - point(px(dx * 2.), px(dy * 2.));
+        let arrow_at = |window: &mut Window, end: Point<Pixels>, dx: f32, dy: f32| {
+            let tip = end - point(px(dx * 2.), px(dy * 2.));
             let base = tip - point(px(dx * 5.), px(dy * 5.));
             let wing = point(px(dy * 4.), px(dx * 4.));
             let mut arrow = PathBuilder::stroke(stroke);
@@ -395,6 +467,12 @@ impl Edge {
             if let Ok(head) = arrow.build() {
                 window.paint_path(head, color);
             }
+        };
+        if !self.paired || self.forward {
+            arrow_at(window, b, dx, dy);
+        }
+        if self.backward {
+            arrow_at(window, a, -dx, -dy);
         }
     }
 }

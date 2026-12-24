@@ -58,13 +58,14 @@ impl ShardWorker {
         }) = edit
         else {
             let mut result = json!({"uid":uid, "key":key, "guard":before});
-            if key == "rlv2" && !current["current"]["record"]["brief"].is_object() {
-                let theme = current["current"]["game"]["theme"]
+            if key == "rlv2" {
+                let run = &current["current"];
+                let theme = run["game"]["theme"]
                     .as_str()
                     .filter(|s| !s.is_empty());
                 if let (Some(theme), Some(pkg)) = (theme, package.as_deref()) {
                     result["runCatalog"] =
-                        dtnext_rules::rlv2::edit::catalog(&mut player.player, pkg, theme, now);
+                        dtnext_rules::rlv2::edit::catalog(&mut player.player, pkg, theme, run, now);
                 }
             }
             result["value"] = current;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::rlv2::{
     common::{self, RunState},
-    event_kind::{BATTLE_ELITE, BATTLE_NORMAL, INCIDENT},
+    event_kind::{BATTLE_ELITE, BATTLE_NORMAL, INCIDENT, UNKNOWN},
     exploration,
     map::{self, MapTopology, NodeCoord, ZoneGraph},
     opening, rogue_3_chaos,
@@ -25,23 +25,50 @@ fn stages(detail: &Record<'_>, theme: &str, floor: i64, kind: i64) -> Vec<String
     pool
 }
 
-pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> Value {
+pub(super) fn catalog(current: &Value, pkg: &Package, theme: &str, now: i64, readonly: bool) -> Value {
     let Some(detail) = pkg.rogue_detail(theme) else { return Value::Null };
+    let mut result = json!({"zoneNames":{}, "nodeNames":{}, "stageNames":{}});
+    for row in detail.records("NodeTypeData") {
+        let name = row.table("Value").and_then(|v| v.nonempty_str("Name"));
+        if let (Some(kind), Some(name)) = (row.i64("Key"), name) {
+            result["nodeNames"][kind.to_string()] = json!(name);
+        }
+    }
+    let zones = &current["map"]["zones"];
+    for area in zones.object_values() {
+        let id = area["id"].str_or_empty();
+        if let Some(name) = detail.dict_record("Zones", id).and_then(|row| row.nonempty_str("Name")) {
+            result["zoneNames"][id] = json!(name);
+        }
+        for node in area["nodes"].object_values() {
+            if node["visibility"].i64_or_zero() != 0 || node["type"] == UNKNOWN {
+                continue;
+            }
+            let Some(stage) = node.field_str("stage") else { continue };
+            if let Some(name) = detail.dict_record("Stages", stage).and_then(|row| row.nonempty_str("Name")) {
+                result["stageNames"][stage] = json!(name);
+            }
+        }
+    }
+    if readonly {
+        return result;
+    }
     let mut grades: Vec<_> = common::mode_grades(&detail, "NORMAL")
         .filter(|(_, row)| common::enrollment_open(&detail, row.str("EnrollId"), now))
         .map(|(grade, _)| grade)
         .collect();
     grades.sort_unstable();
     grades.dedup();
-    let mut result = json!({"grades":grades, "stages":{}});
-    let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) else { return result };
-    let Some(id) = state.get_str(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]) else { return result };
-    let Some(floor) = layer(theme, zone, &id) else { return result };
+    result["grades"] = json!(grades);
+    result["stages"] = json!({});
+    let Some(zone) = current["player"]["cursor"].field_i64("zone") else { return result };
+    let Some(id) = zones[zone.to_string()].field_str("id") else { return result };
+    let Some(floor) = layer(theme, zone, id) else { return result };
     result["zone"] = json!(zone);
     for kind in [BATTLE_NORMAL, BATTLE_ELITE] {
         for stage in stages(&detail, theme, floor, kind) {
             let name = detail.dict_record("Stages", &stage).and_then(|row| row.nonempty_str("Name"));
-            result["stages"][kind.to_string()][&stage] = json!(name.unwrap_or(&stage));
+            result["stages"][kind.to_string()][&stage] = json!(name);
         }
     }
     result

@@ -948,7 +948,11 @@ impl Console {
                     return;
                 };
                 let result = output.as_ref().unwrap_or(&body["value"]);
-                let mut detail = preview::describe(&uid, &key, &editor.original, result);
+                let mut detail = if body["runAction"]["kind"] == "route" {
+                    rogue::route_summary(&uid, &editor.original, result)
+                } else {
+                    preview::describe(&uid, &key, &editor.original, result)
+                };
                 if let Some(title) = &title {
                     detail = format!("{title}\n{detail}");
                 }

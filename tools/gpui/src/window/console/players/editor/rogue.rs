@@ -13,7 +13,7 @@ pub(super) fn theme_name(id: &str) -> &str {
         "rogue_4" => "萨卡兹的无终奇语",
         "rogue_5" => "岁的界园志异",
         "rogue_6" => "沉沦者的黑流树海",
-        _ => id,
+        _ => "未知主题",
     }
 }
 
@@ -43,6 +43,42 @@ const GROWTH: &[(&str, &str)] = &[
     ("/buff/pointOwned", "可用成长点"),
     ("/bank/current", "投资余额"),
 ];
+
+pub(super) fn route_summary(uid: &str, before: &Value, after: &Value) -> String {
+    let mut lines = vec![format!("UID {uid}")];
+    let old = &before["current"];
+    let new = &after["current"];
+    fn compare(lines: &mut Vec<String>, from: &Value, to: &Value, fields: &[(&str, &str)]) {
+        for &(path, label) in fields {
+            if let (Some(a), Some(b)) =
+                (from.pointer(path).and_then(Value::as_i64), to.pointer(path).and_then(Value::as_i64))
+                && a != b
+            {
+                lines.push(format!("{label}  {a} → {b}"));
+            }
+        }
+    }
+    compare(&mut lines, &old["game"], &new["game"], &[("/modeGrade", "难度"), ("/equivalentGrade", "等效难度")]);
+    compare(&mut lines, &old["player"]["property"], &new["player"]["property"], RUN);
+    compare(&mut lines, &old["module"], &new["module"], MODULE);
+    compare(&mut lines, &old["module"], &new["module"], &[("/chaos/level", "坍缩等级")]);
+    if old["module"]["chaos"]["chaosList"] != new["module"]["chaos"]["chaosList"] {
+        lines.push("坍缩范式将随等级调整。".into());
+    }
+    for (id, data) in before["outer"].as_object().into_iter().flatten() {
+        let next = &after["outer"][id];
+        if data == next {
+            continue;
+        }
+        lines.push(format!("同时保存「{}」的局外修改", theme_name(id)));
+        compare(&mut lines, data, next, GROWTH);
+        compare(&mut lines, data, next, &[("/bank/record", "历史最高余额")]);
+        if data["collect"] != next["collect"] {
+            lines.push("图鉴状态将一并更新。".into());
+        }
+    }
+    lines.join("\n")
+}
 
 struct Number {
     path: &'static str,

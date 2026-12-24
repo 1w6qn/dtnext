@@ -1,5 +1,5 @@
 use super::*;
-use rogue_map::{coord, hidden};
+use rogue_map::{coord, display_name, hidden};
 
 #[derive(Default)]
 pub(super) struct Route {
@@ -168,14 +168,17 @@ impl Route {
         if let Some(pool) = catalog["stages"][ty.to_string()].as_object() {
             let mut stages = row().flex_wrap().gap(px(6.));
             for (i, (id, value)) in pool.iter().enumerate() {
-                let title = value.as_str().unwrap_or(id);
-                let button = option(title.to_owned(), stage == id, p);
+                let title = display_name(value, id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("未命名关卡 {}", i + 1));
+                let button = option(title.clone(), stage == id, p);
                 if stage == id {
                     stages = stages.child(button);
                 } else {
                     let action =
                         json!({"kind":"route", "op":"node", "zone":zone, "node":selected, "type":ty, "stage":id});
-                    let preview = format!("将 {} 改为 {title} · {id}", coord(pos));
+                    let kind = if self.elite { "紧急作战" } else { "普通作战" };
+                    let preview = format!("将 {} 改为{kind}「{title}」", coord(pos));
                     stages = stages.child(click(("route-stage", i), button, cx, move |app, w, c| {
                         app.preview_run_action(preview.clone(), action.clone(), w, c);
                     }));

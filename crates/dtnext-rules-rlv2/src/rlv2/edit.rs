@@ -6,14 +6,17 @@ mod items;
 mod operators;
 mod route;
 
-pub fn catalog(state: &mut PlayerState, pkg: &Package, theme: &str, now: i64) -> Value {
-    if state.contains(&[EXT_PARTITION, "rlv2", "battle"]) {
-        return json!({"battle":true});
+pub fn catalog(state: &mut PlayerState, pkg: &Package, theme: &str, current: &Value, now: i64) -> Value {
+    let battle = state.contains(&[EXT_PARTITION, "rlv2", "battle"]);
+    let readonly = battle || current["record"]["brief"].is_object();
+    let route = route::catalog(current, pkg, theme, now, readonly);
+    if readonly {
+        return json!({"battle":battle, "route":route});
     }
     json!({
         "operators": operators::catalog(state, pkg, theme),
         "items": items::catalog(pkg, theme),
-        "route": route::catalog(state, pkg, theme, now),
+        "route": route,
     })
 }
 
