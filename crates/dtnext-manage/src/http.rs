@@ -13,18 +13,18 @@ use dtnext_ops::mail::{MailDraft, MailError, MailOperation};
 use dtnext_ops::read_timing;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
-use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
+use hyper::header::{CONTENT_TYPE, HeaderMap, HeaderValue, SET_COOKIE};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::ManageContext;
 use crate::auth;
 use crate::backend::{Backend, BackendError, ControlError, SaveImportError, SaveImportMode};
 use crate::session::{Role, Session};
 use crate::token::rand_hex;
-use crate::ManageContext;
 
 const TICKET_TTL: Duration = Duration::from_secs(60);
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
@@ -53,7 +53,9 @@ pub async fn serve<B: Backend + 'static>(
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!(addr = %addr, readonly = ctx.cfg.readonly, "admin plane listening");
     let address = listener.local_addr()?;
-    let lua_console_ports = ctx.lua_console_game_port.filter(|_| !ctx.cfg.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
+    let lua_console_ports = ctx
+        .lua_console_game_port
+        .filter(|_| !ctx.cfg.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
         .map(|port| (port, address.port()));
     let state = Arc::new(State {
         ctx,
@@ -109,7 +111,16 @@ async fn dispatch<B: Backend>(
     let (parts, incoming) = req.into_parts();
     let path = parts.uri.path();
     let rid = rand_hex::<8>();
-    let resp = match route(&parts.method, &parts.uri, parts.headers, incoming, &state, &rid).await {
+    let resp = match route(
+        &parts.method,
+        &parts.uri,
+        parts.headers,
+        incoming,
+        &state,
+        &rid,
+    )
+    .await
+    {
         Ok(resp) => resp,
         Err(err) => err.into_response(&rid),
     };
@@ -176,7 +187,7 @@ async fn route<B: Backend>(
                 _ => {
                     return Err(ApiError::invalid_param(
                         "mode 必须为 preview、create 或 replace",
-                    ))
+                    ));
                 }
             };
             check_declared_len(&headers, SAVE_BODY_LIMIT)?;
@@ -193,16 +204,30 @@ async fn route<B: Backend>(
                 require_write(state, &headers)?;
                 check_declared_len(&headers, SAVE_BODY_LIMIT)?;
                 let body = read_body(incoming, SAVE_BODY_LIMIT).await?;
-                Some(parse_input(&body, "存档编辑需要分区内容、原版本和提交标记")?)
+                Some(parse_input(
+                    &body,
+                    "存档编辑需要分区内容、原版本和提交标记",
+                )?)
             };
-            let result = state.ctx.backend.edit_save(uid, state.ctx.clock.server_time_seconds(), key, edit, rid).await.map_err(ApiError::delivery)?
+            let result = state
+                .ctx
+                .backend
+                .edit_save(uid, state.ctx.clock.server_time_seconds(), key, edit, rid)
+                .await
+                .map_err(ApiError::delivery)?
                 .map_err(|err| match err {
                     EditError::Invalid(message) => ApiError::invalid_param(message),
                     EditError::Missing => ApiError::not_found("玩家或存档分区不存在"),
-                    EditError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_SAVE_CONFLICT",
-                        "存档分区已变更，请重新读取后再编辑"),
-                    EditError::Storage => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_SAVE_UNAVAILABLE",
-                        "存档暂不可用，请重新读取并核对分区内容"),
+                    EditError::Conflict => ApiError::new(
+                        StatusCode::CONFLICT,
+                        "ADMIN_SAVE_CONFLICT",
+                        "存档分区已变更，请重新读取后再编辑",
+                    ),
+                    EditError::Storage => ApiError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "ADMIN_SAVE_UNAVAILABLE",
+                        "存档暂不可用，请重新读取并核对分区内容",
+                    ),
                 })?;
             return Ok(json_ok(rid, result));
         }
@@ -294,9 +319,14 @@ async fn route<B: Backend>(
             only_get(method)?;
             require_read(state, &headers)?;
             if !state.local_listener {
-                return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可查看好友"));
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "ADMIN_FRIENDS_LOCAL_ONLY",
+                    "仅本机管理端可查看好友",
+                ));
             }
-            let friends = backend_call(state.ctx.backend.friend_list(uid)).await?
+            let friends = backend_call(state.ctx.backend.friend_list(uid))
+                .await?
                 .ok_or_else(|| ApiError::not_found("本机存档尚无此玩家"))?;
             Ok(json_ok(rid, friends))
         }
@@ -321,161 +351,259 @@ async fn route<B: Backend>(
             };
             operator_backup(state, uid, operation, rid).await
         }
-        [a, b, c, d] => match (a.as_str(), b.as_str(), c.as_str()) {
-            ("players", uid, "mails") if d == "inbox" => {
-                only_get(method)?;
-                require_read(state, &headers)?;
-                let offset = query_param(query, "offset").map_or(Ok(0), |value| {
-                    value.parse::<usize>().map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))
-                })?;
-                operator_mail(state, uid, MailOperation::List { offset }, rid).await
-            }
-            ("players", uid, "mails") if d == "revoke" => {
-                only_post(method)?;
-                require_write(state, &headers)?;
-                let request: OperatorMailTarget = parse_input(&body, "邮件请求 JSON 无效")?;
-                operator_mail(state, uid, MailOperation::Revoke { id: request.id }, rid).await
-            }
-            ("players", uid, "mails") if matches!(d.as_str(), "preview" | "send" | "update") => {
-                only_post(method)?;
-                require_write(state, &headers)?;
-                let request: OperatorMailBody = parse_input(&body, "邮件请求 JSON 无效")?;
-                let operation = match (d.as_str(), request.id, request.key, request.digest) {
-                    ("preview", None, None, None) => MailOperation::Preview(request.draft),
-                    ("send", None, Some(key), Some(digest)) => MailOperation::Send { draft: request.draft, key, digest },
-                    ("update", Some(id), Some(key), Some(digest)) => MailOperation::Update { id, draft: request.draft, key, digest },
-                    _ => return Err(ApiError::invalid_param("发送需要预览摘要与幂等键")),
-                };
-                operator_mail(state, uid, operation, rid).await
-            }
-            ("players", uid, "replays") => {
-                only_get(method)?;
-                require_read(state, &headers)?;
-                let (stage, record) = d.split_once('~').map_or((d.as_str(), None), |(s, id)| (s, Some(id)));
-                if stage.len() > 120 || stage.is_empty()
-                    || !stage.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#'))
-                    || record.is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
-                    return Err(ApiError::invalid_param("关卡编号无效"));
+        [a, b, c, d] => {
+            match (a.as_str(), b.as_str(), c.as_str()) {
+                ("players", uid, "mails") if d == "inbox" => {
+                    only_get(method)?;
+                    require_read(state, &headers)?;
+                    let offset = query_param(query, "offset").map_or(Ok(0), |value| {
+                        value
+                            .parse::<usize>()
+                            .map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))
+                    })?;
+                    operator_mail(state, uid, MailOperation::List { offset }, rid).await
                 }
-                let replay = backend_call(state.ctx.backend.read_replay(uid, d)).await?
-                    .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
-                Ok(json_ok(rid, json!({ "stageId": stage, "recordId": record, "battleReplay": replay })))
-            }
-            ("players", uid, "friends") if d == "edit" => {
-                only_post(method)?;
-                require_write(state, &headers)?;
-                if !state.local_listener {
-                    return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友"));
+                ("players", uid, "mails") if d == "templates" => {
+                    only_get(method)?;
+                    require_read(state, &headers)?;
+                    operator_mail(state, uid, MailOperation::Templates, rid).await
                 }
-                let operation: serde_json::Value = parse_input(&body, "好友操作 JSON 无效")?;
-                state.ctx.backend.friend_edit(uid, state.ctx.clock, &operation).await.map_err(ApiError::delivery)?
-                    .map_err(ApiError::invalid_param)?;
-                Ok(json_ok(rid, json!({"saved": true})))
-            }
-            ("players", uid, "progress") if d == "earned" => {
-                use dtnext_ops::earned_progress::Error;
-                let (caller, input) = if method == Method::GET {
-                    (require_read(state, &headers)?, None)
-                } else {
+                ("players", uid, "mails") if d == "revoke" => {
+                    only_post(method)?;
+                    require_write(state, &headers)?;
+                    let request: OperatorMailTarget = parse_input(&body, "邮件请求 JSON 无效")?;
+                    operator_mail(state, uid, MailOperation::Revoke { id: request.id }, rid).await
+                }
+                ("players", uid, "mails")
+                    if matches!(d.as_str(), "preview" | "send" | "update") =>
+                {
+                    only_post(method)?;
+                    require_write(state, &headers)?;
+                    let request: OperatorMailBody = parse_input(&body, "邮件请求 JSON 无效")?;
+                    let operation = match (d.as_str(), request.id, request.key, request.digest) {
+                        ("preview", None, None, None) => MailOperation::Preview(request.draft),
+                        ("send", None, Some(key), Some(digest)) => MailOperation::Send {
+                            draft: request.draft,
+                            key,
+                            digest,
+                        },
+                        ("update", Some(id), Some(key), Some(digest)) => MailOperation::Update {
+                            id,
+                            draft: request.draft,
+                            key,
+                            digest,
+                        },
+                        _ => return Err(ApiError::invalid_param("发送需要预览摘要与幂等键")),
+                    };
+                    operator_mail(state, uid, operation, rid).await
+                }
+                ("players", uid, "replays") => {
+                    only_get(method)?;
+                    require_read(state, &headers)?;
+                    let (stage, record) = d
+                        .split_once('~')
+                        .map_or((d.as_str(), None), |(s, id)| (s, Some(id)));
+                    if stage.len() > 120
+                        || stage.is_empty()
+                        || !stage
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#'))
+                        || record.is_some_and(|id| {
+                            id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    {
+                        return Err(ApiError::invalid_param("关卡编号无效"));
+                    }
+                    let replay = backend_call(state.ctx.backend.read_replay(uid, d))
+                        .await?
+                        .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
+                    Ok(json_ok(
+                        rid,
+                        json!({ "stageId": stage, "recordId": record, "battleReplay": replay }),
+                    ))
+                }
+                ("players", uid, "friends") if d == "edit" => {
+                    only_post(method)?;
+                    require_write(state, &headers)?;
+                    if !state.local_listener {
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "ADMIN_FRIENDS_LOCAL_ONLY",
+                            "仅本机管理端可编辑好友",
+                        ));
+                    }
+                    let operation: serde_json::Value = parse_input(&body, "好友操作 JSON 无效")?;
+                    state
+                        .ctx
+                        .backend
+                        .friend_edit(uid, state.ctx.clock, &operation)
+                        .await
+                        .map_err(ApiError::delivery)?
+                        .map_err(ApiError::invalid_param)?;
+                    Ok(json_ok(rid, json!({"saved": true})))
+                }
+                ("players", uid, "progress") if d == "earned" => {
+                    use dtnext_ops::earned_progress::Error;
+                    let (caller, input) = if method == Method::GET {
+                        (require_read(state, &headers)?, None)
+                    } else {
+                        only_post(method)?;
+                        let caller = require_write(state, &headers)?;
+                        let claim = parse_input(&body, "需要提交预览返回的存档版本")?;
+                        (caller, Some(claim))
+                    };
+                    if !state.local_listener || !caller.is_operator() {
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "ADMIN_EARNED_LOCAL_ONLY",
+                            "仅本机管理员可结算已达成进度",
+                        ));
+                    }
+                    let result = state
+                        .ctx
+                        .backend
+                        .earned_progress(uid, state.ctx.clock.server_time_seconds(), input)
+                        .await
+                        .map_err(ApiError::delivery)?
+                        .map_err(|err| match err {
+                            Error::Missing => ApiError::not_found("当前本机玩家不存在"),
+                            Error::Conflict => ApiError::new(
+                                StatusCode::CONFLICT,
+                                "ADMIN_EARNED_STALE",
+                                "存档已更新，请重新预览",
+                            ),
+                            Error::Unavailable => ApiError::new(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "ADMIN_EARNED_UNAVAILABLE",
+                                "未能确认结算，请先读取存档结果，不要重复提交",
+                            ),
+                        })?;
+                    Ok(json_ok(rid, result))
+                }
+                ("players", uid, "squads") => {
+                    use dtnext_ops::squad::EditError;
                     only_post(method)?;
                     let caller = require_write(state, &headers)?;
-                    let claim = parse_input(&body, "需要提交预览返回的存档版本")?;
-                    (caller, Some(claim))
-                };
-                if !state.local_listener || !caller.is_operator() {
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN, "ADMIN_EARNED_LOCAL_ONLY", "仅本机管理员可结算已达成进度",
-                    ));
-                }
-                let result = state.ctx.backend.earned_progress(
-                    uid, state.ctx.clock.server_time_seconds(), input,
-                ).await.map_err(ApiError::delivery)?.map_err(|err| match err {
-                    Error::Missing => ApiError::not_found("当前本机玩家不存在"),
-                    Error::Conflict => ApiError::new(
-                        StatusCode::CONFLICT, "ADMIN_EARNED_STALE", "存档已更新，请重新预览",
-                    ),
-                    Error::Unavailable => ApiError::new(
-                        StatusCode::SERVICE_UNAVAILABLE, "ADMIN_EARNED_UNAVAILABLE",
-                        "未能确认结算，请先读取存档结果，不要重复提交",
-                    ),
-                })?;
-                Ok(json_ok(rid, result))
-            }
-            ("players", uid, "squads") => {
-                use dtnext_ops::squad::EditError;
-                only_post(method)?;
-                let caller = require_write(state, &headers)?;
-                if !caller.is_operator() {
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN, "ADMIN_SQUAD_OPERATOR_ONLY", "仅管理员可编辑编队",
-                    ));
-                }
-                if !state.local_listener {
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN, "ADMIN_SQUAD_LOCAL_ONLY", "仅本机管理端可编辑编队",
-                    ));
-                }
-                let squad_id = d.parse::<i32>().ok().filter(|id| *id >= 0)
-                    .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
-                let edit = parse_input(&body, "slots 必须由空槽或干员实例编号组成")?;
-                let result = state.ctx.backend.edit_squad(
-                    uid, state.ctx.clock.server_time_seconds(), i64::from(squad_id), edit,
-                ).await.map_err(ApiError::delivery)?.map_err(|err| match err {
-                    EditError::Missing => ApiError::not_found("玩家或编队不存在"),
-                    EditError::Conflict => ApiError::new(
-                        StatusCode::CONFLICT, "ADMIN_SQUAD_STALE", "编队已变更，请重新加载后再编辑",
-                    ),
-                    EditError::Invalid => ApiError::invalid_param("编队槽位无效，或包含重复、未拥有的干员"),
-                    EditError::Unavailable => ApiError::new(
-                        StatusCode::SERVICE_UNAVAILABLE, "ADMIN_SQUAD_UNAVAILABLE", "未能保存编队，请重新加载后核对",
-                    ),
-                })?;
-                Ok(json_ok(rid, result))
-            }
-            ("players", uid, "stronghold") if d == "save" => {
-                use dtnext_ops::stronghold::SaveError;
-                let edit = if method == Method::GET {
-                    require_read(state, &headers)?;
-                    if !state.local_listener {
-                        return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
-                            "仅本机管理端可查看卫戍协议存档"));
+                    if !caller.is_operator() {
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "ADMIN_SQUAD_OPERATOR_ONLY",
+                            "仅管理员可编辑编队",
+                        ));
                     }
-                    None
-                } else {
+                    if !state.local_listener {
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "ADMIN_SQUAD_LOCAL_ONLY",
+                            "仅本机管理端可编辑编队",
+                        ));
+                    }
+                    let squad_id = d
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|id| *id >= 0)
+                        .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
+                    let edit = parse_input(&body, "slots 必须由空槽或干员实例编号组成")?;
+                    let result = state
+                        .ctx
+                        .backend
+                        .edit_squad(
+                            uid,
+                            state.ctx.clock.server_time_seconds(),
+                            i64::from(squad_id),
+                            edit,
+                        )
+                        .await
+                        .map_err(ApiError::delivery)?
+                        .map_err(|err| match err {
+                            EditError::Missing => ApiError::not_found("玩家或编队不存在"),
+                            EditError::Conflict => ApiError::new(
+                                StatusCode::CONFLICT,
+                                "ADMIN_SQUAD_STALE",
+                                "编队已变更，请重新加载后再编辑",
+                            ),
+                            EditError::Invalid => {
+                                ApiError::invalid_param("编队槽位无效，或包含重复、未拥有的干员")
+                            }
+                            EditError::Unavailable => ApiError::new(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "ADMIN_SQUAD_UNAVAILABLE",
+                                "未能保存编队，请重新加载后核对",
+                            ),
+                        })?;
+                    Ok(json_ok(rid, result))
+                }
+                ("players", uid, "stronghold") if d == "save" => {
+                    use dtnext_ops::stronghold::SaveError;
+                    let edit = if method == Method::GET {
+                        require_read(state, &headers)?;
+                        if !state.local_listener {
+                            return Err(ApiError::new(
+                                StatusCode::FORBIDDEN,
+                                "ADMIN_STRONGHOLD_LOCAL_ONLY",
+                                "仅本机管理端可查看卫戍协议存档",
+                            ));
+                        }
+                        None
+                    } else {
+                        only_post(method)?;
+                        let caller = require_write(state, &headers)?;
+                        if !state.local_listener || !caller.is_operator() {
+                            return Err(ApiError::new(
+                                StatusCode::FORBIDDEN,
+                                "ADMIN_STRONGHOLD_LOCAL_ONLY",
+                                "仅本机管理端的管理员可调整卫戍协议存档",
+                            ));
+                        }
+                        Some(parse_input(&body, "无效的卫戍协议存档操作")?)
+                    };
+                    let result = state
+                        .ctx
+                        .backend
+                        .stronghold_save(
+                            uid,
+                            state.ctx.clock.server_time_seconds(),
+                            state.ctx.clock.phase_time_seconds(),
+                            edit,
+                            rid,
+                        )
+                        .await
+                        .map_err(ApiError::delivery)?
+                        .map_err(|error| match error {
+                            SaveError::Missing => ApiError::not_found("未找到玩家存档"),
+                            SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
+                            SaveError::Rejected(reason) => ApiError::invalid_param(reason),
+                            SaveError::Busy => ApiError::new(
+                                StatusCode::CONFLICT,
+                                "ADMIN_STRONGHOLD_BUSY",
+                                "请结束现有模拟、结算或协作房间后再修改",
+                            ),
+                            SaveError::Stale => ApiError::new(
+                                StatusCode::CONFLICT,
+                                "ADMIN_STRONGHOLD_STALE",
+                                "赛季、字段或原值已变化，请刷新后再试",
+                            ),
+                            SaveError::Unavailable => ApiError::new(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "ADMIN_STRONGHOLD_UNAVAILABLE",
+                                "卫戍协议存档暂不可用",
+                            ),
+                        })?;
+                    Ok(json_ok(rid, result))
+                }
+                ("players", uid, "building") if d == "rooms" => {
+                    use dtnext_ops::building_room::EditError;
                     only_post(method)?;
                     let caller = require_write(state, &headers)?;
                     if !state.local_listener || !caller.is_operator() {
-                        return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
-                            "仅本机管理端的管理员可调整卫戍协议存档"));
+                        return Err(ApiError::new(
+                            StatusCode::FORBIDDEN,
+                            "ADMIN_ROOM_LOCAL_ONLY",
+                            "仅本机管理端的管理员可调整基建",
+                        ));
                     }
-                    Some(parse_input(&body, "无效的卫戍协议存档操作")?)
-                };
-                let result = state.ctx.backend.stronghold_save(
-                    uid, state.ctx.clock.server_time_seconds(),
-                    state.ctx.clock.phase_time_seconds(), edit, rid,
-                ).await.map_err(ApiError::delivery)?.map_err(|error| match error {
-                    SaveError::Missing => ApiError::not_found("未找到玩家存档"),
-                    SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
-                    SaveError::Rejected(reason) => ApiError::invalid_param(reason),
-                    SaveError::Busy => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_BUSY",
-                        "请结束现有模拟、结算或协作房间后再修改"),
-                    SaveError::Stale => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE",
-                        "赛季、字段或原值已变化，请刷新后再试"),
-                    SaveError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
-                        "ADMIN_STRONGHOLD_UNAVAILABLE", "卫戍协议存档暂不可用"),
-                })?;
-                Ok(json_ok(rid, result))
-            }
-            ("players", uid, "building") if d == "rooms" => {
-                use dtnext_ops::building_room::EditError;
-                only_post(method)?;
-                let caller = require_write(state, &headers)?;
-                if !state.local_listener || !caller.is_operator() {
-                    return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_ROOM_LOCAL_ONLY",
-                        "仅本机管理端的管理员可调整基建"));
-                }
-                let edit = parse_input(&body, "基建操作或房间状态无效")?;
-                let result = state.ctx.backend.edit_building_room(
+                    let edit = parse_input(&body, "基建操作或房间状态无效")?;
+                    let result = state.ctx.backend.edit_building_room(
                     uid, state.ctx.clock.server_time_seconds(), edit,
                 ).await.map_err(ApiError::delivery)?.map_err(|error| match error {
                     EditError::Missing => ApiError::not_found("玩家尚未建立基建"),
@@ -487,20 +615,21 @@ async fn route<B: Backend>(
                     EditError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_ROOM_UNAVAILABLE",
                         "基建服务暂不可用，请刷新核对"),
                 })?;
-                Ok(json_ok(rid, result))
+                    Ok(json_ok(rid, result))
+                }
+                ("players", uid, "building") if d == "fast-forward" => {
+                    only_post(method)?;
+                    require_write(state, &headers)?;
+                    let edit = parse_input(&body, "基建快进需要 deltaTime（整数秒）")?;
+                    building_fast_forward(state, uid, edit, rid).await
+                }
+                ("players", uid, "partitions") => {
+                    only_get(method)?;
+                    partition(state, &headers, uid, d, rid).await
+                }
+                _ => Err(ApiError::not_found("接口不存在")),
             }
-            ("players", uid, "building") if d == "fast-forward" => {
-                only_post(method)?;
-                require_write(state, &headers)?;
-                let edit = parse_input(&body, "基建快进需要 deltaTime（整数秒）")?;
-                building_fast_forward(state, uid, edit, rid).await
-            }
-            ("players", uid, "partitions") => {
-                only_get(method)?;
-                partition(state, &headers, uid, d, rid).await
-            }
-            _ => Err(ApiError::not_found("接口不存在")),
-        },
+        }
         _ => Err(ApiError::not_found("接口不存在")),
     }
 }
@@ -514,14 +643,20 @@ struct GoldGrant {
 }
 
 async fn issue_gold_grant<B: Backend>(
-    state: &State<B>, uid: &str, rid: &str,
+    state: &State<B>,
+    uid: &str,
+    rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    let (game_port, manage_port) = state.lua_console_ports
+    let (game_port, manage_port) = state
+        .lua_console_ports
         .ok_or_else(|| ApiError::not_found("本机 Lua 控制台写入未启用"))?;
     if uid.is_empty() || uid.chars().count() > 64 || uid.chars().any(char::is_control) {
         return Err(ApiError::invalid_param("UID 无效"));
     }
-    if backend_call(state.ctx.backend.player_meta(uid)).await?.is_none() {
+    if backend_call(state.ctx.backend.player_meta(uid))
+        .await?
+        .is_none()
+    {
         return Err(ApiError::not_found("目标玩家不存在"));
     }
     let token = rand_hex::<16>();
@@ -529,27 +664,48 @@ async fn issue_gold_grant<B: Backend>(
     let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
     grants.retain(|_, grant| grant.expires > now);
     if grants.len() >= 64 {
-        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "ADMIN_GRANT_LIMIT", "请等待旧授权码过期"));
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "ADMIN_GRANT_LIMIT",
+            "请等待旧授权码过期",
+        ));
     }
-    grants.insert(token.clone(), GoldGrant {uid: uid.to_owned(), expires: now + GOLD_GRANT_TTL, prepared: None});
-    tracing::info!(uid, request_id=rid, "issued scoped console gold grant");
-    Ok(json_ok(rid, json!({"grantToken": format!("{game_port}.{manage_port}.{token}"), "expiresIn": 300})))
+    grants.insert(
+        token.clone(),
+        GoldGrant {
+            uid: uid.to_owned(),
+            expires: now + GOLD_GRANT_TTL,
+            prepared: None,
+        },
+    );
+    tracing::info!(uid, request_id = rid, "issued scoped console gold grant");
+    Ok(json_ok(
+        rid,
+        json!({"grantToken": format!("{game_port}.{manage_port}.{token}"), "expiresIn": 300}),
+    ))
 }
 
 async fn use_gold_grant<B: Backend>(
-    state: &State<B>, headers: &HeaderMap, uid: &str, body: &Bytes, rid: &str,
+    state: &State<B>,
+    headers: &HeaderMap,
+    uid: &str,
+    body: &Bytes,
+    rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     if state.lua_console_ports.is_none() {
         return Err(ApiError::not_found("本机 Lua 控制台写入未启用"));
     }
-    let token = auth::bearer(headers).filter(|value| value.len() == 32)
+    let token = auth::bearer(headers)
+        .filter(|value| value.len() == 32)
         .ok_or_else(ApiError::unauthorized)?;
     let edit: GoldEdit = parse_input(body, "龙门币请求无效")?;
     {
         let now = Instant::now();
         let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
         grants.retain(|_, grant| grant.expires > now);
-        let grant = grants.get(&token).filter(|grant| grant.uid == uid)
+        let grant = grants
+            .get(&token)
+            .filter(|grant| grant.uid == uid)
             .ok_or_else(ApiError::unauthorized)?;
         if let Some(expected) = edit.expected {
             if grant.prepared != Some((expected, edit.gold)) {
@@ -560,16 +716,30 @@ async fn use_gold_grant<B: Backend>(
     }
     let preview = edit.expected.is_none();
     let new_gold = edit.gold;
-    let result = state.ctx.backend.operator_gold(uid, edit, rid).await.map_err(ApiError::delivery)?.map_err(|error| match error {
-        GoldError::Invalid => ApiError::invalid_param("无效的余额或玩家存档"),
-        GoldError::Missing => ApiError::not_found("目标玩家不存在"),
-        GoldError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_GOLD_CONFLICT", "当前余额已变更，请重新授权并预览"),
-        GoldError::Storage => ApiError::shard_unavailable(),
-    })?;
+    let result = state
+        .ctx
+        .backend
+        .operator_gold(uid, edit, rid)
+        .await
+        .map_err(ApiError::delivery)?
+        .map_err(|error| match error {
+            GoldError::Invalid => ApiError::invalid_param("无效的余额或玩家存档"),
+            GoldError::Missing => ApiError::not_found("目标玩家不存在"),
+            GoldError::Conflict => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_GOLD_CONFLICT",
+                "当前余额已变更，请重新授权并预览",
+            ),
+            GoldError::Storage => ApiError::shard_unavailable(),
+        })?;
     if preview {
-        let before = result["before"].as_i64().ok_or_else(ApiError::shard_unavailable)?;
+        let before = result["before"]
+            .as_i64()
+            .ok_or_else(ApiError::shard_unavailable)?;
         let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
-        let grant = grants.get_mut(&token).filter(|grant| grant.expires > Instant::now())
+        let grant = grants
+            .get_mut(&token)
+            .filter(|grant| grant.expires > Instant::now())
             .ok_or_else(ApiError::unauthorized)?;
         grant.prepared = Some((before, new_gold));
     }
@@ -591,10 +761,15 @@ async fn stronghold<B: Backend>(
         [rooms] if rooms == "rooms" => {
             only_get(method)?;
             require_read(state, headers)?;
-            let limit = query_param(query, "limit").map(|s| s.parse::<usize>())
-                .transpose().map_err(|_| ApiError::invalid_param("invalid room limit"))?.unwrap_or(20);
+            let limit = query_param(query, "limit")
+                .map(|s| s.parse::<usize>())
+                .transpose()
+                .map_err(|_| ApiError::invalid_param("invalid room limit"))?
+                .unwrap_or(20);
             let after = query_param(query, "after");
-            if !(1..=MAX_ROOMS).contains(&limit) || after.as_deref().is_some_and(|key| !valid_key(key)) {
+            if !(1..=MAX_ROOMS).contains(&limit)
+                || after.as_deref().is_some_and(|key| !valid_key(key))
+            {
                 return Err(ApiError::invalid_param("invalid room cursor or limit"));
             }
             Command::List { after, limit }
@@ -602,55 +777,114 @@ async fn stronghold<B: Backend>(
         [category, id] if category == "rooms" || category == "players" => {
             only_get(method)?;
             require_read(state, headers)?;
-            if !valid_key(id) { return Err(ApiError::invalid_param("invalid room ID or UID")); }
-            if category == "rooms" { Command::Room(id.clone()) } else { Command::Player(id.clone()) }
+            if !valid_key(id) {
+                return Err(ApiError::invalid_param("invalid room ID or UID"));
+            }
+            if category == "rooms" {
+                Command::Room(id.clone())
+            } else {
+                Command::Player(id.clone())
+            }
         }
         [rooms, id, close] if rooms == "rooms" && close == "close" => {
             only_post(method)?;
             require_write(state, headers)?;
             let edit: Close = parse_input(body, "invalid close request")?;
-            if !valid_key(id) || !edit.valid() { return Err(ApiError::invalid_param("invalid room ID or close reason")); }
-            Command::Close { id: id.clone(), edit, request_id: rid.to_owned() }
+            if !valid_key(id) || !edit.valid() {
+                return Err(ApiError::invalid_param("invalid room ID or close reason"));
+            }
+            Command::Close {
+                id: id.clone(),
+                edit,
+                request_id: rid.to_owned(),
+            }
         }
         _ => return Err(ApiError::not_found("unknown Stronghold admin endpoint")),
     };
     let phase_now = state.ctx.clock.phase_time_seconds();
-    let value = state.ctx.backend.stronghold_admin(phase_now, command).await.map_err(ApiError::delivery)?
+    let value = state
+        .ctx
+        .backend
+        .stronghold_admin(phase_now, command)
+        .await
+        .map_err(ApiError::delivery)?
         .map_err(|error| match error {
             Error::Missing => ApiError::not_found("Stronghold room not found"),
-            Error::StaleRevision => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE_REVISION", "room changed; inspect it again"),
-            Error::Active => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_ACTIVE", "room is beyond matchmaking; explicit active-room confirmation is required"),
+            Error::StaleRevision => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_STRONGHOLD_STALE_REVISION",
+                "room changed; inspect it again",
+            ),
+            Error::Active => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_STRONGHOLD_ACTIVE",
+                "room is beyond matchmaking; explicit active-room confirmation is required",
+            ),
             Error::Invalid => ApiError::invalid_param("invalid Stronghold admin request"),
-            Error::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_STRONGHOLD_UNAVAILABLE", "room store unavailable or result uncertain; inspect before retry"),
+            Error::Unavailable => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_STRONGHOLD_UNAVAILABLE",
+                "room store unavailable or result uncertain; inspect before retry",
+            ),
         })?;
     Ok(json_ok(rid, value))
 }
 
 async fn building_fast_forward<B: Backend>(
-    state: &State<B>, uid: &str, edit: dtnext_ops::building::FastForward, rid: &str,
+    state: &State<B>,
+    uid: &str,
+    edit: dtnext_ops::building::FastForward,
+    rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     use dtnext_ops::building::FastForwardError;
-    let result = state.ctx.backend.building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
-        .await.map_err(ApiError::delivery)?.map_err(|err| match err {
-            FastForwardError::Invalid => ApiError::invalid_param("deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数"),
+    let result = state
+        .ctx
+        .backend
+        .building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
+        .await
+        .map_err(ApiError::delivery)?
+        .map_err(|err| match err {
+            FastForwardError::Invalid => ApiError::invalid_param(
+                "deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数",
+            ),
             FastForwardError::Missing => ApiError::not_found("目标玩家或基建存档不存在"),
-            FastForwardError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_BUILDING_FAST_FORWARD_CONFLICT",
-                "快进序号或基建时钟已变化；请核对是否已提交，不要直接重发"),
-            FastForwardError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
-                "ADMIN_BUILDING_FAST_FORWARD_UNAVAILABLE", "快进未确认；用原序号重试不会重复快进"),
+            FastForwardError::Conflict => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_BUILDING_FAST_FORWARD_CONFLICT",
+                "快进序号或基建时钟已变化；请核对是否已提交，不要直接重发",
+            ),
+            FastForwardError::Unavailable => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_BUILDING_FAST_FORWARD_UNAVAILABLE",
+                "快进未确认；用原序号重试不会重复快进",
+            ),
         })?;
     Ok(json_ok(rid, result))
 }
 
 async fn operator_backup<B: Backend>(
-    state: &State<B>, uid: &str, operation: BackupOperation, rid: &str,
+    state: &State<B>,
+    uid: &str,
+    operation: BackupOperation,
+    rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    let result = state.ctx.backend.operator_backup(uid, state.ctx.clock.server_time_seconds(), operation, rid).await.map_err(ApiError::delivery)?
+    let result = state
+        .ctx
+        .backend
+        .operator_backup(uid, state.ctx.clock.server_time_seconds(), operation, rid)
+        .await
+        .map_err(ApiError::delivery)?
         .map_err(|err| match err {
             BackupError::Invalid(message) => ApiError::invalid_param(message),
             BackupError::Missing(message) => ApiError::not_found(message),
-            BackupError::Conflict(message) => ApiError::new(StatusCode::CONFLICT, "ADMIN_BACKUP_CONFLICT", message),
-            BackupError::Storage => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_BACKUP_UNAVAILABLE", "存档备份暂不可用；请刷新列表和存档状态"),
+            BackupError::Conflict(message) => {
+                ApiError::new(StatusCode::CONFLICT, "ADMIN_BACKUP_CONFLICT", message)
+            }
+            BackupError::Storage => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_BACKUP_UNAVAILABLE",
+                "存档备份暂不可用；请刷新列表和存档状态",
+            ),
         })?;
     Ok(json_ok(rid, result))
 }
@@ -671,14 +905,28 @@ struct OperatorMailTarget {
 }
 
 async fn operator_mail<B: Backend>(
-    state: &State<B>, uid: &str, operation: MailOperation, rid: &str,
+    state: &State<B>,
+    uid: &str,
+    operation: MailOperation,
+    rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    let result = state.ctx.backend.operator_mail(uid, state.ctx.clock.server_time_seconds(), operation, rid).await.map_err(ApiError::delivery)?
+    let result = state
+        .ctx
+        .backend
+        .operator_mail(uid, state.ctx.clock.server_time_seconds(), operation, rid)
+        .await
+        .map_err(ApiError::delivery)?
         .map_err(|err| match err {
             MailError::Invalid(message) => ApiError::invalid_param(message),
             MailError::MissingPlayer => ApiError::not_found("目标玩家不存在"),
-            MailError::Conflict(message) => ApiError::new(StatusCode::CONFLICT, "ADMIN_MAIL_CONFLICT", message),
-            MailError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_MAIL_UNAVAILABLE", "邮箱暂不可用；发送失败时请用同一预览重试"),
+            MailError::Conflict(message) => {
+                ApiError::new(StatusCode::CONFLICT, "ADMIN_MAIL_CONFLICT", message)
+            }
+            MailError::Unavailable => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_MAIL_UNAVAILABLE",
+                "邮箱暂不可用；发送失败时请用同一预览重试",
+            ),
         })?;
     Ok(json_ok(rid, result))
 }
@@ -803,16 +1051,29 @@ const SAVE_TRACE_HEADER: &str = "x-dtnext-save-trace";
 
 fn save_trace_id<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
     // Do not let caller-supplied keys or arbitrary header text enter diagnostics.
-    if !matches!(key, "status" | "troop" | "inventory" | "shop" | "buildingOverview"
-        | "rlv2Overview" | "replayIndex" | "gachaHistory" | "journeyOverview") {
+    if !matches!(
+        key,
+        "status"
+            | "troop"
+            | "inventory"
+            | "shop"
+            | "buildingOverview"
+            | "rlv2Overview"
+            | "replayIndex"
+            | "gachaHistory"
+            | "journeyOverview"
+    ) {
         return None;
     }
     let headers_for_trace = headers.get_all(SAVE_TRACE_HEADER);
     let mut values = headers_for_trace.iter();
     let id = values.next()?.to_str().ok()?;
-    (values.next().is_none() && id.len() == 16
-        && id.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
-        .then_some(id)
+    (values.next().is_none()
+        && id.len() == 16
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
+    .then_some(id)
 }
 
 async fn partition<B: Backend>(
@@ -823,10 +1084,16 @@ async fn partition<B: Backend>(
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     let caller = require_read(state, headers)?;
-    let trace = (state.local_listener && caller.bearer).then(|| save_trace_id(headers, key)).flatten();
+    let trace = (state.local_listener && caller.bearer)
+        .then(|| save_trace_id(headers, key))
+        .flatten();
     let call = backend_call(state.ctx.backend.read_partition(
-        uid, key, state.ctx.clock.server_time_seconds(), trace,
-    )).await;
+        uid,
+        key,
+        state.ctx.clock.server_time_seconds(),
+        trace,
+    ))
+    .await;
     if let Some(id) = trace.filter(|_| call.is_err()) {
         tracing::debug!(trace_id = %id, partition = key, "desktop save reply unavailable");
     }
@@ -863,7 +1130,11 @@ async fn partition<B: Backend>(
             })
         }
     };
-    if let Some(timing) = read.timing.as_mut().filter(|timing| trace == Some(timing.id.as_str())) {
+    if let Some(timing) = read
+        .timing
+        .as_mut()
+        .filter(|timing| trace == Some(timing.id.as_str()))
+    {
         timing.response_json_us = json_us;
         tracing::debug!(trace_id = %timing.id, partition = key, response_json_us = ?json_us,
             "desktop save response decoding");
@@ -880,7 +1151,10 @@ fn catalog<B: Backend>(
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     require_read(state, headers)?;
-    let rows = state.ctx.catalog.entries(module)
+    let rows = state
+        .ctx
+        .catalog
+        .entries(module)
         .ok_or_else(|| ApiError::not_found("内容分类不存在"))?;
     let raw = query_param(query, "q").unwrap_or_default();
     if raw.chars().count() > 100 {
@@ -888,7 +1162,8 @@ fn catalog<B: Backend>(
     }
     let parse = |name, default| -> Result<usize, ApiError> {
         query_param(query, name).map_or(Ok(default), |value| {
-            value.parse::<usize>()
+            value
+                .parse::<usize>()
                 .map_err(|_| ApiError::invalid_param("limit 和 offset 必须是非负整数"))
         })
     };
@@ -897,7 +1172,8 @@ fn catalog<B: Backend>(
     let needle = raw.trim().to_lowercase();
     let matching = rows.iter().filter(|entry| {
         needle.is_empty()
-            || [&entry.id, &entry.name, &entry.kind].iter()
+            || [&entry.id, &entry.name, &entry.kind]
+                .iter()
                 .any(|value| value.to_lowercase().contains(&needle))
     });
     let total = matching.clone().count();
@@ -1026,7 +1302,11 @@ struct Caller {
 
 impl Caller {
     fn is_operator(&self) -> bool {
-        self.bearer || self.session.as_ref().is_some_and(|session| session.role == Role::Operator)
+        self.bearer
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.role == Role::Operator)
     }
 }
 
@@ -1215,7 +1495,10 @@ async fn read_body(body: Incoming, max: usize) -> Result<Bytes, ApiError> {
     Ok(collected.to_bytes())
 }
 
-fn parse_input<T: serde::de::DeserializeOwned + 'static>(body: &[u8], message: &str) -> Result<T, ApiError> {
+fn parse_input<T: serde::de::DeserializeOwned + 'static>(
+    body: &[u8],
+    message: &str,
+) -> Result<T, ApiError> {
     dtnext_json::from_slice(body).map_err(|_| ApiError::invalid_param(message))
 }
 
@@ -1398,10 +1681,13 @@ impl ApiError {
         match error {
             ControlError::Unavailable => Self::shard_unavailable(),
             ControlError::NotAdmitted => Self::new(
-                StatusCode::SERVICE_UNAVAILABLE, "ADMIN_WRITE_NOT_SENT", "写入未提交，控制通道暂不可用。",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_WRITE_NOT_SENT",
+                "写入未提交，控制通道暂不可用。",
             ),
             ControlError::OutcomeUnknown => Self::new(
-                StatusCode::SERVICE_UNAVAILABLE, "ADMIN_WRITE_OUTCOME_UNKNOWN",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_WRITE_OUTCOME_UNKNOWN",
                 "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。",
             ),
         }

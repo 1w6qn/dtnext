@@ -1,5 +1,5 @@
-use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 pub use dtnext_ops::capture::{CaptureIngest, CaptureIngestItem};
+use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 pub use dtnext_ops::control::{
     PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
 };
@@ -50,7 +50,7 @@ macro_rules! player_edits {
             operator_backup(now: i64, operation: dtnext_ops::backup::BackupOperation, request_id: &str)
                 -> dtnext_ops::backup::BackupResult => OperatorBackup, !matches!(&operation, dtnext_ops::backup::BackupOperation::List | dtnext_ops::backup::BackupOperation::Write(dtnext_ops::backup::BackupAction::Preview { .. }));
             operator_mail(now: i64, operation: dtnext_ops::mail::MailOperation, request_id: &str)
-                -> dtnext_ops::mail::MailResult => OperatorMail, !matches!(&operation, dtnext_ops::mail::MailOperation::List { .. } | dtnext_ops::mail::MailOperation::Preview(_));
+                -> dtnext_ops::mail::MailResult => OperatorMail, !matches!(&operation, dtnext_ops::mail::MailOperation::List { .. } | dtnext_ops::mail::MailOperation::Templates | dtnext_ops::mail::MailOperation::Preview(_));
         }
     };
 }
@@ -71,7 +71,11 @@ pub trait Backend: Send + Sync {
     async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     async fn read_partition(
-        &self, uid: &str, key: &str, now: i64, trace_id: Option<&str>,
+        &self,
+        uid: &str,
+        key: &str,
+        now: i64,
+        trace_id: Option<&str>,
     ) -> Result<PartitionRead, BackendError>;
     async fn stronghold_admin(
         &self,
@@ -80,19 +84,29 @@ pub trait Backend: Send + Sync {
     ) -> ControlReply<dtnext_ops::stronghold::Result>;
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, phase_now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
+        &self,
+        uid: &str,
+        now: i64,
+        phase_now: i64,
+        edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
     ) -> ControlReply<dtnext_ops::stronghold::SaveResult>;
 
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
     async fn friend_edit(
-        &self, uid: &str, clock: dtnext_config::clock::Clock, operation: &serde_json::Value,
+        &self,
+        uid: &str,
+        clock: dtnext_config::clock::Clock,
+        operation: &serde_json::Value,
     ) -> ControlReply<Result<(), String>>;
 
     async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;
 
     async fn earned_progress(
-        &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
+        &self,
+        uid: &str,
+        now: i64,
+        input: Option<dtnext_ops::earned_progress::Claim>,
     ) -> ControlReply<dtnext_ops::earned_progress::Result>;
 
     async fn import_save(

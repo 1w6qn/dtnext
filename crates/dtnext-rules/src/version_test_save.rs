@@ -1,11 +1,11 @@
 //! 由当前内容表构造独立测试服的初始存档；不借用玩家数据或发放真实购买凭证。
 
-use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    patch_default_skin, CHARACTER_TABLE,
-    CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, load_max_favor,
+    CHAR_PATCH_TABLE, CHARACTER_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER, load_max_favor,
+    patch_default_skin,
 };
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, UNIEQUIP_TABLE};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER, UNIEQUIP_TABLE};
 
 mod activity_completion;
 mod advanced_completion;
@@ -20,9 +20,9 @@ mod progress;
 mod rlv2_completion;
 mod sandbox_completion;
 mod shop_operator_completion;
+mod special_operator_completion;
 mod standard_completion;
 mod story_completion;
-mod special_operator_completion;
 
 const MATERIAL_STOCK: i64 = 9_999;
 
@@ -127,7 +127,9 @@ fn profile(
 }
 
 fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>> {
-    let mut keys = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).or_internal("测试账号缺少干员表索引")?;
+    let mut keys = package
+        .keys(CHARACTER_TABLE, CHARS_CONTAINER)
+        .or_internal("测试账号缺少干员表索引")?;
     keys.sort();
     let mut modules = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut module_ids = package
@@ -137,15 +139,17 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
     for id in module_ids {
         let row = some_or!(package.record(UNIEQUIP_TABLE, "EquipDict", &id), continue);
         let base = some_or!(row.nonempty_str("CharId"), continue);
-        let template = row.nonempty_str("TmplId")
-            .unwrap_or(base);
+        let template = row.nonempty_str("TmplId").unwrap_or(base);
         modules.entry(template.to_owned()).or_default().push(id);
     }
 
     let mut roster = Vec::new();
     let favor = load_max_favor(package).or_internal("满配模板缺少内容包信赖上限")?;
     for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
-        let def = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
+        let def = some_or!(
+            package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id),
+            continue
+        );
         if def.bool("IsNotObtainable") == Some(true) {
             continue;
         }
@@ -202,7 +206,8 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
         }
 
         // 存档从零记录已提升的次数；没有潜能的干员有空的升级表，不是缺省满五次。
-        let potential = def.i64("MaxPotentialLevel")
+        let potential = def
+            .i64("MaxPotentialLevel")
             .or_else(|| i64::try_from(def.list("PotentialRanks")?.len()).ok())
             .filter(|&rank| rank >= 0)
             .ok_or_else(|| RuleError::internal(format!("测试账号缺少有效潜能配置：{id}")))?;
@@ -231,20 +236,28 @@ pub enum SaveTemplate {
 }
 
 pub fn save_template(
-    kind: SaveTemplate, package: Option<&Package>, now: i64,
+    kind: SaveTemplate,
+    package: Option<&Package>,
+    now: i64,
 ) -> RuleResult<PlayerState> {
     save_template_with_shop(kind, package, None, now)
 }
 
 pub fn save_template_with_shop(
-    kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
+    kind: SaveTemplate,
+    package: Option<&Package>,
+    shop: Option<&crate::ShopTables>,
+    now: i64,
 ) -> RuleResult<PlayerState> {
     save_template_with_shop_tables(kind, package, shop, None, now)
 }
 
 pub fn save_template_with_shop_tables(
-    kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>,
-    event_shop: Option<&crate::TemplateShopTables>, now: i64,
+    kind: SaveTemplate,
+    package: Option<&Package>,
+    shop: Option<&crate::ShopTables>,
+    event_shop: Option<&crate::TemplateShopTables>,
+    now: i64,
 ) -> RuleResult<PlayerState> {
     let mut state = match kind {
         SaveTemplate::NewPlayer => {
@@ -253,16 +266,22 @@ pub fn save_template_with_shop_tables(
             crate::onboarding::mark_new(&mut state)?;
             state
         }
-        SaveTemplate::Maxed => maxed_seed(package
-            .or_bad_request("Maxed template requires a content package")?, shop, event_shop, now)?,
+        SaveTemplate::Maxed => maxed_seed(
+            package.or_bad_request("Maxed template requires a content package")?,
+            shop,
+            event_shop,
+            now,
+        )?,
     };
     crate::story_review::ensure_initialized(&mut state)?;
     Ok(state)
 }
 
 fn maxed_seed(
-    package: &Package, shop: Option<&crate::ShopTables>,
-    event_shop: Option<&crate::TemplateShopTables>, now: i64,
+    package: &Package,
+    shop: Option<&crate::ShopTables>,
+    event_shop: Option<&crate::TemplateShopTables>,
+    now: i64,
 ) -> RuleResult<PlayerState> {
     let base_ready_at = base_entitlements::scenario_start(now);
     let registered_at = standard_completion::registration_start(base_ready_at);
@@ -280,7 +299,9 @@ fn maxed_seed(
         dex.keys().next().or_internal("测试账号没有可获取干员")?
     };
     let mut inventory = Map::new();
-    let keys = package.keys(ITEM_TABLE, ITEMS_CONTAINER).or_internal("测试账号缺少道具表索引")?;
+    let keys = package
+        .keys(ITEM_TABLE, ITEMS_CONTAINER)
+        .or_internal("测试账号缺少道具表索引")?;
     for id in keys {
         if matches!(
             dtnext_rules_core::item::item_type_name(package, &id).as_deref(),
@@ -290,13 +311,19 @@ fn maxed_seed(
         }
     }
     if let Some(shop) = shop.filter(|_| inventory.contains_key("4006")) {
-        let red_currency = shop_operator_completion::starting_red_currency(shop, now, MATERIAL_STOCK);
+        let red_currency =
+            shop_operator_completion::starting_red_currency(shop, now, MATERIAL_STOCK);
         inventory.insert("4006".to_owned(), json!(red_currency));
     }
     let levels = dtnext_rules_core::gamedata::player_levels(package);
-    let authored = levels.as_ref().as_ref().or_internal("Content does not define the maximum level and AP")?;
+    let authored = levels
+        .as_ref()
+        .as_ref()
+        .or_internal("Content does not define the maximum level and AP")?;
     let doctor_level = authored.max();
-    let max_ap = authored.ap(doctor_level).or_internal("Content does not define the maximum level and AP")?;
+    let max_ap = authored
+        .ap(doctor_level)
+        .or_internal("Content does not define the maximum level and AP")?;
     let mut seed = PlayerState::default_minimal();
     let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
         .map_err(|err| RuleError::internal(err.to_string()))?;
@@ -311,8 +338,16 @@ fn maxed_seed(
     );
     save["troop"]["curCharInstId"] = json!(chars.len() + 1);
     save["troop"]["chars"] = Value::Object(chars);
-    for (id, name) in [("0", "编队 1"), ("1", "编队 2"), ("2", "编队 3"), ("3", "编队 4")] {
-        if let Some(squad) = save["troop"]["squads"].get_mut(id).filter(|row| row.is_object()) {
+    for (id, name) in [
+        ("0", "编队 1"),
+        ("1", "编队 2"),
+        ("2", "编队 3"),
+        ("3", "编队 4"),
+    ] {
+        if let Some(squad) = save["troop"]["squads"]
+            .get_mut(id)
+            .filter(|row| row.is_object())
+        {
             squad["name"] = json!(name);
         }
     }
@@ -338,5 +373,6 @@ fn maxed_seed(
     }
     special_operator_completion::seed(&mut state, package, now)?;
     medal_seed::seed(&mut state, package, now)?;
+    crate::mail::seed_template_archive(&mut state, package, registered_at, now)?;
     Ok(state)
 }

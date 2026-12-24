@@ -40,6 +40,10 @@ pub mod mail {
         pub content: String,
         pub expire_days: i64,
         #[serde(default)]
+        pub sender_id: String,
+        #[serde(default)]
+        pub collection_id: String,
+        #[serde(default)]
         pub items: Vec<MailAttachment>,
     }
 
@@ -48,12 +52,15 @@ pub mod mail {
     pub struct MailAttachment {
         pub id: String,
         pub count: i64,
+        #[serde(default, rename = "expiresAt")]
+        pub expires_at: Option<i64>,
     }
 
     pub enum MailOperation {
         List {
             offset: usize,
         },
+        Templates,
         Preview(MailDraft),
         Update {
             id: i64,

@@ -135,6 +135,12 @@ impl ShardWorker {
                 .map(|p| snapshot(&mut p.player))
                 .transpose()?;
             verify_origin(&result, previous.as_ref())?;
+            if result.origin.is_some() {
+                if let Some(previous) = previous.as_ref() {
+                    dtnext_rules::mail::preserve_local_archive(&mut state, previous)
+                        .map_err(|_| Invalid("本地邮件夹记录无法安全合并"))?;
+                }
+            }
             return preview(&mut state, result, previous);
         }
 
@@ -150,6 +156,11 @@ impl ShardWorker {
                         return Err(Conflict("本地存档已发生变化，请重新预览后确认"));
                     }
                 }
+            }
+            if result.origin.is_some() {
+                let previous = snapshot(&mut player.player)?;
+                dtnext_rules::mail::preserve_local_archive(&mut state, &previous)
+                    .map_err(|_| Invalid("本地邮件夹记录无法安全合并"))?;
             }
             state.prepare_replacement_delta(&player.player)?;
         }
@@ -190,6 +201,7 @@ fn prepare_candidate(
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let mut input: Value = dtnext_json::from_slice(bytes).map_err(|_| Invalid("存档 JSON 无效"))?;
     let mut origin = None;
+    let mut supplied_mail_archive = None;
     if input.get("user").is_some() {
         if input
             .get("result")
@@ -204,6 +216,10 @@ fn prepare_candidate(
                 return Err(Invalid("官服快照未成功读取"));
             }
             origin = Some(source);
+            supplied_mail_archive = input
+                .get("mailCollection")
+                .filter(|value| !value.is_null())
+                .cloned();
         }
         input = input["user"].take();
     }
@@ -280,6 +296,10 @@ fn prepare_candidate(
             &["dnExt", "officialImport"],
             serde_json::to_value(source).map_err(anyhow::Error::from)?,
         )?;
+    }
+    if let Some(archive) = supplied_mail_archive.as_ref() {
+        dtnext_rules::mail::merge_archive_snapshot(&mut state, archive)
+            .map_err(|_| Invalid("官服邮件夹快照无法安全导入"))?;
     }
     state.clear_dirty();
     Ok((
@@ -360,6 +380,10 @@ fn stats(value: &Value) -> SaveImportStats {
                 .filter(|row| row.as_i64().unwrap_or_default() > 0)
                 .count()
         }),
+        mail_collections: value
+            .pointer("/dnExt/mailCollection/collections")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len),
         gold: status["gold"].as_i64(),
         orundum: status["diamondShard"].as_i64(),
         android_diamond: status["androidDiamond"].as_i64(),

@@ -1,12 +1,14 @@
 // 邮件元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
 
-mod birthday;
-pub use birthday::birthday_archive_for_delivery;
+mod archive;
+pub use archive::{merge_archive_snapshot, preserve_local_archive};
+mod history;
+pub use archive::{MailArchiveCatalog, archive_catalog, archive_for_delivery};
+pub use history::{archive_entry, manual_templates, seed_template_archive};
 
 pub const TYPE_FROM_PERSON: &str = "FROM_PERSON";
 pub const TYPE_FROM_SYSTEM: &str = "FROM_SYSTEM";
@@ -24,6 +26,8 @@ pub struct MailReward {
     pub id: String,
     #[serde(default)]
     pub count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 impl MailReward {
@@ -32,6 +36,7 @@ impl MailReward {
             ty: item_type.into(),
             id: id.into(),
             count,
+            expires_at: None,
         }
     }
 }
@@ -89,11 +94,7 @@ fn mail_route_ordinal(raw: &str) -> i64 {
 }
 
 fn mail_route_name(code: i64) -> &'static str {
-    if code == 1 {
-        "TO_MONTHLYSUB"
-    } else {
-        "NORMAL"
-    }
+    if code == 1 { "TO_MONTHLYSUB" } else { "NORMAL" }
 }
 
 /// 线上使用序号，种子模板也可填写枚举名。
@@ -132,11 +133,37 @@ fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::E
     Ok(WireEnum::deserialize(de)?.resolve(mail_route_name))
 }
 
+fn ser_archive_kind<S: serde::Serializer>(value: &i64, ser: S) -> Result<S::Ok, S::Error> {
+    match value {
+        0 => ser.serialize_str("NORMAL"),
+        1 => ser.serialize_str("BIRTHDAY"),
+        2 => ser.serialize_str("OPEN_SERVER"),
+        _ => Err(serde::ser::Error::custom("unknown archive kind")),
+    }
+}
+
+fn de_archive_kind<'de, D: serde::Deserializer<'de>>(de: D) -> Result<i64, D::Error> {
+    let kind = match WireEnum::deserialize(de)? {
+        WireEnum::Code(code) => Some(code),
+        WireEnum::Name(name) => match name.as_str() {
+            "NORMAL" => Some(0),
+            "BIRTHDAY" => Some(1),
+            "OPEN_SERVER" => Some(2),
+            _ => None,
+        },
+    };
+    kind.filter(|value| (0..=2).contains(value))
+        .ok_or_else(|| serde::de::Error::custom("unknown archive kind"))
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailArchiveItem {
     pub id: String,
-    #[serde(rename = "type")]
+    #[serde(
+        rename = "type",
+        serialize_with = "ser_archive_kind",
+        deserialize_with = "de_archive_kind"
+    )]
     pub kind: i64,
     pub sort_id: i64,
     pub display_receive_ts: i64,
@@ -264,7 +291,9 @@ impl MailItem {
             state: 0,
             style: template.style.clone(),
             collection_id: template.collection_id.clone(),
-            archive_extra: template.archive_extra.as_ref()
+            archive_extra: template
+                .archive_extra
+                .as_ref()
                 .filter(|entry| entry.matches(&template.collection_id))
                 .cloned(),
         }
@@ -300,7 +329,7 @@ pub struct MailMetaInfo {
     #[serde(rename = "createTime", alias = "createAt", default)]
     pub create_time: i64,
     #[serde(default)]
-    pub has_item: i64,
+    pub has_item: bool,
     #[serde(
         rename = "type",
         alias = "mailType",
@@ -382,42 +411,107 @@ fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option
 }
 
 /// 元信息和发放共用静态判定。None 为普通附件，Err 为缺少发放依据的配置。
-fn attachment_expiry(
+pub fn reward_kind(package: &dtnext_data::Package, id: &str) -> Option<String> {
+    dtnext_rules_core::item::item_type_name(package, id)
+        .or_else(|| {
+            package
+                .record("character_table", "Characters", id)
+                .map(|_| "CHAR".to_owned())
+        })
+        .or_else(|| {
+            [
+                "CHAR_SKIN",
+                "HOME_BACKGROUND",
+                "NAME_CARD_SKIN",
+                "PLAYER_AVATAR",
+            ]
+            .into_iter()
+            .find(|kind| dtnext_rules_core::gallery::item_definition(package, kind, id).is_some())
+            .map(str::to_owned)
+        })
+        .or_else(|| {
+            let root = package.root_record(
+                "building_data",
+                dtnext_rules_core::tables::BUILDING_ROOT_CLASS,
+            )?;
+            root.table("CustomData")?
+                .dict_record("Furnitures", id)
+                .map(|_| "FURN".to_owned())
+        })
+}
+
+pub fn attachment_expiry(
     package: &dtnext_data::Package,
-    id: &str,
-    kind: &str,
-    count: i64,
+    item: &MailReward,
 ) -> RuleResult<Option<i64>> {
-    if id.trim().is_empty() || count <= 0 || matches!(kind.trim(), "" | "NONE") {
-        return Err(RuleError::internal("邮件附件的物品定义或数量无效"));
-    }
-    let catalog_type = package
-        .record(ITEM_TABLE, ITEMS_CONTAINER, id)
-        .and_then(|row| row.i64("ItemType"))
-        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    if ticket_source(kind).is_some() || catalog_type.and_then(ticket_source).is_some() {
-        RuleError::internal_if(catalog_type != Some(kind), "邮件附件的寻访券类型与内容包不符")?;
-        let expiry = ticket_expiry(package, id, kind).or_internal("邮件附件的寻访券缺少有效配置或期限")?;
+    let (id, kind, count) = (item.id.as_str(), item.ty.as_str(), item.count);
+    RuleError::internal_if(
+        id.trim().is_empty() || count <= 0 || matches!(kind, "" | "NONE"),
+        "邮件附件无效",
+    )?;
+    let catalog_type = reward_kind(package, id);
+    if ticket_source(kind).is_some() || catalog_type.as_deref().and_then(ticket_source).is_some() {
+        RuleError::internal_if(
+            catalog_type.as_deref() != Some(kind),
+            "寻访票内容包类型不一致",
+        )?;
+        let expiry = ticket_expiry(package, id, kind).or_internal("邮件寻访票缺少原生有效期")?;
+        RuleError::internal_if(
+            item.expires_at.is_some_and(|value| value != expiry),
+            "不可修改原生限时寻访票有效期",
+        )?;
         return Ok(Some(expiry));
     }
-    // 信件有效期不能当作理智药时长。次生预案专用包会直接展开，不生成消耗品实例。
+    if kind == "AP_ITEM" {
+        RuleError::internal_if(
+            catalog_type.as_deref() != Some(kind)
+                || history::historical_ap(id).is_none()
+                || item.expires_at.is_some(),
+            "历史理智道具缺少发放规则",
+        )?;
+        return Ok(None);
+    }
     let immediate_pack = kind == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK;
     if !immediate_pack
         && (dtnext_rules_core::item::is_consumable_type(kind)
-            || catalog_type.is_some_and(dtnext_rules_core::item::is_consumable_type))
+            || catalog_type
+                .as_deref()
+                .is_some_and(dtnext_rules_core::item::is_consumable_type))
     {
-        return Err(RuleError::internal("邮件消耗品缺少可核验的发放期限"));
+        RuleError::internal_if(
+            catalog_type.as_deref() != Some(kind),
+            "邮件附件与内容包不一致",
+        )?;
+        let permanent_ap = kind == "AP_SUPPLY"
+            && package
+                .record(ITEM_TABLE, "ApSupplies", id)
+                .is_some_and(|row| !row.bool("HasTs").unwrap_or(false));
+        if permanent_ap {
+            RuleError::internal_if(
+                item.expires_at.is_some_and(|value| value != -1),
+                "永久理智道具不能附加限时",
+            )?;
+            return Ok(Some(-1));
+        }
+        let deadline = item
+            .expires_at
+            .filter(|n| *n > 0)
+            .or_internal("邮件消耗品需明确独立的附件有效期限")?;
+        return Ok(Some(deadline));
     }
+    RuleError::internal_if(item.expires_at.is_some(), "普通邮件附件不应携带有效期限")?;
     Ok(None)
 }
-
 impl MailItem {
     /// 一封信只能整封发放；任一券先到期，则整封不再可领，原信及附件仍可查阅。
-    pub fn claim_deadline(&self, package: Option<&dtnext_data::Package>) -> RuleResult<Option<i64>> {
+    pub fn claim_deadline(
+        &self,
+        package: Option<&dtnext_data::Package>,
+    ) -> RuleResult<Option<i64>> {
         let mut deadline = (self.expire_at > 0).then_some(self.expire_at);
         if let Some(package) = package {
             for item in &self.items {
-                if let Some(end) = attachment_expiry(package, &item.id, &item.ty, item.count)? {
+                if let Some(end) = attachment_expiry(package, item)?.filter(|end| *end > 0) {
                     deadline = Some(deadline.map_or(end, |earlier| earlier.min(end)));
                 }
             }
@@ -430,35 +524,53 @@ pub fn grant_claim_rewards(
     state: &mut dtnext_state::PlayerState,
     package: &dtnext_data::Package,
     now: i64,
-    rewards: &[dtnext_rules_core::reward::RewardBundle],
+    rewards: &[MailReward],
 ) -> RuleResult<dtnext_rules_core::reward::GrantOutcome> {
-    use dtnext_rules_core::item::consumable::{self, GrantSource};
-    use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
+    use crate::grant::{GrantOutcome, grant_rewards_with_chars, merge_item, merge_items};
     use crate::{GrantedItem, RuleError};
+    use dtnext_rules_core::item::consumable::{self, GrantSource};
 
     let mut out = GrantOutcome::default();
     for reward in rewards {
-        if let Some(expiry) =
-            attachment_expiry(package, &reward.id, &reward.item_type, reward.count)?
-        {
-            RuleError::reject_if(now >= expiry, "邮件内的寻访券已过期")?;
-            consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
+        if let Some(expiry) = attachment_expiry(package, reward)? {
+            RuleError::reject_if(expiry > 0 && now >= expiry, "邮件内的寻访券已过期")?;
+            consumable::grant(
+                state,
+                &reward.id,
+                reward.count,
+                expiry,
+                GrantSource::Activity,
+            )?;
             merge_item(
                 &mut out.items,
                 GrantedItem {
                     id: reward.id.clone(),
                     count: reward.count,
-                    ty: reward.item_type.clone(),
+                    ty: reward.ty.clone(),
                 },
             );
             out.reward_items.push(serde_json::json!({
-                "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": null,
+                "id": reward.id, "count": reward.count, "type": reward.ty, "charGet": null,
             }));
+        } else if reward.ty == "AP_ITEM" {
+            let ap = history::historical_ap(&reward.id)
+                .and_then(|value| value.checked_mul(reward.count))
+                .or_internal("历史理智数量无效")?;
+            dtnext_rules_core::item::grant_ap(state, Some(package), now, ap)?;
+            let item = GrantedItem {
+                id: reward.id.clone(),
+                count: reward.count,
+                ty: reward.ty.clone(),
+            };
+            out.reward_items
+                .push(crate::grant::reward_item_without_char(&item));
+            merge_item(&mut out.items, item);
         } else {
+            let bundle = RewardBundle::new(&reward.id, reward.count, &reward.ty);
             let grant =
-                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
-            if reward.item_type == "CHAR" && grant.reward_items.len() as i64 != reward.count {
-                return Err(RuleError::internal("邮件干员附件数量无法完整发放"));
+                grant_rewards_with_chars(state, package, now, std::slice::from_ref(&bundle))?;
+            if reward.ty == "CHAR" && grant.reward_items.len() as i64 != reward.count {
+                return Err(RuleError::internal("邮件干员附件未完整发放"));
             }
             merge_items(&mut out.items, grant.items);
             out.reward_items.extend(grant.reward_items);
@@ -477,24 +589,36 @@ pub fn meta_window(
     let mut until: Option<i64> = None;
     let mut meta = Vec::with_capacity(list.len());
     for mail in list {
-        let has_item = mail.has_attachment() && match mail.claim_deadline(package) {
-            Err(_) => false,
-            Ok(None) => true,
-            Ok(Some(end)) if end <= now => {
-                from = from.max(end);
-                false
-            }
-            Ok(Some(end)) => {
-                until = Some(until.map_or(end, |next| next.min(end)));
-                true
-            }
-        };
+        if mail.expired(now) {
+            from = from.max(mail.expire_at);
+            continue;
+        }
+        if mail.expire_at > 0 {
+            until = Some(until.map_or(mail.expire_at, |end| end.min(mail.expire_at)));
+        }
+        let has_item = mail.has_attachment()
+            && match mail.claim_deadline(package) {
+                Err(_) => false,
+                Ok(None) => true,
+                Ok(Some(end)) if end <= now => {
+                    from = from.max(end);
+                    false
+                }
+                Ok(Some(end)) => {
+                    until = Some(until.map_or(end, |next| next.min(end)));
+                    true
+                }
+            };
         meta.push(MailMetaInfo {
             mail_id: mail.mail_id,
-            survey_mail_id: if mail.is_survey() { mail.survey_id() } else { String::new() },
+            survey_mail_id: if mail.is_survey() {
+                mail.survey_id()
+            } else {
+                String::new()
+            },
             state: mail.state,
             create_time: mail.create_at,
-            has_item: i64::from(has_item),
+            has_item,
             ty: mail.ty.clone(),
         });
     }
@@ -506,8 +630,11 @@ pub fn mailbox(
     mail_ids: &[i64],
     sys_mail_ids: &[i64],
     survey_mail_ids: &[String],
+    now: i64,
 ) -> Vec<MailItem> {
-    list.retain(|mail| matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids));
+    list.retain(|mail| {
+        !mail.expired(now) && matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids)
+    });
     list
 }
 
@@ -551,13 +678,18 @@ pub fn receive_all(
         let status = if mail.receive_at != -1 {
             "already"
         } else if mail.expired(now)
-            || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end) {
+            || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end)
+        {
             "expired"
         } else {
             "credited"
         };
-        claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
-        if status != "credited" { continue; }
+        claim
+            .batch_rows
+            .push((normalize_type(&mail.ty), mail.mail_id, status));
+        if status != "credited" {
+            continue;
+        }
         mail.receive_at = now;
         mail.state = 1;
         claim.claims.push((mail.mail_id, now));

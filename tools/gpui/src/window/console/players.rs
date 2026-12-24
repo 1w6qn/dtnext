@@ -33,6 +33,9 @@ pub(super) struct Players {
     seconds: Entity<InputState>,
     remark: Entity<InputState>,
     draft: Option<mail::Draft>,
+    mail_templates: Value,
+    mail_template_query: Entity<InputState>,
+    mail_template_page: usize,
     expanded: Option<i64>,
     pending_mail: HashMap<String, Value>,
     pending_backup: HashMap<String, Value>,
@@ -79,6 +82,18 @@ impl Players {
             },
         )
         .detach();
+        let mail_template_query = field("搜索邮件标题或历史日期", w, cx);
+        cx.subscribe_in(
+            &mail_template_query,
+            w,
+            |app, _, event: &gpui_component::input::InputEvent, _, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    app.players.mail_template_page = 0;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         Self {
             query,
             results: Value::Null,
@@ -93,6 +108,9 @@ impl Players {
             seconds: cx.new(|c| InputState::new(w, c).default_value("3600")),
             remark: field("备份备注（可选）", w, cx),
             draft: None,
+            mail_templates: Value::Null,
+            mail_template_query,
+            mail_template_page: 0,
             expanded: None,
             pending_mail: HashMap::new(),
             pending_backup: HashMap::new(),
@@ -164,6 +182,8 @@ impl Players {
     ) {
         if self.meta["uid"] != meta["uid"] {
             self.draft = None;
+            self.mail_templates = Value::Null;
+            self.mail_template_page = 0;
             self.show_more = false;
             self.remark.update(cx, |s, c| s.set_value("", w, c));
             self.target.update(cx, |s, c| {

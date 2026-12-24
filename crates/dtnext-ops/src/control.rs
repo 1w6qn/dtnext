@@ -90,6 +90,7 @@ pub struct SaveImportStats {
     pub elite2: usize,
     pub cleared_stages: usize,
     pub item_types: usize,
+    pub mail_collections: usize,
     pub gold: Option<i64>,
     pub orundum: Option<i64>,
     pub android_diamond: Option<i64>,

@@ -7,6 +7,8 @@ mod mail {
         content: Entity<InputState>,
         items: Entity<InputState>,
         days: Entity<InputState>,
+        sender: Entity<InputState>,
+        collection: String,
     }
 
     impl Draft {
@@ -15,10 +17,17 @@ mod mail {
                 .as_i64()
                 .zip(entry["createdAt"].as_i64())
                 .map(|(to, from)| ((to - from + 43200) / 86400).clamp(1, 90))
+                .or_else(|| entry["expireDays"].as_i64())
                 .unwrap_or(30);
             let items = list(&entry["items"])
                 .iter()
-                .map(|i| format!("{} {}", string(&i["id"]), i["count"]))
+                .map(|i| {
+                    let mut line = format!("{} {}", string(&i["id"]), i["count"]);
+                    if let Some(end) = i["expiresAt"].as_i64().filter(|end| *end > 0) {
+                        line.push_str(&format!(" {end}"));
+                    }
+                    line
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             Self {
@@ -37,10 +46,16 @@ mod mail {
                 items: cx.new(|c| {
                     InputState::new(w, c)
                         .auto_grow(2, 5)
-                        .placeholder("附件每行填写物品 ID 和数量，例如 4001 1000")
+                        .placeholder("附件每行：物品 ID 数量 [独立过期时刻：Unix秒或RFC3339]")
                         .default_value(items)
                 }),
                 days: cx.new(|c| InputState::new(w, c).default_value(days.to_string())),
+                sender: cx.new(|c| {
+                    InputState::new(w, c)
+                        .placeholder("发件人原生ID（空为罗德岛）")
+                        .default_value(string(&entry["senderId"]).to_owned())
+                }),
+                collection: string(&entry["collectionId"]).to_owned(),
             }
         }
 
@@ -60,8 +75,20 @@ mod mail {
                     .next()
                     .and_then(|n| n.parse::<i64>().ok())
                     .context("附件每行填写物品 ID 和数量")?;
+                let expires = fields
+                    .next()
+                    .map(|value| {
+                        value
+                            .parse::<i64>()
+                            .or_else(|_| {
+                                chrono::DateTime::parse_from_rfc3339(value)
+                                    .map(|date| date.timestamp())
+                            })
+                            .context("附件期限填写Unix秒或RFC3339时间")
+                    })
+                    .transpose()?;
                 ensure!(fields.next().is_none(), "每行只能填写一项附件");
-                items.push(json!({"id":id,"count":count}));
+                items.push(json!({"id":id,"count":count,"expiresAt":expires}));
             }
             let days = self
                 .days
@@ -73,7 +100,7 @@ mod mail {
             Ok(json!({
                 "subject":self.subject.read(cx).value().as_str(),
                 "content":self.content.read(cx).value().as_str(),
-                "expireDays":days,"items":items
+                "expireDays":days,"items":items,"senderId":self.sender.read(cx).value().as_str(),"collectionId":self.collection
             }))
         }
     }
@@ -93,7 +120,14 @@ mod mail {
                 } else {
                     format!("{name} [{id}]")
                 };
-                format!("{title} × {}", item["count"])
+                {
+                    let expiry = item["expiresAt"]
+                        .as_i64()
+                        .filter(|end| *end > 0)
+                        .map(|_| format!("（截止{}）", date(&item["expiresAt"])))
+                        .unwrap_or_default();
+                    format!("{title} × {}{expiry}", item["count"])
+                }
             })
             .collect::<Vec<_>>()
             .join("、")
@@ -175,6 +209,30 @@ mod mail {
                                 )),
                         );
                 } else if let Some(draft) = &v.draft {
+                    if !draft.collection.is_empty() {
+                        body = body.child(
+                            row()
+                                .gap(px(8.))
+                                .child(label(
+                                    format!("原生盖戳：{}", draft.collection),
+                                    14.,
+                                    p.muted,
+                                ))
+                                .child(command(
+                                    "unstamp-mail",
+                                    "",
+                                    "取消盖戳（可自由修改）",
+                                    false,
+                                    p,
+                                    cx,
+                                    |a, _, _| {
+                                        if let Some(draft) = a.players.draft.as_mut() {
+                                            draft.collection.clear();
+                                        }
+                                    },
+                                )),
+                        );
+                    }
                     body = body
                         .child(bold(
                             draft
@@ -184,6 +242,7 @@ mod mail {
                             16.,
                             p.text,
                         ))
+                        .child(Input::new(&draft.sender))
                         .child(Input::new(&draft.subject))
                         .child(Input::new(&draft.content))
                         .child(Input::new(&draft.items))
@@ -213,6 +272,15 @@ mod mail {
                         );
                 } else {
                     bar = bar.child(command(
+                        "mail-templates",
+                        "mail",
+                        "历史邮件与模板",
+                        false,
+                        p,
+                        cx,
+                        Self::load_mail_templates,
+                    ));
+                    bar = bar.child(command(
                         "new-mail",
                         "mail",
                         "新建邮件",
@@ -222,6 +290,106 @@ mod mail {
                         |a, w, c| a.players.draft = Some(Draft::new(&Value::Null, w, c)),
                     ));
                 }
+            }
+            if v.draft.is_none() && !v.mail_templates.is_null() && pending.is_none() {
+                let query = v.mail_template_query.read(cx).value().trim().to_lowercase();
+                let filtered: Vec<_> = list(&v.mail_templates["entries"])
+                    .iter()
+                    .filter(|entry| {
+                        query.is_empty()
+                            || [
+                                "subject",
+                                "key",
+                                "historyDate",
+                                "eligibility",
+                                "historicalSender",
+                            ]
+                            .iter()
+                            .any(|key| string(&entry[*key]).to_lowercase().contains(&query))
+                    })
+                    .collect();
+                let page = v
+                    .mail_template_page
+                    .min(filtered.len().saturating_sub(1) / 12);
+                body = body.child(row().gap(px(8.)).child(edit(&v.mail_template_query)).child(
+                    command(
+                        "close-mail-templates",
+                        "",
+                        "关闭",
+                        false,
+                        p,
+                        cx,
+                        |a, _, _| a.players.mail_templates = Value::Null,
+                    ),
+                ));
+                body = body.child(label(
+                    format!(
+                        "历史公开目录，共 {} 封；选入草稿后仍须确认，目录不是该玩家已收记录。",
+                        filtered.len()
+                    ),
+                    14.,
+                    p.muted,
+                ));
+                let mut pager = row().gap(px(8.));
+                if page > 0 {
+                    pager = pager.child(command(
+                        "mt-prev",
+                        "",
+                        "上一页",
+                        false,
+                        p,
+                        cx,
+                        move |a, _, _| a.players.mail_template_page = page - 1,
+                    ));
+                }
+                if (page + 1) * 12 < filtered.len() {
+                    pager = pager.child(command(
+                        "mt-next",
+                        "",
+                        "下一页",
+                        false,
+                        p,
+                        cx,
+                        move |a, _, _| a.players.mail_template_page = page + 1,
+                    ));
+                }
+                for (index, entry) in filtered.into_iter().skip(page * 12).take(12).enumerate() {
+                    let documented = if string(&entry["historyDate"]).is_empty() {
+                        date(&entry["historyAt"])
+                    } else {
+                        string(&entry["historyDate"]).to_owned()
+                    };
+                    let tag = if entry["informationOnly"] == true {
+                        "史料不全，仅查阅"
+                    } else if string(&entry["collectionId"]).is_empty() {
+                        "普通模板"
+                    } else {
+                        "原生盖戳"
+                    };
+                    let mut line = col()
+                        .gap(px(3.))
+                        .child(bold(string(&entry["subject"]).to_owned(), 14., p.text))
+                        .child(label(
+                            format!("{documented} · {tag} · {}", string(&entry["eligibility"])),
+                            13.,
+                            p.muted,
+                        ))
+                        .child(label(attachments(entry), 13., p.muted));
+                    if !self.readonly() && entry["informationOnly"] != true {
+                        let entry = (*entry).clone();
+                        line = line.child(command(
+                            ("use-mail-template", index),
+                            "",
+                            "载入草稿",
+                            false,
+                            p,
+                            cx,
+                            move |a, w, c| a.players.draft = Some(Draft::new(&entry, w, c)),
+                        ));
+                    }
+                    body = body.child(line);
+                }
+                body = body.child(pager);
             }
             body = body.child(bar);
             if entries.is_empty() {
@@ -326,6 +494,22 @@ mod mail {
             body
         }
 
+        fn load_mail_templates(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+            let route = self.players.route("mails/templates");
+            let uid = self.players.uid().to_owned();
+            self.run(
+                "加载历史邮件与模板",
+                move |s| s.get(&route),
+                move |a, rows, _, _| {
+                    if a.players.uid() == uid {
+                        a.players.mail_templates = rows;
+                        a.players.mail_template_page = 0;
+                    }
+                },
+                w,
+                cx,
+            );
+        }
         fn preview_mail(&mut self, w: &mut Window, cx: &mut Context<Self>) {
             let Some(form) = &self.players.draft else {
                 return;
@@ -350,6 +534,12 @@ mod mail {
                         attachments(mail),
                         string(&mail["content"])
                     );
+                    if !string(&mail["collectionId"]).is_empty() {
+                        message.push_str(&format!(
+                            "\n本地补发盖戳 {}，领取才归档；不代表曾在官服收取。",
+                            string(&mail["collectionId"])
+                        ));
+                    }
                     let key = uuid::Uuid::new_v4().simple().to_string();
                     let mut request = json!({"draft":draft,"digest":result["digest"],"key":key});
                     let submit = if let Some(id) = id {

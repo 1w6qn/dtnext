@@ -79,6 +79,23 @@ pub(super) fn grant_item(
             state.set_i64(&["skin", "skinTs", id], now)?;
             Ok(true)
         }
+        "NAME_CARD_SKIN" => {
+            let package = package.or_internal("名片皮肤奖励需要内容包")?;
+            RuleError::internal_if(
+                reward.count != 1
+                    || dtnext_rules_core::gallery::item_definition(package, ty, id).is_none(),
+                "名片皮肤奖励定义无效",
+            )?;
+            state.set_value(
+                &["nameCardStyle", "skin", "state", id, "unlock"],
+                json!(true),
+            )?;
+            let progress = ["nameCardStyle", "skin", "state", id, "progress"];
+            if !state.contains(&progress) {
+                state.set_value(&progress, Value::Null)?;
+            }
+            Ok(true)
+        }
         "HOME_BACKGROUND" => {
             state.set_value(
                 &["background", "bgs", id],
@@ -88,7 +105,10 @@ pub(super) fn grant_item(
         }
         "HOME_THEME" => {
             if !state.contains(&["homeTheme", "themes", id]) {
-                state.set_value(&["homeTheme", "themes", id], serde_json::json!({"unlock": now}))?;
+                state.set_value(
+                    &["homeTheme", "themes", id],
+                    serde_json::json!({"unlock": now}),
+                )?;
             }
             Ok(true)
         }

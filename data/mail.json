@@ -1,0 +1,887 @@
+{
+  "opening": {
+    "start": 1556589600,
+    "end": 1557604800,
+    "expireDays": 7
+  },
+  "archiveRules": [
+    {
+      "prefix": "mail_500w_closure_",
+      "expireDays": 3,
+      "eligibility": "纪念活动第一阶段：当日登录"
+    },
+    {
+      "prefix": "mail_500",
+      "expireDays": 7,
+      "eligibility": "纪念活动第二阶段：当日登录"
+    },
+    {
+      "prefix": "mail_newyear_",
+      "expireDays": 7,
+      "eligibility": "除夕对应时段登录"
+    },
+    {
+      "prefix": "mail_amiyaBirth_",
+      "expireDays": 10,
+      "eligibility": "发放前已创建角色"
+    },
+    {
+      "prefix": "mail_birth_",
+      "expireDays": 14,
+      "eligibility": "已设置博士生日，生日当年条件符合"
+    },
+    {
+      "prefix": "mail_newyear_2026_1",
+      "eligibility": "辞岁行特别信，不是除夕定时邮件；领取期限未确认"
+    }
+  ],
+  "apItems": {
+    "60": [
+      "ap_item_SEC_60"
+    ],
+    "100": [
+      "ap_item_amiya",
+      "ap_item_closure",
+      "ap_item_texas",
+      "ap_item_doberm",
+      "ap_item_jesica",
+      "ap_item_blackd",
+      "ap_item_slchan"
+    ],
+    "200": [
+      "ap_item_CaH_200"
+    ]
+  },
+  "templates": [
+    {
+      "key": "maintenance-2020-09-24",
+      "subject": "强制更新补偿",
+      "content": "历史公告摘要：版本强制更新补偿。",
+      "historyDate": "2020-09-24",
+      "eligibility": "2020-09-24 10:00前已创建角色",
+      "expireDays": 7,
+      "items": [
+        {
+          "id": "4002",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "maintenance-2021-03-09",
+      "subject": "维护补偿",
+      "content": "历史公告摘要：维护影响补偿。",
+      "historyDate": "2021-03-09",
+      "eligibility": "2021-03-09 22:30前已创建角色",
+      "expireDays": 3,
+      "items": [
+        {
+          "id": "4003",
+          "count": 200
+        }
+      ]
+    },
+    {
+      "key": "maintenance-2021-10-18",
+      "subject": "问题修复补偿",
+      "content": "历史公告摘要：修复更新补偿。",
+      "historyDate": "2021-10-18",
+      "eligibility": "2021-10-18 18:00前已创建角色；历史附件截止2021-10-31 03:59",
+      "expireDays": 7,
+      "items": [
+        {
+          "id": "ap_supply_lt_100",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "key": "hot-update-2026-12-23",
+      "subject": "闪断更新补偿",
+      "content": "历史公告摘要：闪断更新赠礼。",
+      "historyDate": "2026-12-23",
+      "eligibility": "20:30前已创建角色",
+      "items": [
+        {
+          "id": "4003",
+          "count": 200
+        }
+      ]
+    },
+    {
+      "key": "anniversary-2025-voucher",
+      "subject": "六周年纪念奖励",
+      "content": "历史公告摘要：六周年资深干员调用凭证。",
+      "historyDate": "2025-05-01 16:00",
+      "eligibility": "发放前已创建角色；领取截止05-31 03:59",
+      "items": [
+        {
+          "id": "voucher_recruitR5_pick6101",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "anniversary-2026-voucher",
+      "subject": "七周年纪念奖励",
+      "content": "历史公告摘要：七周年资深干员调用凭证。",
+      "historyDate": "2026-05-01 12:00",
+      "eligibility": "发放前已创建角色；领取截止05-31 03:59",
+      "items": [
+        {
+          "id": "voucher_recruitR5_pick7301",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "anniversary-2025-savage",
+      "subject": "六周年纪念奖励",
+      "content": "历史公告摘要：暴行纪念奖励。",
+      "historyDate": "2025-05-01 16:00",
+      "eligibility": "发放前已创建角色；领取截止05-31 03:59；已拥有则应补发同名信物，请选择其对应附件而非重复获取干员",
+      "items": [
+        {
+          "id": "char_230_savage",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "anniversary-2026-savage",
+      "subject": "七周年纪念奖励",
+      "content": "历史公告摘要：暴行纪念奖励。",
+      "historyDate": "2026-05-01 12:00",
+      "eligibility": "发放前已创建角色；领取截止05-31 03:59；已拥有则应补发同名信物，请选择其对应附件而非重复获取干员",
+      "items": [
+        {
+          "id": "char_230_savage",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "msr-wallpaper",
+      "subject": "来自《塞壬唱片》的快送件",
+      "content": "历史公告摘要：来自《塞壬唱片》的快送件。",
+      "historyDate": "2020-08",
+      "eligibility": "购买《回响》专辑附赠兑换",
+      "items": [
+        {
+          "id": "furni_MSR001_room_01",
+          "count": 1
+        }
+      ],
+      "historicalSender": "塞壬唱片"
+    },
+    {
+      "key": "evisu-furniture",
+      "subject": "来自可露希尔的通知",
+      "content": "历史公告摘要：来自可露希尔的通知。",
+      "historyDate": "2020-12",
+      "eligibility": "一拾山商品附赠兑换",
+      "items": [
+        {
+          "id": "furni_act15d0_changingRoom_01",
+          "count": 1
+        },
+        {
+          "id": "furni_act15d0_storefront_01",
+          "count": 1
+        }
+      ],
+      "historicalSender": "可露希尔"
+    },
+    {
+      "key": "skyfire-figure",
+      "subject": "来自企鹅物流的快送件",
+      "content": "历史公告摘要：来自企鹅物流的快送件。",
+      "historyDate": "2020-12",
+      "eligibility": "天火手办附赠兑换",
+      "items": [
+        {
+          "id": "furni_choShanLand_art1st_01",
+          "count": 1
+        }
+      ],
+      "senderId": "penguin_logistics"
+    },
+    {
+      "key": "kazimierz-letter",
+      "subject": "来自卡西米尔的正式联络信",
+      "content": "历史公告摘要：来自卡西米尔的正式联络信。",
+      "historyDate": "2021-11-03",
+      "eligibility": "历史发放范围/期限未完整核实",
+      "items": [
+        {
+          "id": "2004",
+          "count": 20
+        },
+        {
+          "id": "3302",
+          "count": 20
+        },
+        {
+          "id": "furni_act23d0_ceilingLamp_01",
+          "count": 1
+        }
+      ],
+      "senderId": "penguin_logistics"
+    },
+    {
+      "key": "reward-sharing-yurika",
+      "subject": "“尤里卡食坊推荐最终评选”参与评选奖励",
+      "content": "历史公告摘要：“尤里卡食坊推荐最终评选”参与评选奖励。",
+      "historyDate": "2023-01-19",
+      "eligibility": "活动首次分享一次性奖励，活动至2023-02-06 03:59",
+      "items": [
+        {
+          "id": "4001",
+          "count": 30000
+        }
+      ],
+      "senderId": "penguin_logistics"
+    },
+    {
+      "key": "item-reminder-20210810",
+      "subject": "多余标志物回收提醒",
+      "content": "历史公告摘要：多余标志物回收提醒。",
+      "historyDate": "2021-08-10",
+      "eligibility": "活动提醒，奖励未列",
+      "items": [],
+      "senderId": "penguin_logistics"
+    },
+    {
+      "key": "item-reminder-20210817",
+      "subject": "多余标志物回收提醒",
+      "content": "历史公告摘要：多余标志物回收提醒。",
+      "historyDate": "2021-08-17",
+      "eligibility": "活动提醒，奖励未列",
+      "items": [],
+      "historicalSender": "龙舌兰"
+    },
+    {
+      "key": "anniversary-2022-review",
+      "subject": "来自阿米娅的信息",
+      "content": "历史公告摘要：来自阿米娅的信息。",
+      "historyDate": "2022-05-15",
+      "eligibility": "三周年回顾，无附件",
+      "items": [],
+      "senderId": "char_002_amiya"
+    },
+    {
+      "key": "cypher-share",
+      "subject": "感谢参与测试〖大帝的CYPHER挑战〗",
+      "content": "历史公告摘要：感谢参与测试〖大帝的CYPHER挑战〗。",
+      "historyDate": "2022-10-27",
+      "eligibility": "完成一次挑战并分享；附件未确认",
+      "items": [],
+      "historicalSender": "能天使",
+      "informationOnly": true
+    },
+    {
+      "key": "soft-workshop-share",
+      "subject": "“软绵绵工坊” 活动参与奖励",
+      "content": "历史公告摘要：“软绵绵工坊” 活动参与奖励。",
+      "historyDate": "2023-07-23",
+      "eligibility": "完成游戏并分享，博士等级≥20，随机抽奖；附件未确认",
+      "items": [],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "heart-voice-share",
+      "subject": "“心灵之音” 活动参与奖励",
+      "content": "历史公告摘要：“心灵之音” 活动参与奖励。",
+      "historyDate": "2023-10-22",
+      "eligibility": "完成测试及分享；附件未确认",
+      "items": [],
+      "historicalSender": "塞壬唱片",
+      "informationOnly": true
+    },
+    {
+      "key": "amiya-2026",
+      "subject": "来自阿米娅的感谢",
+      "content": "历史公告摘要：来自阿米娅的感谢。",
+      "historyDate": "2026-12-23 21:00",
+      "eligibility": "发放前已创建角色；附件未完整确认",
+      "items": [],
+      "senderId": "char_002_amiya",
+      "expireDays": 10,
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2022-01",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2022-01",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 36888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2023-01-15",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2023-01-15",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 16888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2023-01-16",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2023-01-16",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 16888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2023-01-17",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2023-01-17",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 16888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2024-01-28",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2024-01-28",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 36888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2025-01-19",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2025-01-19",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 36888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "spring-code-2026-02-07",
+      "subject": "新春会礼包兑换奖励",
+      "content": "历史公告摘要：新春会礼包兑换奖励。",
+      "historyDate": "2026-02-07",
+      "eligibility": "兑换码触发；仅龙门币数量已确认，其余附件未完整核实",
+      "items": [
+        {
+          "id": "4001",
+          "count": 36888
+        }
+      ],
+      "senderId": "penguin_logistics",
+      "informationOnly": true
+    },
+    {
+      "key": "moon-2026-4",
+      "subject": "来自阿米娅的留言",
+      "content": "历史公告摘要：来自阿米娅的留言。",
+      "historyDate": "2026-09-04 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "阿米娅"
+    },
+    {
+      "key": "moon-2026-5",
+      "subject": "来自可露希尔的留言",
+      "content": "历史公告摘要：来自可露希尔的留言。",
+      "historyDate": "2026-09-05 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "可露希尔"
+    },
+    {
+      "key": "moon-2026-6",
+      "subject": "来自里凯莱的留言",
+      "content": "历史公告摘要：来自里凯莱的留言。",
+      "historyDate": "2026-09-06 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "里凯莱"
+    },
+    {
+      "key": "moon-2026-7",
+      "subject": "来自艾泽尔的留言",
+      "content": "历史公告摘要：来自艾泽尔的留言。",
+      "historyDate": "2026-09-07 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "艾泽尔"
+    },
+    {
+      "key": "moon-2026-8",
+      "subject": "来自菲亚梅塔的留言",
+      "content": "历史公告摘要：来自菲亚梅塔的留言。",
+      "historyDate": "2026-09-08 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "菲亚梅塔"
+    },
+    {
+      "key": "moon-2026-9",
+      "subject": "来自“杰奥”的留言",
+      "content": "历史公告摘要：来自“杰奥”的留言。",
+      "historyDate": "2026-09-09 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "“杰奥”"
+    },
+    {
+      "key": "moon-2026-10",
+      "subject": "来自阿米娅的祝贺",
+      "content": "历史公告摘要：来自阿米娅的祝贺。",
+      "historyDate": "2026-09-10 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "阿米娅"
+    },
+    {
+      "key": "moon-2026-11",
+      "subject": "来自裘里奥的留言",
+      "content": "历史公告摘要：来自裘里奥的留言。",
+      "historyDate": "2026-09-11 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "裘里奥"
+    },
+    {
+      "key": "moon-2026-12",
+      "subject": "来自吉阿达的留言",
+      "content": "历史公告摘要：来自吉阿达的留言。",
+      "historyDate": "2026-09-12 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "吉阿达"
+    },
+    {
+      "key": "moon-2026-13",
+      "subject": "来自阿米娅的留言",
+      "content": "历史公告摘要：来自阿米娅的留言。",
+      "historyDate": "2026-09-13 12:00",
+      "eligibility": "历史领取截止09-17 23:59；券截止09-18 03:59，不可重新延长原生券",
+      "items": [
+        {
+          "id": "LINKAGE_TKT_GACHA_7701",
+          "count": 1
+        }
+      ],
+      "historicalSender": "阿米娅"
+    },
+    {
+      "key": "summer-2020-gacha",
+      "subject": "夏季寻访返场赠礼",
+      "content": "历史公告摘要：夏季寻访返场赠礼。",
+      "historyDate": "2020-09-08 16:00",
+      "eligibility": "发放前已建角（含游客）",
+      "items": [
+        {
+          "id": "7004",
+          "count": 1
+        }
+      ],
+      "expireDays": 7
+    },
+    {
+      "key": "newyear-2020-gacha",
+      "subject": "洪炉示岁首个十连赠礼",
+      "content": "历史公告摘要：洪炉示岁首个十连赠礼。",
+      "historyDate": "2020-01-20 16:00",
+      "eligibility": "登录领取窗口至01-25 00:00；含游客",
+      "items": [
+        {
+          "id": "7004",
+          "count": 1
+        }
+      ]
+    }
+  ],
+  "communications": {
+    "expireDays": 7,
+    "common": [
+      {
+        "id": "4003",
+        "count": 200
+      }
+    ],
+    "materialCount": 5,
+    "includeGuestThrough": 13,
+    "issues": [
+      [
+        "2020-05-19 16:00",
+        "30093"
+      ],
+      [
+        "2020-06-24 17:00",
+        "30083"
+      ],
+      [
+        "2020-08-04 17:00",
+        "30013"
+      ],
+      [
+        "2020-08-08 15:00",
+        "30073"
+      ],
+      [
+        "2020-09-10 17:00",
+        "30023"
+      ],
+      [
+        "2020-10-20 16:00",
+        "30033"
+      ],
+      [
+        "2020-12-03 16:00",
+        "30043"
+      ],
+      [
+        "2021-01-11 16:00",
+        "30063"
+      ],
+      [
+        "2021-02-23 16:00",
+        "30053"
+      ],
+      [
+        "2021-04-06 17:00",
+        "31013"
+      ],
+      [
+        "2021-05-20 17:00",
+        "31023"
+      ],
+      [
+        "2021-06-23 17:00",
+        "30013"
+      ],
+      [
+        "2021-09-02 17:00",
+        "30093"
+      ],
+      [
+        "2021-10-19 17:00",
+        "30083"
+      ],
+      [
+        "2021-12-08 17:00",
+        "30013"
+      ],
+      [
+        "2022-01-11 17:00",
+        "30073"
+      ],
+      [
+        "2022-03-04 17:00",
+        "30023"
+      ],
+      [
+        "2022-03-31 17:00",
+        "30033"
+      ],
+      [
+        "2022-05-26 17:00",
+        "30043"
+      ],
+      [
+        "2022-06-22 17:00",
+        "30063"
+      ],
+      [
+        "2022-07-28 17:00",
+        "30053"
+      ],
+      [
+        "2022-08-26 17:00",
+        "31013"
+      ],
+      [
+        "2022-09-13 17:00",
+        "31023"
+      ],
+      [
+        "2022-10-16 17:00",
+        "30013"
+      ],
+      [
+        "2022-12-01 17:00",
+        "30103"
+      ],
+      [
+        "2023-01-01 17:00",
+        "30093"
+      ],
+      [
+        "2023-02-22 17:00",
+        "31033"
+      ],
+      [
+        "2023-03-23 17:00",
+        "31043"
+      ],
+      [
+        "2023-04-14 17:00",
+        "31053"
+      ],
+      [
+        "2023-05-25 17:00",
+        "31063"
+      ],
+      [
+        "2023-06-22 17:00",
+        "30083"
+      ],
+      [
+        "2023-07-17 19:00",
+        "30013"
+      ],
+      [
+        "2023-08-27 17:00",
+        "30073"
+      ],
+      [
+        "2023-09-25 17:00",
+        "30023"
+      ],
+      [
+        "2023-10-16 17:00",
+        "30033"
+      ],
+      [
+        "2023-11-26 17:00",
+        "30043"
+      ],
+      [
+        "2023-12-26 17:00",
+        "30063"
+      ],
+      [
+        "2024-01-20 17:00",
+        "30053"
+      ],
+      [
+        "2024-02-23 17:00",
+        "31013"
+      ],
+      [
+        "2024-03-28 17:00",
+        "31023"
+      ],
+      [
+        "2024-04-20 17:00",
+        "30013"
+      ],
+      [
+        "2024-05-22 17:00",
+        "30103"
+      ],
+      [
+        "2024-06-20 17:00",
+        "30093"
+      ],
+      [
+        "2024-07-20 17:00",
+        "31033"
+      ],
+      [
+        "2024-08-19 17:00",
+        "31043"
+      ],
+      [
+        "2024-09-28 17:00",
+        "31053"
+      ],
+      [
+        "2024-10-19 17:00",
+        "31063"
+      ],
+      [
+        "2024-11-22 17:00",
+        "31073"
+      ],
+      [
+        "2025-01-11 17:00",
+        "31083"
+      ],
+      [
+        "2025-02-21 17:00",
+        "30083"
+      ],
+      [
+        "2025-03-24 17:00",
+        "30013"
+      ],
+      [
+        "2025-04-19 17:00",
+        "30023"
+      ],
+      [
+        "2025-05-22 17:00",
+        "30033"
+      ],
+      [
+        "2025-06-24 17:00",
+        "30043"
+      ],
+      [
+        "2025-07-19 17:00",
+        "30063"
+      ],
+      [
+        "2025-08-21 17:00",
+        "30053"
+      ],
+      [
+        "2025-09-25 17:00",
+        "31013"
+      ],
+      [
+        "2025-10-18 17:00",
+        "31023"
+      ],
+      [
+        "2025-11-21 17:00",
+        "30013"
+      ],
+      [
+        "2025-12-26 17:00",
+        "30103"
+      ],
+      [
+        "2026-01-30 17:00",
+        "31033"
+      ],
+      [
+        "2026-02-24 17:00",
+        "31043"
+      ],
+      [
+        "2026-03-24 17:00",
+        "31053"
+      ],
+      [
+        "2026-04-18 17:00",
+        "31063"
+      ],
+      [
+        "2026-05-18 17:00",
+        "31073"
+      ],
+      [
+        "2026-06-23 17:00",
+        "31083"
+      ],
+      [
+        "2026-07-18 17:00",
+        "31093"
+      ],
+      [
+        "2026-08-21 17:00",
+        "30013"
+      ],
+      [
+        "2026-09-25 17:00",
+        "30023"
+      ],
+      [
+        "2026-10-17 17:00",
+        "30033"
+      ],
+      [
+        "2026-11-18 17:00",
+        "30043"
+      ],
+      [
+        "2026-12-22 17:00",
+        "30063"
+      ]
+    ]
+  }
+}

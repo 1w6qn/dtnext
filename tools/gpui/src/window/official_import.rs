@@ -293,6 +293,7 @@ impl Desktop {
                 ("elite2", "精二干员"),
                 ("clearedStages", "已完成关卡"),
                 ("itemTypes", "背包物品种类"),
+                ("mailCollections", "已收邮件夹（不自动获取官服历史）"),
                 ("gold", "龙门币"),
                 ("orundum", "合成玉"),
                 ("androidDiamond", "源石（安卓）"),
