@@ -4,23 +4,8 @@ use http::{Method, Request, header};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
-use std::{io::Read, net::SocketAddr, path::Path, time::Duration};
+use std::{net::SocketAddr, path::Path, time::Duration};
 use tokio::net::TcpStream;
-
-fn read_token(path: &Path) -> Result<String> {
-    let mut token = String::new();
-    std::fs::File::open(path)
-        .context("open admin token file")?
-        .take(1025)
-        .read_to_string(&mut token)
-        .context("read admin token file")?;
-    let trimmed = token.trim();
-    ensure!(
-        token.len() <= 1024 && trimmed.len() >= 32 && trimmed.bytes().all(|b| b.is_ascii_graphic()),
-        "invalid admin token file"
-    );
-    Ok(trimmed.to_owned())
-}
 
 pub async fn request(
     addr: SocketAddr,
@@ -33,7 +18,7 @@ pub async fn request(
         addr.ip().is_loopback() && addr.port() != 0,
         "admin address must be a loopback IP and nonzero port"
     );
-    let token = read_token(token_file)?;
+    let token = crate::token::read_token(token_file).context("read admin token file")?;
     let method = Method::from_bytes(method.as_bytes())?;
     let read = matches!(method, Method::GET | Method::HEAD);
     let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))
