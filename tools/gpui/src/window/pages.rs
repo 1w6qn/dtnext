@@ -35,72 +35,6 @@ impl Desktop {
             .find(|s| Some(&s.id) == self.library.selected_release.as_ref())
     }
 
-    pub(super) fn portal_service(&self) -> Option<&Service> {
-        self.service.as_ref().filter(|service| {
-            !self.official
-                && service.portal_enabled()
-                && self.library.selected_slot.as_ref() == Some(&service.slot)
-                && self.library.selected_release.as_ref() == Some(&service.release)
-        })
-    }
-
-    pub(super) fn refresh_portals(&mut self, cx: &mut Context<Self>) {
-        let Some(service) = self.portal_service().cloned() else {
-            self.portals.clear();
-            self.portal_owner = None;
-            return;
-        };
-        let pid = service.pid;
-        if self.portal_owner != Some(pid) {
-            self.portals.clear();
-            self.portal_owner = None;
-        }
-        let task = cx
-            .background_executor()
-            .spawn(async move { service.portal_states() });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |app, cx| {
-                if app.portal_service().is_some_and(|s| s.pid == pid) {
-                    app.portal_owner = Some(pid);
-                    app.portals = result.unwrap_or_default();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn open_portal(
-        &mut self,
-        target: dtnext_contract::web_portal::Target,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(service) = self.portal_service().cloned() else {
-            self.notice("请先运行所选本地存档", true, cx);
-            return;
-        };
-        let pid = service.pid;
-        self.run(
-            "正在打开本地网页…",
-            move |_| service.portal_page(target),
-            move |app, url, _, cx| {
-                if app.portal_service().is_some_and(|s| s.pid == pid) {
-                    if let Err(error) =
-                        crate::web_portal_host::spawn(&app.repo, &url, target.title())
-                    {
-                        app.notice(format!("{error:#}"), true, cx);
-                    }
-                } else {
-                    app.notice("本地存档或服务实例已变更", true, cx);
-                }
-            },
-            w,
-            cx,
-        );
-    }
-
     pub(super) fn home(&self, w: &Window, compact: bool, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let size = w.viewport_size();
@@ -206,38 +140,6 @@ impl Desktop {
             |a, w, c| a.start(true, w, c),
         ));
         let mut config = panel(p);
-        let mut portal_count = 0;
-        if self
-            .portal_service()
-            .is_some_and(|service| self.portal_owner == Some(service.pid))
-        {
-            for state in &self.portals {
-                use dtnext_contract::web_portal::Availability;
-                if state.status != Availability::Available {
-                    continue;
-                }
-                let target = state.target;
-                let row = row()
-                    .w_full()
-                    .h(px(57.))
-                    .px(px(19.))
-                    .gap(px(15.))
-                    .when(portal_count > 0, |d| {
-                        d.border_t_1().border_color(p.border.opacity(0.26))
-                    })
-                    .child(tile("external", 36., p))
-                    .child(bold(state.title.clone(), 17., p.text))
-                    .child(div().flex_1())
-                    .when(state.red_dot, |d| {
-                        d.child(label(format!("{}", state.red_dot_count), 14., p.danger))
-                    })
-                    .child(icon("right", 18., p.muted));
-                config = config.child(click(target.key(), row, cx, move |a, w, c| {
-                    a.open_portal(target, w, c)
-                }));
-                portal_count += 1;
-            }
-        }
         for (i, (key, text, value, page)) in [
             ("monitor", "客户端", client, Page::Client),
             ("box", "资源版本", version.to_owned(), Page::Resources),
@@ -252,7 +154,7 @@ impl Desktop {
                 .justify_between()
                 .gap(px(8.))
                 .px(px(19.))
-                .when(i > 0 || portal_count > 0, |d| {
+                .when(i > 0, |d| {
                     d.border_t_1().border_color(p.border.opacity(0.26))
                 })
                 .child(
@@ -287,12 +189,7 @@ impl Desktop {
             "正在导入客户端公开动态及公共贴图…",
             crate::service::import_channel,
             |app, count, _, c| {
-                app.refresh_portals(c);
-                app.notice(
-                    format!("已导入 {count} 条公开动态；本地频道刷新后即可查看。"),
-                    false,
-                    c,
-                );
+                app.notice(format!("已导入 {count} 条公开动态"), false, c);
             },
             w,
             cx,

@@ -94,7 +94,6 @@ impl Desktop {
                 match services {
                     Ok(v) => {
                         app.set_services(v);
-                        app.refresh_portals(cx);
                     }
                     Err(e) => app.notice(format!("发现服务失败 · {e:#}"), true, cx),
                 }
@@ -146,7 +145,6 @@ impl Desktop {
                     match result {
                         Ok(v) => {
                             app.set_services(v);
-                            app.refresh_portals(cx);
                         }
                         Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
                     }
@@ -307,8 +305,6 @@ impl Desktop {
 
     pub(super) fn switch_service(&mut self, service: Option<Service>) {
         self.service = service;
-        self.portals.clear();
-        self.portal_owner = None;
         self.backups.clear();
         self.show_backups = false;
         self.dialog = None;
