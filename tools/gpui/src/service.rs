@@ -23,7 +23,7 @@ pub struct Service {
     pub release: String,
     pub log: PathBuf,
     work: Option<PathBuf>,
-    channel_enabled: bool,
+    portal_enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -91,7 +91,7 @@ pub fn discover(repo: &Path) -> Result<Vec<Service>> {
             release: listener.release.unwrap_or_default(),
             log: PathBuf::new(),
             work: None,
-            channel_enabled: false,
+            portal_enabled: false,
         };
         if let Some(run) = listener.run {
             let dir = repo.join("run/native-gpui/reports").join(run);
@@ -105,7 +105,7 @@ pub fn discover(repo: &Path) -> Result<Vec<Service>> {
                 && service.receipt().is_ok()
             {
                 service.work = Some(work);
-                service.channel_enabled = os::plain(&dir.join("channel.opener"));
+                service.portal_enabled = os::plain(&dir.join("channel.opener"));
             }
         }
         services.push(service);
@@ -204,26 +204,21 @@ fn start_instance(
     let config = run.join("server.toml");
     let log = run.join("service.log");
     let root = quote(&library.root)?;
+    // The same local-only capability opens any confirmed WebPortal business.
+    let portal_enabled = true;
+    let opener = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut file = tempfile::NamedTempFile::new_in(&run)?;
+    file.write_all(opener.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(run.join("channel.opener"))
+        .map_err(|error| error.error)?;
+    server.env("DTNEXT_CHANNEL_OPENER", opener);
     let channel_dir = repo.join("data/resource-cache/rhodes-channel");
-    let channel_manifest = channel_dir.join("manifest.json");
-    let channel_enabled = channel_manifest.is_file() && os::plain(&channel_manifest);
-    server.env_remove("DTNEXT_CHANNEL_OPENER");
-    let channel_config = if channel_enabled {
-        let opener = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        let mut file = tempfile::NamedTempFile::new_in(&run)?;
-        file.write_all(opener.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist_noclobber(run.join("channel.opener"))
-            .map_err(|error| error.error)?;
-        server.env("DTNEXT_CHANNEL_OPENER", opener);
-        format!("communication_channel_dir = {}", quote(&channel_dir)?)
-    } else {
-        String::new()
-    };
+    let channel_config = format!("communication_channel_dir = {}", quote(&channel_dir)?);
     fs::write(
         &config,
         format!(
@@ -270,7 +265,7 @@ token_file = "state/admin-token"
         release: release_id.to_owned(),
         log,
         work: Some(work),
-        channel_enabled,
+        portal_enabled,
     };
     let started = Instant::now();
     loop {
@@ -303,79 +298,105 @@ impl Service {
         self.work.is_some()
     }
 
-    pub fn channel_enabled(&self) -> bool {
-        self.managed() && self.channel_enabled
+    pub fn portal_enabled(&self) -> bool {
+        self.managed() && self.portal_enabled
     }
 
-    pub fn channel_page(&self) -> Result<String> {
-        ensure!(
-            self.channel_enabled(),
-            "当前实例未启用罗德岛动态频道，请重启本地服务"
-        );
+    fn portal_call<T: serde::de::DeserializeOwned + 'static>(
+        &self,
+        path: &str,
+        body: Option<&dtnext_contract::web_portal::Open>,
+    ) -> Result<T> {
+        ensure!(self.portal_enabled(), "当前实例未启用本地网页 SDK");
         self.managed_work()?;
         ensure!(
             os::listening(self.game, self.pid) && os::listening(self.manage, self.pid),
-            "本地服务实例已变更，请刷新后重试"
+            "本地服务实例已变动"
         );
         let run = self.log.parent().context("没有本地托管记录")?;
         let marker = run.join("channel.opener");
-        ensure!(os::plain(&marker), "频道启动凭据位置已变更");
+        ensure!(os::plain(&marker), "网页启动凭据无效");
         let opener = String::from_utf8(backend::read_limit(&marker, 64)?)
-            .map_err(|_| anyhow::anyhow!("频道启动凭据无效"))?;
-        ensure!(backend::hex64(&opener), "频道启动凭据无效");
+            .map_err(|_| anyhow::anyhow!("网页启动凭据无效"))?;
+        ensure!(backend::hex64(&opener), "网页启动凭据无效");
         let mut opener = reqwest::header::HeaderValue::from_bytes(opener.as_bytes())
-            .map_err(|_| anyhow::anyhow!("频道启动凭据无效"))?;
+            .map_err(|_| anyhow::anyhow!("网页启动凭据无效"))?;
         opener.set_sensitive(true);
-
         #[derive(Deserialize)]
-        struct SessionData {
-            ticket: String,
-        }
-        #[derive(Deserialize)]
-        struct SessionReceipt {
+        struct Envelope<T> {
             code: i64,
-            data: SessionData,
+            data: T,
         }
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5))
             .build()?;
-        let origin = format!("http://127.0.0.1:{}", self.game);
-        let response = client
-            .post(format!("{origin}/dtnext/communication-channel/session"))
-            .header("X-DTNext-Channel-Opener", opener)
+        let url = format!(
+            "http://127.0.0.1:{}{}{path}",
+            self.game,
+            dtnext_contract::web_portal::SDK_ROOT
+        );
+        let builder = if let Some(body) = body {
+            client
+                .post(url)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(serde_json::to_vec(body)?)
+        } else {
+            client.get(url)
+        };
+        let response = builder
+            .header("X-DTNext-Web-Portal-Opener", opener)
             .send()
-            .map_err(|_| anyhow::anyhow!("无法连接本地动态频道"))?;
+            .map_err(|_| anyhow::anyhow!("无法连接本地网页 SDK"))?;
         ensure!(
             response.status() == reqwest::StatusCode::OK,
-            "本地动态频道暂不可用（HTTP {}）",
+            "本地网页 SDK 暂不可用（HTTP {}）",
             response.status()
         );
         let mut bytes = Vec::new();
         response
-            .take(4097)
+            .take(8193)
             .read_to_end(&mut bytes)
-            .map_err(|_| anyhow::anyhow!("无法读取本地频道响应"))?;
-        ensure!(bytes.len() <= 4096, "本地频道响应过大");
-        let receipt: SessionReceipt =
-            dtnext_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("本地频道响应无效"))?;
-        let ticket = receipt.data.ticket;
+            .map_err(|_| anyhow::anyhow!("无法读取网页 SDK 响应"))?;
+        ensure!(bytes.len() <= 8192, "网页 SDK 响应超长");
+        let receipt: Envelope<T> = dtnext_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("本地网页 SDK 响应错误"))?;
+        ensure!(receipt.code == 0, "本地网页 SDK 请求失败");
+        ensure!(os::listening(self.game, self.pid), "本地服务实例已变动");
+        self.receipt()?;
+        Ok(receipt.data)
+    }
+    pub fn portal_states(&self) -> Result<Vec<dtnext_contract::web_portal::State>> {
+        #[derive(Deserialize)]
+        struct Data {
+            portals: Vec<dtnext_contract::web_portal::State>,
+        }
+        Ok(self.portal_call::<Data>("/state", None)?.portals)
+    }
+    pub fn portal_page(&self, target: dtnext_contract::web_portal::Target) -> Result<String> {
+        use dtnext_contract::web_portal::{Open, Opened};
+        let response: Opened = self.portal_call(
+            "/open",
+            Some(&Open {
+                target,
+                pool_id: None,
+            }),
+        )?;
+        let ticket = response.ticket;
         ensure!(
-            receipt.code == 0
+            response.target == target
+                && response.page == target.page()
                 && ticket.len() == 43
                 && ticket
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-            "频道访问票据无效"
+            "网页 SDK 票据无效"
         );
-        ensure!(
-            os::listening(self.game, self.pid),
-            "本地服务实例已变更，请刷新后重试"
-        );
-        self.receipt()?;
         Ok(format!(
-            "{origin}/page/communication-channel#ticket={ticket}"
+            "http://127.0.0.1:{}{}#ticket={ticket}",
+            self.game,
+            target.page()
         ))
     }
 

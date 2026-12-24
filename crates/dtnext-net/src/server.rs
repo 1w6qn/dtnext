@@ -63,7 +63,7 @@ pub(crate) use handlers::account::is_account_capture_path;
 use handlers::battle_support::start_battle_assist;
 pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) mod external_pay;
-pub(crate) mod rhodes_channel;
+pub(crate) mod web_portal;
 mod social;
 
 // JSON battle reports and replays need room for their wire encoding and envelope.
@@ -96,8 +96,8 @@ pub async fn serve(
                 let assets = assets.clone();
                 let plugins = plugins.clone();
                 async move {
-                    if rhodes_channel::matches(req.uri().path()) {
-                        let response = rhodes_channel::route(req, listener_address, peer, clock.server_time_seconds(), &state).await;
+                    if web_portal::matches(req.uri().path()) {
+                        let response = web_portal::route(req, listener_address, peer, clock.server_time_seconds(), &state).await;
                         return Ok(response.map(|body| body.map_err(|never| match never {}).boxed_unsync()));
                     }
                     if req.uri().path() == "/dtnext/client-lua-console/v1" {

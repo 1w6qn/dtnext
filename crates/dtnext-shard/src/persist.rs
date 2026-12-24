@@ -415,5 +415,6 @@ pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
 pub const OP_RHODES_CHANNEL: u16 = 377;
 pub const OP_CRISIS_GET_GOOD_LIST: u16 = 378;
+pub const OP_LOCAL_BULLETIN: u16 = 379;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 pub const OP_RLV2_USE_TOTEM: u16 = 361;

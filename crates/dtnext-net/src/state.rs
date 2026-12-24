@@ -39,7 +39,7 @@ pub struct ServerState {
     local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
     pub(crate) capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
-    pub(crate) rhodes_channel: Option<crate::server::rhodes_channel::Gateway>,
+    pub(crate) web_portal: Option<crate::server::web_portal::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     pub(crate) building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
     pub(crate) arkhub: crate::arkhub::Gateway,
@@ -77,7 +77,7 @@ impl ServerState {
             local_quest_assists: Default::default(),
             capture,
             external_pay: None,
-            rhodes_channel: None,
+            web_portal: None,
             survey_urls: Default::default(),
             building_emoji_catalog: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
@@ -93,13 +93,8 @@ impl ServerState {
         }
     }
 
-    pub fn with_rhodes_channel(mut self, dir: Option<&std::path::Path>, supported: bool) -> Self {
-        if let Some(dir) = dir.filter(|_| supported) {
-            match crate::server::rhodes_channel::Gateway::load(dir) {
-                Ok(channel) => self.rhodes_channel = Some(channel),
-                Err(error) => tracing::warn!(%error, "local Rhodes Island channel catalog unavailable"),
-            }
-        }
+    pub fn with_web_portal(mut self, dir: Option<&std::path::Path>, channel_supported: bool, gacha_supported: bool, bulletin: Option<Vec<dtnext_rules::web_portal::Bulletin>>) -> Self {
+        self.web_portal = Some(crate::server::web_portal::Gateway::load(dir, channel_supported, gacha_supported, bulletin));
         self
     }
 

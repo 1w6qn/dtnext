@@ -33,29 +33,63 @@ impl Desktop {
             .find(|s| Some(&s.id) == self.library.selected_release.as_ref())
     }
 
-    fn channel_service(&self) -> Option<&Service> {
+    pub(super) fn portal_service(&self) -> Option<&Service> {
         self.service.as_ref().filter(|service| {
             !self.official
-                && service.channel_enabled()
+                && service.portal_enabled()
                 && self.library.selected_slot.as_ref() == Some(&service.slot)
+                && self.library.selected_release.as_ref() == Some(&service.release)
         })
     }
 
-    fn open_channel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(service) = self.channel_service().cloned() else {
-            self.notice("请先运行所选本地存档并启用动态频道", true, cx);
+    pub(super) fn refresh_portals(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.portal_service().cloned() else {
+            self.portals.clear();
+            self.portal_owner = None;
+            return;
+        };
+        let pid = service.pid;
+        if self.portal_owner != Some(pid) {
+            self.portals.clear();
+            self.portal_owner = None;
+        }
+        let task = cx
+            .background_executor()
+            .spawn(async move { service.portal_states() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.portal_service().is_some_and(|s| s.pid == pid) {
+                    app.portal_owner = Some(pid);
+                    app.portals = result.unwrap_or_default();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_portal(
+        &mut self,
+        target: dtnext_contract::web_portal::Target,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(service) = self.portal_service().cloned() else {
+            self.notice("请先运行所选本地存档", true, cx);
             return;
         };
         let pid = service.pid;
         self.run(
-            "正在连接罗德岛动态频道…",
-            move |_| service.channel_page(),
+            "正在打开本地网页…",
+            move |_| service.portal_page(target),
             move |app, url, _, cx| {
-                if app
-                    .channel_service()
-                    .is_some_and(|current| current.pid == pid)
-                {
-                    cx.open_url(&url);
+                if app.portal_service().is_some_and(|s| s.pid == pid) {
+                    if let Err(error) =
+                        crate::web_portal_host::spawn(&app.repo, &url, target.title())
+                    {
+                        app.notice(format!("{error:#}"), true, cx);
+                    }
                 } else {
                     app.notice("本地存档或服务实例已变更", true, cx);
                 }
@@ -167,21 +201,37 @@ impl Desktop {
             |a, w, c| a.start(true, w, c),
         ));
         let mut config = panel(p);
-        if self.channel_service().is_some() {
-            config = config.child(click(
-                "communication-channel",
-                row()
+        let mut portal_count = 0;
+        if self
+            .portal_service()
+            .is_some_and(|service| self.portal_owner == Some(service.pid))
+        {
+            for state in &self.portals {
+                use dtnext_contract::web_portal::Availability;
+                if state.status != Availability::Available {
+                    continue;
+                }
+                let target = state.target;
+                let row = row()
                     .w_full()
                     .h(px(57.))
                     .px(px(19.))
                     .gap(px(15.))
+                    .when(portal_count > 0, |d| {
+                        d.border_t_1().border_color(p.border.opacity(0.26))
+                    })
                     .child(tile("external", 36., p))
-                    .child(bold("罗德岛动态频道", 17., p.text))
+                    .child(bold(state.title.clone(), 17., p.text))
                     .child(div().flex_1())
-                    .child(icon("right", 18., p.muted)),
-                cx,
-                Self::open_channel,
-            ));
+                    .when(state.red_dot, |d| {
+                        d.child(label(format!("{}", state.red_dot_count), 14., p.danger))
+                    })
+                    .child(icon("right", 18., p.muted));
+                config = config.child(click(target.key(), row, cx, move |a, w, c| {
+                    a.open_portal(target, w, c)
+                }));
+                portal_count += 1;
+            }
         }
         for (i, (key, text, value, page)) in [
             ("monitor", "客户端", client, Page::Client),
@@ -197,7 +247,7 @@ impl Desktop {
                 .justify_between()
                 .gap(px(8.))
                 .px(px(19.))
-                .when(i > 0 || self.channel_service().is_some(), |d| {
+                .when(i > 0 || portal_count > 0, |d| {
                     d.border_t_1().border_color(p.border.opacity(0.26))
                 })
                 .child(
@@ -228,10 +278,20 @@ impl Desktop {
     }
 
     fn import_channel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.run("正在导入客户端公开动态并补齐公开静图…",
-            |repo|crate::service::import_channel(repo),
-            |app,count,_,c|app.notice(format!("已导入 {count} 条公开动态。刷新频道即可查看；若首页尚无入口，下次启动本地服务后生效。"),false,c),
-            w,cx);
+        self.run(
+            "正在导入客户端公开动态及公共贴图…",
+            crate::service::import_channel,
+            |app, count, _, c| {
+                app.refresh_portals(c);
+                app.notice(
+                    format!("已导入 {count} 条公开动态；本地频道刷新后即可查看。"),
+                    false,
+                    c,
+                );
+            },
+            w,
+            cx,
+        );
     }
 
     pub(super) fn resources(&self, compact: bool, cx: &Context<Self>) -> Div {

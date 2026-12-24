@@ -7,6 +7,7 @@ mod messages;
 #[cfg(feature = "routes")]
 pub mod query;
 pub mod time_response;
+pub mod web_portal;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{errors, request, response, results};

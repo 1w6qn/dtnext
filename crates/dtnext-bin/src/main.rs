@@ -777,10 +777,14 @@ async fn run_server() -> anyhow::Result<()> {
     } else {
         state
     };
-    let channel_supported = manage_package.as_deref()
-        .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
-        .and_then(|r| r.str("CommunicationChannelBusType")) == Some("communication_channel");
-    let state = state.with_rhodes_channel(cfg.communication_channel_dir.as_deref(), channel_supported);
+    let constants = manage_package.as_deref()
+        .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"));
+    let channel_supported = constants.as_ref().and_then(|r| r.str("CommunicationChannelBusType")) == Some("communication_channel");
+    let gacha_supported = constants.as_ref().and_then(|r| r.str("GachaLogBusType")) == Some("ak_gacha_log");
+    let bulletins = manage_package.as_deref().and_then(dtnext_rules::web_portal::bulletins);
+    let state = if game_address.ip().is_loopback() {
+        state.with_web_portal(cfg.communication_channel_dir.as_deref(), channel_supported, gacha_supported, bulletins)
+    } else { state };
     let state = Arc::new(listeners.advertise(state, &cfg)
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_multiplay_policy(cfg.multiplay_policy)

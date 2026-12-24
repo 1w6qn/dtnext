@@ -1,6 +1,15 @@
 {
   "version": 3,
   "web_portal": [
+    ["GET","/dtnext/web-portal/v1/state"],
+    ["POST","/dtnext/web-portal/v1/open"],
+    ["POST","/dtnext/web-portal/v1/redeem"],
+    ["POST","/dtnext/web-portal/v1/close"],
+    ["GET","/dtnext/web-portal/v1/gacha-log"],
+    ["GET","/dtnext/web-portal/v1/bulletin"],
+    ["POST","/dtnext/web-portal/v1/bulletin/read"],
+    ["GET","/page/ak-gacha-log"],
+    ["GET","/page/local-activity-bulletin"],
     ["GET","/page/communication-channel"],
     ["POST","/dtnext/communication-channel/session"],
     ["POST","/dtnext/communication-channel/redeem"],

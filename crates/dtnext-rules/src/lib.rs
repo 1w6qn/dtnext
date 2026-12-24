@@ -28,6 +28,7 @@ pub mod rlv2;
 pub mod save_edit;
 pub mod save_repair;
 pub mod rhodes_channel;
+pub mod web_portal;
 pub mod mail;
 pub mod social;
 pub mod social_events;

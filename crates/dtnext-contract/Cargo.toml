@@ -9,6 +9,7 @@ routes = []
 catalog = ["routes"]
 
 [dependencies]
+serde = { workspace = true }
 serde_json = { workspace = true }
 dtnext-json = { workspace = true }
 

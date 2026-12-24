@@ -92,7 +92,10 @@ impl Desktop {
                     Err(e) => app.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
                 }
                 match services {
-                    Ok(v) => app.set_services(v),
+                    Ok(v) => {
+                        app.set_services(v);
+                        app.refresh_portals(cx);
+                    }
                     Err(e) => app.notice(format!("发现服务失败 · {e:#}"), true, cx),
                 }
                 match client {
@@ -141,7 +144,10 @@ impl Desktop {
             let _ = this.update(cx, |app, cx| {
                 if app.busy.is_none() && app.service.as_ref().map(|s| s.pid) == current {
                     match result {
-                        Ok(v) => app.set_services(v),
+                        Ok(v) => {
+                            app.set_services(v);
+                            app.refresh_portals(cx);
+                        }
                         Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
                     }
                     cx.notify();
@@ -301,6 +307,8 @@ impl Desktop {
 
     pub(super) fn switch_service(&mut self, service: Option<Service>) {
         self.service = service;
+        self.portals.clear();
+        self.portal_owner = None;
         self.backups.clear();
         self.show_backups = false;
         self.dialog = None;

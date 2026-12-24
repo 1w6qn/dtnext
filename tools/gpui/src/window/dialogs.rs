@@ -419,9 +419,10 @@ impl Desktop {
                         name,
                         option(name.into(), self.official == official),
                         cx,
-                        move |a, _, _| {
+                        move |a, _, cx| {
                             a.official = official;
                             a.dialog = None;
+                            a.refresh_portals(cx);
                         },
                     ));
                 }

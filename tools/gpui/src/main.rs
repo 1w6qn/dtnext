@@ -11,6 +11,7 @@ pub mod tool_catalog;
 mod toolchain;
 #[path = "../../xtask/src/shared/version_stamp.rs"]
 mod version_stamp;
+mod web_portal_host;
 mod window;
 #[cfg(windows)]
 mod window_motion {
@@ -121,6 +122,7 @@ use anyhow::{Context as _, Result, ensure};
 fn main() -> Result<()> {
     let result = match std::env::args_os().nth(1) {
         Some(arg) if arg == native::JOB => std::process::exit(native::entry()),
+        Some(arg) if arg == web_portal_host::JOB => web_portal_host::entry(),
         Some(_) => Err(anyhow::anyhow!("桌面窗口不接受启动参数")),
         None => find_repo().and_then(window::open),
     };
