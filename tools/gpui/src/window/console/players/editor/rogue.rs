@@ -185,7 +185,7 @@ impl Rogue {
             catalog,
             operators: operators::Operators::new(w, cx),
             items: items::Items::new(w, cx),
-            route: route::Route::new(w, cx),
+            route: route::Route::default(),
             module: Number::load(&current["module"], MODULE, w, cx),
             run,
             themes,
@@ -236,7 +236,9 @@ impl Rogue {
         Ok(())
     }
 
-    pub(super) fn render(&self, value: &Value, p: Palette, cx: &Context<Console>) -> Div {
+    pub(super) fn render(
+        &self, value: &Value, map: &rogue_map::Preview, p: Palette, cx: &Context<Console>,
+    ) -> Div {
         let current = &value["current"];
         let active = string(&current["game"]["theme"]);
         let mut body = col().gap(px(10.));
@@ -279,6 +281,9 @@ impl Rogue {
             body = body.child(nav);
             if self.action_page() {
                 if self.catalog.is_null() {
+                    if self.section == Route {
+                        body = body.child(map.render(current, &self.catalog, p, cx).0);
+                    }
                     return body.child(label(
                         "缺少本局目录，请确认内容包已加载并重启新版服务端。",
                         14.,
@@ -300,7 +305,7 @@ impl Rogue {
                     return body.child(self.items.render(current, &self.catalog["items"], p, cx));
                 }
                 Route => {
-                    return body.child(self.route.render(current, &self.catalog["route"], p, cx));
+                    return body.child(self.route.render(current, &self.catalog["route"], map, p, cx));
                 }
                 Resources => {
                     body = body.child(grid(&self.run, p)).child(

@@ -2,6 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod editor;
+mod rogue_map;
 mod stronghold;
 include!("players/actions.rs");
 
@@ -26,6 +27,7 @@ pub(super) struct Players {
     tab: Tab,
     data: Value,
     editor: Option<editor::Editor>,
+    rogue_map: rogue_map::Preview,
     stronghold: Option<stronghold::Stronghold>,
     show_more: bool,
     importing: bool,
@@ -101,6 +103,7 @@ impl Players {
             tab: Tab::default(),
             data: Value::Null,
             editor: None,
+            rogue_map: Default::default(),
             stronghold: None,
             show_more: false,
             importing: false,
@@ -190,6 +193,11 @@ impl Players {
                 s.set_value(string(&meta["uid"]).to_owned(), w, c)
             });
         }
+        if self.meta["uid"] != meta["uid"] || self.tab != tab
+            || self.data.pointer("/value/current/player/cursor") != data.pointer("/value/current/player/cursor")
+        {
+            self.rogue_map = Default::default();
+        }
         self.expanded = None;
         self.stronghold =
             (tab == Tab::Stronghold).then(|| stronghold::Stronghold::new(&data, w, cx));
@@ -252,7 +260,7 @@ impl Console {
         let p = self.theme.palette();
         let v = &self.players;
         if let Some(editor) = &v.editor {
-            return editor.render(p, cx);
+            return editor.render(&v.rogue_map, p, cx);
         }
         let items = list(&v.results["items"]);
         let mut sidebar = card("玩家列表", p)
@@ -560,7 +568,7 @@ impl Console {
             );
         }
         if key == "rlv2" {
-            return body.child(editor::rogue_overview(&v.data["value"], p));
+            return body.child(editor::rogue_overview(v, p, cx));
         }
         let data = &v.data["json"];
         if key == "status"

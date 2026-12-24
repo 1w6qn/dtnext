@@ -1,41 +1,9 @@
 use super::*;
+use rogue_map::{coord, hidden};
 
+#[derive(Default)]
 pub(super) struct Route {
-    selected: Option<(i64, String)>,
     elite: bool,
-}
-
-fn hidden(node: &Value) -> bool {
-    node["visibility"].as_i64().is_some_and(|v| v != 0) || node["type"] == 256
-}
-
-fn name(node: &Value) -> &'static str {
-    if hidden(node) {
-        return "迷雾";
-    }
-    match node["type"].as_i64() {
-        Some(1) => "普通作战",
-        Some(2) => "紧急作战",
-        Some(4) => "首领",
-        Some(8 | 4096 | 2097152) => "商店",
-        Some(16) => "休整",
-        Some(32) => "不期而遇",
-        Some(64) => "宝箱",
-        Some(128) => "娱乐",
-        Some(512) => "许愿",
-        Some(1024) => "献祭",
-        Some(2048) => "任务",
-        Some(8192) => "通道",
-        Some(32768 | 65536) => "剧情",
-        Some(262144) => "对决",
-        Some(8388608) => "出口",
-        Some(268435456) => "空地",
-        _ => "特殊",
-    }
-}
-
-fn coord(pos: &Value) -> String {
-    format!("({},{})", pos["x"], pos["y"])
 }
 
 fn note(text: &'static str, p: Palette) -> Div {
@@ -51,10 +19,6 @@ fn option(text: String, selected: bool, p: Palette) -> Div {
 }
 
 impl Route {
-    pub(super) fn new(_w: &mut Window, _cx: &mut Context<Console>) -> Self {
-        Self { selected: None, elite: false }
-    }
-
     fn difficulty(current: &Value, catalog: &Value, ready: bool, p: Palette, cx: &Context<Console>) -> Div {
         let game = &current["game"];
         let mut body = col().gap(px(9.)).child(summary(
@@ -96,88 +60,47 @@ impl Route {
         body
     }
 
-    pub(super) fn render(&self, current: &Value, catalog: &Value, p: Palette, cx: &Context<Console>) -> Div {
-        let game = &current["game"];
+    pub(super) fn render(
+        &self,
+        current: &Value,
+        catalog: &Value,
+        map: &rogue_map::Preview,
+        p: Palette,
+        cx: &Context<Console>,
+    ) -> Div {
         let player = &current["player"];
         let cursor = &player["cursor"];
         let ready = player["state"] == "WAIT_MOVE" && list(&player["pending"]).is_empty();
-        let mut body = Self::difficulty(current, catalog, ready, p, cx);
-        let Some(zone) = cursor["zone"].as_i64().filter(|z| *z > 0) else {
-            return body.child(note("尚未进入地图。", p));
-        };
-        let floor = &current["map"]["zones"][zone.to_string()];
-        let Some(nodes) = floor["nodes"].as_object() else {
-            return body.child(note("当前区域没有节点。", p));
-        };
-        let zone_id = string(&floor["id"]);
-        let grid = game["theme"] == "rogue_6";
-        let mut ordered: Vec<_> = nodes.iter().collect();
-        ordered.sort_by_key(|(_, n)| (n["pos"]["x"].as_i64(), n["pos"]["y"].as_i64()));
-        let here = &cursor["position"];
-        let selected = self
-            .selected
-            .as_ref()
-            .filter(|(z, id)| *z == zone && nodes.contains_key(id))
-            .map(|(_, id)| id)
-            .or_else(|| ordered.iter().find(|(_, n)| &n["pos"] == here).map(|(id, _)| *id))
-            .or_else(|| ordered.first().map(|(id, _)| *id));
-        let Some(selected) = selected else {
-            return body.child(note("当前区域没有节点。", p));
-        };
-        body = body.child(bold(format!("当前区域  ·  {zone_id}"), 14., p.accent));
-        let cells = &current["module"]["gridZone"]["zones"][zone_id]["nodes"];
-        let mut choices = row().flex_wrap().gap(px(5.));
-        for (i, &(id, node)) in ordered.iter().enumerate() {
-            let active = id == selected;
-            let visited = node.get("fts").is_some() || (grid && cells[id]["state"] == 2);
-            let status = if &node["pos"] == here {
-                "当前 "
-            } else if visited {
-                "已访 "
-            } else {
-                ""
-            };
-            let title = format!("{status}{} {}", coord(&node["pos"]), name(node));
-            let key = id.clone();
-            choices = choices.child(click(("route-choice", i), option(title, active, p), cx, move |app, _, _| {
-                if let Some(form) = Rogue::current(app) {
-                    form.route.selected = Some((zone, key.clone()));
-                }
-            }));
+        let (preview, floor) = map.render(current, catalog, p, cx);
+        let mut body = Self::difficulty(current, catalog, ready, p, cx).child(preview);
+        let Some(floor) = floor else { return body };
+        let zone = floor.zone;
+        if cursor["zone"] != zone {
+            return body.child(note("仅可编辑当前区域的节点与连线。", p));
         }
-        let node = &nodes[selected];
-        let pos = &node["pos"];
-        let stage = if hidden(node) { "" } else { string(&node["stage"]) };
-        let stage_name = string(&catalog["stages"][node["type"].to_string()][stage]);
-        let edges = list(&node["next"]);
-        let targets = edges
-            .iter()
-            .map(|e| format!("{}{}", coord(e), if e["key"] == true { " 锁" } else { "" }))
-            .collect::<Vec<_>>()
-            .join("、");
-        body = body
-            .child(choices)
-            .child(bold(format!("{} {}  {stage_name}  {stage}", coord(pos), name(node)), 14., p.text))
-            .child(label(format!("通向  {}", if targets.is_empty() { "无" } else { &targets }), 13., p.muted));
         if !ready {
             return body;
         }
         if catalog["zone"] != zone {
             return body.child(note("特殊区域仅供查看。", p));
         }
+        let grid = current["game"]["theme"] == "rogue_6";
+        let (selected, node) = floor.selected;
+        let here = &cursor["position"];
+        let pos = &node["pos"];
         let at_cursor = pos == here;
         let x = pos["x"].as_i64();
         if node["zone_end"] == true || (!at_cursor && node.get("fts").is_some()) || (!grid && x < here["x"].as_i64()) {
             return body.child(note("层尾与已经过的节点仅供查看。", p));
         }
-        let cell = &cells[selected];
+        let cell = &floor.cells[selected];
         let can_replace = !at_cursor
             && !hidden(node)
             && (matches!(node["type"].as_i64(), Some(1 | 2)) || (!grid && node["type"] == 32))
             && (!grid
                 || (cell["state"] == 0
                     && cell["content"].as_object().is_some_and(|c| c.is_empty())
-                    && !stage.ends_with("_dlc1")));
+                    && !string(&node["stage"]).ends_with("_dlc1")));
         if can_replace {
             body = body.child(self.replacements(catalog, selected, node, grid, p, cx));
         } else if !grid {
@@ -186,8 +109,9 @@ impl Route {
         if grid {
             return body.child(note("黑流树海保留固定网格，仅支持修改主图可见、未触发的普通作战与紧急作战。", p));
         }
+        let edges = list(&node["next"]);
         let mut links = row().flex_wrap().gap(px(6.));
-        for (i, &(id, target)) in ordered.iter().enumerate() {
+        for (i, &(id, target)) in floor.nodes.values().enumerate() {
             let to = &target["pos"];
             let edge = edges.iter().find(|e| e["x"] == to["x"] && e["y"] == to["y"]);
             let vertical_unlock = to["x"] == pos["x"] && edge.is_some_and(|e| e["key"] == true);

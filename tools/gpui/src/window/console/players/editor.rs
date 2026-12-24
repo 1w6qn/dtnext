@@ -562,7 +562,8 @@ mod preview {
 use fields::Fields;
 use json_editor::JsonEditor;
 
-pub(super) fn rogue_overview(value: &Value, p: Palette) -> Div {
+pub(super) fn rogue_overview(players: &Players, p: Palette, cx: &Context<Console>) -> Div {
+    let value = &players.data["value"];
     let current = &value["current"];
     let active = string(&current["game"]["theme"]);
     let mut view = col().gap(px(10.));
@@ -622,6 +623,8 @@ pub(super) fn rogue_overview(value: &Value, p: Palette) -> Div {
                 ))
                 .child(metrics),
         );
+        let catalog = &players.data["runCatalog"]["route"];
+        view = view.child(players.rogue_map.render(current, catalog, p, cx).0);
     }
     let Some(themes) = value["outer"].as_object().filter(|v| !v.is_empty()) else {
         return view.child(label("暂无主题养成记录", 14., p.muted));
@@ -713,7 +716,7 @@ impl Editor {
         !self.candidate(cx).is_ok_and(|v| v == self.original)
     }
 
-    pub(super) fn render(&self, p: Palette, cx: &Context<Console>) -> Div {
+    pub(super) fn render(&self, map: &rogue_map::Preview, p: Palette, cx: &Context<Console>) -> Div {
         let mut header = row()
             .gap(px(10.))
             .flex_wrap()
@@ -777,7 +780,7 @@ impl Editor {
         let content = match (&self.json, &self.fields, &self.rogue) {
             (Some(json), _, _) => json.render(&self.value, p, cx),
             (_, Some(fields), _) => fields.render(&self.value, p, cx),
-            (_, _, Some(rogue)) => rogue.render(&self.value, p, cx),
+            (_, _, Some(rogue)) => rogue.render(&self.value, map, p, cx),
             _ => unreachable!(),
         };
         col().flex_shrink_0().gap(px(14.))
@@ -990,7 +993,7 @@ impl Console {
                                                 "rlv2".into(),
                                                 guard.to_owned(),
                                                 a.players.data["value"].clone(),
-                                                a.players.data["runCatalog"].take(),
+                                                a.players.data["runCatalog"].clone(),
                                                 w,
                                                 c,
                                             );
