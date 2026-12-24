@@ -354,13 +354,11 @@ async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
     let (outgoing, mut messages) = mpsc::channel::<ServerMessage>(128);
     let receiver = async {
         let id = OsRng.next_u64();
+        let connected_at = time::Instant::now();
         let mut session = None;
         loop {
-            let duration = Duration::from_secs(if session.is_none() { 10 } else { 30 });
-            let Some(message) = time::timeout(duration, codec::read_message(&mut reader))
-                .await
-                .map_err(io::Error::other)??
-            else {
+            let deadline = crate::frame::room_read_deadline(connected_at, session.is_some())?;
+            let Some(message) = time::timeout_at(deadline, codec::read_message(&mut reader)).await?? else {
                 return Ok(());
             };
             let response = match message {

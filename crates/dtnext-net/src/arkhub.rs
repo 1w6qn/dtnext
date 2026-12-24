@@ -351,11 +351,14 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
     let (sender, mut notifications) = mpsc::channel(32);
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let login_timeout = tokio::time::sleep(IO_TIMEOUT);
+    tokio::pin!(login_timeout);
     let mut session = Session::default();
     let mut known = BTreeMap::new();
     let mut known_spawns = BTreeSet::new();
     loop {
         let output = tokio::select! {
+            _ = &mut login_timeout, if session.uid.is_empty() => return Err(io::ErrorKind::TimedOut.into()),
             received = frames.recv() => {
                 let Some(frame) = received else { return Ok(()) };
                 let frame = frame?;

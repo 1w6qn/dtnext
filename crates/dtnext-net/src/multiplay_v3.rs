@@ -14,7 +14,7 @@ use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::Semaphore;
 use tokio::time;
 
 use crate::autochess::codec::Frame;
@@ -464,19 +464,17 @@ impl Drop for Session<'_> {
 }
 
 async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::Result<()> {
-    stream.set_nodelay(true)?;
-    let id = OsRng.next_u64();
-    let (mut reader, mut writer) = stream.into_split();
-    let (send, mut receive) = mpsc::channel::<Frame>(96);
-    let received = async move {
+    crate::multiplay_transport::serve(stream, |mut reader, mut replies| async move {
+        let id = OsRng.next_u64();
+        let connected_at = time::Instant::now();
         let mut session: Option<Session<'_>> = None;
         loop {
-            let seconds = if session.is_some() { 30 } else { 10 };
-            let Some(message) =
-                time::timeout(Duration::from_secs(seconds), wire::read(&mut reader, session.as_ref().is_some_and(|session| session.verify2))).await??
-            else {
+            let deadline = crate::frame::room_read_deadline(connected_at, session.is_some())?;
+            let verify2 = session.as_ref().is_some_and(|session| session.verify2);
+            let Some(message) = time::timeout_at(deadline, wire::read(&mut reader, verify2)).await?? else {
                 return Ok(());
             };
+            let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             match message {
                 Message::Heartbeat(body) => send
@@ -505,6 +503,7 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                         .map_err(|_| wire::invalid())?;
                         return Ok(());
                     };
+                    replies.joined();
                     session = Some(Session {
                         gateway,
                         room,
@@ -520,12 +519,5 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                 }
             }
         }
-    };
-    let sent = async {
-        while let Some(frame) = receive.recv().await {
-            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer)).await??;
-        }
-        Ok(())
-    };
-    tokio::try_join!(received, sent).map(|_| ())
+    }).await
 }

@@ -20,7 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 use tokio::time::{self};
 
-use crate::{autochess::codec::Frame, ServerState};
+use crate::ServerState;
 use room::{Room, Seat};
 use wire::Message;
 
@@ -502,17 +502,17 @@ impl Drop for Binding {
 }
 
 async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::Result<()> {
-    socket.set_nodelay(true)?;
-    let (mut reader, mut writer) = socket.into_split();
-    let (send, mut receive) = mpsc::channel::<Frame>(96);
     let close = Arc::new(Notify::new());
-    let read = async {
+    let overflow = Arc::clone(&close);
+    let session = crate::multiplay_transport::serve(socket, |mut reader, mut replies| async move {
+        let connected_at = time::Instant::now();
         let mut attached: Option<Binding> = None;
         loop {
-            let timeout = Duration::from_secs(if attached.is_some() { 30 } else { 10 });
-            let Some(message) = time::timeout(timeout, wire::read(&mut reader)).await?? else {
+            let deadline = crate::frame::room_read_deadline(connected_at, attached.is_some())?;
+            let Some(message) = time::timeout_at(deadline, wire::read(&mut reader)).await?? else {
                 return Ok(());
             };
+            let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             let (uid, target, token, battle) = match message {
                 Message::Heartbeat(body) => {
@@ -554,7 +554,7 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
             let seat = Seat {
                 id: session.id,
                 send: send.clone(),
-                close: Arc::clone(&close),
+                close: Arc::clone(&overflow),
             };
             // Construct the guard on the worker so cancellation during connect also queues cleanup.
             let disconnect = gateway
@@ -574,6 +574,7 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                 })
                 .await?;
             if let Some(binding) = binding {
+                replies.joined();
                 attached = Some(binding);
             } else {
                 let frame = if battle {
@@ -592,16 +593,9 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                 send.try_send(frame).map_err(|_| wire::invalid())?;
             }
         }
-    };
-    let write = async {
-        while let Some(frame) = receive.recv().await {
-            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer)).await??;
-        }
-        Ok(())
-    };
+    });
     tokio::select! {
-        result = read => result,
-        result = write => result,
+        result = session => result,
         _ = close.notified() => Err(wire::invalid()),
     }
 }
