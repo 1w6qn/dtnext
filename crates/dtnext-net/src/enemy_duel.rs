@@ -115,7 +115,7 @@ impl Gateway {
     pub(crate) fn room_mode(&self, team: &str, activity: &str) -> Option<String> {
         let room = self.room(team)?;
         let room = lock(&room);
-        (room.mode.is_room && room.mode.activity_id == activity && !room.expired())
+        (room.mode.is_room && room.mode.activity_id == activity && !room.closed())
             .then(|| room.mode.mode_id.clone())
     }
 
@@ -130,7 +130,7 @@ impl Gateway {
             }
         }
         let mut room = lock(room);
-        if room.expired()
+        if room.closed()
             || !room.mode.is_room
             || room.mode.activity_id != mode.activity_id
             || room.mode.mode_id != mode.mode_id
@@ -183,7 +183,7 @@ impl Gateway {
             .find_map(|room| (lock(room).scene_id() == Some(scene)).then(|| Arc::clone(room)))
     }
 
-    fn tick(&self, now: i64) -> Vec<Outcome> {
+    fn tick(&self, now: i64, limit: usize) -> Vec<Outcome> {
         let rooms: Vec<_> = lock(&self.rooms).values().cloned().collect();
         let mut outcomes = Vec::new();
         let mut expired = Vec::new();
@@ -191,8 +191,10 @@ impl Gateway {
             let mut room = lock(&room);
             room.refresh_stage(now);
             room.tick(Instant::now());
-            outcomes.extend(room.pending_outcomes());
-            if room.expired() {
+            if outcomes.len() < limit {
+                outcomes.extend(room.pending_outcomes().take(limit - outcomes.len()));
+            }
+            if room.can_remove() {
                 expired.push(room.id.clone());
             }
         }
@@ -235,7 +237,7 @@ fn insert_room(
 fn find_member(rooms: &Rooms, uid: &str) -> Option<Arc<Mutex<Room>>> {
     rooms.values().find_map(|room| {
         let current = lock(room);
-        (!current.expired() && current.contains_active(uid)).then(|| Arc::clone(room))
+        current.contains_active(uid).then(|| Arc::clone(room))
     })
 }
 
@@ -255,7 +257,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "EnemyDuel TCP listening");
     let clients = Arc::new(Semaphore::new(512));
-    let commits = Arc::new(Semaphore::new(64));
+    const MAX_COMMITS: usize = 64;
+    let mut commits = tokio::task::JoinSet::new();
     let mut tick = time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut tasks = tokio::task::JoinSet::new();
@@ -273,15 +276,12 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 });
             }
             _ = tick.tick() => {
-                for outcome in state.enemy_duel.tick(clock.server_time_seconds()) {
-                    let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
-                        state.enemy_duel.complete_outcome(&outcome.room_id, &outcome.scene_id, &outcome.uid, false);
-                        continue;
-                    };
+                while commits.try_join_next().is_some() {}
+                let now = clock.server_time_seconds();
+                for outcome in state.enemy_duel.tick(now, MAX_COMMITS - commits.len()) {
                     let state = Arc::clone(&state);
-                    tasks.spawn(async move {
-                        let _permit = permit;
-                        let response = record_outcome(&state, clock.server_time_seconds(), &outcome.uid, outcome.data).await;
+                    commits.spawn(async move {
+                        let response = record_outcome(&state, now, &outcome.uid, outcome.data).await;
                         state.enemy_duel.complete_outcome(
                             &outcome.room_id,
                             &outcome.scene_id,

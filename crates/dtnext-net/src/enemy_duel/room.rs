@@ -186,9 +186,7 @@ impl Room {
     }
 
     pub fn accepts_match(&self) -> bool {
-        self.close_reason.is_none()
-            && self.game.is_none()
-            && self.members.len() < self.mode.max_players as usize
+        !self.closed() && self.game.is_none() && self.members.len() < self.mode.max_players as usize
     }
 
     pub fn contains_active(&self, uid: &str) -> bool {
@@ -200,8 +198,12 @@ impl Room {
             })
     }
 
-    pub fn expired(&self) -> bool {
-        self.receipts.is_empty() && (self.close_reason.is_some() || self.members.is_empty())
+    pub fn closed(&self) -> bool {
+        self.close_reason.is_some() || self.members.is_empty()
+    }
+
+    pub fn can_remove(&self) -> bool {
+        self.closed() && self.receipts.is_empty()
     }
 
     pub fn has_scene(&self) -> bool {
@@ -704,7 +706,13 @@ impl Room {
     }
 
     pub fn tick(&mut self, now: Instant) {
-        self.receipts.retain(|_, receipt| receipt.expires > now);
+        self.receipts.retain(|(scene, uid), receipt| {
+            if receipt.expires > now || receipt.retry.is_none() {
+                return true;
+            }
+            tracing::warn!(scene, uid, "EnemyDuel outcome expired without shard confirmation");
+            false
+        });
         if self.close_reason.is_some() {
             return;
         }
@@ -939,23 +947,23 @@ impl Room {
             .map(|receipt| receipt.data.clone())
     }
 
-    pub fn pending_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn pending_outcomes(&mut self) -> impl Iterator<Item = Outcome> + '_ {
         let now = Instant::now();
+        let room_id = &self.id;
         self.receipts
             .iter_mut()
-            .filter_map(|((scene, uid), receipt)| {
+            .filter_map(move |((scene, uid), receipt)| {
                 if !receipt.retry.is_some_and(|retry| retry <= now) {
                     return None;
                 }
                 receipt.retry = None;
                 Some(Outcome {
-                    room_id: self.id.clone(),
+                    room_id: room_id.clone(),
                     scene_id: scene.clone(),
                     uid: uid.clone(),
                     data: receipt.data.clone(),
                 })
             })
-            .collect()
     }
 
     pub fn complete_outcome(&mut self, scene: &str, uid: &str, saved: bool) {
