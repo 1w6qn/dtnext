@@ -6,7 +6,7 @@ let bridgeRevision = 0;
 const catalogDate = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "short"});
 const catalogSchemas = {
   activities: ["名称", "活动 ID", "类型", "阶段", "开始", "结束", "领奖截止"],
-  pools: ["名称", "寻访 ID", "规则", "阶段", "开始", "结束", "图片资源", "原包抽取详情"],
+  pools: ["名称", "寻访 ID", "规则", "阶段", "开始", "结束", "图片资源", "抽取规则"],
   items: ["名称", "物品 ID", "类型"],
 };
 
@@ -17,7 +17,7 @@ function catalogTime(ts) {
 
 function catalogPhase(row, now) {
   if (row.startsAt > now) return "未开始";
-  if (row.endsAt != null && row.endsAt <= now) return row.rewardsUntil > now ? "领奖期" : "已结束";
+  if (row.endsAt != null && (row.endsAt < now || (row.endsAt === now && !row.poolData))) return row.rewardsUntil > now ? "领奖期" : "已结束";
   return row.startsAt != null && row.endsAt != null ? "进行中" : "—";
 }
 
@@ -46,7 +46,7 @@ async function loadCatalog() {
         const pool = item.poolData;
         const images = [...(pool?.carousels || []).map(row => row.spriteId), ...(pool?.bundles || [])];
         values.push(images.join(" · ") || "无已关联图片",
-          !pool ? "—" : pool.nativeDetailStatus === "validated" ? "已验证" : "缺少完整规则");
+          !pool ? "—" : pool.resolution === "edition-and-public-rules" ? "原包与当期公告已核对" : pool.nativeDetailStatus === "validated" ? "原包详情已验证" : "缺少完整规则");
       }
       return tableRow(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
     });

@@ -21,7 +21,12 @@ pub(super) mod shared {
 
     // 同一规则枚举可能同时包含标准和限定池。只有明确的跨池延续文案才能证明共享关系。
     pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> RuleResult<String> {
-        let pool = tables.pool(pool_id).ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+        let pool = tables
+            .pool(pool_id)
+            .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+        if let Some(facts) = tables.published.get(pool_id) {
+            return Ok(if facts.classic { "classic" } else { "standard" }.to_owned());
+        }
         if pool.rule_type == "BACKFLOW" {
             return Ok(format!("pool:{pool_id}"));
         }
@@ -69,7 +74,10 @@ pub(super) mod shared {
         state: &mut PlayerState,
         pool_id: &str,
     ) -> RuleResult<String> {
-        if tables.pool(pool_id).is_some_and(|pool| matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE"))
+        if tables.published.contains_key(pool_id)
+            || tables.pool(pool_id).is_some_and(|pool| {
+                matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE")
+            })
         {
             let isolated = format!("pool:{pool_id}");
             if state.contains(&["dnExt", "gacha", "pityV3", &isolated]) {
@@ -442,8 +450,18 @@ pub(super) mod guarantee {
     }
 
     fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<i64> {
+        if tables
+            .published
+            .get(&pool.pool_id)
+            .is_some_and(|facts| matches!(facts.kind, super::super::published::Kind::Single))
+        {
+            return Ok(150);
+        }
         let text = rule_text(tables, pool)?;
-        RuleError::internal_if(!text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次"), "卡池缺少可核验的定向选调条款")?;
+        RuleError::internal_if(
+            !text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次"),
+            "卡池缺少可核验的定向选调条款",
+        )?;
         number_between(&text, "连续", "次没有获得本期出率上升的六星干员")
             .or_internal("卡池缺少可核验的定向选调门槛")
     }

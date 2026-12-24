@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{ensure, Context, Result};
-use dtnext_data::{resources::Release, Package};
+use anyhow::{Context, Result, ensure};
+use dtnext_data::{Package, resources::Release};
 use dtnext_manage::CatalogEntry;
 use dtnext_rules::GachaTables;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{entry, positive_time};
 
@@ -84,6 +84,26 @@ fn native_images(package: &Package) -> BTreeMap<String, Vec<Value>> {
     images
 }
 
+// Missing evidence is reported independently of native fields we do have. In particular, a
+// selectable list, a guaranteed target or a pity name is not a full weighted draw population.
+fn unresolved(rule: &str) -> Vec<&'static str> {
+    let mut fields = vec!["datedFullRosters", "tierRatesAndPityApplicability"];
+    match rule {
+        "CLASSIC" | "CLASSIC_DOUBLE" => fields.push("datedFeaturedRatesAndGuarantees"),
+        "ATTAIN" | "CLASSIC_ATTAIN" => fields.push("nonGuaranteedDrawWeights"),
+        "FESCLASSIC" | "SPECIAL" | "BACKFLOW" => fields.push("nonSelectedRostersAndWeights"),
+        "LIMITED" => fields.extend([
+            "featuredRateSplit",
+            "additionalLimitedWeights",
+            "datedGuarantees",
+        ]),
+        "LINKAGE" => fields.extend(["featuredMembersAndRates", "datedTargetAndGuarantees"]),
+        "GACHAWITHSPECIFIED6" => fields.push("remainingTierAndTicketRules"),
+        _ => fields.extend(["featuredMembersAndRates", "datedGuarantees"]),
+    }
+    fields
+}
+
 pub(super) fn build(
     package: &Package,
     release: Option<&Release>,
@@ -100,6 +120,7 @@ pub(super) fn build(
     let mut images = native_images(package);
     let mut rows = Vec::new();
     let mut ids = BTreeMap::new();
+    let mut resolution_counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
     for (container, newbee) in [("GachaPoolClient", false), ("NewbeeGachaPoolClient", true)] {
         for id in package.keys("gacha_table", container).unwrap_or_default() {
             let Some(row) = package.record("gacha_table", container, &id) else {
@@ -118,6 +139,33 @@ pub(super) fn build(
                     .map(str::to_owned)
                     .unwrap_or_else(|| code.to_string())
             };
+            let valid = rules.detail(&id).is_some();
+            let published = rules.uses_published_rules(&id);
+            let text = row.nonempty_str("GachaPoolDetail").map(str::trim);
+            let resolution = match (valid, published, text) {
+                (true, true, _) => "edition-and-public-rules",
+                (true, false, _) => "native-text",
+                (false, _, None | Some("")) => "absent-text",
+                (false, _, Some("-")) => "placeholder-text",
+                (false, _, _) => "unvalidated-text",
+            };
+            *resolution_counts
+                .entry(rule.clone())
+                .or_default()
+                .entry(resolution.to_owned())
+                .or_default() += 1;
+            let evidence = rules.native_evidence(package, &id);
+            let checked = rules.partial_published_rules(&id);
+            let missing = if valid {
+                Vec::new()
+            } else if checked
+                .as_ref()
+                .is_some_and(|v| v.get("perAvailList").is_some())
+            {
+                vec!["datedFeaturedGroupShares"]
+            } else {
+                unresolved(&rule)
+            };
             let mut item = entry(id.clone(), row.str("GachaPoolName"), rule);
             item.starts_at = positive_time(&row, "OpenTime");
             item.ends_at = positive_time(&row, "EndTime");
@@ -130,7 +178,8 @@ pub(super) fn build(
                 "knownMain6":rules.pool(&id).and_then(|p| (!p.main_6_rarity_char_id.is_empty()).then_some(&p.main_6_rarity_char_id)),
                 "knownSecondary6":rules.pool(&id).and_then(|p| (!p.sub_6_rarity_char_id.is_empty()).then_some(&p.sub_6_rarity_char_id)),
                 "carousels":carousels, "bundles":[],
-                "nativeDetailStatus": if rules.detail(&id).is_some() {"validated"} else {"incomplete"},
+                "nativeDetailStatus": if valid {"validated"} else {"incomplete"},
+                "resolution":resolution, "missing":missing, "nativeFields":evidence, "partialRules":checked,
             }));
             ensure!(
                 ids.insert(id.to_ascii_lowercase(), rows.len()).is_none(),
@@ -160,6 +209,7 @@ pub(super) fn build(
         "releaseId":release.map(|r|r.id.as_str()),
         "bundleIndexAvailable":assets.is_some(), "unmatchedPoolBundles":unmatched,
         "unmatchedCarousels":images, "otherGachaBundles":generic,
+        "detailCountsByRuleAndResolution":resolution_counts,
     });
     Ok((rows, summary))
 }

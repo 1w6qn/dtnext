@@ -99,6 +99,16 @@ pub(super) mod kernel_target {
         {
             return None;
         }
+        with_thresholds(package, pool, detail, first_threshold, second_threshold)
+    }
+
+    pub(in super::super) fn with_thresholds(
+        package: &Package,
+        pool: &PoolInfo,
+        detail: &Value,
+        first_threshold: i64,
+        second_threshold: i64,
+    ) -> Option<Rule> {
         let row = per_char_entry(detail, SIX_STAR)?;
         let up: [String; 2] = string_list(row.get("charIdList")).try_into().ok()?;
         let avail = avail_chars(detail, SIX_STAR);

@@ -183,10 +183,10 @@ fn rank_rows(ranks: Vec<NativeRank>) -> Vec<Value> {
         .collect()
 }
 
-fn text(kind: i64, param: &str) -> Value {
+pub(super) fn text(kind: i64, param: &str) -> Value {
     json!({"gachaObject": "TEXT", "type": kind, "imageType": 0, "param": param})
 }
 
-fn render(kind: &str) -> Value {
+pub(super) fn render(kind: &str) -> Value {
     json!({"gachaObject": kind, "type": 0, "imageType": 0, "param": null})
 }

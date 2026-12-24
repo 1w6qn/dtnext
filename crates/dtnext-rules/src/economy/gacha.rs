@@ -9,9 +9,10 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 mod details;
+mod draw;
 mod native_text;
 mod pity;
-mod draw;
+mod published;
 
 use details::{generated_detail, kernel_target};
 use pity::guarantee;
@@ -110,6 +111,8 @@ pub struct GachaTables {
     limited_coin_end: HashMap<(String, String), i64>,
     selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
+    edition: Option<published::Edition>,
+    published: HashMap<String, published::Published>,
     six_star_rules: HashMap<String, SixStarRule>,
     kernel_target_rules: HashMap<String, kernel_target::Rule>,
 }
@@ -236,6 +239,8 @@ impl GachaTables {
                     .or_insert(end);
             }
         }
+        let edition = published::Edition::read(package, &pools);
+        let mut published = HashMap::new();
         let mut details = Map::new();
         let mut six_star_rules = HashMap::new();
         let mut kernel_target_rules = HashMap::new();
@@ -243,6 +248,7 @@ impl GachaTables {
         for pool in pools.values() {
             let id = &pool.pool_id;
             let authored = sources.and_then(|rows| rows.get(id));
+            let mut audited = None;
             let detail = match authored {
                 Some(row) => row.clone(),
                 None if pool.rule_type == "NEWBEE" => {
@@ -257,16 +263,45 @@ impl GachaTables {
                     };
                     row
                 }
-                None => continue,
+                None => {
+                    let Some((row, facts)) = edition
+                        .as_ref()
+                        .and_then(|edition| edition.detail(package, pool))
+                    else {
+                        continue;
+                    };
+                    audited = Some(facts);
+                    row
+                }
             };
             if pool.rule_type == SPECIFIED_SIX
                 && !generated_detail::matches_specified_six(package, id, &detail)
             {
                 continue;
             }
-            let Some(base) = validate_detail(package, pool, &detail) else { continue };
-            let Some(rate) = SixStarRule::from_detail(pool, &detail, base) else { continue };
-            let target = kernel_target::from_capture(package, pool, &detail);
+            let Some(base) = validate_detail(package, pool, &detail) else {
+                continue;
+            };
+            let rate = match audited {
+                Some(_) if (base - 0.02).abs() < 1e-9 => SixStarRule {
+                    base,
+                    ramp: Some((50, 0.02)),
+                },
+                Some(_) => continue,
+                None => {
+                    let Some(rate) = SixStarRule::from_detail(pool, &detail, base) else {
+                        continue;
+                    };
+                    rate
+                }
+            };
+            let target = match audited {
+                Some(facts) if matches!(facts.kind, published::Kind::Double) => {
+                    kernel_target::with_thresholds(package, pool, &detail, 150, 300)
+                }
+                Some(_) => None,
+                None => kernel_target::from_capture(package, pool, &detail),
+            };
             if matches!(pool.guarantee_name.as_str(), "标准选调" | "中坚选调")
                 && matches!(pool.rule_type.as_str(), "DOUBLE" | "CLASSIC_DOUBLE")
                 && target.is_none()
@@ -275,6 +310,9 @@ impl GachaTables {
             }
             if let Some(rule) = target {
                 kernel_target_rules.insert(id.clone(), rule);
+            }
+            if let Some(facts) = audited {
+                published.insert(id.clone(), facts);
             }
             details.insert(id.clone(), detail);
             six_star_rules.insert(id.clone(), rate);
@@ -286,6 +324,8 @@ impl GachaTables {
             bound_tickets,
             limited_coin_end,
             selections,
+            edition,
+            published,
             details,
             six_star_rules,
             kernel_target_rules,
@@ -349,6 +389,46 @@ impl GachaTables {
     fn limited_ten_tickets<'a>(&'a self, pool: &'a PoolInfo, now: i64) -> impl Iterator<Item = &'a str> + 'a {
         self.limit_ten.iter().filter(move |(id, end)| now <= *end && Self::accepts_limited_ticket(pool, id))
             .map(|(id, _)| id.as_str())
+    }
+
+    /// Cross-checked derivations are not a literal detail supplied by the client package.
+    pub fn uses_published_rules(&self, id: &str) -> bool {
+        self.published.contains_key(id)
+    }
+
+    pub fn partial_published_rules(&self, id: &str) -> Option<Value> {
+        if self.detail(id).is_some() {
+            return None;
+        }
+        self.edition.as_ref()?.partial(self.pool(id)?)
+    }
+
+    /// Partial native facts remain useful to the catalog even when they cannot authorize a draw.
+    pub fn native_evidence(&self, package: &Package, id: &str) -> Value {
+        let Some(row) = package.record(GACHA_TABLE, "GachaPoolClient", id) else {
+            return Value::Null;
+        };
+        let mut facts = Map::new();
+        for field in ["DynMeta", "LimitParam", "LinkageParam"] {
+            if let Some(v) =
+                dynamic_value(&row, field).filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            {
+                facts.insert(field.to_string(), v);
+            }
+        }
+        if let Some(ranks) = self.selections.get(id) {
+            facts.insert(
+                "selectedRankRates".to_string(),
+                json!(
+                    ranks
+                        .iter()
+                        .map(|r| json!({"rank":r.rank,
+                "selectCount":r.count,"groupShare":r.percent}))
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        Value::Object(facts)
     }
 
     pub fn detail_count(&self) -> usize {

@@ -330,7 +330,7 @@ fn phase(item: &Value, now: i64, p: Palette) -> Div {
     let end = item["endsAt"].as_i64();
     let (text, color) = if start.is_some_and(|n| n > now) {
         ("未开始", p.accent)
-    } else if end.is_some_and(|n| n <= now) {
+    } else if end.is_some_and(|n| n < now || (n == now && !item["poolData"].is_object())) {
         if item["rewardsUntil"].as_i64().is_some_and(|n| n > now) {
             ("领奖期", p.warning)
         } else {
@@ -439,10 +439,11 @@ fn entries_table(entries: &[Value], module: &str, now: i64, compact: bool, p: Pa
                             .as_str()
                             .or_else(|| data["bundles"][0].as_str())
                             .unwrap_or("无已关联图片");
-                        let status = if data["nativeDetailStatus"] == "validated" {
-                            "原包详情已验证"
-                        } else {
-                            "原包规则不完整"
+                        let status = match data["resolution"].as_str() {
+                            Some("edition-and-public-rules") => "原包与当期公告已核对",
+                            Some("native-text") => "原包详情已验证",
+                            _ if data["nativeDetailStatus"] == "validated" => "已验证",
+                            _ => "缺少可执行的本期规则",
                         };
                         d.child(label(format!("{image} · {status}"), 12., p.muted))
                     }),
