@@ -249,6 +249,10 @@ impl WalWriter {
         self.seq
     }
 
+    pub fn is_open(&self) -> bool {
+        self.file.is_some()
+    }
+
     /// 调用方已在正文前预留 frame_prefix_len(uid) 字节。只在追加成功后返回正文。
     pub fn append_frame<'a>(
         &mut self,

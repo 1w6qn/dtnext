@@ -56,8 +56,6 @@ pub(super) struct ShardStore {
     pending: HashMap<String, Vec<PendingRecord>>,
     wal: WalWriter,
     encoder: partition_wal::Encoder,
-    /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
-    wal_failed: bool,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
@@ -175,7 +173,6 @@ impl PreparedStore {
             pending: recovery.pending,
             wal: recovery.wal,
             encoder: partition_wal::Encoder::default(),
-            wal_failed: false,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
             snapshot_failed_at: None,
@@ -193,12 +190,11 @@ impl ShardStore {
     }
 
     pub(super) fn wal_usable(&self) -> bool {
-        !self.wal_failed
+        self.wal.is_open()
     }
 
     pub(super) fn sync_wal(&mut self) -> Result<()> {
-        anyhow::ensure!(!self.wal_failed, "WAL disabled after an earlier failure; recovery required");
-        self.wal.sync_pending().inspect_err(|_| self.wal_failed = true)
+        self.wal.sync_pending()
     }
 
     pub(super) fn wal_bytes(&self) -> Result<u64> {
@@ -269,9 +265,7 @@ impl ShardStore {
         durability: AppendDurability,
         aux: &AuxRows,
     ) -> Result<&[u8]> {
-        if self.wal_failed {
-            anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
-        }
+        anyhow::ensure!(self.wal_usable(), "WAL append disabled after an earlier failure; recovery required");
         if op != persist::OP_ARKHUB_EXCHANGE_APPLY && !matches!(&state, PendingState::Auxiliary) {
             if let Some(journal) = self.exchange_guard.as_ref().filter(|j| j.guards_player(uid)) {
                 let (full, changes) = state.guarded_values()?;
@@ -284,13 +278,7 @@ impl ShardStore {
             _ => OP_APPLIED_AUX,
         };
         let frame = self.encoder.encode_frame(wal::frame_prefix_len(uid)?, op, state, aux)?;
-        let payload = match self.wal.append_frame(ts, uid, kind, frame, durability) {
-            Ok(payload) => payload,
-            Err(err) => {
-                self.wal_failed = true;
-                return Err(err);
-            }
-        };
+        let payload = self.wal.append_frame(ts, uid, kind, frame, durability)?;
         if kind != OP_AUX_ONLY { self.dirty.insert(uid.to_string()); }
         Ok(payload)
     }
@@ -463,7 +451,7 @@ impl ShardStore {
     }
 
     fn snapshot_due(&self, interval: Duration) -> bool {
-        if self.wal_failed || self.snapshot_failed_at.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+        if !self.wal_usable() || self.snapshot_failed_at.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
             return false;
         }
         self.snapshot_cycle.is_some()
@@ -476,7 +464,7 @@ impl ShardStore {
         players: &mut HashMap<String, PlayerWorker>,
         mode: SnapshotMode,
     ) -> Result<()> {
-        anyhow::ensure!(!self.wal_failed, "snapshot disabled after WAL failure; recovery required");
+        anyhow::ensure!(self.wal_usable(), "snapshot disabled after WAL failure; recovery required");
         if self.snapshot_cycle.is_none() {
             let todo = self.dirty.iter().chain(self.pending.keys()).cloned()
                 .collect::<BTreeSet<_>>().into_iter().collect();
@@ -593,7 +581,7 @@ impl ShardStore {
     }
 
     fn close(mut self) -> Result<()> {
-        anyhow::ensure!(!self.wal_failed, "earlier WAL append failed; recovery required");
+        anyhow::ensure!(self.wal_usable(), "WAL writer failed; recovery required");
         self.wal.close()
     }
 
