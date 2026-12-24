@@ -89,6 +89,8 @@ pub struct Config {
     pub log: LogConfig,
     pub manage: ManageConfig,
     pub client_lua_console: bool,
+    /// 同客户端本地导入的动态频道目录；未提供时不开放此离线频道。
+    pub communication_channel_dir: Option<std::path::PathBuf>,
 }
 
 /// 玩家分片数据库；独立业务库仍使用 redb。
@@ -387,6 +389,7 @@ impl Default for Config {
             log: LogConfig::default(),
             manage: ManageConfig::default(),
             client_lua_console: false,
+            communication_channel_dir: None,
         }
     }
 }

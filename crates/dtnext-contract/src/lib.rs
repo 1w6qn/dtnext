@@ -14,7 +14,7 @@ pub use generated::{errors, request, response, results};
 #[cfg(feature = "routes")]
 pub use generated::{
     all, find_by_path, find_by_service, find_endpoint, implemented, Endpoint,
-    handler, EnvelopeKind, GetRoute, Method, PostRoute, Route,
+    handler, EnvelopeKind, GetRoute, Method, PostRoute, Route, WEB_PORTAL_ENDPOINTS,
 };
 
 #[cfg(feature = "catalog")]

@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{Read, Write},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::Stdio,
@@ -23,6 +23,7 @@ pub struct Service {
     pub release: String,
     pub log: PathBuf,
     work: Option<PathBuf>,
+    channel_enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -31,6 +32,38 @@ pub struct Backup {
     pub label: String,
     #[serde(rename = "createdAt")]
     pub created: i64,
+}
+
+pub fn import_channel(repo: &Path) -> Result<usize> {
+    let script = repo.join("scripts/import-rhodes-channel.ps1");
+    ensure!(
+        script.is_file() && os::plain(&script),
+        "未找到本机动态频道导入器"
+    );
+    let pwsh = ["ProgramW6432", "ProgramFiles"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|root| PathBuf::from(root).join("PowerShell/7/pwsh.exe"))
+        .find(|p| p.is_file() && os::plain(p))
+        .context("需要安装 PowerShell 7 才能导入客户端已加载的动态")?;
+    let result = backend::command(&pwsh, repo)
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-File"])
+        .arg(&script)
+        .arg("-FetchPublicImages")
+        .stdin(Stdio::null())
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "未能导入完整公开动态。请确认本机游戏已正常加载频道；原有目录不变。"
+    );
+    let manifest = backend::read_json(
+        &repo.join("data/resource-cache/rhodes-channel/manifest.json"),
+        16 * 1024 * 1024,
+    )?;
+    manifest["posts"]
+        .as_array()
+        .map(Vec::len)
+        .context("导入的动态清单格式无效")
 }
 
 pub fn discover(repo: &Path) -> Result<Vec<Service>> {
@@ -58,6 +91,7 @@ pub fn discover(repo: &Path) -> Result<Vec<Service>> {
             release: listener.release.unwrap_or_default(),
             log: PathBuf::new(),
             work: None,
+            channel_enabled: false,
         };
         if let Some(run) = listener.run {
             let dir = repo.join("run/native-gpui/reports").join(run);
@@ -71,6 +105,7 @@ pub fn discover(repo: &Path) -> Result<Vec<Service>> {
                 && service.receipt().is_ok()
             {
                 service.work = Some(work);
+                service.channel_enabled = os::plain(&dir.join("channel.opener"));
             }
         }
         services.push(service);
@@ -169,6 +204,26 @@ fn start_instance(
     let config = run.join("server.toml");
     let log = run.join("service.log");
     let root = quote(&library.root)?;
+    let channel_dir = repo.join("data/resource-cache/rhodes-channel");
+    let channel_manifest = channel_dir.join("manifest.json");
+    let channel_enabled = channel_manifest.is_file() && os::plain(&channel_manifest);
+    server.env_remove("DTNEXT_CHANNEL_OPENER");
+    let channel_config = if channel_enabled {
+        let opener = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&run)?;
+        file.write_all(opener.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(run.join("channel.opener"))
+            .map_err(|error| error.error)?;
+        server.env("DTNEXT_CHANNEL_OPENER", opener);
+        format!("communication_channel_dir = {}", quote(&channel_dir)?)
+    } else {
+        String::new()
+    };
     fs::write(
         &config,
         format!(
@@ -180,6 +235,7 @@ log_dir = "state/logs"
 config_path = "state/config.redb"
 social_path = "state/social.redb"
 {account_config}
+{channel_config}
 [storage]
 require_shard_storage_on_start = true
 [resource_update]
@@ -214,6 +270,7 @@ token_file = "state/admin-token"
         release: release_id.to_owned(),
         log,
         work: Some(work),
+        channel_enabled,
     };
     let started = Instant::now();
     loop {
@@ -244,6 +301,82 @@ token_file = "state/admin-token"
 impl Service {
     pub fn managed(&self) -> bool {
         self.work.is_some()
+    }
+
+    pub fn channel_enabled(&self) -> bool {
+        self.managed() && self.channel_enabled
+    }
+
+    pub fn channel_page(&self) -> Result<String> {
+        ensure!(
+            self.channel_enabled(),
+            "当前实例未启用罗德岛动态频道，请重启本地服务"
+        );
+        self.managed_work()?;
+        ensure!(
+            os::listening(self.game, self.pid) && os::listening(self.manage, self.pid),
+            "本地服务实例已变更，请刷新后重试"
+        );
+        let run = self.log.parent().context("没有本地托管记录")?;
+        let marker = run.join("channel.opener");
+        ensure!(os::plain(&marker), "频道启动凭据位置已变更");
+        let opener = String::from_utf8(backend::read_limit(&marker, 64)?)
+            .map_err(|_| anyhow::anyhow!("频道启动凭据无效"))?;
+        ensure!(backend::hex64(&opener), "频道启动凭据无效");
+        let mut opener = reqwest::header::HeaderValue::from_bytes(opener.as_bytes())
+            .map_err(|_| anyhow::anyhow!("频道启动凭据无效"))?;
+        opener.set_sensitive(true);
+
+        #[derive(Deserialize)]
+        struct SessionData {
+            ticket: String,
+        }
+        #[derive(Deserialize)]
+        struct SessionReceipt {
+            code: i64,
+            data: SessionData,
+        }
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()?;
+        let origin = format!("http://127.0.0.1:{}", self.game);
+        let response = client
+            .post(format!("{origin}/dtnext/communication-channel/session"))
+            .header("X-DTNext-Channel-Opener", opener)
+            .send()
+            .map_err(|_| anyhow::anyhow!("无法连接本地动态频道"))?;
+        ensure!(
+            response.status() == reqwest::StatusCode::OK,
+            "本地动态频道暂不可用（HTTP {}）",
+            response.status()
+        );
+        let mut bytes = Vec::new();
+        response
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|_| anyhow::anyhow!("无法读取本地频道响应"))?;
+        ensure!(bytes.len() <= 4096, "本地频道响应过大");
+        let receipt: SessionReceipt =
+            dtnext_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("本地频道响应无效"))?;
+        let ticket = receipt.data.ticket;
+        ensure!(
+            receipt.code == 0
+                && ticket.len() == 43
+                && ticket
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "频道访问票据无效"
+        );
+        ensure!(
+            os::listening(self.game, self.pid),
+            "本地服务实例已变更，请刷新后重试"
+        );
+        self.receipt()?;
+        Ok(format!(
+            "{origin}/page/communication-channel#ticket={ticket}"
+        ))
     }
 
     pub(crate) fn managed_work(&self) -> Result<&Path> {

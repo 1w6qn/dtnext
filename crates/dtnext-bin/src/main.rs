@@ -777,6 +777,10 @@ async fn run_server() -> anyhow::Result<()> {
     } else {
         state
     };
+    let channel_supported = manage_package.as_deref()
+        .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+        .and_then(|r| r.str("CommunicationChannelBusType")) == Some("communication_channel");
+    let state = state.with_rhodes_channel(cfg.communication_channel_dir.as_deref(), channel_supported);
     let state = Arc::new(listeners.advertise(state, &cfg)
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_multiplay_policy(cfg.multiplay_policy)

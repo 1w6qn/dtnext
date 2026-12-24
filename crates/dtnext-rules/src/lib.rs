@@ -27,6 +27,7 @@ impl<'a> PlayerEdit<'a> {
 pub mod rlv2;
 pub mod save_edit;
 pub mod save_repair;
+pub mod rhodes_channel;
 pub mod mail;
 pub mod social;
 pub mod social_events;

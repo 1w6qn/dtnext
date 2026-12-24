@@ -41,6 +41,8 @@ mod render {
             include_template(&mut out, "routes.rs", in_out_dir);
             out.push('\n');
             render_handlers(self, &mut out);
+            // WebPortal has its own transport and session; these are not game ServiceCode rows.
+            writeln!(out, "    pub const WEB_PORTAL_ENDPOINTS: &[(&str, &str)] = &{:?};", self.web_portal).unwrap();
             writeln!(
                 out,
                 "    pub const ENDPOINT_COUNT: usize = {};",

@@ -39,6 +39,7 @@ pub struct ServerState {
     local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
     pub(crate) capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
+    pub(crate) rhodes_channel: Option<crate::server::rhodes_channel::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     pub(crate) building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
     pub(crate) arkhub: crate::arkhub::Gateway,
@@ -76,6 +77,7 @@ impl ServerState {
             local_quest_assists: Default::default(),
             capture,
             external_pay: None,
+            rhodes_channel: None,
             survey_urls: Default::default(),
             building_emoji_catalog: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
@@ -89,6 +91,16 @@ impl ServerState {
             multiplay_client_logs: None,
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
+    }
+
+    pub fn with_rhodes_channel(mut self, dir: Option<&std::path::Path>, supported: bool) -> Self {
+        if let Some(dir) = dir.filter(|_| supported) {
+            match crate::server::rhodes_channel::Gateway::load(dir) {
+                Ok(channel) => self.rhodes_channel = Some(channel),
+                Err(error) => tracing::warn!(%error, "local Rhodes Island channel catalog unavailable"),
+            }
+        }
+        self
     }
 
     pub fn with_local_quest_assists(

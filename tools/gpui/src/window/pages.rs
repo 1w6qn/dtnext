@@ -33,6 +33,38 @@ impl Desktop {
             .find(|s| Some(&s.id) == self.library.selected_release.as_ref())
     }
 
+    fn channel_service(&self) -> Option<&Service> {
+        self.service.as_ref().filter(|service| {
+            !self.official
+                && service.channel_enabled()
+                && self.library.selected_slot.as_ref() == Some(&service.slot)
+        })
+    }
+
+    fn open_channel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(service) = self.channel_service().cloned() else {
+            self.notice("请先运行所选本地存档并启用动态频道", true, cx);
+            return;
+        };
+        let pid = service.pid;
+        self.run(
+            "正在连接罗德岛动态频道…",
+            move |_| service.channel_page(),
+            move |app, url, _, cx| {
+                if app
+                    .channel_service()
+                    .is_some_and(|current| current.pid == pid)
+                {
+                    cx.open_url(&url);
+                } else {
+                    app.notice("本地存档或服务实例已变更", true, cx);
+                }
+            },
+            w,
+            cx,
+        );
+    }
+
     pub(super) fn home(&self, w: &Window, compact: bool, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let size = w.viewport_size();
@@ -135,6 +167,22 @@ impl Desktop {
             |a, w, c| a.start(true, w, c),
         ));
         let mut config = panel(p);
+        if self.channel_service().is_some() {
+            config = config.child(click(
+                "communication-channel",
+                row()
+                    .w_full()
+                    .h(px(57.))
+                    .px(px(19.))
+                    .gap(px(15.))
+                    .child(tile("external", 36., p))
+                    .child(bold("罗德岛动态频道", 17., p.text))
+                    .child(div().flex_1())
+                    .child(icon("right", 18., p.muted)),
+                cx,
+                Self::open_channel,
+            ));
+        }
         for (i, (key, text, value, page)) in [
             ("monitor", "客户端", client, Page::Client),
             ("box", "资源版本", version.to_owned(), Page::Resources),
@@ -149,7 +197,7 @@ impl Desktop {
                 .justify_between()
                 .gap(px(8.))
                 .px(px(19.))
-                .when(i > 0, |d| {
+                .when(i > 0 || self.channel_service().is_some(), |d| {
                     d.border_t_1().border_color(p.border.opacity(0.26))
                 })
                 .child(
@@ -177,6 +225,13 @@ impl Desktop {
             .child(hero)
             .child(section("启动配置", p))
             .child(config)
+    }
+
+    fn import_channel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.run("正在导入客户端公开动态并补齐公开静图…",
+            |repo|crate::service::import_channel(repo),
+            |app,count,_,c|app.notice(format!("已导入 {count} 条公开动态。刷新频道即可查看；若首页尚无入口，下次启动本地服务后生效。"),false,c),
+            w,cx);
     }
 
     pub(super) fn resources(&self, compact: bool, cx: &Context<Self>) -> Div {
@@ -302,6 +357,12 @@ impl Desktop {
                     cx,
                     |a, v, _, _| a.history = v,
                 )
+                .child(click(
+                    "channel-import",
+                    ghost("download", "导入动态及公开图片", p.text),
+                    cx,
+                    Self::import_channel,
+                ))
                 .child(click(
                     "resources-dir",
                     ghost(

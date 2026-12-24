@@ -217,22 +217,22 @@ const GAME_DATA_CONSTS_OLD_TAIL: &[(&str, &str)] = &[
 
 /// 已发行的国服 2.8.01 表在抽卡日志通道和连战字段之间插入一个字符串，
 /// 但旧版内容包的 schema 可能未更新。运行期读取和生成索引必须用同一布局判定。
-pub fn game_data_consts_slot_shift<'a>(
+pub fn game_data_consts_channel_layout<'a>(
     bytes: &[u8],
     fields: impl Iterator<Item = (&'a str, &'a str, usize)> + Clone,
-) -> Option<std::ops::RangeInclusive<usize>> {
+) -> Option<(usize, Option<std::ops::RangeInclusive<usize>>)> {
     let insertion = 224;
     let tail = insertion..=insertion + (GAME_DATA_CONSTS_OLD_TAIL.len() - 1) * 2;
-    // 既不二次移动新版 schema，也不覆盖有自己的变体或超出校验边界的字段。
     if !fields.clone().any(|field| field == ("GachaLogBusType", "string", insertion - 2))
         || fields.clone().filter(|field| (insertion..=*tail.end() + 2).contains(&field.2)).count()
-            != GAME_DATA_CONSTS_OLD_TAIL.len()
-        || !GAME_DATA_CONSTS_OLD_TAIL.iter().enumerate().all(|(i, &(name, ty))| {
-            fields.clone().any(|field| field == (name, ty, insertion + 2 * i))
-        })
-    {
+            != GAME_DATA_CONSTS_OLD_TAIL.len() {
         return None;
     }
+    // Some complete native layouts already have the two-byte gap, but omit its string name.
+    let matches_tail = |shift: usize| GAME_DATA_CONSTS_OLD_TAIL.iter().enumerate().all(|(i, &(name, ty))| {
+        fields.clone().any(|field| field == (name, ty, insertion + 2 * i + shift))
+    });
+    let shift_tail = if matches_tail(0) { true } else if matches_tail(2) { false } else { return None; };
 
     let root = fbo::root_table(bytes)?;
     if fbo::vtable(bytes, root)?.len() != 264 {
@@ -264,20 +264,22 @@ pub fn game_data_consts_slot_shift<'a>(
             _ => { fbo::vtable(bytes, fbo::read_table(bytes, pos)?)?; }
         }
     }
-    Some(tail)
+    Some((insertion, shift_tail.then_some(tail)))
 }
 
 impl Schema {
     pub(crate) fn resolve_game_data_consts_layout(&mut self, fbo: &[u8]) {
         let Some(class) = self.classes.get_mut(GAME_DATA_CONSTS_CLASS) else { return; };
-        let Some(tail) = game_data_consts_slot_shift(fbo,
+        let Some((slot, shift)) = game_data_consts_channel_layout(fbo,
             class.fields.iter().map(|field| (field.name.as_str(), field.ty.as_str(), field.slot)),
         ) else { return; };
         for field in &mut class.fields {
-            if tail.contains(&field.slot) {
+            if shift.as_ref().is_some_and(|tail| tail.contains(&field.slot)) {
                 field.slot += 2;
             }
         }
+        class.fields.push(SchemaField::new("CommunicationChannelBusType".into(), "string".into(), slot));
+        *class = ClassDef::new(GAME_DATA_CONSTS_CLASS, std::mem::take(&mut class.fields));
     }
 
     pub fn load(path: &Path) -> Result<Self> {

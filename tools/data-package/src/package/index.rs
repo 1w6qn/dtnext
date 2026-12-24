@@ -1,7 +1,7 @@
 mod containers {
     use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, string_bytes};
     use dtnext_data::schema::{
-        game_data_consts_slot_shift, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
+        game_data_consts_channel_layout, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
     };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ mod containers {
             let Some(fields) = self.tables.get_mut(GAME_DATA_CONSTS_CLASS) else {
                 return;
             };
-            let Some(tail) = game_data_consts_slot_shift(
+            let Some((slot, shift)) = game_data_consts_channel_layout(
                 fbo,
                 fields
                     .iter()
@@ -27,11 +27,13 @@ mod containers {
             ) else {
                 return;
             };
-            for field in fields {
-                if tail.contains(&field.slot) {
+            for field in fields.iter_mut() {
+                if shift.as_ref().is_some_and(|tail| tail.contains(&field.slot)) {
                     field.slot += 2;
                 }
             }
+            fields.push(Field { name: "CommunicationChannelBusType".into(), ty: "string".into(), slot });
+            fields.sort_by_key(|field| field.slot);
         }
     }
 

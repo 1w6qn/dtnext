@@ -10,6 +10,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 #[derive(Deserialize)]
 struct Manifest {
     version: u32,
+    #[serde(default)]
+    web_portal: Vec<(String, String)>,
     files: Vec<EndpointSource>,
 }
 
@@ -29,6 +31,7 @@ struct EndpointSection {
 
 pub struct Contracts {
     manifest_version: u32,
+    web_portal: Vec<(String, String)>,
     rows: Vec<Row>,
     declarations: Declarations,
     surface: Vec<SurfaceRow>,
@@ -57,6 +60,10 @@ impl Contracts {
             );
         }
         let base = manifest_path.parent().unwrap_or(Path::new("."));
+        let mut portal_routes = std::collections::BTreeSet::new();
+        for (method, path) in &manifest.web_portal {
+            anyhow::ensure!(matches!(method.as_str(), "GET" | "POST" | "DELETE") && path.starts_with('/') && !path.contains(['?', '#']) && portal_routes.insert((method, path)), "invalid or duplicate WebPortal route {method} {path}");
+        }
         let endpoints = load_endpoints(base, &manifest.files)?;
         let rows = validate::build_rows(&endpoints)?;
         drop(endpoints);
@@ -68,6 +75,7 @@ impl Contracts {
         let (errors_file, results_file) = load_response_codes(errors_path, results_path)?;
         Ok(Self {
             manifest_version: manifest.version,
+            web_portal: manifest.web_portal,
             rows,
             declarations,
             surface,

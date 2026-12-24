@@ -63,6 +63,7 @@ pub(crate) use handlers::account::is_account_capture_path;
 use handlers::battle_support::start_battle_assist;
 pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) mod external_pay;
+pub(crate) mod rhodes_channel;
 mod social;
 
 // JSON battle reports and replays need room for their wire encoding and envelope.
@@ -77,7 +78,8 @@ pub async fn serve(
     plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
     client_lua_console: bool,
 ) -> std::io::Result<()> {
-    let local_game = listener.local_addr()?.ip() == std::net::Ipv4Addr::LOCALHOST;
+    let listener_address = listener.local_addr()?;
+    let local_game = listener_address.ip() == std::net::Ipv4Addr::LOCALHOST;
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let (stream, peer) = tokio::select! {
@@ -94,6 +96,10 @@ pub async fn serve(
                 let assets = assets.clone();
                 let plugins = plugins.clone();
                 async move {
+                    if rhodes_channel::matches(req.uri().path()) {
+                        let response = rhodes_channel::route(req, listener_address, peer, clock.server_time_seconds(), &state).await;
+                        return Ok(response.map(|body| body.map_err(|never| match never {}).boxed_unsync()));
+                    }
                     if req.uri().path() == "/dtnext/client-lua-console/v1" {
                         let allowed = local_game
                             && client_lua_console

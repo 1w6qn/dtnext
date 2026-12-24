@@ -1,5 +1,18 @@
 {
   "version": 3,
+  "web_portal": [
+    ["GET","/page/communication-channel"],
+    ["POST","/dtnext/communication-channel/session"],
+    ["POST","/dtnext/communication-channel/redeem"],
+    ["GET","/dtnext/communication-channel/status"],
+    ["GET","/dtnext/communication-channel/media/{leaf}"],
+    ["GET","/sub-server/communication-channel/api/categories"],
+    ["GET","/sub-server/communication-channel/api/emojis"],
+    ["GET","/sub-server/communication-channel/api/posts"],
+    ["POST","/sub-server/communication-channel/api/posts/{id}/favorite"],
+    ["DELETE","/sub-server/communication-channel/api/posts/{id}/favorite"],
+    ["POST","/sub-server/communication-channel/api/posts/mark-read"]
+  ],
   "files": [
     {
       "bundle": "endpoints/identity.json",
