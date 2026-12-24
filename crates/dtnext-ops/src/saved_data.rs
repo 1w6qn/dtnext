@@ -37,6 +37,17 @@ pub mod save_edit {
         pub apply: bool,
         pub run_action: Option<Value>,
         pub run_preview: Option<RunPreview>,
+        pub repair: Option<RepairAction>,
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum RepairAction {
+        WelcomeGuide {
+            #[serde(rename = "sourceUid")]
+            source_uid: String,
+            preview: Option<String>,
+        },
     }
 
     #[derive(Clone, Debug, Deserialize)]

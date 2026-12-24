@@ -115,13 +115,13 @@ impl ShardWorker {
         result.existed = existed;
         match (mode, existed) {
             (SaveImportMode::Create, true) => {
-                return Err(Conflict("目标已有存档，请重新预览后确认覆盖"))
+                return Err(Conflict("目标已有存档，请重新预览后确认覆盖"));
             }
             (SaveImportMode::Replace | SaveImportMode::ReplaceGuarded(_), false) => {
-                return Err(Conflict("目标存档不存在，请重新预览后创建"))
+                return Err(Conflict("目标存档不存在，请重新预览后创建"));
             }
             (SaveImportMode::Replace, true) if result.origin.is_some() => {
-                return Err(Invalid("官服快照覆盖必须使用差异预览凭据"))
+                return Err(Invalid("官服快照覆盖必须使用差异预览凭据"));
             }
             _ => {}
         }
@@ -268,6 +268,14 @@ fn prepare_candidate(
         }
     })?;
     if let Some(source) = &origin {
+        if let Some(package) = package {
+            dtnext_rules::open_server::v3::reconcile_imported_progress(
+                &mut state,
+                package,
+                source.captured_at,
+            )
+            .map_err(|_| Invalid("官服见习进度无法安全迁移"))?;
+        }
         state.set_value(
             &["dnExt", "officialImport"],
             serde_json::to_value(source).map_err(anyhow::Error::from)?,

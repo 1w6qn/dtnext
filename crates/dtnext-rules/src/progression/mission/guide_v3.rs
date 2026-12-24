@@ -1,19 +1,20 @@
-use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use super::{
-    binary_progress, mission_node, stage_cleared, state_path, write_mission_node, MissionOutcome,
-    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
+    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED, MissionOutcome,
+    binary_progress, mission_node, stage_cleared, state_path, write_mission_node,
 };
-use dtnext_rules_core::reward::{merge_items, GrantOutcome};
 use crate::open_server::v3;
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::{GrantOutcome, merge_items};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 
 pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
 
 fn records<'a>(data: Record<'a>, field: &str) -> Vec<Record<'a>> {
     let entries = some_or!(data.list(field), return Vec::new());
-    let mut records: Vec<_> = entries.records()
+    let mut records: Vec<_> = entries
+        .records()
         .filter_map(|item| item.table("Value"))
         .collect();
     records.sort_by_key(|item| (item.i64_or_zero("SortId"), item.str("Id")));
@@ -108,7 +109,9 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
                         || current_phase > 0
                             && character
                                 .get_str("charId")
-                                .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id))
+                                .and_then(|id| {
+                                    package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id)
+                                })
                                 .and_then(|record| record.list("Phases"))
                                 .is_some_and(|phases| {
                                     (0..(current_phase as usize).min(phases.len())).any(|phase| {
@@ -136,25 +139,47 @@ struct GuideStages {
 impl GuideStages {
     fn load(package: &Package) -> Self {
         let mut out = Self::default();
-        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).unwrap_or_default() {
-            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else { continue };
-            let Some(zone) = row.nonempty_str("ZoneId") else { continue };
+        for id in package
+            .keys(STAGE_TABLE, STAGES_CONTAINER)
+            .unwrap_or_default()
+        {
+            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else {
+                continue;
+            };
+            let Some(zone) = row.nonempty_str("ZoneId") else {
+                continue;
+            };
             match super::battle::stage_type(package, row) {
                 Some("DAILY") => {
-                    let kind = package.record("zone_table", "WeeklyAdditionInfo", zone)
+                    let kind = package
+                        .record("zone_table", "WeeklyAdditionInfo", zone)
                         .and_then(|zone| v3::weekly_type(package, zone));
-                    if !matches!(kind, Some("MATERIAL" | "SPECIAL" | "EVOLVE")) { continue; }
-                    if kind == Some("EVOLVE") { out.chips.push(id.clone()); }
+                    if !matches!(kind, Some("MATERIAL" | "SPECIAL" | "EVOLVE")) {
+                        continue;
+                    }
+                    if kind == Some("EVOLVE") {
+                        out.chips.push(id.clone());
+                    }
                     if let Some(level) = row.i64("DailyStageDifficulty").filter(|n| *n > 0) {
                         out.daily.entry(level).or_default().push(id);
                     }
                 }
                 Some("MAIN") => {
-                    let Some(hard) = row.nonempty_str("HardStagedId").filter(|hard| *hard != id) else { continue };
-                    if package.record(STAGE_TABLE, STAGES_CONTAINER, hard).is_some_and(|target|
-                        target.str("ZoneId") == Some(zone) && super::battle::stage_type(package, target) == Some("MAIN"))
+                    let Some(hard) = row.nonempty_str("HardStagedId").filter(|hard| *hard != id)
+                    else {
+                        continue;
+                    };
+                    if package
+                        .record(STAGE_TABLE, STAGES_CONTAINER, hard)
+                        .is_some_and(|target| {
+                            target.str("ZoneId") == Some(zone)
+                                && super::battle::stage_type(package, target) == Some("MAIN")
+                        })
                     {
-                        out.challenges.entry(zone.to_owned()).or_default().push(hard.to_owned());
+                        out.challenges
+                            .entry(zone.to_owned())
+                            .or_default()
+                            .push(hard.to_owned());
                     }
                 }
                 _ => {}
@@ -169,28 +194,56 @@ fn resource_done(state: &mut PlayerState, package: &Package, description: &str) 
     let pool = if description == "通过任意芯片关，获得精英化所需芯片" {
         &stages.chips
     } else {
-        let Some(level) = description.strip_prefix("在资源收集中通过任意难度")
+        let Some(level) = description
+            .strip_prefix("在资源收集中通过任意难度")
             .and_then(|rest| rest.strip_suffix("的关卡"))
             .filter(|raw| !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|raw| raw.parse::<i64>().ok()) else { return false };
-        let Some(pool) = stages.daily.get(&level) else { return false };
+            .and_then(|raw| raw.parse::<i64>().ok())
+        else {
+            return false;
+        };
+        let Some(pool) = stages.daily.get(&level) else {
+            return false;
+        };
         pool
     };
     pool.iter().any(|id| stage_cleared(state, id))
 }
 
-fn challenge_done(state: &mut PlayerState, package: &Package, place: &str, description: &str) -> bool {
-    let Some(episode) = description.strip_prefix("在突袭模式下，通过主题曲EP")
+fn challenge_done(
+    state: &mut PlayerState,
+    package: &Package,
+    place: &str,
+    description: &str,
+) -> bool {
+    let Some(episode) = description
+        .strip_prefix("在突袭模式下，通过主题曲EP")
         .and_then(|rest| rest.strip_suffix("任意关卡1次"))
-        .filter(|raw| !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit())) else { return false };
-    let Some(anchor) = package.record(STAGE_TABLE, STAGES_CONTAINER, place) else { return false };
-    if super::battle::stage_type(package, anchor) != Some("MAIN") { return false; }
-    let Some(zone) = anchor.nonempty_str("ZoneId") else { return false };
-    let agrees = package.record("zone_table", "Zones", zone).is_some_and(|row|
-        package.enum_name("enum__Torappu_ZoneType", row.i64_or_zero("Type")) == Some("MAINLINE")
-            && row.str("ZoneNameTitleCurrent") == Some(episode));
-    agrees && package.cached_projection(|| GuideStages::load(package)).challenges.get(zone)
-        .is_some_and(|ids| ids.iter().any(|id| stage_cleared(state, id)))
+        .filter(|raw| !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let Some(anchor) = package.record(STAGE_TABLE, STAGES_CONTAINER, place) else {
+        return false;
+    };
+    if super::battle::stage_type(package, anchor) != Some("MAIN") {
+        return false;
+    }
+    let Some(zone) = anchor.nonempty_str("ZoneId") else {
+        return false;
+    };
+    let agrees = package
+        .record("zone_table", "Zones", zone)
+        .is_some_and(|row| {
+            package.enum_name("enum__Torappu_ZoneType", row.i64_or_zero("Type")) == Some("MAINLINE")
+                && row.str("ZoneNameTitleCurrent") == Some(episode)
+        });
+    agrees
+        && package
+            .cached_projection(|| GuideStages::load(package))
+            .challenges
+            .get(zone)
+            .is_some_and(|ids| ids.iter().any(|id| stage_cleared(state, id)))
 }
 
 pub(super) const VOUCHER_STORES: [&str; 4] = ["LS", "HS", "CLASSIC", "ES"];
@@ -202,10 +255,9 @@ fn exchange_done(state: &mut PlayerState) -> bool {
             .as_ref()
             .and_then(Value::as_array)
             .is_some_and(|goods| {
-                goods.iter().any(|good| {
-                    good.field_i64("count")
-                        .is_some_and(|count| count > 0)
-                })
+                goods
+                    .iter()
+                    .any(|good| good.field_i64("count").is_some_and(|count| count > 0))
             })
     })
 }
@@ -219,8 +271,7 @@ fn building_done(state: &mut PlayerState, description: &str) -> bool {
             .is_some_and(|rooms| {
                 rooms.values().any(|room| {
                     room.field_str("roomId") == Some("CONTROL")
-                        && room.field_i64("level")
-                            .is_some_and(|value| value >= level)
+                        && room.field_i64("level").is_some_and(|value| value >= level)
                 })
             });
     }
@@ -257,13 +308,12 @@ fn annihilation_done(
                         .and_then(|stage| stage.list("BreakLadders"))
                         .map_or(0, |ladders| ladders.len());
                     count > 0
-                        && instance.field_array("rewardStatus")
-                            .is_some_and(|claimed| {
-                                claimed.len() >= count
-                                    && claimed[..count]
-                                        .iter()
-                                        .all(|value| value.as_i64() == Some(1))
-                            })
+                        && instance.field_array("rewardStatus").is_some_and(|claimed| {
+                            claimed.len() >= count
+                                && claimed[..count]
+                                    .iter()
+                                    .all(|value| value.as_i64() == Some(1))
+                        })
                 })
             })
 }
@@ -279,11 +329,16 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                 .is_some_and(|current| current >= level)
         }),
         1 => {
-            if let Some(code) = description.strip_prefix("通关主题曲")
+            if let Some(code) = description
+                .strip_prefix("通关主题曲")
                 .or_else(|| description.strip_prefix("继续推进主题曲，通关"))
             {
-                package.record(STAGE_TABLE, STAGES_CONTAINER, place).is_some_and(|stage|
-                    super::battle::stage_type(package, stage) == Some("MAIN") && stage.nonempty_str("Code") == Some(code))
+                package
+                    .record(STAGE_TABLE, STAGES_CONTAINER, place)
+                    .is_some_and(|stage| {
+                        super::battle::stage_type(package, stage) == Some("MAIN")
+                            && stage.nonempty_str("Code") == Some(code)
+                    })
                     && stage_cleared(state, place)
             } else {
                 challenge_done(state, package, place, description)
@@ -300,6 +355,15 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
 
 pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     let data = some_or!(v3::available_data(state, package, now), return Ok(0));
+    let migrated = usize::from(v3::migrate_completed_guide(state, package)?);
+    Ok(migrated + project_initial_guide(state, package, data)?)
+}
+
+pub(crate) fn project_initial_guide(
+    state: &mut PlayerState,
+    package: &Package,
+    data: Record<'_>,
+) -> RuleResult<usize> {
     let guide = package.cached_projection(|| GuideData::load(data));
     let mut touched = 0;
     let mut group_open = true;
@@ -353,12 +417,17 @@ pub(super) fn confirm(
     id: &str,
     out: &mut MissionOutcome,
 ) -> RuleResult {
-    let Some(data) = v3::available_data(state, package, now) else { return Ok(()) };
+    let Some(data) = v3::available_data(state, package, now) else {
+        return Ok(());
+    };
     let Some(definition) = v3::lookup(data, "MissionData", id) else {
         return Ok(());
     };
     refresh(state, package, now)?;
-    let node = some_or!(state.get(&["mission", "missions", BUCKET, id]), return Ok(()));
+    let node = some_or!(
+        state.get(&["mission", "missions", BUCKET, id]),
+        return Ok(())
+    );
     if node.field_i64("state") != Some(MISSION_STATE_ACTIVE)
         || node.pointer("/progress/0/value").and_then(Value::as_i64) != Some(1)
     {
@@ -367,7 +436,8 @@ pub(super) fn confirm(
     let rewards = definition
         .list("Rewards")
         .map(|list| RewardBundle::from_list(package, list))
-        .filter(|rewards| !rewards.is_empty()).or_internal("见习任务奖励配置缺失")?;
+        .filter(|rewards| !rewards.is_empty())
+        .or_internal("见习任务奖励配置缺失")?;
     let mut prepared = state.fork();
     v3::refresh_daily(&mut prepared, package, now)?;
     let point_id = v3::milestone_point_id(&mut prepared, data)?;

@@ -4,65 +4,68 @@ pub use special_missions::{main_buff, mission_only};
 mod coop_claims;
 use coop_claims::{interlock, multiplay, multiplay_v3};
 
-use std::collections::HashSet;
-use std::sync::Arc;
-use dtnext_rules_core::prelude::*;
+use super::mission_progress::{
+    self as common, MissionRules, evaluate_value, power_ids_of, special_operator_mission,
+};
+pub(crate) use super::mission_progress::{
+    CheckedMissions, owned_special_operators, special_training_completed,
+};
+pub use super::mission_progress::{
+    mission_period_due, on_char_upgrade, on_cost_ap, on_diy_comfort, on_evolve_char,
+    on_gain_team_char, on_set_assist_char_list, refresh_mission_period, sync_sub_missions,
+};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::mission::{
+    ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
     activity_group, activity_mission, activity_missions, advance_collection_branch,
-    battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group, conditions_met, group_unlocked,
-    int_or, mission_node, param_at, saved_value, state_of, state_path,
-    write_mission_node, write_node, ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE,
-    SPECIAL_OPERATOR_MISSION_TYPE,
+    battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group,
+    conditions_met, group_unlocked, int_or, mission_node, param_at, saved_value, state_of,
+    state_path, write_mission_node, write_node,
 };
+pub use dtnext_rules_core::mission::{
+    ActivityClaim, BattleMissionCtx, GroupDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+    MISSION_STATE_LOCKED, MissionDef, MissionOutcome, PeriodRewardDef, daily_mission_group,
+    daily_reward_group, is_unlocked, load_group, load_mission, load_period_reward,
+    weekly_reward_group,
+};
+pub use dtnext_rules_core::mission::{
+    on_accelerate_order, on_boost_potential, on_change_squad_name, on_complete_break_reward,
+    on_delivery_order, on_edit_business_card, on_gain_intimacy, on_manufacture_settle,
+    on_receive_social_point, on_recover_char_base_ap, on_recruit_start, on_send_clue,
+    on_set_building_assist, on_shop_purchase, on_squad_formation, on_start_info_share,
+    on_upgrade_skill, on_upgrade_specialization, on_visit_building, on_workshop_ex_bonus,
+    on_workshop_synthesis,
+};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::str_list;
-use super::mission_progress::{
-    self as common, evaluate_value, power_ids_of, special_operator_mission, MissionRules,
-};
-pub use super::mission_progress::{
-    on_char_upgrade, on_cost_ap, on_diy_comfort, on_evolve_char, on_gain_team_char, on_set_assist_char_list,
-    mission_period_due, refresh_mission_period, sync_sub_missions,
-};
-pub(crate) use super::mission_progress::{
-    owned_special_operators, special_training_completed, CheckedMissions,
-};
-pub use dtnext_rules_core::mission::{
-    daily_mission_group, daily_reward_group, is_unlocked, load_group, load_mission,
-    load_period_reward, weekly_reward_group, BattleMissionCtx, GroupDef, MissionDef,
-    ActivityClaim, MissionOutcome, PeriodRewardDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
-};
-pub use dtnext_rules_core::mission::{
-    on_accelerate_order, on_boost_potential, on_change_squad_name,
-    on_complete_break_reward, on_delivery_order, on_edit_business_card, on_gain_intimacy,
-    on_manufacture_settle, on_receive_social_point, on_recover_char_base_ap, on_recruit_start, on_send_clue,
-    on_set_building_assist, on_shop_purchase, on_squad_formation, on_start_info_share, on_upgrade_skill,
-    on_upgrade_specialization, on_visit_building, on_workshop_ex_bonus, on_workshop_synthesis,
-};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::activities::missions::stage_clear::StageMissionActivity;
 use crate::activities::missions::{
-    act19side, act20side, act21side, act24side, act25side, act27side, act29side,
-    act3d0_daily, act42side, act44side, act45side, act53side, act9d0, activity_reward_window_open,
+    act3d0_daily, act9d0, act19side, act20side, act21side, act24side, act25side, act27side,
+    act29side, act42side, act44side, act45side, act53side, activity_reward_window_open,
     default_activity, mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
     update_act13d5_missions,
 };
 pub use crate::activities::missions::{
-    record_act9d0_battle, refresh_act32side_missions, refresh_act45side_missions, refresh_act55side_missions,
-    refresh_act5d0, refresh_act9d0_missions, refresh_default_activity_missions,
-    refresh_informant, refresh_lone_trail, refresh_mainss_missions, refresh_siracusano, refresh_wolumonde,
+    record_act9d0_battle, refresh_act5d0, refresh_act9d0_missions, refresh_act32side_missions,
+    refresh_act45side_missions, refresh_act55side_missions, refresh_default_activity_missions,
+    refresh_informant, refresh_lone_trail, refresh_mainss_missions, refresh_siracusano,
+    refresh_wolumonde,
 };
 
 mod activity_claims;
 mod battle;
 mod claims;
 
-use activity_claims::{
-    confirm_data_only_mission, requested_missions, DuplicateIds,
-};
 pub use activity_claims::confirm_activity_missions;
-pub(crate) use battle::{on_act3d0_battle, on_act3d0_enemy_kills, on_collection_battle, CollectionBattle};
+use activity_claims::{DuplicateIds, confirm_data_only_mission, requested_missions};
+pub(crate) use battle::{
+    CollectionBattle, on_act3d0_battle, on_act3d0_enemy_kills, on_collection_battle,
+};
 pub use battle::{on_battle_finish, on_battle_finish_with_enemy_stats};
 use claims::grant_mission_rewards;
 pub use claims::{
@@ -73,10 +76,13 @@ pub use claims::{
 mod boss_rush;
 pub mod collection;
 mod guide_v3;
+pub(crate) use guide_v3::project_initial_guide;
 
 mod rewards;
 
-pub(crate) use boss_rush::{record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx};
+pub(crate) use boss_rush::{
+    BossRushBattleMissionCtx, record_boss_rush_battle, refresh_boss_rush_missions,
+};
 
 const RULES: MissionRules = MissionRules {
     external_progress: |pkg, meta| mainss::permanent_activity(pkg, meta).is_some(),
@@ -141,9 +147,9 @@ fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> RuleResult {
 
 /// Cross-application share missions retain their own original schedule and reward source.
 pub mod cross_app_share {
+    use crate::grant::grant_rewards_with_chars;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::reward::RewardDecodeError;
-    use crate::grant::grant_rewards_with_chars;
 
     pub fn confirm_share_mission(
         state: &mut PlayerState,
@@ -153,11 +159,18 @@ pub mod cross_app_share {
     ) -> RuleResult<Vec<Value>> {
         RuleError::reject_if(mission_id.is_empty(), "分享任务 ID 不能为空")?;
         let row = package
-            .record("mission_table", "CrossAppShareMissions", mission_id).or_bad_request("未知分享任务")?;
-        RuleError::internal_if(row.str("ShareMissionId") != Some(mission_id), "分享任务配置主键不一致")?;
+            .record("mission_table", "CrossAppShareMissions", mission_id)
+            .or_bad_request("未知分享任务")?;
+        RuleError::internal_if(
+            row.str("ShareMissionId") != Some(mission_id),
+            "分享任务配置主键不一致",
+        )?;
         let start = row.i64_or_zero("StartTime");
         let end = row.i64_or_zero("EndTime");
-        RuleError::reject_if(now < start || (end >= 0 && now > end), "分享任务不在开放时间内")?;
+        RuleError::reject_if(
+            now < start || (end >= 0 && now > end),
+            "分享任务不在开放时间内",
+        )?;
         // 现有内容包没有条件模板。未知条件不能被当作无条件发奖。
         if row.str("CondTemplate").is_some_and(|name| !name.is_empty())
             || row.list("CondParam").is_some_and(|list| list.len() != 0)
@@ -172,7 +185,8 @@ pub mod cross_app_share {
             None => 0,
             Some(value) => value
                 .as_i64()
-                .filter(|count| (0..=i64::from(i32::MAX)).contains(count)).or_internal("分享任务次数无效")?,
+                .filter(|count| (0..=i64::from(i32::MAX)).contains(count))
+                .or_internal("分享任务次数无效")?,
         };
         if (limit > 0 && count >= limit) || count == i64::from(i32::MAX) {
             return Ok(Vec::new());
