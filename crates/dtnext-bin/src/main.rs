@@ -925,13 +925,12 @@ async fn run_server() -> anyhow::Result<()> {
     }
     tracing::info!("dtnext ready");
 
-    let http_result = tokio::select! {
+    let runtime_exit = tokio::select! {
         res = dtnext_net::server::serve(listener, clock, state.clone(), assets, plugin_delivery, cfg.client_lua_console) => {
             res.context("http server failed")
         }
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("shutdown signal received");
-            Ok(())
+        signal = tokio::signal::ctrl_c() => {
+            signal.context("listen for Ctrl+C").map(|()| tracing::info!("shutdown signal received"))
         }
         _ = launcher_host::Host::stop_request(desktop_host.as_ref()) => {
             tracing::info!("confirmed desktop shutdown");
@@ -953,12 +952,12 @@ async fn run_server() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     }).await.context("shard shutdown task failed").and_then(|result| result);
     if let Err(error) = shutdown {
-        return match http_result {
+        return match runtime_exit {
             Ok(()) => Err(error),
-            Err(http) => Err(error.context(format!("HTTP server also failed: {http:#}"))),
+            Err(cause) => Err(error.context(format!("server also failed: {cause:#}"))),
         };
     }
-    if http_result.is_ok() {
+    if runtime_exit.is_ok() {
         if let Some(host) = &desktop_host {
             if let Some((maxed, package)) = desktop_stamp.as_ref() {
                 if let Err(error) = desktop_recovery::stamp(&std::env::current_dir()?.canonicalize()?,
@@ -970,7 +969,7 @@ async fn run_server() -> anyhow::Result<()> {
         }
     }
     tracing::info!("dtnext stopped");
-    http_result
+    runtime_exit
     }.await;
     match runtime_result {
         Err(error) if _logging.is_some() => {
