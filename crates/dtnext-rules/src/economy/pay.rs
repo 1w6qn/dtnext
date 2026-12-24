@@ -1,6 +1,5 @@
 // 只有分片能确认付款，客户端提交的商品信息不能证明已支付。
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use serde::{Deserialize, Serialize};
@@ -17,8 +16,6 @@ pub const STATUS_PAID: &str = "paid";
 pub const STATUS_DELIVERED: &str = "delivered";
 const PREFIX_CASH: &str = "CS_";
 const PREFIX_GP: &str = "GP_";
-
-static ORDER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PayProduct {
@@ -150,12 +147,7 @@ pub fn create_order(
     }) {
         return Some((order.clone(), false));
     }
-    let order_id = loop {
-        let order_id = gen_order_id(uid, now);
-        if !orders.iter().any(|order| order.order_id == order_id) {
-            break order_id;
-        }
-    };
+    let order_id = developer_order_id(uid, now, orders);
     Some((
         PayOrder {
             order_id,
@@ -380,14 +372,17 @@ fn deliver(
     Ok((outcome.accepted && (cash || !outcome.items.is_empty())).then_some(outcome.items))
 }
 
-pub fn gen_order_id(uid: i64, now: i64) -> String {
-    let seed = order_seed(uid, now);
-    format!("{}{}", utc_datetime14(now), random_digits(seed, 18))
-}
-
-fn order_seed(uid: i64, now: i64) -> u64 {
-    let counter = ORDER_COUNTER.fetch_add(1, Ordering::Relaxed);
-    splitmix64(now as u64 ^ uid as u64 ^ counter.wrapping_mul(0x9E3779B97F4A7C15))
+fn developer_order_id(uid: i64, now: i64, orders: &[PayOrder]) -> String {
+    let prefix = utc_datetime14(now);
+    let mut ordinal = orders.len() as u64;
+    loop {
+        let seed = splitmix64(now as u64 ^ uid as u64 ^ ordinal.wrapping_mul(0x9E3779B97F4A7C15));
+        let id = format!("{prefix}{}", random_digits(seed, 18));
+        if !orders.iter().any(|order| order.order_id == id) {
+            return id;
+        }
+        ordinal = ordinal.wrapping_add(1);
+    }
 }
 
 fn random_digits(seed: u64, len: usize) -> String {
