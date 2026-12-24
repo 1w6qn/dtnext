@@ -261,6 +261,9 @@ fn anyhow_to_shard(err: anyhow::Error) -> ShardError {
     if err.is::<dtnext_store::wal::CommitOutcomeUnknown>() {
         return ShardError::unavailable("写入结果未确认，须在重启恢复后核对玩家状态，请勿重复提交");
     }
+    if err.is::<resident::InMemoryShardFull>() {
+        return ShardError::unavailable(err.to_string());
+    }
     ShardError::internal(err.to_string())
 }
 
@@ -273,7 +276,6 @@ struct ShardWorker {
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     social_directory: Arc<SocialDirectory>,
-    evicted_deletes: HashMap<String, dtnext_state::PendingDeletes>,
     max_hot_players: usize,
     hot_players: HashSet<String>,
     hot_order: std::collections::BTreeSet<u64>,
@@ -318,7 +320,6 @@ impl ShardWorker {
             max_players: settings.max_players,
             players: HashMap::new(),
             social_directory,
-            evicted_deletes: HashMap::new(),
             max_hot_players: settings.max_hot_players,
             hot_players: HashSet::new(),
             hot_order: std::collections::BTreeSet::new(),

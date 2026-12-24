@@ -403,10 +403,10 @@ impl ShardStore {
         Ok(())
     }
 
-    fn save_evicted(&mut self, uid: &str, state: &mut PlayerState) -> Result<()> {
+    pub(super) fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
         let pending = state.encode_pending_delta()?;
         if pending.is_none() && !self.dirty.contains(uid) && !self.full_save.contains(uid)
-            && state.persist_dirty_partitions().is_empty()
+            && !state.has_persist_changes()
         {
             return Ok(());
         }
@@ -415,10 +415,8 @@ impl ShardStore {
             row.extend(body);
             (format!("pending-delta:{uid}"), row)
         });
-        // Eviction is a checkpoint of already committed records, not a player mutation.
-        let snapshot = self.prepare_snapshot(uid, state, false)?;
+        let snapshot = self.prepare_snapshot(uid, state)?;
         self.db.save_player_and_aux_durable(uid, self.wal.seq(), &snapshot.parts, &snapshot.removed, rows.as_slice())?;
-        state.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
         Ok(())
@@ -434,8 +432,8 @@ impl ShardStore {
         Phase::observe(database, || self.db.aux_apply_durable(&[], &[key]))
     }
 
-    fn prepare_snapshot(&mut self, uid: &str, state: &PlayerState, replace: bool) -> Result<PlayerSnapshot> {
-        let full = replace || self.full_save.contains(uid);
+    fn prepare_snapshot(&mut self, uid: &str, state: &PlayerState) -> Result<PlayerSnapshot> {
+        let full = self.full_save.contains(uid);
         let removed = if full { self.removed_partitions(uid, state)? } else { Vec::new() };
         let parts = state.snapshot_partitions(full);
         // 普通快照也可能被其他事务提前刷盘；写入 next_seq 前必须先同步应用日志。
@@ -560,7 +558,7 @@ impl ShardStore {
         state: &PlayerState,
         written: &mut SnapshotStats,
     ) -> Result<()> {
-        let snapshot = self.prepare_snapshot(uid, state, false)?;
+        let snapshot = self.prepare_snapshot(uid, state)?;
         if snapshot.parts.is_empty() && snapshot.removed.is_empty() {
             return Ok(());
         }
@@ -653,7 +651,7 @@ impl ShardStore {
         state.clear_dirty();
         // 只读请求也可能首次物化并重放日志。快照按分片 dirty 集合枚举玩家，
         // 仅保留分区脏位不足以保存重放结果，随后回收 WAL 会丢失这些修改。
-        if self.full_save.contains(uid) || !state.persist_dirty_partitions().is_empty() {
+        if self.full_save.contains(uid) || state.has_persist_changes() {
             self.dirty.insert(uid.to_string());
         }
         Ok(Some(state))
@@ -688,44 +686,6 @@ struct SnapshotStats {
 }
 
 impl ShardWorker {
-    /// LRU 淘汰：持久化启用时将离开内存的分区写入状态库。
-    pub(super) fn evict_lru(&mut self) -> Result<()> {
-        let victim = if self.store.is_some() || self.evicted_deletes.len() < self.max_players {
-            self.resident_order.first_key_value()
-        } else {
-            // With no disk spool, preserve deletions instead of dropping old client deltas.
-            Some(self.resident_order.iter()
-                .find(|(_, uid)| !self.players[uid.as_str()].player.has_pending_deletes())
-                .context("in-memory shard pending deletion limit reached")?)
-        };
-        let Some((&seq, uid)) = victim else { return Ok(()) };
-        let uid = uid.clone();
-        if let Some(store) = self.store.as_mut() {
-            store
-                .save_evicted(&uid, &mut self.players.get_mut(&uid).expect("resident player").player)
-                .with_context(|| format!("save evicted player {uid}"))?;
-        }
-        let mut worker = self.players.remove(&uid).expect("eviction victim is resident");
-        if self.store.is_none() {
-            if let Some(deletes) = worker.player.take_pending_deletes() {
-                self.evicted_deletes.insert(uid.clone(), deletes);
-            }
-        }
-        self.resident_order.remove(&seq);
-        self.hot_order.remove(&seq);
-        self.hot_players.remove(&uid);
-        if self.store.is_none() {
-            self.social_directory.remove(self.shard_id, &uid);
-        }
-        tracing::warn!(
-            uid = %uid,
-            players = self.players.len(),
-            persisted = self.store.is_some(),
-            "evict player state"
-        );
-        Ok(())
-    }
-
     pub(super) fn maybe_snapshot(&mut self) {
         let (Some(store), Some(interval)) = (self.store.as_mut(), self.snapshot_interval) else {
             return;

@@ -1,5 +1,20 @@
 use crate::*;
 
+#[derive(Debug)]
+pub(super) struct InMemoryShardFull {
+    shard: usize,
+    limit: usize,
+}
+
+impl std::fmt::Display for InMemoryShardFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "内存分片 {} 已达 {} 名玩家上限，请调高 max_players_per_shard 或配置 log_dir",
+            self.shard, self.limit)
+    }
+}
+
+impl std::error::Error for InMemoryShardFull {}
+
 impl ShardWorker {
     pub(super) fn known_player(&self, uid: &str) -> Result<bool> {
         self.known_player_timed(uid, None)
@@ -21,47 +36,47 @@ impl ShardWorker {
     }
 
     pub(super) fn player_mut_timed(&mut self, uid: &str, database: Option<&mut ReadPhase>) -> Result<&mut PlayerWorker> {
-        let needs_load = !self.players.contains_key(uid);
-        if needs_load && self.players.len() >= self.max_players {
-            self.evict_lru()?;
+        if self.players.contains_key(uid) {
+            return Ok(self.touch_player(uid));
         }
-        let promote = self.make_hot_player_room(uid);
-        if needs_load {
-            let mut state = match self.store.as_mut() {
-                Some(store) => store
-                    .materialize(&self.seed, self.resources.package.as_deref(), uid, database)
-                    .with_context(|| format!("load player state for uid {uid}"))?,
-                None => {
-                    let mut state = self.seed.instantiate();
-                    let repair = dtnext_rules::save_repair::prepare(
-                        &mut state, self.resources.package.as_deref(), uid,
-                    )?;
-                    repair.apply(&mut state)?;
-                    state.clear_dirty();
-                    if let Some(deletes) = self.evicted_deletes.remove(uid) {
-                        state.restore_pending_deletes(deletes);
-                    }
-                    state
-                }
-            };
-            self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state));
-            self.players.insert(
-                uid.to_owned(),
-                PlayerWorker::new(state, self.resources.package.clone()),
-            );
-        }
-        Ok(self.touch_player(uid, promote))
+        self.reserve_player_room()?;
+        let state = match self.store.as_mut() {
+            Some(store) => store
+                .materialize(&self.seed, self.resources.package.as_deref(), uid, database)
+                .with_context(|| format!("load player state for uid {uid}"))?,
+            None => {
+                let mut state = self.seed.instantiate();
+                let repair = dtnext_rules::save_repair::prepare(
+                    &mut state, self.resources.package.as_deref(), uid,
+                )?;
+                repair.apply(&mut state)?;
+                state.clear_dirty();
+                state
+            }
+        };
+        Ok(self.insert_resident(uid, state))
     }
 
-    pub(super) fn reserve_template_room(&mut self) -> Result<()> {
-        if self.players.len() >= self.max_players {
-            self.evict_lru()?;
+    pub(super) fn reserve_player_room(&mut self) -> Result<()> {
+        if self.players.len() < self.max_players {
+            return Ok(());
         }
+        let store = self.store.as_mut().ok_or(InMemoryShardFull {
+            shard: self.shard_id,
+            limit: self.max_players,
+        })?;
+        let (&seq, uid) = self.resident_order.first_key_value().expect("full shard has a resident");
+        store.save_evicted(uid, &self.players[uid].player)
+            .with_context(|| format!("save evicted player {uid}"))?;
+        self.players.remove(uid);
+        self.hot_order.remove(&seq);
+        self.hot_players.remove(uid);
+        tracing::debug!(%uid, players = self.players.len(), "evict player state");
+        self.resident_order.remove(&seq);
         Ok(())
     }
 
-    pub(super) fn publish_prepared_template(&mut self, uid: &str, mut state: PlayerState) {
-        let promote = self.make_hot_player_room(uid);
+    pub(super) fn insert_resident(&mut self, uid: &str, mut state: PlayerState) -> &mut PlayerWorker {
         self.social_directory.observe_name(
             self.shard_id,
             uid,
@@ -71,7 +86,7 @@ impl ShardWorker {
             uid.to_owned(),
             PlayerWorker::new(state, self.resources.package.clone()),
         );
-        self.touch_player(uid, promote);
+        self.touch_player(uid)
     }
 
     fn make_hot_player_room(&mut self, uid: &str) -> bool {
@@ -90,7 +105,8 @@ impl ShardWorker {
         true
     }
 
-    fn touch_player(&mut self, uid: &str, promote: bool) -> &mut PlayerWorker {
+    fn touch_player(&mut self, uid: &str) -> &mut PlayerWorker {
+        let promote = self.make_hot_player_room(uid);
         if promote {
             self.hot_players.insert(uid.to_owned());
         }

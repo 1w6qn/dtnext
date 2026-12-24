@@ -209,9 +209,6 @@ struct DeletedValue {
     object: Option<Arc<Obj>>,
 }
 
-/// 同一客户端会话跨驻留淘汰时暂存尚未投递的删除。
-pub struct PendingDeletes(Vec<DeletedValue>);
-
 // 整个分区待发时省略路径，终态由快照提供。
 type PendingModificationRow = (String, Option<Vec<Vec<String>>>);
 type PendingDeletionRow = (Vec<String>, Option<String>);
@@ -243,10 +240,6 @@ impl PlayerState {
         Ok(())
     }
 
-    pub fn has_pending_deletes(&self) -> bool {
-        !self.deleted.is_empty()
-    }
-
     pub fn encode_pending_delta(&self) -> Result<Option<Vec<u8>>> {
         let modified: Vec<_> = self.parts.iter()
             .filter(|part| part.dirty && part.key.name != EXT_PARTITION)
@@ -264,23 +257,6 @@ impl PlayerState {
             (&removed.path, old)
         }).collect();
         Ok(Some(serde_json::to_vec(&(modified, rows))?))
-    }
-
-    pub fn take_pending_deletes(&mut self) -> Option<PendingDeletes> {
-        if self.deleted.is_empty() {
-            return None;
-        }
-        let mut deletes = std::mem::take(&mut self.deleted);
-        for removed in &mut deletes {
-            if let Some(old) = &mut removed.object {
-                *old = Arc::new(old.deletion_shape());
-            }
-        }
-        Some(PendingDeletes(deletes))
-    }
-
-    pub fn restore_pending_deletes(&mut self, deletes: PendingDeletes) {
-        self.deleted.extend(deletes.0);
     }
 
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {

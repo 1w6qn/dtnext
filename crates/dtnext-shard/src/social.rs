@@ -322,19 +322,6 @@ impl SocialDirectory {
         entries.names.insert(uid.to_owned(), name);
     }
 
-    pub(super) fn remove(&self, shard: usize, uid: &str) {
-        let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if entries.members.remove(&(uid.to_owned(), shard)) {
-            entries.snapshot = None;
-            entries.remove_name(uid);
-            if entries.members.range((uid.to_owned(), 0)..).next().is_some_and(|(other, _)| other == uid) {
-                entries.unresolved.insert(uid.to_owned());
-            } else {
-                entries.unresolved.remove(uid);
-            }
-        }
-    }
-
     pub(super) fn list_players(&self, shard: usize, prefix: &str, limit: usize) -> PlayerList {
         let directory = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let matches = directory.members.range((prefix.to_owned(), 0)..)

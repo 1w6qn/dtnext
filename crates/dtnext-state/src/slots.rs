@@ -101,22 +101,6 @@ impl Obj {
     }
 
     // Deferred deletions compare only keys and object nesting, never old leaf values.
-    pub(crate) fn deletion_shape(&self) -> Self {
-        let mut entries = Vec::with_capacity(self.len());
-        for entry in &self.entries {
-            let value = match &entry.val {
-                Val::Obj(object) => Val::Obj(Arc::new(object.deletion_shape())),
-                _ => Val::Int(0),
-            };
-            entries.push(Entry {
-                key: Arc::clone(&entry.key),
-                head: Arc::clone(&entry.head),
-                val: value,
-            });
-        }
-        Self { entries, index: self.index.clone() }
-    }
-
     pub(crate) fn encode_deletion_shape(&self, out: &mut Vec<u8>) {
         out.push(b'{');
         for (index, entry) in self.entries.iter().enumerate() {

@@ -59,6 +59,7 @@ pub struct Config {
     pub resource_update: Option<ResourceUpdateConfig>,
     pub asset_distribution: Option<AssetDistributionConfig>,
     pub plugin_delivery: Option<PluginDeliveryConfig>,
+    /// 每分片驻留上限。满员时有 log_dir 则落盘逐出最久未访问的玩家，否则拒绝新增玩家。
     pub max_players_per_shard: usize,
     pub max_hot_players_per_shard: usize,
     pub snapshot_interval_ms: u64,

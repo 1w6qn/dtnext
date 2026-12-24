@@ -139,12 +139,8 @@ impl PlayerState {
         }
     }
 
-    pub fn persist_dirty_partitions(&self) -> Vec<&str> {
-        self.parts
-            .iter()
-            .filter(|part| part.persist_dirty)
-            .map(|part| part.key.name.as_str())
-            .collect()
+    pub fn has_persist_changes(&self) -> bool {
+        self.parts.iter().any(|part| part.persist_dirty)
     }
 
     /// 包含仅服务端字段，不发往客户端。

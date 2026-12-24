@@ -55,12 +55,12 @@ impl ShardWorker {
         // its exact materialized candidate after the synchronous WAL append succeeds.
         let snapshot = super::partition_wal::EncodedSnapshot::new(repaired.snapshot)?;
         let candidate = snapshot.player()?;
-        self.reserve_template_room()?;
+        self.reserve_player_room()?;
         self.store
             .as_mut()
             .expect("persistent store")
             .append_prepared_template(uid, snapshot)?;
-        self.publish_prepared_template(uid, candidate);
+        self.insert_resident(uid, candidate);
         Ok(true)
     }
 
