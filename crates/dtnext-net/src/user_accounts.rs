@@ -3,7 +3,7 @@
 use anyhow::{ensure, Context, Result};
 use dtnext_config::{clock::wall_seconds as now, UserAccountsConfig};
 use dtnext_contract::{handler::Sdk, request};
-use dtnext_store::AuxStore;
+use storage::AccountStore;
 use rand::{rngs::OsRng, Rng, RngCore};
 use ring::{digest, hmac, pbkdf2};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ use std::{
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+mod storage;
+
 const SESSION_TTL: u64 = 86_400;
 const GAME_NOT_ALLOWED: i64 = i64::MAX;
 const CODE_TTL: u64 = 300;
@@ -31,7 +33,7 @@ const PASSWORD_ROUNDS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 type Key = [u8; 32];
 
 pub(crate) struct Accounts {
-    db: AuxStore,
+    db: AccountStore,
     inner: Mutex<Inner>,
     pepper: hmac::Key,
     agreement: u64,
@@ -327,20 +329,13 @@ impl Accounts {
         } else {
             Some(Gateway::open(cfg)?)
         };
-        let db = AuxStore::open(Path::new(&cfg.store_path), 8 * 1024 * 1024)?;
         let marker_domain: &[u8] = if cfg.provisioned_only {
             b"dtnext/accounts/provisioned/pepper/v1"
         } else {
             b"dtnext/accounts/pepper/v1"
         };
         let marker = hmac::sign(&pepper, marker_domain);
-        match db.aux_get("account/pepper/v1")? {
-            Some(previous) => ensure!(
-                bool::from(previous.as_slice().ct_eq(marker.as_ref())),
-                "account pepper does not match database"
-            ),
-            None => db.aux_set_durable("account/pepper/v1", marker.as_ref())?,
-        }
+        let db = AccountStore::open(Path::new(&cfg.store_path), marker.as_ref())?;
         Ok(Arc::new(Self {
             db,
             inner: Mutex::new(Inner::default()),
@@ -366,20 +361,6 @@ impl Accounts {
 
     fn code_digest(&self, phone: Key, purpose: i64, code: &str) -> Key {
         self.keyed("sms/v1", &format!("{}:{purpose}:{code}", hex(&phone)))
-    }
-
-    fn lookup(&self, phone: Key) -> Result<Option<Account>> {
-        let Some(uid) = self.db.aux_get(&format!("phone/{}", hex(&phone)))? else {
-            return Ok(None);
-        };
-        self.account(std::str::from_utf8(&uid)?)
-    }
-
-    fn account(&self, uid: &str) -> Result<Option<Account>> {
-        self.db
-            .aux_get(&format!("account/uid/{uid}"))?
-            .map(|raw| dtnext_json::from_slice(&raw).map_err(Into::into))
-            .transpose()
     }
 
     fn game_on(&self, account: &Account) -> Option<i64> {
@@ -444,7 +425,7 @@ impl Accounts {
     }
 
     pub(crate) fn has_account(&self, uid: &str) -> bool {
-        crate::state::valid_dev_uid(uid) && self.account(uid).ok().flatten().is_some()
+        crate::state::valid_dev_uid(uid) && self.db.by_uid(uid).ok().flatten().is_some()
     }
 
     fn session_account(&self, inner: &Inner, key: &Key, at: u64) -> Result<Account> {
@@ -453,7 +434,7 @@ impl Accounts {
             .get(key)
             .filter(|s| s.game.unexpired_at(at))
             .ok_or_else(|| anyhow::anyhow!("invalid local session"))?;
-        self.account(&session.uid)?.context("local account missing")
+        self.db.by_uid(&session.uid)?.context("local account missing")
     }
 
     fn fields(&self, account: &Account, at: u64) -> Value {
@@ -554,7 +535,7 @@ impl Accounts {
                 .inner
                 .lock()
                 .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-            let exists = self.lookup(phone)?.is_some();
+            let exists = self.db.by_phone(phone)?.is_some();
             if (matches!(purpose, 0 | 101) && exists)
                 || (matches!(purpose, 1 | 102 | 103) && !exists)
             {
@@ -612,7 +593,7 @@ impl Accounts {
         );
         let adult_on = id_adult_on(&id, at).context("invalid identity document")?;
         let minor = adult_on > china_day(at);
-        let identity = format!("identity/{}", hex(&self.keyed("identity/v1", &id)));
+        let identity = self.keyed("identity/v1", &id);
         {
             let mut inner = self
                 .inner
@@ -640,7 +621,7 @@ impl Accounts {
         .await?
     }
 
-    fn commit_identity(&self, key: Key, identity: String, adult_on: i64) -> Result<Value> {
+    fn commit_identity(&self, key: Key, identity: Key, adult_on: i64) -> Result<Value> {
         let mut inner = self
             .inner
             .lock()
@@ -648,21 +629,9 @@ impl Accounts {
         let at = now();
         let mut account = self.session_account(&inner, &key, at)?;
         let minor = adult_on > china_day(at);
-        ensure!(
-            account.adult_on.is_none() && self.db.aux_get(&identity)?.is_none(),
-            "identity has already been bound"
-        );
+        ensure!(account.adult_on.is_none(), "identity has already been bound");
         account.adult_on = Some(adult_on);
-        self.db.aux_apply_durable(
-            &[
-                (
-                    format!("account/uid/{}", account.uid),
-                    serde_json::to_vec(&account)?,
-                ),
-                (identity, account.uid.as_bytes().to_vec()),
-            ],
-            &[],
-        )?;
+        self.db.bind_identity(&account, identity)?;
         self.refresh_sessions(&mut inner, &account, None);
         Ok(json!({"result":0,"message":"OK","isMinor":minor,"localOnly":true}))
     }
@@ -687,13 +656,13 @@ fn sms(code: Option<String>) -> Result<String> {
 
 impl Accounts {
     fn insert_account(&self, phone: Key, salt: [u8; 16], password: Key) -> Result<Account> {
-        ensure!(self.lookup(phone)?.is_none(), "phone already bound");
+        ensure!(self.db.by_phone(phone)?.is_none(), "phone already bound");
         let uid = (0..8)
             .find_map(|_| {
                 let id = OsRng
                     .gen_range(100_000_000_000u64..1_000_000_000_000)
                     .to_string();
-                match self.account(&id) {
+                match self.db.by_uid(&id) {
                     Ok(None) => Some(Ok(id)),
                     Ok(Some(_)) => None,
                     Err(err) => Some(Err(err)),
@@ -708,19 +677,7 @@ impl Accounts {
             adult_on: None,
             agreement: 0,
         };
-        self.db.aux_apply_durable(
-            &[
-                (
-                    format!("account/uid/{}", account.uid),
-                    serde_json::to_vec(&account)?,
-                ),
-                (
-                    format!("phone/{}", hex(&phone)),
-                    account.uid.as_bytes().to_vec(),
-                ),
-            ],
-            &[],
-        )?;
+        self.db.insert(&account)?;
         Ok(account)
     }
 
@@ -742,7 +699,7 @@ impl Accounts {
                 inner.allow(phone, 2, at, 300, 8) && inner.allow([0; 32], 2, at, 60, 120),
                 "password login limit"
             );
-            self.lookup(phone)?
+            self.db.by_phone(phone)?
         };
         let salt = account.as_ref().map_or([0; 16], |a| a.salt);
         let attempt = unlock_password(&salt, &password);
@@ -755,7 +712,7 @@ impl Accounts {
             .inner
             .lock()
             .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-        let current = self.lookup(phone)?.context("invalid login")?;
+        let current = self.db.by_phone(phone)?.context("invalid login")?;
         ensure!(
             current.uid == account.uid && current.salt == salt,
             "credentials changed"
@@ -791,7 +748,7 @@ impl Accounts {
     pub(crate) fn login_by_sms(&self, req: request::UserLoginBySmsRequest) -> Result<Value> {
         let at = now();
         let (mut inner, phone) = self.sms_proof(req.account, req.sms_code, 1, at)?;
-        let account = self.lookup(phone)?.context("invalid login")?;
+        let account = self.db.by_phone(phone)?.context("invalid login")?;
         inner.codes.remove(&(phone, 1));
         Ok(self.issue(&mut inner, &account, at, true))
     }
@@ -839,11 +796,9 @@ impl Accounts {
 
     pub(crate) fn update_agreement(&self, req: request::UserUpdateAgreementRequest) -> Result<Value> {
         let (mut inner, mut account, _) = self.authenticated_account(req.token, now())?;
-        let uid_key = format!("account/uid/{}", account.uid);
         if account.agreement != self.agreement {
             account.agreement = self.agreement;
-            self.db
-                .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
+            self.db.save(&account)?;
             self.refresh_sessions(&mut inner, &account, None);
         }
         Ok(json!({"result":0,"localOnly":true}))
@@ -857,7 +812,6 @@ impl Accounts {
     pub(crate) fn change_password(&self, req: request::UserChangePasswordRequest) -> Result<Value> {
         let at = now();
         let (mut inner, account, key) = self.authenticated_account(req.token, at)?;
-        let uid_key = format!("account/uid/{}", account.uid);
         let new = Zeroizing::new(required(req.new_password, 16)?);
         ensure!(pw_format(&new), "invalid password");
         let code = sms(req.phone_code)?;
@@ -881,8 +835,7 @@ impl Accounts {
         );
         account.salt = salt;
         account.password = password;
-        self.db
-            .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
+        self.db.save(&account)?;
         inner.codes.retain(|(phone, _), _| *phone != old_phone);
         self.refresh_sessions(&mut inner, &account, Some(&key));
         Ok(json!({"result":0,"errMsg":""}))
@@ -891,13 +844,12 @@ impl Accounts {
     pub(crate) fn change_phone(&self, req: request::UserChangePhoneRequest) -> Result<Value> {
         let at = now();
         let (mut inner, mut account, key) = self.authenticated_account(req.token, at)?;
-        let uid_key = format!("account/uid/{}", account.uid);
         let new = required(req.new_phone, 11)?;
         ensure!(phone_format(&new), "invalid new phone");
         let phone = self.phone(&new);
         let old = account.phone;
         ensure!(
-            old != phone && self.lookup(phone)?.is_none(),
+            old != phone && self.db.by_phone(phone)?.is_none(),
             "phone already bound"
         );
         let old_code = sms(req.phone_code)?;
@@ -915,16 +867,7 @@ impl Accounts {
             "invalid SMS proof"
         );
         account.phone = phone;
-        self.db.aux_apply_durable(
-            &[
-                (uid_key, serde_json::to_vec(&account)?),
-                (
-                    format!("phone/{}", hex(&phone)),
-                    account.uid.as_bytes().to_vec(),
-                ),
-            ],
-            &[format!("phone/{}", hex(&old))],
-        )?;
+        self.db.change_phone(&account, old)?;
         inner
             .codes
             .retain(|(number, _), _| *number != old && *number != phone);
