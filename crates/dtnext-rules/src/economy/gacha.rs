@@ -315,7 +315,7 @@ impl GachaTables {
                     .or_insert(end);
             }
         }
-        let edition = published::Edition::read(package, &pools);
+        let history = published::HistoricalRules::read();
         let mut published = HashMap::new();
         let mut timed_details = HashMap::new();
         let mut details = Map::new();
@@ -341,9 +341,9 @@ impl GachaTables {
                 }
 
                 None => {
-                    let Some((row, facts)) = edition
+                    let Some((row, facts)) = history
                         .as_ref()
-                        .and_then(|edition| edition.detail(package, pool, pool.open_time))
+                        .and_then(|history| history.detail(package, pool, pool.open_time))
                     else {
                         continue;
                     };
@@ -393,7 +393,14 @@ impl GachaTables {
                     && !selections.get(id).is_some_and(|rows| {
                         rows.iter().all(|r| {
                             let available = avail_chars(&detail, r.rank);
-                            r.candidates.iter().all(|c| available.contains(c))
+                            let expected = match (pool.rule_type.as_str(), r.rank) {
+                                ("FESCLASSIC", _) => 0.5,
+                                (_, SIX_STAR) => 1.0,
+                                (_, FIVE_STAR) => 0.6,
+                                _ => return false,
+                            };
+                            (r.percent - expected).abs() < 0.001
+                                && r.candidates.iter().all(|c| available.contains(c))
                         })
                     })
                 {
@@ -403,11 +410,11 @@ impl GachaTables {
                     && (pool.lmtgsid.is_empty()
                         || !limited_coin_end
                             .get(&(id.clone(), pool.lmtgsid.clone()))
-                            .is_some_and(|v| *v > 0))
+                            .is_some_and(|v| *v >= pool.end_time))
                 {
                     continue;
                 }
-                if let Some(e) = edition.as_ref() {
+                if let Some(e) = history.as_ref() {
                     let Some(periods) = e
                         .changes(pool)
                         .into_iter()
@@ -557,6 +564,16 @@ impl GachaTables {
     }
 
     pub fn detail_at(&self, pool_id: &str, now: i64) -> Option<&Value> {
+        // The evergreen return pool still needs a dated ordinary roster. Unknown future
+        // releases of that roster cannot be inferred from a long native availability window.
+        if self.published.contains_key(pool_id)
+            && self
+                .pool(pool_id)
+                .is_some_and(|p| p.rule_type == "BACKFLOW")
+            && now > published::known_ordinary_end()
+        {
+            return None;
+        }
         self.timed_details
             .get(pool_id)
             .and_then(|v| v.range(..=now).next_back())

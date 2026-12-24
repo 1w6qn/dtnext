@@ -1,10 +1,9 @@
 //! Reconstruct period rosters from introductions, the four native kernel cohorts, and pool-specific featured IDs.
 //! These are local historical projections, not a recovered server probability table.
-use super::history::{FEATURED, INTRODUCTIONS};
+use super::history::{FEATURED, INTRODUCTIONS, NATIVE_WINDOWS};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EDITION: &str = "c170d2febda6eda7b8fbac26772cd9a3ba0747b71266ce4ba956d823e891f0b3";
 type Members = BTreeMap<i64, Vec<String>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
@@ -23,10 +22,30 @@ pub(super) struct Published {
     pub scope: Scope,
     pub kind: Kind,
 }
-pub(super) struct Edition {
+pub(super) struct HistoricalRules {
     core: [Members; 4],
     introductions: Vec<(i64, i64, i64, String)>,
     limited: Vec<(i64, String)>,
+}
+pub(super) fn known_ordinary_end() -> i64 {
+    FEATURED
+        .iter()
+        .filter(|(w, _, _)| matches!(w.3, "NORMAL" | "SINGLE" | "DOUBLE"))
+        .map(|(w, _, _)| w.2)
+        .max()
+        .unwrap_or(0)
+}
+fn declared_ids(package: &Package, value: Option<&Value>, rank: i64) -> Option<Vec<String>> {
+    let rows = value?.as_array()?;
+    let ids = string_list(value);
+    let unique: BTreeSet<_> = ids.iter().collect();
+    if rows.len() != ids.len()
+        || unique.len() != ids.len()
+        || ids.iter().any(|id| char_rarity(package, id) != Some(rank))
+    {
+        return None;
+    }
+    Some(ids)
 }
 fn join(m: &mut Members, rank: i64, id: &str) {
     let ids = m.entry(rank).or_default();
@@ -73,77 +92,36 @@ fn unlimit(ts: i64) -> i64 {
     };
     dtnext_rules_core::calendar::days_from_civil(year + 1, month, 1) * 86400 - 28800
 }
-impl Edition {
-    pub(super) fn read(package: &Package, pools: &BTreeMap<String, PoolInfo>) -> Option<Self> {
-        let release = package.release.as_ref()?;
-        if release.release_id != EDITION
-            || release.client_version.as_deref() != Some("2.8.01")
-            || release.res_version.as_deref() != Some("26-12-16-17-03-02-23582173")
-            || package.custom_content_summary().is_some()
-        {
-            return None;
-        }
+impl HistoricalRules {
+    pub(super) fn read() -> Option<Self> {
+        // A candidate added to a later content package does not join an earlier cohort.
+        // Missing or changed candidate records are checked only when that candidate is used.
         let mut core: [Members; 4] = std::array::from_fn(|_| Members::new());
-        for id in package.keys(CHARACTER_TABLE, CHARS_CONTAINER)? {
-            let c = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id)?;
-            let rank = c.i64_or_zero("Rarity");
-            if !id.starts_with("char_")
-                || c.bool("IsNotObtainable") == Some(true)
-                || !(2..=5).contains(&rank)
-            {
-                continue;
-            }
-            if let Some(token) = c.nonempty_str("ClassicPotentialItemId") {
-                let order = package
-                    .record(ITEM_TABLE, ITEMS_CONTAINER, token)?
-                    .i64("SortId")?;
-                let upper = [
-                    [1_500_017, 1_400_052, 1_300_048, 1_200_022],
-                    [1_500_017, 1_400_053, 1_300_064, 1_200_034],
-                    [1_500_017, 1_400_053, 1_300_071, 1_200_042],
-                ];
-                for (i, cut) in upper.iter().enumerate() {
-                    if order > 0 && order <= cut[(rank - 2) as usize] {
-                        join(&mut core[i], rank, &id);
-                    }
-                }
-                join(&mut core[3], rank, &id);
-            }
-        }
-        let expected = [
-            [16, 44, 38, 21],
-            [16, 45, 54, 33],
-            [16, 45, 61, 41],
-            [16, 46, 68, 48],
-        ];
-        for (i, groups) in core.iter_mut().enumerate() {
-            for j in 0..4 {
-                let ids = groups.get_mut(&(j as i64 + 2))?;
-                ids.sort_unstable();
-                if ids.len() != expected[i][j] {
-                    return None;
-                }
-            }
-        }
         let mut introductions = Vec::new();
         let mut seen = BTreeSet::new();
-        for &(debut, admitted, ids) in INTRODUCTIONS {
+        for &(debut, admitted, rank, batch, ids) in INTRODUCTIONS {
+            if !(2..=5).contains(&rank) || !(-1..=3).contains(&batch) || admitted < debut {
+                return None;
+            }
             for id in ids {
-                let rank = char_rarity(package, id)?;
-                if !(2..=5).contains(&rank) || !seen.insert(*id) {
+                if !seen.insert(*id) {
                     return None;
                 }
                 introductions.push((debut, admitted, rank, (*id).to_owned()));
+                if batch >= 0 {
+                    for cohort in core.iter_mut().skip(batch as usize) {
+                        join(cohort, rank, id);
+                    }
+                }
             }
         }
-        let mut limited: Vec<_> = pools
-            .values()
-            .filter(|p| p.rule_type == "LIMITED" && !p.limited_char_id.is_empty())
-            .map(|p| (p.open_time, p.limited_char_id.clone()))
+        let mut limited: Vec<_> = FEATURED
+            .iter()
+            .filter(|(window, _, id)| window.3 == "LIMITED" && !id.is_empty())
+            .map(|(window, _, id)| (window.1, (*id).to_owned()))
             .collect();
-        if let Some(first) = pools.get("NORM_6_0_4") {
-            limited.push((first.open_time, "char_2014_nian".to_owned()));
-        }
+        let first = FEATURED.iter().find(|x| x.0.0 == "NORM_6_0_4")?;
+        limited.push((first.0.1, "char_2014_nian".to_owned()));
         limited.sort();
         let mut limited_seen = BTreeSet::new();
         limited.retain(|(_, c)| limited_seen.insert(c.clone()));
@@ -152,6 +130,25 @@ impl Edition {
             introductions,
             limited,
         })
+    }
+
+    fn compatible(pool: &PoolInfo) -> bool {
+        let window = FEATURED
+            .iter()
+            .map(|x| &x.0)
+            .chain(NATIVE_WINDOWS.iter())
+            .find(|w| w.0 == pool.pool_id);
+        window
+            .is_some_and(|w| w.1 == pool.open_time && w.2 == pool.end_time && w.3 == pool.rule_type)
+            && pool.guarantee_five
+            && pool.guarantee_five_count == Some(10)
+            && pool.guarantee_name
+                == match pool.rule_type.as_str() {
+                    "SINGLE" => "定向选调",
+                    "DOUBLE" => "标准选调",
+                    "CLASSIC_DOUBLE" => "中坚选调",
+                    _ => "",
+                }
     }
     // The current standard retentions are checked by core token groups, not by present-day labels alone.
     fn standard(&self, ts: i64, admission: bool) -> Members {
@@ -202,10 +199,13 @@ impl Edition {
         pool: &PoolInfo,
         ts: i64,
     ) -> Option<(Value, Published)> {
-        if pool.open_time <= 0 || pool.end_time < pool.open_time {
+        if !Self::compatible(pool) {
             return None;
         }
         let native = package.record(GACHA_TABLE, "GachaPoolClient", &pool.pool_id)?;
+        if native.str("GachaPoolId") != Some(pool.pool_id.as_str()) {
+            return None;
+        }
         let meta = dynamic_value(&native, "DynMeta").unwrap_or_default();
         let mut scope = Scope::Standard;
         let mut kind = Kind::Plain;
@@ -215,8 +215,8 @@ impl Edition {
         let mut limited = Vec::new();
         let mut texts = Vec::new();
         let id = pool.pool_id.as_str();
-        let f = FEATURED.iter().find(|x| x.0 == id);
-        let mut featured = if let Some((_, a, b, c)) = f {
+        let f = FEATURED.iter().find(|x| x.0.0 == id);
+        let mut featured = if let Some((_, [a, b, c], _)) = f {
             vec![a.to_vec(), b.to_vec(), c.to_vec()]
         } else {
             vec![Vec::new(); 3]
@@ -235,7 +235,7 @@ impl Edition {
                     vec![],
                     vec![],
                 ];
-                let five = string_list(meta.get("rare5CharList"));
+                let five = declared_ids(package, meta.get("rare5CharList"), 4)?;
                 if five.len() != 3 || featured[0].iter().any(|x| x.is_empty()) {
                     return None;
                 }
@@ -261,8 +261,11 @@ impl Edition {
                 scope = Scope::Classic;
                 members = self.cohort(pool.open_time)?.clone();
                 for rank in [4, 5] {
-                    let list =
-                        string_list(meta["rarityPickCharDict"].get(format!("TIER_{}", rank + 1)));
+                    let list = declared_ids(
+                        package,
+                        meta["rarityPickCharDict"].get(format!("TIER_{}", rank + 1)),
+                        rank,
+                    )?;
                     if list.len() < if rank == 5 { 2 } else { 3 }
                         || list
                             .iter()
@@ -280,9 +283,18 @@ impl Edition {
                 if pool.rule_type == "BACKFLOW" {
                     scope = Scope::Pool;
                 }
-                let m6 = string_list(meta["rarityPickCharDict"].get("TIER_6"));
-                let m5 = string_list(meta["rarityPickCharDict"].get("TIER_5"));
-                if m6.len() < 3 || m5.len() < 3 {
+                let m6 = declared_ids(package, meta["rarityPickCharDict"].get("TIER_6"), 5)?;
+                let m5 = declared_ids(package, meta["rarityPickCharDict"].get("TIER_5"), 4)?;
+                let dated = self.standard(pool.open_time, false);
+                if m6.len() < 3
+                    || m5.len() < 3
+                    || m6
+                        .iter()
+                        .any(|id| !dated.get(&5).is_some_and(|v| v.contains(id)))
+                    || m5
+                        .iter()
+                        .any(|id| !dated.get(&4).is_some_and(|v| v.contains(id)))
+                {
                     return None;
                 }
                 members.insert(5, m6);
@@ -295,7 +307,7 @@ impl Edition {
                 ));
             }
             "ATTAIN" | "CLASSIC_ATTAIN" => {
-                let six = string_list(meta.get("attainRare6CharList"));
+                let six = declared_ids(package, meta.get("attainRare6CharList"), 5)?;
                 if pool.attain_rare_6_num != 1 || six.is_empty() {
                     return None;
                 }
@@ -319,6 +331,12 @@ impl Edition {
                     }
                     m
                 };
+                if six
+                    .iter()
+                    .any(|id| !members.get(&5).is_some_and(|v| v.contains(id)))
+                {
+                    return None;
+                }
                 members.insert(5, six);
                 texts.push(native_text::text(
                     5,
@@ -326,8 +344,13 @@ impl Edition {
                 ));
             }
             SPECIFIED_SIX => {
-                let six = string_list(meta.get("charIdList"));
-                if six.len() != 10 {
+                let six = declared_ids(package, meta.get("charIdList"), 5)?;
+                let dated = self.standard(pool.open_time, false);
+                if six.len() != 10
+                    || six
+                        .iter()
+                        .any(|id| !dated.get(&5).is_some_and(|v| v.contains(id)))
+                {
                     return None;
                 }
                 members.insert(5, six);
@@ -363,7 +386,13 @@ impl Edition {
                         || featured[1].is_empty()
                         || featured[1].len() > 2
                         || pool.linkage_rule_id.is_empty()
-                        || pool.guarantee_target_6_count.max(pool.loop_target_6_count) != 120
+                        || if pool.open_time >= 1777564800 {
+                            pool.loop_target_6_count != 120
+                                || pool.guarantee_target_6_count != 0
+                                || pool.guarantee_target_6_char.is_empty()
+                        } else {
+                            pool.guarantee_target_6_count != 120 || pool.loop_target_6_count != 0
+                        }
                     {
                         return None;
                     }
@@ -388,7 +417,12 @@ impl Edition {
                         return None;
                     }
                     if id != "NORM_6_0_4" {
-                        if !featured[0].contains(&pool.limited_char_id.as_str())
+                        if f?.2 != pool.limited_char_id
+                            || !featured[0].contains(&pool.limited_char_id.as_str())
+                            || (pool.open_time >= 1714492800
+                                && (!pool.has_free_char || pool.free_count != 300))
+                            || (pool.open_time < 1714492800
+                                && (pool.has_free_char || pool.free_count != 0))
                             || pool.lmtgsid.is_empty()
                         {
                             return None;
@@ -459,7 +493,25 @@ impl Edition {
         for (rank, ids) in &mut members {
             ids.sort_unstable();
             ids.dedup();
-            if ids.is_empty() || ids.iter().any(|id| char_rarity(package, id) != Some(*rank)) {
+            if ids.is_empty()
+                || ids.iter().any(|id| {
+                    let Some(row) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
+                        return true;
+                    };
+                    if row.i64_or_zero("Rarity") != *rank
+                        || row.bool("IsNotObtainable") == Some(true)
+                    {
+                        return true;
+                    }
+                    if pool.rule_type.starts_with("CLASSIC") || pool.rule_type == "FESCLASSIC" {
+                        return row
+                            .nonempty_str("ClassicPotentialItemId")
+                            .and_then(|token| package.record(ITEM_TABLE, ITEMS_CONTAINER, token))
+                            .is_none();
+                    }
+                    false
+                })
+            {
                 return None;
             }
         }
