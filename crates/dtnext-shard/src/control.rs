@@ -31,7 +31,7 @@ pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Re
 
 macro_rules! control_requests {
     ($(
-        $(#[$doc:meta])* $delivery:ident $variant:ident {
+        $(#[$doc:meta])* $variant:ident {
             $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)?
         } -> $result:ty => $handler:ident($($arg:expr),* $(,)?);
     )+) => {
@@ -45,61 +45,68 @@ macro_rules! control_requests {
 
         impl ShardWorker {
             pub(super) fn handle_control(&mut self, req: ControlRequest) {
+                // 只在开始前检查取消；一旦进入处理函数，写入仍须完成提交或回滚。
+                let cancelled = match &req {
+                    $(ControlRequest::$variant { reply, .. } => reply.is_closed(),)+
+                };
+                if cancelled {
+                    if let ControlRequest::ReadPartition { trace: Some((id, queued)), .. } = req {
+                        tracing::debug!(trace_id = %id, queue_us = read_timing::micros(queued.elapsed()),
+                            "desktop save partition cancelled in queue");
+                    }
+                    return;
+                }
                 match req {
                     $(ControlRequest::$variant { $($field,)* reply } => {
-                        if control_requests!(@execute $delivery, reply) {
-                            let _ = reply.send(self.$handler($($arg),*));
-                        }
+                        let _ = reply.send(self.$handler($($arg),*));
                     })+
                 }
             }
         }
     };
-    (@execute always, $reply:ident) => { true };
-    (@execute connected, $reply:ident) => { !$reply.is_closed() };
 }
 
 control_requests! {
-    always Stats {} -> ControlResult<ShardStat> => control_stats();
-    always ListPlayers { prefix: String, limit: usize } -> PlayerList
+    Stats {} -> ControlResult<ShardStat> => control_stats();
+    ListPlayers { prefix: String, limit: usize } -> PlayerList
         => control_list_players(&prefix, limit);
-    always PlayerMeta { uid: String } -> ControlResult<Option<PlayerMeta>>
+    PlayerMeta { uid: String } -> ControlResult<Option<PlayerMeta>>
         => control_player_meta(&uid);
-    always ReadPartition {
+    ReadPartition {
         uid: String, key: String,
         /// Only supplied for business-time player projections by the authenticated read handler.
         now: Option<i64>, trace: Option<(String, Instant)>,
     } -> ControlResult<PartitionRead> => control_partition(&uid, &key, now, trace);
-    connected StrongholdAdmin { now: i64, command: ops::stronghold::Command } -> ops::stronghold::Result
+    StrongholdAdmin { now: i64, command: ops::stronghold::Command } -> ops::stronghold::Result
         => control_stronghold_admin(command, now);
-    connected StrongholdSave {
+    StrongholdSave {
         uid: String, now: i64, phase_now: i64, edit: Option<ops::stronghold::SaveEdit>, request_id: String,
     } -> ops::stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
-    connected OperatorGold { uid: String, edit: ops::gold::GoldEdit, request_id: String }
+    OperatorGold { uid: String, edit: ops::gold::GoldEdit, request_id: String }
         -> ops::gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
-    connected EditSave { uid: String, now: i64, key: String, edit: Option<ops::save_edit::Edit>, request_id: String }
+    EditSave { uid: String, now: i64, key: String, edit: Option<ops::save_edit::Edit>, request_id: String }
         -> ops::save_edit::EditResult => control_edit_save(&uid, now, &key, edit, &request_id);
-    always ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
+    ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
         => control_read_replay(&uid, &stage_id);
-    connected EditSquad { uid: String, now: i64, squad_id: i64, edit: ops::squad::EditSquad }
+    EditSquad { uid: String, now: i64, squad_id: i64, edit: ops::squad::EditSquad }
         -> ops::squad::EditResult => control_edit_squad(&uid, now, squad_id, edit);
-    connected EarnedProgress { uid: String, now: i64, input: Option<ops::earned_progress::Claim> }
+    EarnedProgress { uid: String, now: i64, input: Option<ops::earned_progress::Claim> }
         -> ops::earned_progress::Result => control_earned_progress(&uid, now, input);
-    connected EditBuildingRoom { uid: String, now: i64, edit: ops::building_room::EditRoom }
+    EditBuildingRoom { uid: String, now: i64, edit: ops::building_room::EditRoom }
         -> ops::building_room::EditResult => control_edit_building_room(&uid, now, edit);
-    connected BuildingFastForward { uid: String, now: i64, edit: ops::building::FastForward }
+    BuildingFastForward { uid: String, now: i64, edit: ops::building::FastForward }
         -> ops::building::FastForwardResult => control_building_fast_forward(&uid, now, edit);
-    connected OperatorBackup {
+    OperatorBackup {
         uid: String, now: i64, operation: ops::backup::BackupOperation, request_id: String,
     } -> ops::backup::BackupResult => control_operator_backup(&uid, now, operation, &request_id);
-    connected OperatorMail {
+    OperatorMail {
         uid: String, now: i64, operation: ops::mail::MailOperation, request_id: String,
     } -> ops::mail::MailResult => control_operator_mail(&uid, now, operation, &request_id);
-    connected ImportSave { uid: String, body: Bytes, mode: SaveImportMode }
+    ImportSave { uid: String, body: Bytes, mode: SaveImportMode }
         -> std::result::Result<SaveImport, SaveImportError> => control_import_save(&uid, &body, mode);
-    connected PreparePlayerTemplate { uid: String, template: dtnext_rules::SaveTemplate, now: i64 }
+    PreparePlayerTemplate { uid: String, template: dtnext_rules::SaveTemplate, now: i64 }
         -> anyhow::Result<bool> => control_prepare_player_template(&uid, template, now);
-    connected ClaimEarnedRecordRestoration { uid: String, now: i64 }
+    ClaimEarnedRecordRestoration { uid: String, now: i64 }
         -> anyhow::Result<usize> => control_claim_earned_record_restoration(&uid, now);
 }
 
