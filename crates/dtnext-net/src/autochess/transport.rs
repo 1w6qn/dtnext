@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, broadcast},
+    sync::{broadcast, Semaphore},
     task::JoinSet,
     time,
 };
@@ -83,7 +83,10 @@ struct SceneSubscribers {
 
 impl Default for SceneSubscribers {
     fn default() -> Self {
-        Self { members: BTreeMap::new(), notices: broadcast::channel(64).0 }
+        Self {
+            members: BTreeMap::new(),
+            notices: broadcast::channel(64).0,
+        }
     }
 }
 
@@ -162,16 +165,52 @@ impl Ticket<'_> {
     }
 
     fn notice_receiver(&self) -> Option<broadcast::Receiver<PeerSceneNotice>> {
-        if self.team || !self.cooperative || self.legacy_season { return None; }
-        self.subscriptions.lock().unwrap().get(self.join.server_id)
+        if self.team || !self.cooperative || self.legacy_season {
+            return None;
+        }
+        self.subscriptions
+            .lock()
+            .unwrap()
+            .get(self.join.server_id)
             .map(|row| row.notices.subscribe())
     }
 
+    async fn send_golden_chars<W: tokio::io::AsyncWrite + Unpin>(
+        &self,
+        writer: &mut W,
+        updated: &mut Value,
+        round: i64,
+    ) -> io::Result<()> {
+        let events = updated
+            .as_object_mut()
+            .and_then(|row| row.remove("goldenCharBroadcasts"));
+        if self.legacy_season || self.team {
+            return Ok(());
+        }
+        for event in events
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(frame) = golden_char_frame(event)? {
+                self.share_scene_notice(round, &frame);
+                // Consume real promotions before projecting the new board holdings.
+                send(writer, frame).await?;
+            }
+        }
+        Ok(())
+    }
+
     fn share_scene_notice(&self, round: i64, frame: &Frame) {
-        if self.team || !self.cooperative || self.legacy_season { return; }
+        if self.team || !self.cooperative || self.legacy_season {
+            return;
+        }
         if let Some(row) = self.subscriptions.lock().unwrap().get(self.join.server_id) {
             let _ = row.notices.send(PeerSceneNotice {
-                uid: self.join.uid.to_owned(), round, frame: frame.clone(),
+                uid: self.join.uid.to_owned(),
+                round,
+                frame: frame.clone(),
             });
         }
     }
@@ -226,16 +265,20 @@ impl Ticket<'_> {
             args["chatSince"] = json!(self.chat_revision);
         }
         let deadline = time::Instant::now() + JOIN_TIMEOUT;
-        let admission = state
-            .router.handle_for(self.join.uid)
-            .enqueue_operation(self.join.uid, self.clock.phase_time_seconds(), AutoChess {
+        let admission = state.router.handle_for(self.join.uid).enqueue_operation(
+            self.join.uid,
+            self.clock.phase_time_seconds(),
+            AutoChess {
                 action: "socket",
                 args,
-            });
-        let reply = time::timeout_at(deadline, admission).await
+            },
+        );
+        let reply = time::timeout_at(deadline, admission)
+            .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "AutoChess shard queue timeout"))?
             .map_err(io::Error::other)?;
-        let response = time::timeout_at(deadline, reply).await
+        let response = time::timeout_at(deadline, reply)
+            .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "AutoChess shard reply timeout"))?
             .map_err(|_| io::Error::other("AutoChess player shard closed"))?
             .map_err(|error| {
@@ -258,11 +301,16 @@ impl Ticket<'_> {
         writer: &mut (impl AsyncWrite + Unpin),
         response: &mut Value,
     ) -> io::Result<()> {
-        let Some(Value::Array(chats)) = response.as_object_mut().and_then(|row| row.remove("chats")) else {
+        let Some(Value::Array(chats)) =
+            response.as_object_mut().and_then(|row| row.remove("chats"))
+        else {
             return Ok(());
         };
         for chat in chats {
-            let Some(revision) = chat["revision"].as_u64().filter(|rev| *rev > self.chat_revision) else {
+            let Some(revision) = chat["revision"]
+                .as_u64()
+                .filter(|rev| *rev > self.chat_revision)
+            else {
                 continue;
             };
             send_chat(writer, self, &chat).await?;
@@ -320,8 +368,15 @@ async fn read_join(
                 tracing::debug!("AutoChess replied to pre-join heartbeat");
             }
             message_id => {
-                tracing::warn!(message_id, payload_len = frame.body.len(), "AutoChess unexpected pre-join message");
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "AutoChess join required"));
+                tracing::warn!(
+                    message_id,
+                    payload_len = frame.body.len(),
+                    "AutoChess unexpected pre-join message"
+                );
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "AutoChess join required",
+                ));
             }
         }
     }
@@ -329,16 +384,22 @@ async fn read_join(
 }
 
 async fn connection(
-    stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
-    subscriptions: &Subscriptions, loopback: bool,
+    stream: TcpStream,
+    clock: Clock,
+    state: &ServerState,
+    capture: Option<&Arc<Capture>>,
+    subscriptions: &Subscriptions,
+    loopback: bool,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let (mut reader, mut writer) = stream.into_split();
-    let Some(frame) = time::timeout(
-        JOIN_TIMEOUT,
-        read_join(&mut reader, &mut writer),
-    ).await.inspect_err(|_| tracing::warn!("AutoChess join timed out"))?
-        .inspect_err(|error| tracing::warn!(kind = ?error.kind(), "AutoChess handshake read failed"))? else {
+    let Some(frame) = time::timeout(JOIN_TIMEOUT, read_join(&mut reader, &mut writer))
+        .await
+        .inspect_err(|_| tracing::warn!("AutoChess join timed out"))?
+        .inspect_err(
+            |error| tracing::warn!(kind = ?error.kind(), "AutoChess handshake read failed"),
+        )?
+    else {
         tracing::info!("AutoChess client disconnected before join");
         return Ok(());
     };
@@ -370,8 +431,8 @@ async fn connection(
     };
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
     // 先订阅再读取入场快照，避免漏掉连接建立期间的存档修改。
-    let mut solo_edits = (!ticket.team && !ticket.cooperative)
-        .then(|| state.router.subscribe_autochess_edits());
+    let mut solo_edits =
+        (!ticket.team && !ticket.cooperative).then(|| state.router.subscribe_autochess_edits());
     let joined = if valid_shape && valid_uid {
         match ticket.command(state, "connect", json!({})).await {
             Ok(snapshot) => Some(snapshot),
@@ -381,11 +442,22 @@ async fn connection(
             }
         }
     } else {
-        tracing::warn!(valid_shape, valid_uid, team, room_code, id_len = ticket.join.server_id.len(),
-            uid_len = ticket.join.uid.len(), "AutoChess join rejected");
+        tracing::warn!(
+            valid_shape,
+            valid_uid,
+            team,
+            room_code,
+            id_len = ticket.join.server_id.len(),
+            uid_len = ticket.join.uid.len(),
+            "AutoChess join rejected"
+        );
         None
     };
-    tracing::info!(accepted = joined.is_some(), team, "AutoChess join processed");
+    tracing::info!(
+        accepted = joined.is_some(),
+        team,
+        "AutoChess join processed"
+    );
     let error = if joined.is_some() {
         ""
     } else {
@@ -412,17 +484,25 @@ async fn connection(
     }
     ticket.legacy_season = snapshot["legacySeason"] == true;
     if !ticket.cooperative && !ticket.team && !ticket.legacy_season {
-        tracing::info!(phase = string(&snapshot, "phase"), round = number(&snapshot, "round"),
-            branch = "initial_projection", "Stronghold solo scene entered");
+        tracing::info!(
+            phase = string(&snapshot, "phase"),
+            round = number(&snapshot, "round"),
+            branch = "initial_projection",
+            "Stronghold solo scene entered"
+        );
     }
     ticket.chat_revision = snapshot["revision"].as_u64().unwrap_or_default();
-    let initial = ticket.project(&snapshot, View::Initial).inspect_err(|error| {
-        tracing::warn!(team, kind = ?error.kind(), "AutoChess initial projection failed");
-    })?;
+    let initial = ticket
+        .project(&snapshot, View::Initial)
+        .inspect_err(|error| {
+            tracing::warn!(team, kind = ?error.kind(), "AutoChess initial projection failed");
+        })?;
     send(&mut writer, initial).await?;
     // A fresh/rejoined scene already receives current holdings via the
     // full-state packet. Only events after that baseline need a toast.
-    let mut seen_gifts: BTreeSet<_> = list(&snapshot["beaconGifts"]).filter_map(gift_key).collect();
+    let mut seen_gifts: BTreeSet<_> = list(&snapshot["beaconGifts"])
+        .filter_map(gift_key)
+        .collect();
 
     let mut peer_notices = ticket.notice_receiver();
     let mut ticks = time::interval(Duration::from_secs(1));
@@ -431,7 +511,8 @@ async fn connection(
     boss_tick.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     let mut next_step = 0;
     // 仅接入快照携带追帧目标，首个步进前的表情或观战响应可能替换快照。
-    let mut catch_up = snapshot["boss"]["elapsedStep"].as_i64()
+    let mut catch_up = snapshot["boss"]["elapsedStep"]
+        .as_i64()
         .and_then(|step| i32::try_from(step).ok())
         .map(|step| (number(&snapshot, "round"), step));
     loop {
@@ -539,6 +620,7 @@ async fn connection(
                                 Err(error) => return Err(error),
                             };
                             ticket.send_pending_chats(&mut writer, &mut updated).await?;
+                            ticket.send_golden_chars(&mut writer, &mut updated, number(&snapshot, "round")).await?;
                             if !ticket.cooperative || updated["revision"] != snapshot["revision"]
                                 || teammate_changed(&snapshot, &updated)
                             {
@@ -567,7 +649,8 @@ async fn connection(
                 continue;
             };
             if let TeamRequest::GetNameCard { request_id, uid } = request {
-                let member = list(&snapshot["seats"]).find(|seat| seat["uid"] == uid)
+                let member = list(&snapshot["seats"])
+                    .find(|seat| seat["uid"] == uid)
                     .or_else(|| (uid == ticket.join.uid).then_some(&snapshot));
                 let card =
                     member.map_or_else(|| "{}".to_owned(), |seat| seat["profile"].to_string());
@@ -611,7 +694,9 @@ async fn connection(
                 args["frameRound"] = snapshot["round"].clone();
             }
             let loading_ready = command == "loadingReady";
-            let trace_solo_resume = !ticket.cooperative && !ticket.team && !ticket.legacy_season
+            let trace_solo_resume = !ticket.cooperative
+                && !ticket.team
+                && !ticket.legacy_season
                 && matches!(command, "loadingReady" | "pause" | "resume");
             if loading_ready {
                 tracing::debug!(
@@ -620,8 +705,10 @@ async fn connection(
                     "AutoChess received native loading readiness"
                 );
             }
-            let capture_report = (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
-                .then(|| capture.map(|capture| (capture.clone(), args.clone()))).flatten();
+            let capture_report =
+                (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
+                    .then(|| capture.map(|capture| (capture.clone(), args.clone())))
+                    .flatten();
             match ticket.command(state, command, args).await {
                 Ok(mut updated) => {
                     ticket.send_pending_chats(&mut writer, &mut updated).await?;
@@ -635,16 +722,24 @@ async fn connection(
                         } else {
                             "unchanged"
                         };
-                        tracing::info!(action = command, branch,
-                            from_phase = string(&snapshot, "phase"), from_round = number(&snapshot, "round"),
-                            to_phase = string(&updated, "phase"), to_round = number(&updated, "round"),
-                            "Stronghold solo scene transition");
+                        tracing::info!(
+                            action = command,
+                            branch,
+                            from_phase = string(&snapshot, "phase"),
+                            from_round = number(&snapshot, "round"),
+                            to_phase = string(&updated, "phase"),
+                            to_round = number(&updated, "round"),
+                            "Stronghold solo scene transition"
+                        );
                     }
                     if let Some((capture, report)) = capture_report {
                         if let Err(error) = capture.record(&snapshot, &updated, &report) {
                             tracing::warn!(%error, "AutoChess local round capture failed");
                         }
                     }
+                    ticket
+                        .send_golden_chars(&mut writer, &mut updated, number(&snapshot, "round"))
+                        .await?;
                     if updated["phaseExpired"] == true {
                         updated.as_object_mut().unwrap().remove("phaseExpired");
                         send(&mut writer, ticket.project(&updated, View::Phase)?).await?;
@@ -656,11 +751,11 @@ async fn connection(
                         snapshot = updated;
                         continue;
                     }
-                    let golden_char = updated.as_object_mut()
-                        .and_then(|row| row.remove("goldenCharBroadcast"));
-                    let scene_notice = updated.as_object_mut()
+                    let scene_notice = updated
+                        .as_object_mut()
                         .and_then(|row| row.remove("sceneNotice"));
-                    let scene_notice = scene_notice.as_ref()
+                    let scene_notice = scene_notice
+                        .as_ref()
                         .and_then(|value| scene_notice_frame(&updated, value, ticket.legacy_season))
                         .transpose()?;
                     let late_notice = command == "shopUpgrade";
@@ -679,26 +774,26 @@ async fn connection(
                         next_step = 0;
                         send_update(&mut writer, &ticket, &old, &snapshot).await?;
                         if matches!(kind, Reply::Phase | Reply::BossActions | Reply::Silent) {
-                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts)
+                                .await?;
                             continue;
                         }
                     }
-                    if ticket.boss_active(&snapshot) && (!was_boss || old["round"] != snapshot["round"]) {
+                    if ticket.boss_active(&snapshot)
+                        && (!was_boss || old["round"] != snapshot["round"])
+                    {
                         next_step = 0;
                         boss_tick.reset_immediately();
                         if was_boss {
                             send_update(&mut writer, &ticket, &old, &snapshot).await?;
-                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts)
+                                .await?;
                             continue;
                         }
                     }
-                    if let Some(frame) = purchase_golden_char_frame(
-                        &snapshot, golden_char.as_ref(), &kind, ticket.legacy_season,
-                    )? {
-                        // Play the merge before any board update consumes the old pieces.
-                        send(&mut writer, frame).await?;
-                    }
-                    if ticket.cooperative && !boss_ended && !matches!(kind, Reply::Phase)
+                    if ticket.cooperative
+                        && !boss_ended
+                        && !matches!(kind, Reply::Phase)
                         && (old["observer"] != snapshot["observer"]
                             || scene_changed(&old, &snapshot)
                             || old["specialPreparation"] != snapshot["specialPreparation"]
@@ -709,7 +804,11 @@ async fn connection(
                     if command == "specialPreparationPick" && !ticket.cooperative {
                         let special = &snapshot["specialPreparation"];
                         let player_index = number(&snapshot, "seat") as u8;
-                        let pick = ticket.preparation_pick(special, player_index, &special["playersQueue"][0]);
+                        let pick = ticket.preparation_pick(
+                            special,
+                            player_index,
+                            &special["playersQueue"][0],
+                        );
                         send(&mut writer, pick).await?;
                     }
                     let frame = match kind {
@@ -729,20 +828,35 @@ async fn connection(
                                 && snapshot["phase"] == "paused" =>
                         {
                             // 暂离后由新连接恢复。旧场景的迟到放弃请求不能结算保留中的对局。
-                            return send(&mut writer, Frame {
-                                message_id: wire::BATTLE_PLAYER_KICK_DN,
-                                body: vec![battle_protocol::SCENE_END_QUIT],
-                            }).await;
+                            return send(
+                                &mut writer,
+                                Frame {
+                                    message_id: wire::BATTLE_PLAYER_KICK_DN,
+                                    body: vec![battle_protocol::SCENE_END_QUIT],
+                                },
+                            )
+                            .await;
                         }
                         // 已生效的单人续局可重传。回实际整备，哪怕此连接已缓存同一视图。
-                        Reply::Phase if command == "resume" && !ticket.cooperative && !ticket.legacy_season
-                            && matches!(string(&snapshot, "phase"), "preparation" | "specialPreparation") =>
+                        Reply::Phase
+                            if command == "resume"
+                                && !ticket.cooperative
+                                && !ticket.legacy_season
+                                && matches!(
+                                    string(&snapshot, "phase"),
+                                    "preparation" | "specialPreparation"
+                                ) =>
                         {
                             Some(ticket.project(&snapshot, View::Phase)?)
                         }
                         // 终局重传没有状态差异，仍需补发结算视图。
-                        Reply::Phase if changed || (snapshot["phase"] == "finished"
-                            && matches!(command, "selfBattleFinish" | "helpBattleFinish" | "quit")) =>
+                        Reply::Phase
+                            if changed
+                                || (snapshot["phase"] == "finished"
+                                    && matches!(
+                                        command,
+                                        "selfBattleFinish" | "helpBattleFinish" | "quit"
+                                    )) =>
                         {
                             Some(ticket.project(&snapshot, View::Phase)?)
                         }
@@ -752,21 +866,28 @@ async fn connection(
                             Some(ticket.project(&snapshot, View::OwnPreparation)?)
                         }
                         Reply::Preparation if command == "shopRefresh" && !ticket.legacy_season => {
-                            send(&mut writer, ticket.project(&snapshot, View::Preparation)?).await?;
+                            send(&mut writer, ticket.project(&snapshot, View::Preparation)?)
+                                .await?;
                             Some(ticket.project(&snapshot, View::Frozen(false))?)
                         }
                         Reply::Preparation => Some(ticket.project(&snapshot, View::Preparation)?),
                         Reply::Position(reserve_tokens) => {
                             if position_adds_full_preparation(
-                                &old["economy"], &snapshot["economy"], ticket.legacy_season, ticket.cooperative,
+                                &old["economy"],
+                                &snapshot["economy"],
+                                ticket.legacy_season,
+                                ticket.cooperative,
                             ) {
                                 // 上阵后释放的排队奖励不会出现在位置回执中。
-                                send(&mut writer, ticket.project(&snapshot, View::Preparation)?).await?;
+                                send(&mut writer, ticket.project(&snapshot, View::Preparation)?)
+                                    .await?;
                             }
                             Some(ticket.project(&snapshot, View::Position(&reserve_tokens))?)
                         }
                         Reply::Purchase(id) => Some(ticket.project(&snapshot, View::Purchase(id))?),
-                        Reply::Frozen(frozen) => Some(ticket.project(&snapshot, View::Frozen(frozen))?),
+                        Reply::Frozen(frozen) => {
+                            Some(ticket.project(&snapshot, View::Frozen(frozen))?)
+                        }
                     };
                     if let Some(frame) = frame {
                         send(&mut writer, frame).await?;
@@ -785,9 +906,13 @@ async fn connection(
                         tracing::warn!(%error, "AutoChess rejected native loading readiness");
                     }
                     if trace_solo_resume {
-                        tracing::info!(action = command, branch = "invalid_input",
-                            phase = string(&snapshot, "phase"), round = number(&snapshot, "round"),
-                            "Stronghold solo scene transition rejected");
+                        tracing::info!(
+                            action = command,
+                            branch = "invalid_input",
+                            phase = string(&snapshot, "phase"),
+                            round = number(&snapshot, "round"),
+                            "Stronghold solo scene transition rejected"
+                        );
                     }
                     if let Reply::Purchase(id) = kind {
                         send(
@@ -853,9 +978,8 @@ async fn finish_boss_frames(
     let Some(terminal) = snapshot["boss"]["lastSavedStep"].as_i64() else {
         return Ok(());
     };
-    let terminal = i32::try_from(terminal).map_err(|_| io::Error::new(
-        io::ErrorKind::InvalidData, "卫戍协议领袖战末帧序号超限",
-    ))?;
+    let terminal = i32::try_from(terminal)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "卫戍协议领袖战末帧序号超限"))?;
     for sequence in next_step..=terminal {
         send(writer, boss_step(snapshot, sequence)?).await?;
     }
@@ -866,18 +990,28 @@ fn teammate_changed(previous: &Value, current: &Value) -> bool {
     let own = number(current, "seat") as usize;
     let before = previous["seats"].as_array().map_or(&[][..], Vec::as_slice);
     let after = current["seats"].as_array().map_or(&[][..], Vec::as_slice);
-    before.len() != after.len() || before.iter().zip(after).enumerate()
-        .any(|(index, (old, new))| index != own && old != new)
+    before.len() != after.len()
+        || before
+            .iter()
+            .zip(after)
+            .enumerate()
+            .any(|(index, (old, new))| index != own && old != new)
 }
 
 // 席位状态包不含领袖分组和共享生命，休整期间这两项变化都需要重发场景。
 fn scene_changed(previous: &Value, current: &Value) -> bool {
-    if ["phase", "round", "sceneLost"].iter().any(|&key| current[key] != previous[key]) {
+    if ["phase", "round", "sceneLost"]
+        .iter()
+        .any(|&key| current[key] != previous[key])
+    {
         return true;
     }
-    matches!(string(current, "phase"), "preparation" | "specialPreparation")
-        && !current["bossTeamHp"].is_null()
-        && (current["groups"] != previous["groups"] || current["bossTeamHp"] != previous["bossTeamHp"])
+    matches!(
+        string(current, "phase"),
+        "preparation" | "specialPreparation"
+    ) && !current["bossTeamHp"].is_null()
+        && (current["groups"] != previous["groups"]
+            || current["bossTeamHp"] != previous["bossTeamHp"])
 }
 
 async fn send_update(
@@ -899,9 +1033,7 @@ async fn send_update(
         let special = &current["specialPreparation"];
         let shared = special["isCoopSelection"] == true;
         let mut sent_pick = false;
-        for (index, choice) in list(&special["playersQueue"])
-            .enumerate()
-        {
+        for (index, choice) in list(&special["playersQueue"]).enumerate() {
             if number(choice, "choice") < 0 || choice == &before["playersQueue"][index] {
                 continue;
             }
@@ -912,7 +1044,11 @@ async fn send_update(
                     .as_i64()
                     .unwrap_or_else(|| number(current, "seat")) as u8
             };
-            send(writer, ticket.preparation_pick(special, player_index, choice)).await?;
+            send(
+                writer,
+                ticket.preparation_pick(special, player_index, choice),
+            )
+            .await?;
             sent_pick = true;
         }
         // 跳过退出席或无可领项的席位时没有选择回执，玩家状态包也不携带机变游标。
@@ -952,45 +1088,61 @@ async fn send_update(
 }
 
 fn scene_notice_frame(snapshot: &Value, event: &Value, legacy: bool) -> Option<io::Result<Frame>> {
-    if legacy { return None; }
-    let code = i16::try_from(event["code"].as_i64()?).ok().filter(|code| *code > 0)?;
+    if legacy {
+        return None;
+    }
+    let code = i16::try_from(event["code"].as_i64()?)
+        .ok()
+        .filter(|code| *code > 0)?;
     let seat = u8::try_from(number(snapshot, "seat")).ok()?;
     let ints = match event["kind"].as_str()? {
-        "shopLevel" => vec![i32::try_from(event["level"].as_i64()?).ok().filter(|lvl| *lvl > 0)?],
+        "shopLevel" => vec![i32::try_from(event["level"].as_i64()?)
+            .ok()
+            .filter(|lvl| *lvl > 0)?],
         "bossDamage" => vec![],
         // The native perfect-battle bubble routes by intParams[0], not just uIdx.
         "perfectBattle" => vec![i32::from(seat.checked_add(1)?)],
         _ => return None,
     };
-    Some(battle_protocol::encode_table_scene_notice(seat, code, &ints).map(|body| Frame {
-        message_id: wire::BATTLE_SCENE_BROADCAST_DN, body,
-    }))
+    Some(
+        battle_protocol::encode_table_scene_notice(seat, code, &ints).map(|body| Frame {
+            message_id: wire::BATTLE_SCENE_BROADCAST_DN,
+            body,
+        }),
+    )
 }
 
-fn purchase_golden_char_frame(
-    snapshot: &Value, event: Option<&Value>, kind: &Reply, legacy_season: bool,
-) -> io::Result<Option<Frame>> {
-    if legacy_season || !matches!(kind, Reply::Purchase(_)) {
-        return Ok(None);
-    }
-    event.map_or(Ok(None), |event| golden_char_frame(snapshot, event))
-}
-
-fn golden_char_frame(snapshot: &Value, event: &Value) -> io::Result<Option<Frame>> {
-    let Some(code) = event["code"].as_i64()
-        .and_then(|code| i16::try_from(code).ok()).filter(|&code| code > 0) else {
+fn golden_char_frame(event: &Value) -> io::Result<Option<Frame>> {
+    let Some(code) = event["code"]
+        .as_i64()
+        .and_then(|code| i16::try_from(code).ok())
+        .filter(|&code| code > 0)
+    else {
         return Ok(None);
     };
-    let Some(chess_identifier) = event["chessIdentifier"].as_i64()
-        .and_then(|id| i32::try_from(id).ok()).filter(|&id| id >= 0) else {
+    let Some(chess_identifier) = event["chessIdentifier"]
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|&id| id >= 0)
+    else {
         return Ok(None);
     };
-    let Some(positions) = event["positions"].as_array().and_then(|positions| {
-        positions.iter().map(|position| i32::try_from(position.as_i64()?).ok()).collect::<Option<Vec<_>>>()
-    }).filter(|positions| positions.len() >= 2) else {
+    let Some(positions) = event["positions"]
+        .as_array()
+        .and_then(|positions| {
+            positions
+                .iter()
+                .map(|position| i32::try_from(position.as_i64()?).ok())
+                .collect::<Option<Vec<_>>>()
+        })
+        .filter(|positions| positions.len() >= 2)
+    else {
         return Ok(None);
     };
-    let Ok(seat) = u8::try_from(number(snapshot, "seat")) else {
+    let Some(seat) = event["seat"]
+        .as_u64()
+        .and_then(|value| u8::try_from(value).ok())
+    else {
         return Ok(None);
     };
     Ok(Some(Frame {
@@ -1012,7 +1164,11 @@ async fn send_beacon_gifts(
     current: &Value,
     seen: &mut BTreeSet<(u8, i32)>,
 ) -> io::Result<()> {
-    if ticket.team || !ticket.cooperative || ticket.legacy_season || current["phase"] != "preparation" {
+    if ticket.team
+        || !ticket.cooperative
+        || ticket.legacy_season
+        || current["phase"] != "preparation"
+    {
         return Ok(());
     }
     let seat = number(current, "seat");
@@ -1021,16 +1177,25 @@ async fn send_beacon_gifts(
             continue;
         }
         let Some(key) = gift_key(gift) else { continue };
-        let Ok(code) = i16::try_from(number(gift, "code")) else { continue };
+        let Ok(code) = i16::try_from(number(gift, "code")) else {
+            continue;
+        };
         if code <= 0 || !seen.insert(key) {
             continue;
         }
-        send(writer, Frame {
-            message_id: wire::BATTLE_SCENE_BROADCAST_DN,
-            body: battle_protocol::encode_beacon_gift(
-                seat as u8, code, string(gift, "chessId"), key.0,
-            )?,
-        }).await?;
+        send(
+            writer,
+            Frame {
+                message_id: wire::BATTLE_SCENE_BROADCAST_DN,
+                body: battle_protocol::encode_beacon_gift(
+                    seat as u8,
+                    code,
+                    string(gift, "chessId"),
+                    key.0,
+                )?,
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1044,7 +1209,11 @@ async fn send_chat(
     let emoji_group = string(chat, "group");
     let emoji_id = string(chat, "emoji");
     let frame = Frame {
-        message_id: if ticket.team { team::message_id::CHAT_DN } else { wire::BATTLE_CHAT_DN },
+        message_id: if ticket.team {
+            team::message_id::CHAT_DN
+        } else {
+            wire::BATTLE_CHAT_DN
+        },
         body: codec::encode_chat(uid, emoji_group, emoji_id)?,
     };
     send(writer, frame).await
@@ -1077,7 +1246,11 @@ fn boss_step(snapshot: &Value, sequence: i32) -> io::Result<Frame> {
 }
 
 fn departure(view: &Value) -> Frame {
-    team::departure(view["kickReason"].as_i64().and_then(|value| i8::try_from(value).ok()))
+    team::departure(
+        view["kickReason"]
+            .as_i64()
+            .and_then(|value| i8::try_from(value).ok()),
+    )
 }
 
 fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {
@@ -1110,7 +1283,9 @@ fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {
             json!({"identifiers": selected_identifiers}),
         ),
         TeamRequest::DiyChooseRevoke => ("diyChooseRevoke", json!({})),
-        TeamRequest::ChangeBondGroup { option_id } => ("changeBondGroup", json!({"optionId":option_id})),
+        TeamRequest::ChangeBondGroup { option_id } => {
+            ("changeBondGroup", json!({"optionId":option_id}))
+        }
         TeamRequest::GetNameCard { .. } => return None,
     })
 }
@@ -1144,7 +1319,9 @@ fn position_adds_full_preparation(
     let old = before["bonds"].as_object();
     let new = after["bonds"].as_object();
     old.map_or(0, |rows| rows.len()) != new.map_or(0, |rows| rows.len())
-        || old.into_iter().flat_map(|rows| rows.keys())
+        || old
+            .into_iter()
+            .flat_map(|rows| rows.keys())
             .any(|id| !new.is_some_and(|rows| rows.contains_key(id)))
 }
 
@@ -1203,9 +1380,11 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
                 Reply::Phase,
             )
         }
-        BattleRequest::Observe { player_index } => {
-            ("observe", json!({"index":battle_protocol::room_seat(player_index, legacy_season)}), Reply::Phase)
-        }
+        BattleRequest::Observe { player_index } => (
+            "observe",
+            json!({"index":battle_protocol::room_seat(player_index, legacy_season)}),
+            Reply::Phase,
+        ),
         BattleRequest::CancelObserve => ("cancelObserve", json!({}), Reply::Phase),
         BattleRequest::Chat {
             emoji_group,
