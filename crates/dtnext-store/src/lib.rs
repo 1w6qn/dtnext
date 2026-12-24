@@ -1,17 +1,22 @@
-mod aux_store;
-mod config_store;
-mod player;
+mod auxiliary;
 mod codec;
+mod config;
 mod format;
-mod redb_backend;
+mod player;
+mod redb;
 mod sqlite;
 pub mod wal;
 
-pub use aux_store::AuxStore;
-pub use format::{validate_player_store_directory, validate_player_store_owners, validate_player_store_root};
-pub use config_store::{ConfigStore, ConfigWrite};
+pub use auxiliary::AuxStore;
+pub use config::{ConfigStore, ConfigWrite};
+pub use format::{
+    validate_player_store_directory, validate_player_store_owners, validate_player_store_root,
+};
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
-pub use redb_backend::{committed_local_backup, committed_local_player, PLAYER_DB_FILE, PlayerSnapshotReader, SnapshotPartition, read_player_snapshot};
+pub use redb::{
+    committed_local_backup, committed_local_player, read_player_snapshot, PlayerSnapshotReader,
+    SnapshotPartition, PLAYER_DB_FILE,
+};
 
 const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
 

@@ -20,7 +20,7 @@ impl Backend {
 
     fn validate_schema(self, path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
         match self {
-            Self::Redb => crate::redb_backend::validate_schema(path, check),
+            Self::Redb => crate::redb::validate_schema(path, check),
             Self::Sqlite => crate::sqlite::validate_schema(path, check),
         }
     }

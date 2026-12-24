@@ -73,7 +73,6 @@ mod opening;
 mod starting_character;
 mod random;
 use buffs::runes;
-#[path = "rlv2/choice/menu.rs"]
 mod scene;
 
 use content::{

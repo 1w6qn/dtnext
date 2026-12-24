@@ -16,16 +16,12 @@ use super::{
     AutoChessData,
 };
 
-#[path = "opening_bonds.rs"]
 mod opening_bonds;
 
-#[path = "settlement.rs"]
 pub(super) mod settlement;
 
-#[path = "cooperative.rs"]
 pub mod cooperative;
 
-#[path = "solo_coin_preview.rs"]
 pub mod solo_coin_preview;
 
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];

@@ -58,6 +58,46 @@ impl CheckinTotals {
 }
 
 impl ShardWorker {
+    fn commit_activity_vote_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        taste_choice: i64,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        let (counter, field) = match taste_choice {
+            1 => ("sweet", "sweetVote"),
+            2 => ("salty", "saltyVote"),
+            _ => return self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, action),
+        };
+        self.commit_staged_request(
+            uid,
+            Self::with_request_notices(action),
+            |worker, staged, mut reply| {
+                worker.attach_reward_notices(uid, staged, now, &mut reply)?;
+                let current = &mut worker
+                    .players
+                    .get_mut(uid)
+                    .expect("prepared vote player")
+                    .player;
+                let read = |state: &mut PlayerState| {
+                    state
+                        .get(&["activity", "CHECKIN_VS", activity_id])
+                        .and_then(|v| v.get(field).and_then(serde_json::Value::as_i64))
+                        .unwrap_or(0)
+                };
+                let increment = read(staged).saturating_sub(read(current));
+                if increment > 0 {
+                    worker.commit_checkin_counter(uid, staged, activity_id, counter, increment)?;
+                } else {
+                    worker.append_player_result(uid, now, OP_ACTIVITY_CHECKIN, staged)?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
     pub(crate) fn activity_checkin(
         &mut self,
         uid: &str,
@@ -66,13 +106,23 @@ impl ShardWorker {
     ) -> ShardResult {
         let resources = self.resources.clone();
         let totals = match action {
-            CheckinAction::VersusSign { act_id: Some(id), .. }
-            | CheckinAction::AllPlayerSync { activity_id: Some(id) }
-            | CheckinAction::AllPlayerBehaviorReward { activity_id: Some(id), .. } => self.checkin_totals(id),
+            CheckinAction::VersusSign {
+                act_id: Some(id), ..
+            }
+            | CheckinAction::AllPlayerSync {
+                activity_id: Some(id),
+            }
+            | CheckinAction::AllPlayerBehaviorReward {
+                activity_id: Some(id),
+                ..
+            } => self.checkin_totals(id),
             _ => None,
         };
         let switch_releases = match action {
-            CheckinAction::SwitchReward { activity_id: Some(id), .. } => resources.switch_releases.get(id),
+            CheckinAction::SwitchReward {
+                activity_id: Some(id),
+                ..
+            } => resources.switch_releases.get(id),
             _ => None,
         };
         let seed = rand::random::<u64>();
@@ -87,17 +137,22 @@ impl ShardWorker {
             )
         };
         match action {
-            CheckinAction::VersusSign { act_id: Some(id), taste_choice: Some(choice) } =>
-                self.commit_activity_vote_request(uid, now, id, *choice, apply),
-            CheckinAction::FloatParade { .. } =>
-                self.commit_event_request(uid, now, persist::OP_FLOAT_PARADE, apply),
+            CheckinAction::VersusSign {
+                act_id: Some(id),
+                taste_choice: Some(choice),
+            } => self.commit_activity_vote_request(uid, now, id, *choice, apply),
+            CheckinAction::FloatParade { .. } => {
+                self.commit_event_request(uid, now, persist::OP_FLOAT_PARADE, apply)
+            }
             _ => self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, apply),
         }
     }
 
     pub(crate) fn refresh_float_parade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.refresh_open_activity(
-            uid, now, persist::OP_FLOAT_PARADE,
+            uid,
+            now,
+            persist::OP_FLOAT_PARADE,
             float_parade::has_active,
             float_parade::refresh,
         )
@@ -128,7 +183,12 @@ impl ShardWorker {
         if let Some(store) = self.store.as_mut() {
             let bytes = serde_json::to_vec(&counters)?;
             store
-                .commit_player_aux(uid, &mut self.players.get_mut(uid).expect("prepared player").player, state, &[(COUNTERS_KEY.to_owned(), bytes)])
+                .commit_player_aux(
+                    uid,
+                    &mut self.players.get_mut(uid).expect("prepared player").player,
+                    state,
+                    &[(COUNTERS_KEY.to_owned(), bytes)],
+                )
                 .map_err(anyhow_to_shard)?;
         }
         totals.lock()[self.shard_id] = Some(counters);

@@ -1,13 +1,15 @@
 pub mod activity;
 pub mod backflow;
 pub mod gallery;
-include!("calendar_reset.rs");
+pub mod calendar;
+pub mod reset;
 pub mod character;
 pub mod drop_catalog;
 pub mod equipment;
 pub mod ext;
 pub mod favor;
-include!("tables_core.rs");
+pub mod gamedata;
+pub mod tables;
 pub mod item;
 pub mod medal;
 pub mod mission;

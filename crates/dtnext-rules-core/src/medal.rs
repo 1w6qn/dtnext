@@ -3,8 +3,12 @@ use crate::str_list;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-include!("medal/editions.rs");
-include!("medal/progress.rs");
+pub mod act38side;
+pub mod act44side;
+pub mod act46side;
+pub mod edition_params;
+pub mod activity_consumption;
+mod counters;
 pub mod push {
     use crate::ext;
     use crate::prelude::*;

@@ -52,7 +52,7 @@ pub struct ServerState {
     pub(crate) enemy_duel: crate::enemy_duel::Gateway,
     pub(crate) multiplay: crate::multiplay::Gateway,
     pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
-    pub(crate) multiplay_client_logs: Option<crate::multiplay_client_logs::Sink>,
+    pub(crate) multiplay_client_logs: Option<crate::multiplay::client_logs::Sink>,
     pub(crate) multiplay_v3: crate::multiplay_v3::Gateway,
 }
 
@@ -242,7 +242,7 @@ impl ServerState {
 
     pub fn with_multiplay_policy(mut self, policy: dtnext_config::MultiplayPolicy) -> std::io::Result<Self> {
         self.multiplay_client_logs = policy.client_log_dir.as_deref()
-            .map(crate::multiplay_client_logs::Sink::open).transpose()?;
+            .map(crate::multiplay::client_logs::Sink::open).transpose()?;
         self.multiplay_policy = policy;
         Ok(self)
     }

@@ -6,10 +6,14 @@ use dtnext_shard::{PlayerOperation, ShardHandle, ShardReply};
 
 use crate::server::shard_reply;
 
-include!("bindings/acquisition.rs");
-include!("bindings/possessions.rs");
-include!("bindings/event_commands.rs");
-include!("bindings/merchants.rs");
+pub(crate) mod gacha;
+pub(crate) mod recruit;
+pub(crate) mod inventory;
+pub(crate) mod mail;
+pub(crate) mod act38side;
+mod side_story;
+pub(crate) mod shop;
+pub(crate) mod template_shop;
 
 pub(crate) use side_story::{
     act25side, act27side, act29side, act35side, act42side, act44side, act45side, act54side,

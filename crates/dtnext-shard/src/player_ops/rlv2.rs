@@ -259,7 +259,7 @@ player_commands! {
             });
         Rogue4(command: Rlv2Rogue4Command) => rlv2_rogue_4_request(command);
         ScrapChangeVehicle { inst_id: Option<String> } =>
-            commit_rlv2_scrap_request(OP_RLV2_SCRAP_CHANGE_VEHICLE, rogue_action! {
+            commit_rogue_request(OP_RLV2_SCRAP_CHANGE_VEHICLE, rogue_action! {
                 |package| pushes = scrap_change_vehicle(package, inst_id.as_deref())
                 => rlv2_scrap_change_vehicle_body[pushes]
             });
@@ -269,7 +269,7 @@ player_commands! {
                 => rlv2_scrap_lose_scrap_body[pushes] transition(true)
             });
         ScrapIdentify { count: i64 } =>
-            commit_rlv2_scrap_request(OP_RLV2_SCRAP_IDENTIFY, |player, package| {
+            commit_rogue_request(OP_RLV2_SCRAP_IDENTIFY, |player, package| {
                 let outcome = rogue::scrap_identify(&mut player.player, package, now, count)?;
                 let scrap = to_vec(&outcome.scrap)?;
                 let legacy = to_vec(&outcome.legacy)?;
@@ -277,7 +277,7 @@ player_commands! {
                 Ok(player.delta_reply(|delta| response::rlv2_scrap_identify_body(&scrap, &legacy, &pushes, delta)))
             });
         ScrapSacrificeChoice { choice: Option<String>, leave: bool } =>
-            commit_rlv2_scrap_request(OP_RLV2_SCRAP_SACRIFICE_CHOICE, rogue_action! {
+            commit_rogue_request(OP_RLV2_SCRAP_SACRIFICE_CHOICE, rogue_action! {
                 |package| pushes = scrap_sacrifice_choice(&rogue_context(package), now, choice.as_deref(), leave)
                 => rlv2_sacrifice_choice_body[pushes]
             });

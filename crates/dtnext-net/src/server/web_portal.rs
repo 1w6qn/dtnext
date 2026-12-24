@@ -26,7 +26,6 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
-#[path = "rhodes_channel/catalog.rs"]
 mod catalog;
 use catalog::Catalog;
 

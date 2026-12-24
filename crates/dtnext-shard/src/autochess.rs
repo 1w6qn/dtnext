@@ -6,10 +6,8 @@ use super::*;
 use crate::reply::required_i64;
 use dtnext_rules::autochess::{self, data::is_legacy_activity};
 
-#[path = "autochess/rooms.rs"]
 pub(super) mod rooms;
 
-#[path = "autochess/round_editor.rs"]
 mod round_editor;
 
 impl ShardWorker {

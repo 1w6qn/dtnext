@@ -1,9 +1,20 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-include!("activity/editions.rs");
+pub mod april_fool;
+pub mod retro;
+pub mod act9d0;
+pub mod act13d5;
+pub mod act25side;
+pub mod act38side;
+pub mod act42side;
+pub mod act44side;
+pub mod act46side;
 pub mod boss_rush;
-include!("activity/common.rs");
+pub mod dyn_act;
+pub mod wallet;
+pub mod window;
+pub mod tables;
 pub mod story_collection;
 
 pub fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {

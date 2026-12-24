@@ -2,7 +2,13 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::{redb_backend::RedbPlayer, sqlite::Sqlite};
+use super::{redb::RedbPlayer, sqlite::Sqlite};
+
+#[derive(Clone, Copy)]
+pub(super) enum SnapshotDurability {
+    OnCheckpoint,
+    Immediate,
+}
 
 pub type PlayerSnapshot = (u64, Vec<(String, Vec<u8>)>);
 pub const SQLITE_SHARD_FILE: &str = "state.sqlite3";
@@ -63,7 +69,14 @@ impl PlayerStore {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
     ) -> Result<()> {
-        self.write_player(uid, seq, parts, removed, &[], redb::Durability::None)
+        self.write_player(
+            uid,
+            seq,
+            parts,
+            removed,
+            &[],
+            SnapshotDurability::OnCheckpoint,
+        )
     }
 
     /// 玩家分区和关联记录必须在同一事务中落盘，避免重复领取邮件等奖励。
@@ -75,7 +88,7 @@ impl PlayerStore {
         removed: &[String],
         aux: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        self.write_player(uid, seq, parts, removed, aux, redb::Durability::Immediate)
+        self.write_player(uid, seq, parts, removed, aux, SnapshotDurability::Immediate)
     }
 
     fn write_player(
@@ -85,7 +98,7 @@ impl PlayerStore {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
         aux: &[(String, Vec<u8>)],
-        durability: redb::Durability,
+        durability: SnapshotDurability,
     ) -> Result<()> {
         if parts.is_empty() && removed.is_empty() && aux.is_empty() {
             return Ok(());
@@ -93,10 +106,7 @@ impl PlayerStore {
         let encoded = crate::codec::encode_parts(parts)?;
         match &self.0 {
             Backend::Redb(db) => db.save_player(uid, seq, &encoded, removed, aux, durability),
-            Backend::Sqlite(db) => {
-                let full = matches!(durability, redb::Durability::Immediate);
-                db.save_player(uid, seq, &encoded, removed, aux, full)
-            }
+            Backend::Sqlite(db) => db.save_player(uid, seq, &encoded, removed, aux, durability),
         }
     }
 }

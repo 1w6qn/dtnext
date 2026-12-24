@@ -61,6 +61,7 @@ pub(super) struct ShardStore {
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
+    snapshot_failed_at: Option<Instant>,
     snapshot_cycle: Option<SnapshotCycle>,
     /// 自上次快照以来写过 WAL 的玩家（快照只落这些玩家的脏分区）。
     dirty: HashSet<String>,
@@ -177,6 +178,7 @@ impl PreparedStore {
             wal_failed: false,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
+            snapshot_failed_at: None,
             snapshot_cycle: None,
             dirty: HashSet::new(),
             full_save: HashSet::new(),
@@ -461,6 +463,9 @@ impl ShardStore {
     }
 
     fn snapshot_due(&self, interval: Duration) -> bool {
+        if self.wal_failed || self.snapshot_failed_at.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return false;
+        }
         self.snapshot_cycle.is_some()
             || (self.has_snapshot_work() && self.last_snapshot_at.elapsed() >= interval)
     }
@@ -537,6 +542,7 @@ impl ShardStore {
         self.wal.checkpoint(seq)?;
         self.snapshot_seq = seq;
         self.last_snapshot_at = Instant::now();
+        self.snapshot_failed_at = None;
         let cycle = self.snapshot_cycle.take().expect("snapshot cycle");
         tracing::info!(
             shard = self.shard_id,
@@ -740,7 +746,9 @@ impl ShardWorker {
             return;
         }
         if let Err(err) = store.advance_snapshot(&mut self.players, SnapshotMode::Periodic) {
-            tracing::warn!(error = %err, "shard snapshot failed");
+            // 保留本轮进度，但不要让每条玩家请求都重试失败的磁盘操作。
+            store.snapshot_failed_at = Some(Instant::now());
+            tracing::warn!(shard = store.shard_id, error = %err, "shard snapshot failed");
         }
     }
 

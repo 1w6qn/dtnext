@@ -31,7 +31,7 @@ struct BodyCache {
     building_settled: bool,
     bytes: Bytes,
     packed_user: Option<sync::PackedUser>,
-    compressed: Option<Arc<crate::response_gzip::GzipSlot>>,
+    compressed: Option<Arc<crate::reply::gzip::GzipSlot>>,
 }
 
 impl BodyCache {
@@ -44,7 +44,7 @@ impl BodyCache {
             || {
                 self.compressed
                     .as_ref()
-                    .map_or(self.bytes.len(), |_| crate::response_gzip::CACHE_LIMIT)
+                    .map_or(self.bytes.len(), |_| crate::reply::gzip::CACHE_LIMIT)
             },
             |packed| packed.size(),
         )
@@ -88,7 +88,7 @@ impl PlayerWorker {
         }
     }
 
-    pub(super) fn sync_gzip_slot(&self, building: bool, ts: i64) -> Option<Arc<crate::response_gzip::GzipSlot>> {
+    pub(super) fn sync_gzip_slot(&self, building: bool, ts: i64) -> Option<Arc<crate::reply::gzip::GzipSlot>> {
         let cache = if building { &self.building_cache } else { &self.cache };
         let cache = cache.as_ref()?;
         let valid = if building { cache.version == self.player.version() } else { cache.matches_user(&self.player) };

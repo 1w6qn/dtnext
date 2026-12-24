@@ -1,3 +1,6 @@
+pub(crate) mod gzip;
+mod push;
+
 use crate::*;
 use serde_json::Value;
 

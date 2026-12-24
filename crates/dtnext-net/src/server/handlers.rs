@@ -3,12 +3,17 @@
 use super::*;
 use crate::bindings::{PlayerContext, PlayerResponse};
 
-include!("handlers/identity.rs");
+pub(super) mod account;
+mod checkin;
+mod profile;
 pub(super) mod battle_support;
-include!("handlers/challenges.rs");
+mod challenge_modes;
+mod crisis;
+mod tower;
 mod combat;
 mod event_routes;
-include!("handlers/advancement.rs");
+mod operators;
+mod progression;
 mod payments;
 mod sdk;
 

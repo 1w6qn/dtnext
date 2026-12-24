@@ -146,7 +146,7 @@ impl PlayerWorker {
         let building = prefix_len == 0;
         let compressed = gzip.then(|| {
             self.sync_gzip_slot(building, ts)
-                .unwrap_or_else(|| crate::response_gzip::GzipSlot::new(prefix_len).into())
+                .unwrap_or_else(|| crate::reply::gzip::GzipSlot::new(prefix_len).into())
         });
         // The stored suffix is independent of the clock and only reusable for the same client stamp.
         let limit = super::MAX_RESPONSE_CACHE_BYTES;

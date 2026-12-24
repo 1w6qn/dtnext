@@ -3,10 +3,9 @@ use http_body_util::Full;
 use hyper::{header::HeaderMap, Method, Response};
 use serde_json::json;
 
-use super::{
-    json_ok, only_get, only_post, query_param, require_read, timed, verify_csrf, ApiError,
-    State,
-};
+use super::access::{require_read, verify_csrf};
+use super::protocol::{json_ok, only_get, only_post, query_param, ApiError};
+use super::{timed, State};
 use crate::backend::{Backend, CaptureIngest};
 use dtnext_ops::capture::{CaptureQuery, MAX_LIST_LIMIT};
 

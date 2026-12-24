@@ -1,6 +1,13 @@
-include!("saved_data.rs");
-include!("play_controls.rs");
-include!("observation.rs");
+pub mod backup;
+pub mod save_edit;
+pub mod building;
+pub mod squad;
+pub mod building_room;
+pub mod stronghold;
+pub mod capture;
+pub mod read_timing;
 pub mod control;
 pub mod official_observation;
-include!("player_adjustments.rs");
+pub mod gold;
+pub mod mail;
+pub mod earned_progress;

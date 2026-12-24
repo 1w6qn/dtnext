@@ -1,5 +1,16 @@
+mod backup;
+mod base_plan_snapshot;
+mod building;
+mod building_room;
+mod earned_progress;
+mod gold;
+mod journey;
+mod replay;
+mod save_edit;
+mod squad;
+
 use crate::*;
-use dtnext_ops::{backup, building, building_room, earned_progress, gold, mail, save_edit, squad, stronghold};
+use dtnext_ops as ops;
 use dtnext_ops::control::{
     PartitionRead, PlayerList, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
 };
@@ -59,31 +70,31 @@ control_requests! {
         /// Only supplied for business-time player projections by the authenticated read handler.
         now: Option<i64>, trace: Option<(String, Instant)>,
     } -> ControlResult<PartitionRead> => control_partition(&uid, &key, now, trace);
-    connected StrongholdAdmin { now: i64, command: stronghold::Command } -> stronghold::Result
+    connected StrongholdAdmin { now: i64, command: ops::stronghold::Command } -> ops::stronghold::Result
         => control_stronghold_admin(command, now);
     connected StrongholdSave {
-        uid: String, now: i64, phase_now: i64, edit: Option<stronghold::SaveEdit>, request_id: String,
-    } -> stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
-    connected OperatorGold { uid: String, edit: gold::GoldEdit, request_id: String }
-        -> gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
-    connected EditSave { uid: String, now: i64, key: String, edit: Option<save_edit::Edit>, request_id: String }
-        -> save_edit::EditResult => control_edit_save(&uid, now, &key, edit, &request_id);
+        uid: String, now: i64, phase_now: i64, edit: Option<ops::stronghold::SaveEdit>, request_id: String,
+    } -> ops::stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
+    connected OperatorGold { uid: String, edit: ops::gold::GoldEdit, request_id: String }
+        -> ops::gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
+    connected EditSave { uid: String, now: i64, key: String, edit: Option<ops::save_edit::Edit>, request_id: String }
+        -> ops::save_edit::EditResult => control_edit_save(&uid, now, &key, edit, &request_id);
     always ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
         => control_read_replay(&uid, &stage_id);
-    always EditSquad { uid: String, now: i64, squad_id: i64, edit: squad::EditSquad }
-        -> squad::EditResult => control_edit_squad(&uid, now, squad_id, edit);
-    connected EarnedProgress { uid: String, now: i64, input: Option<earned_progress::Claim> }
-        -> earned_progress::Result => control_earned_progress(&uid, now, input);
-    connected EditBuildingRoom { uid: String, now: i64, edit: building_room::EditRoom }
-        -> building_room::EditResult => control_edit_building_room(&uid, now, edit);
-    connected BuildingFastForward { uid: String, now: i64, edit: building::FastForward }
-        -> building::FastForwardResult => control_building_fast_forward(&uid, now, edit);
+    connected EditSquad { uid: String, now: i64, squad_id: i64, edit: ops::squad::EditSquad }
+        -> ops::squad::EditResult => control_edit_squad(&uid, now, squad_id, edit);
+    connected EarnedProgress { uid: String, now: i64, input: Option<ops::earned_progress::Claim> }
+        -> ops::earned_progress::Result => control_earned_progress(&uid, now, input);
+    connected EditBuildingRoom { uid: String, now: i64, edit: ops::building_room::EditRoom }
+        -> ops::building_room::EditResult => control_edit_building_room(&uid, now, edit);
+    connected BuildingFastForward { uid: String, now: i64, edit: ops::building::FastForward }
+        -> ops::building::FastForwardResult => control_building_fast_forward(&uid, now, edit);
     connected OperatorBackup {
-        uid: String, now: i64, operation: backup::BackupOperation, request_id: String,
-    } -> backup::BackupResult => control_operator_backup(&uid, now, operation, &request_id);
+        uid: String, now: i64, operation: ops::backup::BackupOperation, request_id: String,
+    } -> ops::backup::BackupResult => control_operator_backup(&uid, now, operation, &request_id);
     connected OperatorMail {
-        uid: String, now: i64, operation: mail::MailOperation, request_id: String,
-    } -> mail::MailResult => control_operator_mail(&uid, now, operation, &request_id);
+        uid: String, now: i64, operation: ops::mail::MailOperation, request_id: String,
+    } -> ops::mail::MailResult => control_operator_mail(&uid, now, operation, &request_id);
     connected ImportSave { uid: String, body: Bytes, mode: SaveImportMode }
         -> std::result::Result<SaveImport, SaveImportError> => control_import_save(&uid, &body, mode);
     connected PreparePlayerTemplate { uid: String, template: dtnext_rules::SaveTemplate, now: i64 }
@@ -93,9 +104,9 @@ control_requests! {
 }
 
 impl ShardWorker {
-    fn control_stronghold_admin(&self, command: stronghold::Command, now: i64) -> stronghold::Result {
+    fn control_stronghold_admin(&self, command: ops::stronghold::Command, now: i64) -> ops::stronghold::Result {
         self.resources.autochess_rooms.as_ref()
-            .ok_or(stronghold::Error::Unavailable)
+            .ok_or(ops::stronghold::Error::Unavailable)
             .and_then(|rooms| rooms.admin(command, now))
     }
 
@@ -224,7 +235,7 @@ impl ShardWorker {
             return Ok(Some(bytes));
         }
         if key == "replayIndex" {
-            return operator_replay::replay_index(&mut player.player, uid, rules).map(Some);
+            return replay::replay_index(&mut player.player, uid, rules).map(Some);
         }
         let mut out = Vec::new();
         if !player.player.append_partition_json(key, &mut out) {

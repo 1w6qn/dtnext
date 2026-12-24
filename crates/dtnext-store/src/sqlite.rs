@@ -5,7 +5,7 @@ use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
 
-use super::{decode_seq, PlayerSnapshot, FORMAT_VALUE};
+use super::{decode_seq, player::SnapshotDurability, PlayerSnapshot, FORMAT_VALUE};
 
 const APP_ID: i64 = 0x4454_4e58;
 const SCHEMA_VERSION: i64 = 2;
@@ -203,9 +203,12 @@ impl Sqlite {
         parts: &[(&str, Vec<u8>)],
         removed: &[String],
         aux: &[(String, Vec<u8>)],
-        full: bool,
+        durability: SnapshotDurability,
     ) -> Result<()> {
-        let tx = self.write(full)?;
+        let tx = self.write(match durability {
+            SnapshotDurability::OnCheckpoint => false,
+            SnapshotDurability::Immediate => true,
+        })?;
         if !parts.is_empty() || !removed.is_empty() {
             let mut put = tx.prepare_cached(
                 "INSERT INTO parts VALUES (?1,?2,?3)

@@ -1,10 +1,23 @@
 //! Side Story 按原始活动 ID 命名，首开与复刻共用对应处理器。
 
-include!("side_story/collecting.rs");
-include!("side_story/stories.rs");
-include!("side_story/combat.rs");
-include!("side_story/regional.rs");
-include!("side_story/workshops.rs");
+mod act12side;
+mod act13side;
+mod act17side;
+mod act42side;
+mod act54side;
+pub(crate) mod act55side;
+mod act20side;
+mod act21side;
+mod act36side;
+mod act24side;
+mod act35side;
+mod act46side;
+mod act25side;
+mod act27side;
+mod act29side;
+mod act45side;
+mod act38side;
+mod act44side;
 
 pub use act13side::Act13Side;
 pub use act17side::Act17Side;

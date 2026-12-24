@@ -5,7 +5,7 @@ use crate::persist::{
 
 player_operation! { |uid, now|
     CampaignBreakReward { stage_id: String, index_list: Vec<i64> } [Ordinary] =>
-        commit_campaign_request(OP_CAMPAIGN_BREAK_REWARD, "内容包未加载，无法处理剿灭奖励请求", |player, package| {
+        commit_package_request(OP_CAMPAIGN_BREAK_REWARD, "内容包未加载，无法处理剿灭奖励请求", |player, package| {
             let outcome = dtnext_rules::break_reward(
                 &mut player.player, package, now, &stage_id, &index_list,
             )?;
@@ -18,14 +18,14 @@ player_operation! { |uid, now|
             Ok(response::get_break_reward_body(outcome.fee_add, &items, part.as_bytes()))
         });
     CampaignExMissionReward { mission_id: String } [Ordinary] =>
-        commit_campaign_request(OP_CAMPAIGN_EX_MISSION_REWARD, "内容包未加载，无法处理剿灭委托请求", |player, package| {
+        commit_package_request(OP_CAMPAIGN_EX_MISSION_REWARD, "内容包未加载，无法处理剿灭委托请求", |player, package| {
             let fee_add = dtnext_rules::ex_mission_reward(&mut player.player, package, now, &mission_id)?;
             let part = player.take_delta_part();
             operation_info!(worker, mission_id, fee_add, "getExMissionReward");
             Ok(response::get_ex_mission_reward_body(fee_add, part.as_bytes()))
         });
     CampaignBattleSweep { stage_id: String, item_id: String, inst_id: Option<i64> } [Ordinary] =>
-        commit_campaign_request(OP_CAMPAIGN_BATTLE_SWEEP, "内容包未加载，无法处理剿灭扫荡请求", |player, package| {
+        commit_package_request(OP_CAMPAIGN_BATTLE_SWEEP, "内容包未加载，无法处理剿灭扫荡请求", |player, package| {
             let outcome = dtnext_rules::battle_sweep(
                 &mut player.player, package, now, &stage_id, &item_id, inst_id,
             )?;

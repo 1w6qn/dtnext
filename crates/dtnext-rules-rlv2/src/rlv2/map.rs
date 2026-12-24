@@ -73,24 +73,18 @@ pub(super) use stages::bind_boss_variants;
 pub(super) use graph::{NodeCoord, ZoneGraph};
 use stages::bosses;
 pub(super) use bosses::linked_ending;
-#[path = "rogue_1/route.rs"]
 mod rogue_1;
-#[path = "rogue_2/route.rs"]
 mod rogue_2;
-#[path = "rogue_3/route.rs"]
 mod rogue_3;
-#[path = "rogue_4/route.rs"]
 mod rogue_4;
 pub(super) use rogue_3::generate_rogue_3_portal_zone;
 pub(super) use rogue_4::generate_rogue_4_hidden_zone;
 pub(super) use rogue_2::{generate_rogue_2_hidden_zone, generate_rogue_2_run_zone};
 mod config;
-#[path = "rogue_5/route.rs"]
 mod rogue_5;
 use rogue_3::investigation as rogue_3_investigation;
 pub(super) use rogue_3_investigation::generate_investigation;
 pub(super) use rogue_5::{battle_pool as rogue_5_battle_pool, generate_run_zone as generate_garden_zone};
-#[path = "rogue_6/route.rs"]
 pub mod rogue_6;
 pub(super) use rogue_1::generate_rogue_1_zone;
 pub(crate) use rogue_1::{mask_rogue_1_zone, refresh_rogue_1_fog};

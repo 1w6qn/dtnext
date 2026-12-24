@@ -1,5 +1,8 @@
-include!("activity/progress.rs");
-include!("activity/beginners.rs");
+mod act3d0;
+mod act42d0;
+mod act5d0;
+mod act9d0;
+mod act_dp;
 mod act12d6;
 
 pub use act12d6::Act12D6;

@@ -1,4 +1,5 @@
 mod checkpoint;
+pub(crate) mod client_logs;
 mod room;
 mod scene;
 mod wire;

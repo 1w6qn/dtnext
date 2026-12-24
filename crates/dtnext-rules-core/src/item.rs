@@ -4,7 +4,8 @@ pub use crate::reward::ITEM_TYPE_ENUM;
 use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::WalletCurrency;
 
-include!("item/regeneration.rs");
+mod ap;
+pub mod practice;
 pub mod consumable;
 pub use ap::{
     ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap,

@@ -128,7 +128,7 @@ impl Operation for AccountSync {
         } else {
             None
         };
-        crate::response_gzip::send(reply, result, accept_gzip, slot);
+        crate::reply::gzip::send(reply, result, accept_gzip, slot);
     }
 }
 

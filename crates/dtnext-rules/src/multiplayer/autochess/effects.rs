@@ -28,14 +28,11 @@ pub(super) fn is_coin_jar(season: &Value, chess_id: &str) -> bool {
         .is_some_and(|effect| buffs(season, effect).any(|row| row.key == COIN_JAR_EFFECT))
 }
 
-#[path = "garrison.rs"]
 mod garrison;
 
-#[path = "effect_shop.rs"]
-mod effect_shop;
-pub(crate) use effect_shop::EffectContext;
-#[path = "effect_skill.rs"]
-mod effect_skill;
+mod shop;
+pub(crate) use shop::EffectContext;
+mod skill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,14 +57,14 @@ pub struct EffectState {
     next_coin: i32,
     purchase_bonus_coin: i32,
     round_refreshes: u32,
-    directive_progress: BTreeMap<String, effect_skill::DirectiveProgress>,
+    directive_progress: BTreeMap<String, skill::DirectiveProgress>,
     selected_directive: Option<String>,
-    directive_choice: Option<effect_skill::DirectiveChoice>,
+    directive_choice: Option<skill::DirectiveChoice>,
     round_directive_uses: BTreeMap<String, u8>,
     previous_coin_cost: i32,
     skill_bond_max_add: BTreeMap<i32, i16>,
     extra_preparation_end: Option<(i32, u8)>,
-    battle_skill_effects: Vec<effect_skill::BattleSkillEffect>,
+    battle_skill_effects: Vec<skill::BattleSkillEffect>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) battle_tactics: BTreeMap<String, BattleTactic>,
     equipment_discount: i32,
@@ -213,7 +210,7 @@ impl EffectState {
                 continue;
             }
             let pool = buff.text("pool")?;
-            let tier = effect_shop::reward_tier(pool).or_internal("卫戍协议干员奖励池无效")?;
+            let tier = shop::reward_tier(pool).or_internal("卫戍协议干员奖励池无效")?;
             RuleError::internal_if(kind != "char" || count <= 0, "卫戍协议回合奖励无效")?;
             let candidates = context.tier_rewards(&prepared, tier)?;
             effects.grant_random_recruits(&context, &mut prepared, &candidates, count)?;

@@ -115,7 +115,8 @@ pub mod act3d0_daily {
 pub mod collection;
 mod definitions;
 mod events;
-include!("mission/tracking.rs");
+mod execution;
+pub mod mission_only;
 
 pub use definitions::*;
 pub use events::*;

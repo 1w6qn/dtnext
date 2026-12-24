@@ -20,41 +20,11 @@ use dtnext_shard::{PlayerOperation, ShardResult};
 use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
-mod activities {
-    include!("server/activities/record_progress.rs");
-    include!("server/activities/story_commands.rs");
-    include!("server/activities/side_modes.rs");
-    include!("server/activities/special_events.rs");
-}
+mod activities;
 
-mod game_modes {
-    include!("server/game_modes/side_modes.rs");
-    pub(super) mod rlv2;
-}
+mod game_modes;
 
-mod multiplayer {
-    include!("server/multiplayer/stronghold.rs");
-    pub(super) mod enemy_duel;
-    include!("server/multiplayer/events.rs");
-    pub(super) mod invite;
-    include!("server/multiplayer/cooperative.rs");
-    mod lobby;
-
-    fn decode_reply<T: serde::de::DeserializeOwned + 'static>(
-        result: Option<dtnext_shard::ShardResult>,
-        decode_error: Option<&'static str>,
-    ) -> Result<T, crate::bindings::PlayerResponse> {
-        let Some(Ok(reply)) = result else {
-            return Err(super::shard_reply(result, 200));
-        };
-        dtnext_json::from_slice(&reply.bytes).map_err(|error| {
-            if let Some(message) = decode_error {
-                tracing::error!(%error, "{message}");
-            }
-            super::service_unavailable()
-        })
-    }
-}
+mod multiplayer;
 
 pub(crate) mod assist;
 mod building;

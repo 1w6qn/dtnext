@@ -10,45 +10,29 @@ mod autochess;
 mod autochess_verify1;
 mod boss_rush;
 mod building;
+mod combat;
+mod commit;
+mod control;
 mod enemy_duel;
+mod execution;
 mod fifth_anniv;
 mod football;
+mod gallery;
 mod halfidle;
 mod interlock;
+mod mail;
 mod mainline_bp;
 mod multiplay;
 mod multiplay_v3;
 mod multiplay_verify2;
 mod partition_wal;
+mod pay;
 mod persist;
 mod player;
-mod response_gzip;
-mod response_push;
-mod social;
-mod team_quest;
-mod vec_break;
-use player::PlayerWorker;
-use social::SocialDirectory;
-mod commit;
-mod control;
-use control::validate_control_token;
-mod combat;
-mod gallery;
-mod mail;
-mod reply;
-mod resident;
-include!("operator_recovery.rs");
-mod base_plan_snapshot;
-mod operator_building;
-mod operator_squad;
-include!("operator_grants.rs");
-mod execution;
-mod operator_save;
-mod pay;
-mod player_journey;
 pub mod player_ops;
 mod quest_battle;
-pub use execution::PlayerOperation;
+mod reply;
+mod resident;
 mod resources;
 mod rlv2;
 mod router;
@@ -56,11 +40,20 @@ mod rune;
 mod runtime;
 mod sandbox;
 mod save_import;
+mod server_notice;
+mod social;
 mod stage_fog;
 mod storage;
 mod story_collection_legacy;
 mod sync;
+mod team_quest;
 mod update;
+mod vec_break;
+
+use player::PlayerWorker;
+use social::SocialDirectory;
+use control::validate_control_token;
+pub use execution::PlayerOperation;
 pub use arkhub::{
     arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES,
     ARKHUB_PIXEL_PUBLISH_LIMIT,
@@ -74,7 +67,6 @@ pub use persist::{
 };
 pub use resources::{import_startup_configs, load_standalone_content_configs, RuleCatalogs};
 pub use update::{PlayerUpdate, UpdatePolicy};
-mod server_notice;
 use crate::persist::{
     OP_ACTIVITY_CHECKIN, OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
     OP_CHAR_BUILD_ADDON_FINISH, OP_CHAR_BUILD_ADDON_START, OP_CRISIS_BATTLE_FINISH,
