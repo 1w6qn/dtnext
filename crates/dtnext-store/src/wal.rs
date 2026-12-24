@@ -190,6 +190,18 @@ impl WalWriter {
         })
     }
 
+    // Unix 上同步文件不会保证其目录项落盘。新段可写之前必须能按段名恢复。
+    #[cfg(unix)]
+    fn sync_segment_entry(&mut self) -> Result<()> {
+        let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        if let Err(error) = File::open(parent).and_then(|dir| dir.sync_all()) {
+            self.take_file();
+            return Err(error).with_context(|| format!("sync WAL directory for {}", self.path.display()));
+        }
+        Ok(())
+    }
+
     fn discard_covered(&mut self, checkpoint: u64) {
         self.previous.retain(|(end, path)| {
             if *end > checkpoint {
@@ -218,6 +230,8 @@ impl WalWriter {
             next.previous.push((self.seq, self.path.clone()));
             self.take_file();
             *self = next;
+            #[cfg(unix)]
+            self.sync_segment_entry()?;
         }
         self.discard_covered(covered);
         Ok(())

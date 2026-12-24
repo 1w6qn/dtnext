@@ -303,6 +303,8 @@ impl RecoveryPlan {
         let path = self.dir.join(format!("wal-{}.log", self.next_seq));
         let existing = self.segments.iter().any(|(_, seen)| seen == &path);
         let mut wal = WalWriter::open(path, self.next_seq, existing)?;
+        #[cfg(unix)]
+        wal.sync_segment_entry()?;
         wal.previous = self
             .segments
             .into_iter()
