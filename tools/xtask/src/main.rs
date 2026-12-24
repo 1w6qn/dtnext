@@ -198,6 +198,7 @@ fn help() {
   client-bridge <build|install|update> ...  构建、安装或更新客户端桥
   client-restore <loader|capture> --game-dir 路径 [--apply]  检查或恢复原始客户端文件
   kb <list|show|search|rebuild-index>      查看、检索本地 PRTS 快照或重建索引
+  kb generate --package <发行目录> [--write]  从 PRTS 生成并校验业务表（默认不写入）
   kb <status|sync>                        比对远端修订号或增量同步 PRTS
   contract [--check | --report | --route-index]  默认重新生成契约
   contract type-map [--reference 目录] [--check]  默认读取 ARKNIGHTS_REF

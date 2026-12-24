@@ -77,7 +77,39 @@ impl TemplateShopTables {
             FILE_TEMPLATE_SHOP.into(),
             include_bytes!("../../../../data/shop/templateShop.json").to_vec(),
         );
-        Self::from_source(&prices, Some(package))
+        let mut tables = Self::from_source(&prices, Some(package))?;
+        if let Some(index) = shop_windows(Some(package)) {
+            for (shop_id, shop) in &mut tables.shops {
+                if shop.get("startTime").is_some() || shop["price"]["type"] != "ACTIVITY_ITEM" {
+                    continue;
+                }
+                let Some([window]) = index.windows.get(shop_id).map(Vec::as_slice) else {
+                    continue;
+                };
+                if !dtnext_data::record::strings(package.record_string_list(
+                    ACTIVITY_TABLE,
+                    "ActivityItems",
+                    &window.activity_id,
+                ))
+                .any(|id| shop["price"]["id"] == id)
+                {
+                    continue;
+                }
+                let prefix = format!("local_{}_", window.activity_id);
+                if !shop["shopGroup"].as_object().is_some_and(|groups| {
+                    !groups.is_empty() && groups.keys().all(|id| id.starts_with(&prefix))
+                }) {
+                    continue;
+                }
+                shop["startTime"] = json!(window.start);
+                shop["endTime"] = json!(window.end);
+                for group in shop["shopGroup"].as_object_mut().unwrap().values_mut() {
+                    group["startTime"] = json!(window.start);
+                    group["endTime"] = json!(window.end);
+                }
+            }
+        }
+        Ok(tables)
     }
 
     pub fn local_act9d0_shop<'a>(

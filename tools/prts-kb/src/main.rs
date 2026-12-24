@@ -1,3 +1,4 @@
+mod generate;
 mod html;
 mod query;
 mod sync;
@@ -22,6 +23,8 @@ const INDEX: &str = "data/prts/index.json";
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask kb")]
 enum Kb {
+    /// 从 PRTS 与指定原包生成服务端所需的业务数据
+    Generate(generate::Options),
     /// 根据页面清单和本地快照离线重建索引
     RebuildIndex {
         #[arg(long, default_value = INDEX)]
@@ -274,6 +277,7 @@ fn main() -> Result<()> {
         Ok(index)
     };
     match command {
+        Kb::Generate(options) => options.run(&catalog.site),
         Kb::RebuildIndex { output_path } => Index::rebuild(&catalog, &output_path),
         Kb::List => Ok(catalog.list(&load_index()?)),
         Kb::Show(show) => show.run(&load_index()?),

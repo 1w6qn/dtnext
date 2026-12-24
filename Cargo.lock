@@ -1926,6 +1926,8 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "dtnext-data",
+ "dtnext-rules-core",
  "html5ever",
  "indexmap",
  "percent-encoding",

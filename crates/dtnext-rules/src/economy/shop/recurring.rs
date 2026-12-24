@@ -339,7 +339,8 @@ pub(super) fn native_offers(
     let avatar = pkg
         .root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
         .and_then(|r| r.table("PlayerAvatarData"));
-    for (id, windows) in t.skin["windows"].object_entries() {
+    let timelines = skin_windows(&t.skin);
+    for (id, windows) in &timelines {
         let Some(raw) = pkg.record(SKIN_TABLE, SKIN_CONTAINER, id) else {
             continue;
         };
@@ -350,12 +351,7 @@ pub(super) fn native_offers(
             continue;
         };
         let first = display.i64_or_zero("GetTime");
-        for window in windows.array_items() {
-            let (Some(start), Some(end), Some(price)) =
-                (window[0].as_i64(), window[1].as_i64(), window[2].as_i64())
-            else {
-                continue;
-            };
+        for &[start, end, price] in windows {
             if start <= 0 || end != -1 && end < start || price < 0 || first > start {
                 continue;
             }
@@ -541,6 +537,7 @@ fn add_native_offers(t: &mut ShopTables, pkg: &Package) -> RuleResult {
     t.skin["goodList"] = Value::Array(skins);
     if let Some(fields) = t.skin.as_object_mut() {
         fields.remove("windows");
+        fields.remove("recall");
     }
     merge(&mut t.gp, "oneTimeGP", gifts, "goodId");
     merge(&mut t.furni, "goods", pieces, "goodId");
@@ -854,4 +851,70 @@ impl ShopTables {
         });
         Cow::Owned(json!({"goodList":rows,"progressGoodList":progress,"newFlag":[]}))
     }
+}
+
+fn skin_windows(facts: &Value) -> BTreeMap<String, Vec<[i64; 3]>> {
+    let mut direct = BTreeMap::<String, Vec<[i64; 3]>>::new();
+    for (id, rows) in facts["windows"].object_entries() {
+        for r in rows.array_items() {
+            if let (Some(start), Some(end), Some(price)) =
+                (r[0].as_i64(), r[1].as_i64(), r[2].as_i64())
+            {
+                if start > 0 && (end == -1 || end >= start) && price >= 0 {
+                    direct
+                        .entry(id.clone())
+                        .or_default()
+                        .push([start, end, price]);
+                }
+            }
+        }
+    }
+    let periods: Vec<_> = facts["recall"]["periods"]
+        .array_items()
+        .map(|r| r[0].as_i64().zip(r[1].as_i64()))
+        .collect();
+    for (id, entry) in facts["recall"]["members"].object_entries() {
+        let Some((index, price)) = entry[0]
+            .as_u64()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| usize::try_from(i).ok())
+            .zip(entry[1].as_i64())
+        else {
+            continue;
+        };
+        if price < 0 || index >= periods.len() {
+            continue;
+        }
+        let rows = direct.entry(id.clone()).or_default();
+        let base = rows.clone();
+        for &(start, end) in periods[index..].iter().flatten() {
+            if start <= 0 || end < start {
+                continue;
+            }
+            let mut spans = vec![(start, end)];
+            for &[a, b, _] in &base {
+                let b = if b == -1 { i64::MAX } else { b };
+                let mut passthrough = Vec::new();
+                for (lo, hi) in spans {
+                    if b < lo || a > hi {
+                        passthrough.push((lo, hi));
+                    } else {
+                        if lo < a {
+                            passthrough.push((lo, a - 1))
+                        }
+                        if b < hi {
+                            passthrough.push((b + 1, hi))
+                        }
+                    }
+                }
+                spans = passthrough;
+            }
+            rows.extend(spans.into_iter().map(|(a, b)| [a, b, price]));
+        }
+    }
+    for rows in direct.values_mut() {
+        rows.sort_unstable();
+        rows.dedup();
+    }
+    direct
 }

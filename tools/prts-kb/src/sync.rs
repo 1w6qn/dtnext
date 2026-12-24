@@ -23,7 +23,6 @@ pub(super) struct Options {
 
 #[derive(Deserialize)]
 struct Response {
-    error: Option<ApiError>,
     query: Option<Query>,
     parse: Option<ParsedPage>,
 }
@@ -79,13 +78,13 @@ struct ParsedPage {
     wikitext: String,
 }
 
-struct Wiki {
+pub(super) struct Wiki {
     client: Client,
     api: String,
 }
 
 impl Wiki {
-    fn new(site: &str) -> Result<Self> {
+    pub(super) fn new(site: &str) -> Result<Self> {
         let client = Client::builder()
             .user_agent("DoctorateNext-PRTS-KB/0.1 (local research)")
             .timeout(Duration::from_secs(90))
@@ -97,6 +96,10 @@ impl Wiki {
     }
 
     fn request(&self, params: &[(&str, &str)]) -> Result<Response> {
+        Ok(serde_json::from_value(self.raw(params)?)?)
+    }
+
+    pub(super) fn raw(&self, params: &[(&str, &str)]) -> Result<serde_json::Value> {
         for attempt in 0..4 {
             let response = self
                 .client
@@ -122,8 +125,9 @@ impl Wiki {
                 }
                 Err(error) if attempt < 3 => eprintln!("请求失败（{error}），{wait}s 后重试"),
                 response => {
-                    let data: Response = response?.error_for_status()?.json()?;
-                    if let Some(error) = data.error {
+                    let data: serde_json::Value = response?.error_for_status()?.json()?;
+                    if let Some(raw) = data.get("error") {
+                        let error: ApiError = serde_json::from_value(raw.clone())?;
                         bail!("{} {}", error.code, error.info);
                     }
                     return Ok(data);

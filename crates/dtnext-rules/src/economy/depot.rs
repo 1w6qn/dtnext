@@ -122,9 +122,17 @@ pub struct VoucherTable {
 impl VoucherTable {
     pub fn native_shop_choices(bytes: &[u8]) -> RuleResult<Self> {
         let mut out = Self::from_json(bytes)?;
-        let offered = |id: &str| matches!(id, "voucher_recruitR3_1" | "voucher_recruitR4_1");
-        out.raw.retain(|id, _| offered(id));
-        out.map.retain(|id, _| offered(id));
+        out.map.retain(|id, voucher| {
+            matches!(id.as_str(), "voucher_recruitR3_1" | "voucher_recruitR4_1")
+                || (voucher.voucher_type == "CHAR_VOUCHER"
+                    && voucher.pick_num == 1
+                    && !voucher.items.is_empty()
+                    && voucher.items.iter().all(|item| item.ty == "CHAR")
+                    && voucher
+                        .valid_time
+                        .is_none_or(|(start, end)| start > 0 && end > start))
+        });
+        out.raw.retain(|id, _| out.map.contains_key(id));
         Ok(out)
     }
     pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {

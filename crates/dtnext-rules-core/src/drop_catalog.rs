@@ -11,6 +11,8 @@ struct Document {
     minimum_samples: u64,
     windows: Vec<WindowData>,
     fixed: Vec<Fixed>,
+    #[serde(default)]
+    event_tokens: BTreeMap<String, BTreeMap<String, BTreeMap<String, [Option<i64>; 2]>>>,
     mode_pools: BTreeMap<String, BTreeMap<String, Vec<(u64, Option<String>, i64)>>>,
     bundles: BTreeMap<String, BTreeMap<String, Vec<(u64, Vec<(String, i64)>)>>>,
     unweighted: BTreeMap<String, BTreeSet<String>>,
@@ -53,7 +55,7 @@ pub struct DropPatterns {
     releases: BTreeSet<(String, String)>,
     minimum: u64,
     stages: BTreeMap<String, Vec<Window>>,
-    fixed: BTreeMap<(String, String, i64, bool, String), i64>,
+    fixed: BTreeMap<(String, String, i64, bool, String), (i64, bool)>,
     modes: BTreeMap<String, BTreeMap<String, Vec<(u64, Option<String>, i64)>>>,
     bundles: BTreeMap<String, BTreeMap<String, Vec<(u64, Vec<(String, i64)>)>>>,
     unweighted: BTreeMap<String, BTreeSet<String>>,
@@ -172,11 +174,35 @@ impl DropPatterns {
                     || fixed
                         .insert(
                             (row.edition, row.stage, row.rank, row.first, row.item),
-                            row.count,
+                            (row.count, false),
                         )
                         .is_some(),
                 "data/drop.json: 定额掉落规则无效或重复",
             )?;
+        }
+        for (edition, items) in data.event_tokens {
+            RuleError::internal_if(
+                !ident(&edition) || items.is_empty(),
+                "无效活动代币期次或空目录",
+            )?;
+            for (item, stages) in items {
+                RuleError::internal_if(!ident(&item) || stages.is_empty(), "无效活动代币或空关卡")?;
+                for (stage, amounts) in stages {
+                    RuleError::internal_if(
+                        !ident(&stage) || amounts.iter().all(Option::is_none),
+                        "无效活动代币关卡或未指定条件",
+                    )?;
+                    for (i, amount) in amounts.into_iter().enumerate() {
+                        if let Some(n) = amount {
+                            let key = (edition.clone(), stage.clone(), 3, i == 0, item.clone());
+                            RuleError::internal_if(
+                                n <= 0 || fixed.insert(key, (n, true)).is_some(),
+                                "活动代币定额无效或重复",
+                            )?;
+                        }
+                    }
+                }
+            }
         }
         for (mode, editions) in &data.mode_pools {
             RuleError::internal_if(!ident(mode), "data/drop.json: 奖池名称无效")?;
@@ -265,6 +291,7 @@ impl DropPatterns {
 
     pub fn fixed_count(
         &self,
+        pkg: &Package,
         edition: &str,
         stage: &str,
         rank: i64,
@@ -279,11 +306,19 @@ impl DropPatterns {
                 first,
                 item.to_owned(),
             ))
-            .copied()
+            .and_then(|&(n, scoped)| {
+                if scoped {
+                    stage_scope(pkg, edition, stage, item)
+                } else {
+                    self.same_release(pkg)
+                }
+                .then_some(n)
+            })
     }
 
     pub fn fixed_rows<'a>(
         &'a self,
+        pkg: &'a Package,
         edition: &'a str,
         stage: &'a str,
     ) -> impl Iterator<Item = (i64, bool, &'a str, i64)> + 'a {
@@ -298,7 +333,14 @@ impl DropPatterns {
                 )..,
             )
             .take_while(move |((e, s, ..), _)| e == edition && s == stage)
-            .map(|((_, _, r, first, id), n)| (*r, *first, id.as_str(), *n))
+            .filter_map(move |((_, _, r, first, id), &(n, scoped))| {
+                let legal = if scoped {
+                    stage_scope(pkg, edition, stage, id)
+                } else {
+                    self.same_release(pkg)
+                };
+                legal.then_some((*r, *first, id.as_str(), n))
+            })
     }
 
     pub fn window(
@@ -333,9 +375,7 @@ pub fn fixed(
     item: &str,
 ) -> Option<i64> {
     let p = pkg.rule_input::<DropPatterns>()?;
-    p.same_release(pkg)
-        .then(|| p.fixed_count(edition, stage, rank, first, item))
-        .flatten()
+    p.fixed_count(pkg, edition, stage, rank, first, item)
 }
 
 pub fn mode_pool<'a>(
@@ -367,4 +407,78 @@ pub fn lacks_weights(pkg: &Package, mode: &str, key: &str) -> bool {
                 .get(mode)
                 .is_some_and(|rows| rows.contains(key))
     })
+}
+
+pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> bool {
+    if pkg.custom_content_summary().is_some() {
+        return false;
+    }
+    struct NativeActivityStages {
+        zones: BTreeMap<String, String>,
+        retro: BTreeMap<String, BTreeSet<String>>,
+    }
+    let Some(scope) = pkg.record("activity_table", "BasicInfo", edition) else {
+        return false;
+    };
+    if scope.str("Id").is_some_and(|s| s != edition)
+        || !dtnext_data::record::strings(pkg.record_string_list(
+            "activity_table",
+            "ActivityItems",
+            edition,
+        ))
+        .any(|v| v == item)
+    {
+        return false;
+    }
+    let Some(native) = pkg.record("stage_table", "Stages", stage) else {
+        return false;
+    };
+    if native.str("StageId").is_some_and(|id| id != stage) {
+        return false;
+    }
+    let Some(zone) = native.str("ZoneId") else {
+        return false;
+    };
+    if native.str("LevelId").is_some_and(|level| {
+        let mut p = level.split('/');
+        p.next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("Activities"))
+            && p.next() == Some(edition)
+            && p.next().is_some()
+    }) {
+        return true;
+    }
+    let links = pkg.cached_projection(|| {
+        let mut x = NativeActivityStages {
+            zones: BTreeMap::new(),
+            retro: BTreeMap::new(),
+        };
+        if let Some(root) = pkg.root_record("activity_table", "clz_Torappu_ActivityTable") {
+            for r in root.records("ZoneToActivity") {
+                if let Some((z, a)) = r.str("Key").zip(r.str("Value")) {
+                    x.zones.insert(z.to_owned(), a.to_owned());
+                }
+            }
+        }
+        if let Some(root) = pkg.root_record("retro_table", "clz_Torappu_RetroStageTable") {
+            for r in root.records("ZoneToRetro") {
+                let Some((z, a)) = r.str("Key").zip(r.str("Value")) else {
+                    continue;
+                };
+                if let Some(info) = pkg.record("retro_table", "RetroActList", a) {
+                    let list = dtnext_data::record::strings(info.list("LinkedActId"))
+                        .map(str::to_owned)
+                        .collect::<BTreeSet<_>>();
+                    x.retro.insert(z.to_owned(), list);
+                }
+            }
+        }
+        x
+    });
+    links.zones.get(zone).is_some_and(|a| a == edition)
+        || pkg
+            .record("retro_table", "StageList", stage)
+            .and_then(|r| r.str("ZoneId"))
+            .and_then(|z| links.retro.get(z))
+            .is_some_and(|set| set.contains(edition))
 }

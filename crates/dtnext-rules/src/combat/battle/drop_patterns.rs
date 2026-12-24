@@ -1,8 +1,8 @@
-use super::{StageDropEntry, StandardBattleStage, seeded_stage_drop};
+use super::{seeded_stage_drop, StageDropEntry, StandardBattleStage};
+pub(crate) use dtnext_rules_core::drop_catalog::{fixed, mode_pool, Window};
 pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns};
-pub(crate) use dtnext_rules_core::drop_catalog::{Window, fixed, mode_pool};
 use dtnext_rules_core::prelude::*;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Groups = (
@@ -44,7 +44,7 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
             return json!({"stageId":id,"zone":sample_zone(pkg,&stage,now).ok(),"status":status});
         }
     };
-    let projection = Projection::new(patterns, &stage, w);
+    let projection = Projection::new(pkg, patterns, &stage, w);
     let (patterns_len, projection_weight) = projection.histogram(w);
     let mut hits = vec![(0u64, 0u128); w.items.len()];
     let mut prev = 0;
@@ -75,22 +75,21 @@ pub fn explain(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
             .map(|(e, _)| e)
             .unwrap_or(zone.as_ref());
         let mut fixed_rows = Vec::new();
-        if patterns.same_release(pkg) {
+        {
             let scopes = BTreeSet::from([edition, zone.as_ref()]);
             for scope in scopes {
-                for (rank, first, id, n) in patterns.fixed_rows(scope, &s.stage_id) {
+                for (rank, first, id, n) in patterns.fixed_rows(pkg, scope, &s.stage_id) {
                     fixed_rows
                         .push(json!({"edition":scope,"rank":rank,"first":first,"id":id,"count":n}));
                 }
             }
         }
         v["fixed"] = json!(fixed_rows);
-        v["nativeFirst"] = json!(
-            s.first_rewards
-                .iter()
-                .filter(|b| b.count > 0)
-                .collect::<Vec<_>>()
-        );
+        v["nativeFirst"] = json!(s
+            .first_rewards
+            .iter()
+            .filter(|b| b.count > 0)
+            .collect::<Vec<_>>());
         v["activityCoinPreflight"] = json!(match crate::act9d0::require_battle_coins(
             pkg, &s, now, true, None
         ) {
@@ -151,7 +150,7 @@ pub(super) fn roll(
             return None;
         }
     };
-    let pr = Projection::new(p, stage, w);
+    let pr = Projection::new(pkg, p, stage, w);
     if !pr.missing.is_empty() {
         stats.uncovered += 1;
     }
@@ -208,7 +207,12 @@ impl<'a> Projection<'a> {
         (entries.len(), entries.values().sum())
     }
 
-    fn new(catalog: &DropPatterns, stage: &'a StandardBattleStage, w: &Window) -> Self {
+    fn new(
+        pkg: &Package,
+        catalog: &DropPatterns,
+        stage: &'a StandardBattleStage,
+        w: &Window,
+    ) -> Self {
         let edition = w
             .zone
             .split_once("_zone")
@@ -217,7 +221,7 @@ impl<'a> Projection<'a> {
         let is_fixed = |id: &str| {
             [edition, w.zone.as_str()].into_iter().any(|e| {
                 catalog
-                    .fixed_count(e, &stage.stage_id, super::COMPLETE_STATE, false, id)
+                    .fixed_count(pkg, e, &stage.stage_id, super::COMPLETE_STATE, false, id)
                     .is_some()
             })
         };
@@ -307,11 +311,13 @@ pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &
     let Some(stage) = super::resolve_stage_at(pkg, stage_id, now) else {
         return false;
     };
-    let Some(p) = pkg.rule_input::<DropPatterns>() else { return false };
+    let Some(p) = pkg.rule_input::<DropPatterns>() else {
+        return false;
+    };
     let Ok(w) = sample_window(p, pkg, &stage, now) else {
         return false;
     };
-    Projection::new(p, &stage, w)
+    Projection::new(pkg, p, &stage, w)
         .entries
         .into_iter()
         .flatten()
