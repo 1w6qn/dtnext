@@ -1,9 +1,10 @@
 use super::resources::{ShardResources, ShardSettings};
 use crate::execution::PlayerTask;
-use super::runtime::run_shard;
+use super::runtime::{run_shard, ShardInbox};
 use super::storage::PreparedStore;
 use super::*;
 pub use crate::control::ControlRequest;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 
 mod layout;
@@ -17,12 +18,8 @@ pub(super) fn check_owner(uid: &str, id: usize, shards: usize) -> Result<()> {
 
 pub struct ShardHandle {
     pub id: usize,
-    tx: mpsc::Sender<ShardMessage>,
-}
-
-pub(super) enum ShardMessage {
-    Player(PlayerTask),
-    Shutdown,
+    tx: mpsc::Sender<PlayerTask>,
+    stopping: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -48,9 +45,12 @@ impl ShardHandle {
     pub async fn enqueue_operation<C: PlayerOperation>(
         &self, uid: &str, now: i64, command: C,
     ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(ShardDispatchError::Closed);
+        }
+        let permit = self.tx.reserve().await.map_err(|_| ShardDispatchError::Closed)?;
         let (reply, response) = oneshot::channel();
-        let task = command.into_task(uid.to_owned(), now, reply);
-        self.tx.send(ShardMessage::Player(task)).await.map_err(|_| ShardDispatchError::Closed)?;
+        permit.send(command.into_task(uid.to_owned(), now, reply));
         Ok(response)
     }
 
@@ -71,11 +71,15 @@ impl ShardHandle {
     pub(crate) async fn try_dispatch<T>(
         &self, task: impl FnOnce(oneshot::Sender<ShardResult<T>>) -> PlayerTask,
     ) -> Result<ShardResult<T>, ShardDispatchError> {
-        let (reply, response) = oneshot::channel();
-        self.tx.try_send(ShardMessage::Player(task(reply))).map_err(|error| match error {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(ShardDispatchError::Closed);
+        }
+        let permit = self.tx.try_reserve().map_err(|error| match error {
             mpsc::error::TrySendError::Full(_) => ShardDispatchError::Full,
             mpsc::error::TrySendError::Closed(_) => ShardDispatchError::Closed,
         })?;
+        let (reply, response) = oneshot::channel();
+        permit.send(task(reply));
         response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
 }
@@ -107,11 +111,19 @@ impl std::error::Error for ControlError {}
 pub struct ControlHandle {
     pub id: usize,
     tx: mpsc::Sender<ControlRequest>,
+    stopping: Arc<AtomicBool>,
 }
 
 impl ControlHandle {
+    fn sender(&self) -> std::result::Result<&mpsc::Sender<ControlRequest>, String> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(format!("shard {} is stopping", self.id));
+        }
+        Ok(&self.tx)
+    }
+
     pub async fn send(&self, req: ControlRequest) -> std::result::Result<(), String> {
-        self.tx
+        self.sender()?
             .send(req)
             .await
             .map_err(|_| format!("shard {} control channel is gone", self.id))
@@ -119,7 +131,7 @@ impl ControlHandle {
 
     /// 大请求在队列满时立即失败，避免堵住管理线程。
     pub fn try_send(&self, req: ControlRequest) -> std::result::Result<(), String> {
-        self.tx.try_send(req).map_err(|err| err.to_string())
+        self.sender()?.try_send(req).map_err(|err| err.to_string())
     }
 }
 
@@ -153,6 +165,7 @@ pub struct ShardRouter {
     social_directory: Arc<SocialDirectory>,
     team_quest_ids: std::collections::BTreeSet<String>,
     multiplay_v3_ids: std::collections::BTreeSet<String>,
+    stopping: Arc<AtomicBool>,
     joins: Mutex<Vec<JoinHandle<Result<()>>>>,
 }
 
@@ -206,34 +219,38 @@ impl ShardRouter {
             .map(|store| store.map(PreparedStore::activate).transpose())
             .collect::<Result<Vec<_>>>()?;
         layout.publish()?;
-        let mut handles = Vec::with_capacity(shards);
-        let mut controls = Vec::with_capacity(shards);
-        let mut joins = Vec::with_capacity(shards);
+        let mut router = Self {
+            autochess_edits: resources.autochess_edits.clone(),
+            handles: Vec::with_capacity(shards),
+            controls: Vec::with_capacity(shards),
+            social_directory,
+            team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
+            multiplay_v3_ids: resources.package.as_deref().into_iter()
+                .flat_map(dtnext_rules::multiplay_v3::activity_ids).collect(),
+            stopping: Arc::new(AtomicBool::new(false)),
+            joins: Mutex::new(Vec::with_capacity(shards)),
+        };
         for (id, opened) in stores.into_iter().enumerate() {
             let (tx, rx) = mpsc::channel(1024);
             let (ctx_tx, ctx_rx) = mpsc::channel(32);
             let seed = seed.clone();
             let resources = Arc::clone(&resources);
             let settings = settings.clone();
-            let directory = Arc::clone(&social_directory);
+            let directory = Arc::clone(&router.social_directory);
+            let inbox = ShardInbox {
+                players: rx,
+                controls: ctx_rx,
+                stopping: Arc::clone(&router.stopping),
+            };
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings, opened, directory))
+                .spawn(move || run_shard(id, shards, seed, inbox, resources, settings, opened, directory))
                 .with_context(|| format!("spawn shard {id}"))?;
-            handles.push(ShardHandle { id, tx });
-            controls.push(ControlHandle { id, tx: ctx_tx });
-            joins.push(join);
+            router.handles.push(ShardHandle { id, tx, stopping: Arc::clone(&router.stopping) });
+            router.controls.push(ControlHandle { id, tx: ctx_tx, stopping: Arc::clone(&router.stopping) });
+            router.joins.get_mut().expect("unpublished router").push(join);
         }
-        Ok(Self {
-            autochess_edits: resources.autochess_edits.clone(),
-            handles,
-            controls,
-            social_directory,
-            team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
-            multiplay_v3_ids: resources.package.as_deref().into_iter()
-                .flat_map(dtnext_rules::multiplay_v3::activity_ids).collect(),
-            joins: Mutex::new(joins),
-        })
+        Ok(router)
     }
 
     pub fn len(&self) -> usize {
@@ -281,45 +298,37 @@ impl ShardRouter {
         shard_id_for(uid, self.len())
     }
 
-    /// 先通知所有分片，再由线程返回最终落盘结果。不得在写盘途中超时退出。
+    /// 停服不占业务队列容量。先唤醒所有分片，再等待各自排空队列并完成落盘。
     pub fn shutdown(&self) -> Result<()> {
-        let mut failures = Vec::new();
-        for handle in &self.handles {
-            if handle.tx.blocking_send(ShardMessage::Shutdown).is_err() {
-                failures.push(format!("shard {}: queue closed before shutdown", handle.id));
-            }
+        let mut joins = self.joins.lock().unwrap_or_else(|err| err.into_inner());
+        anyhow::ensure!(!self.stopping.swap(true, Ordering::AcqRel), "shard router already stopped");
+        for join in joins.iter() {
+            join.thread().unpark();
         }
-        self.join_threads(&mut failures);
-        anyhow::ensure!(failures.is_empty(), "shard shutdown failed: {}", failures.join("; "));
-        Ok(())
+        Self::join_threads(&mut joins)
     }
 
-    fn join_threads(&self, failures: &mut Vec<String>) {
-        let joins = {
-            let mut guard = self
-                .joins
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            std::mem::take(&mut *guard)
-        };
-        for (id, join) in joins.into_iter().enumerate() {
+    fn join_threads(joins: &mut Vec<JoinHandle<Result<()>>>) -> Result<()> {
+        let mut failures = Vec::new();
+        for (id, join) in joins.drain(..).enumerate() {
             match join.join() {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => failures.push(format!("shard {id}: {error:#}")),
                 Err(_) => failures.push(format!("shard {id}: worker panicked")),
             }
         }
+        anyhow::ensure!(failures.is_empty(), "shard shutdown failed: {}", failures.join("; "));
+        Ok(())
     }
 }
 
 impl Drop for ShardRouter {
     fn drop(&mut self) {
-        // 通道关闭 → 分片线程退出；这里不写最终快照（等同进程崩溃语义）。
+        // 启动中途失败也要收回已启动的线程。非显式停服只同步 WAL，不写最终快照。
         self.handles.clear();
-        let mut failures = Vec::new();
-        self.join_threads(&mut failures);
-        for failure in failures {
-            tracing::error!(error = %failure, "shard close failed on drop");
+        let joins = self.joins.get_mut().unwrap_or_else(|err| err.into_inner());
+        if let Err(error) = Self::join_threads(joins) {
+            tracing::error!(%error, "shard close failed on drop");
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
+use crate::execution::PlayerTask;
 use crate::resources::{ShardResources, ShardSettings};
-use crate::router::ShardMessage;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{self, Poll, Wake, Waker};
 use std::thread;
 use std::time::Instant;
@@ -9,12 +9,39 @@ use tokio::sync::mpsc::Receiver;
 
 const CONTROL_REQUESTS_PER_PLAYER_TASK: usize = 2;
 
+pub(super) struct ShardInbox {
+    pub(super) players: Receiver<PlayerTask>,
+    pub(super) controls: Receiver<ControlRequest>,
+    pub(super) stopping: Arc<AtomicBool>,
+}
+
+impl ShardInbox {
+    fn run_player(&mut self, worker: &mut ShardWorker, task: PlayerTask) {
+        task.run(worker);
+        for _ in 0..CONTROL_REQUESTS_PER_PLAYER_TASK {
+            let Ok(request) = self.controls.try_recv() else { break };
+            worker.handle_control(request);
+        }
+    }
+
+    fn drain(&mut self, worker: &mut ShardWorker) {
+        self.players.close();
+        self.controls.close();
+        // close 前取得的发送许可仍可投递，不能把 try_recv 的暂时为空当作排空。
+        while let Some(task) = self.players.blocking_recv() {
+            self.run_player(worker, task);
+        }
+        while let Some(request) = self.controls.blocking_recv() {
+            worker.handle_control(request);
+        }
+    }
+}
+
 pub(super) fn run_shard(
     id: usize,
     shards: usize,
     seed: PlayerSeed,
-    mut rx: Receiver<ShardMessage>,
-    mut ctx_rx: Receiver<ControlRequest>,
+    mut inbox: ShardInbox,
     resources: Arc<ShardResources>,
     settings: ShardSettings,
     opened: Option<ShardStore>,
@@ -22,38 +49,39 @@ pub(super) fn run_shard(
 ) -> anyhow::Result<()> {
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
     let waker = Waker::from(Arc::new(ShardThread(thread::current())));
+    let mut context = task::Context::from_waker(&waker);
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_commits(shards);
     let mut maintenance = Instant::now() + poll_interval;
-    loop {
-        match wait_for_player(&mut rx, &mut ctx_rx, &mut worker, &waker, maintenance) {
-            Ok(ShardMessage::Player(task)) => {
-                task.run(&mut worker);
-                drain_control(&mut worker, &mut ctx_rx);
+    let mut snapshot_pending = false;
+    while !inbox.stopping.load(Ordering::Acquire) {
+        match inbox.players.poll_recv(&mut context) {
+            Poll::Ready(Some(task)) => inbox.run_player(&mut worker, task),
+            Poll::Ready(None) => return worker.close(),
+            Poll::Pending => {
+                if let Poll::Ready(Some(request)) = inbox.controls.poll_recv(&mut context) {
+                    worker.handle_control(request);
+                } else if !snapshot_pending {
+                    if let Some(wait) = maintenance.checked_duration_since(Instant::now()) {
+                        thread::park_timeout(wait);
+                        continue;
+                    }
+                }
             }
-            Ok(ShardMessage::Shutdown) => break,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return worker.close(),
         }
-        // 即便队列一直非空也要重试提交。慢盘恢复结束后再计时，避免连续追赶错过的周期。
+        // 慢盘恢复结束后再计时，避免连续追赶错过的周期。
         if Instant::now() >= maintenance {
             worker.recover_arkhub_exchanges(id, shards);
             worker.recover_autochess_commits(shards);
             maintenance = Instant::now() + poll_interval;
         }
-        worker.maybe_snapshot();
+        snapshot_pending = worker.maybe_snapshot();
     }
+    inbox.drain(&mut worker);
     worker.shutdown()?;
     tracing::info!(shard = id, "shard runtime stopped");
     Ok(())
-}
-
-fn drain_control(worker: &mut ShardWorker, rx: &mut Receiver<ControlRequest>) {
-    for _ in 0..CONTROL_REQUESTS_PER_PLAYER_TASK {
-        let Ok(request) = rx.try_recv() else { break };
-        worker.handle_control(request);
-    }
 }
 
 struct ShardThread(thread::Thread);
@@ -65,29 +93,5 @@ impl Wake for ShardThread {
 
     fn wake_by_ref(self: &Arc<Self>) {
         self.0.unpark();
-    }
-}
-
-/// 两个队列都可唤醒空闲分片。每次控制操作后重新优先检查玩家队列，不推迟维护期限。
-fn wait_for_player(
-    rx: &mut Receiver<ShardMessage>,
-    control: &mut Receiver<ControlRequest>,
-    worker: &mut ShardWorker,
-    waker: &Waker,
-    deadline: Instant,
-) -> Result<ShardMessage, RecvTimeoutError> {
-    let mut context = task::Context::from_waker(waker);
-    loop {
-        if let Poll::Ready(value) = rx.poll_recv(&mut context) {
-            return value.ok_or(RecvTimeoutError::Disconnected);
-        }
-        let Some(wait) = deadline.checked_duration_since(Instant::now()) else {
-            return Err(RecvTimeoutError::Timeout);
-        };
-        if let Poll::Ready(Some(request)) = control.poll_recv(&mut context) {
-            worker.handle_control(request);
-            continue;
-        }
-        thread::park_timeout(wait);
     }
 }

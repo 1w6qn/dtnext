@@ -676,18 +676,21 @@ struct SnapshotStats {
 }
 
 impl ShardWorker {
-    pub(super) fn maybe_snapshot(&mut self) {
+    /// 返回 true 时下一轮仍有快照可写，检查两个请求队列后即可继续，不等维护定时器。
+    pub(super) fn maybe_snapshot(&mut self) -> bool {
         let (Some(store), Some(interval)) = (self.store.as_mut(), self.snapshot_interval) else {
-            return;
+            return false;
         };
         if !store.snapshot_due(interval) {
-            return;
+            return false;
         }
         if let Err(err) = store.advance_snapshot(&mut self.players, SnapshotMode::Periodic) {
             // 保留本轮进度，但不要让每条玩家请求都重试失败的磁盘操作。
             store.snapshot_failed_at = Some(Instant::now());
             tracing::warn!(shard = store.shard_id, error = %err, "shard snapshot failed");
+            return false;
         }
+        store.snapshot_cycle.is_some()
     }
 
     pub(super) fn snapshot(&mut self) -> Result<()> {
