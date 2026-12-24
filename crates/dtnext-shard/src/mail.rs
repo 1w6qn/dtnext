@@ -4,7 +4,6 @@ use super::*;
 use dtnext_rules::mail::{self, MailItem};
 use std::collections::{BTreeMap, HashSet};
 
-const MAIL_ROW_PREFIX: &str = "mail:";
 const MAIL_RECEIPTS_PREFIX: &str = "mail-claims:";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -15,6 +14,14 @@ struct ReceiptInbox<T> {
 
 const FIRST_MAIL_ID: i64 = 1_000_000;
 const MAIL_SEQ_KEY: &str = "mail:seq";
+
+fn inbox_key(uid: &str) -> String {
+    // 保留已有邮箱的键名，避免合法 UID seq 与分片编号计数器共用一行。
+    match uid {
+        "seq" => "mail-inbox:seq".to_owned(),
+        _ => format!("mail:{uid}"),
+    }
+}
 
 pub(super) struct CachedMailMeta {
     from: i64,
@@ -46,7 +53,7 @@ fn inbox_rows(uid: &str, inbox: &[MailItem]) -> Result<Vec<(String, Vec<u8>)>, S
     }
     Ok(vec![
         (
-            format!("{MAIL_ROW_PREFIX}{uid}"),
+            inbox_key(uid),
             encode_mail(&ReceiptInbox { version: 1, inbox })?,
         ),
         (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"{}".to_vec()),
@@ -115,7 +122,7 @@ impl ShardWorker {
             return Err(ShardError::unavailable("邮件存储需要分片持久化"));
         };
         let bytes = store
-            .aux_get(&format!("{MAIL_ROW_PREFIX}{uid}"))
+            .aux_get(&inbox_key(uid))
             .map_err(anyhow_to_shard)?;
         let Some(bytes) = bytes else {
             return Ok(None);
@@ -667,7 +674,6 @@ impl ShardWorker {
             .store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
-        // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
         store
             .commit_player_aux(
                 uid,

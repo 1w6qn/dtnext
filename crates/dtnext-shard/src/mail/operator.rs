@@ -29,7 +29,7 @@ impl ShardWorker {
         if uid.trim().is_empty()
             || uid.chars().count() > 64
             || uid.chars().any(char::is_control)
-            || matches!(uid, "seq" | "imported")
+            || uid == "imported"
         {
             return Err(MailError::Invalid("目标 UID 无效"));
         }
@@ -66,7 +66,7 @@ impl ShardWorker {
                         "id": mail.mail_id, "from": mail.from, "subject": mail.subject,
                         "content": mail.content.chars().take(2000).collect::<String>(),
                         "createdAt": mail.create_at, "expiresAt": mail.expire_at, "senderId":mail.from, "collectionId":mail.collection_id,
-                        "received": mail.receive_at > 0, "expired": mail.expired(now),
+                        "received": mail.receive_at != -1, "expired": mail.expired(now),
                         "items": mail.items.iter().take(20).map(|item| json!({
                             "id": item.id, "count": item.count, "kind": item.ty, "expiresAt":item.expires_at,
                         })).collect::<Vec<_>>(),
