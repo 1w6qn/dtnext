@@ -1,7 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::Mutex;
-
 use std::time::{Duration, Instant};
 use dtnext_ops::read_timing::Phase;
 
@@ -16,9 +14,7 @@ use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, Au
 use crate::persist;
 use crate::{PlayerSeed, PlayerWorker, ShardWorker};
 
-// The WAL commits both halves. An optional DB projection can be retried without
-// exposing a partially applied grant or re-running any game rule.
-#[derive(Default)]
+// WAL 已提交的辅助行在数据库写入成功前仍是分片读取的权威版本。
 struct AuxProjection {
     rows: AuxRows,
     next: u64,
@@ -43,6 +39,23 @@ impl AuxProjection {
         }
         Ok(Self { rows: latest.into_iter().map(|(k, (_, v))| (k, v)).collect(), next })
     }
+
+    fn flush(&mut self, db: &PlayerDb) -> Result<()> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let mut puts = vec![(AUX_NEXT.to_owned(), self.next.to_le_bytes().to_vec())];
+        let mut deletes = Vec::new();
+        for (key, value) in &self.rows {
+            match value {
+                Some(value) => puts.push((key.clone(), value.clone())),
+                None => deletes.push(key.clone()),
+            }
+        }
+        db.aux_apply_durable(&puts, &deletes)?;
+        self.rows.clear();
+        Ok(())
+    }
 }
 
 pub(super) struct ShardStore {
@@ -51,7 +64,7 @@ pub(super) struct ShardStore {
     pub(super) exchange_guard: Option<std::sync::Arc<crate::arkhub::ExchangeJournal>>,
     shard_id: u32,
     db: PlayerDb,
-    aux: Mutex<AuxProjection>,
+    aux: AuxProjection,
     /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
     pending: HashMap<String, Vec<PendingRecord>>,
     wal: WalWriter,
@@ -159,13 +172,13 @@ impl PreparedStore {
             "recovered shard state"
         );
         let aux = AuxProjection::recover(&db, &recovery.pending)?;
-        // The UID routes a mailbox/backup command; it does not create an account.
+        // 仅辅助行的 UID 负责分片路由，不能据此创建玩家。
         recovery.pending.retain(|_, records| {
             records.retain(|record| record.operation() != OP_AUX_ONLY);
             !records.is_empty()
         });
         Ok(ShardStore {
-            aux: Mutex::new(aux),
+            aux,
             seed_template: None,
             exchange_guard: None,
             shard_id,
@@ -211,36 +224,10 @@ impl ShardStore {
     }
 
     pub(super) fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let projection = self.aux.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(value) = projection.rows.get(key) { return Ok(value.clone()); }
-        self.db.aux_get(key)
-    }
-
-    pub(super) fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        self.aux_apply_durable(&[(key.to_owned(), value.to_vec())], &[])
-    }
-
-    pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
-        anyhow::ensure!(!upserts.iter().any(|(key, _)| key == AUX_NEXT) && !removals.iter().any(|k| k == AUX_NEXT),
-            "reserved shard auxiliary watermark");
-        let mut projection = self.aux.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if projection.rows.is_empty() {
-            return if upserts.is_empty() && removals.is_empty() { Ok(()) } else { self.db.aux_apply_durable(upserts, removals) };
+        match self.aux.rows.get(key) {
+            Some(value) => Ok(value.clone()),
+            None => self.db.aux_get(key),
         }
-        // Commit pending WAL projections and this newer AUX-only write together so
-        // recovery cannot overwrite the latter after a crash.
-        let mut merged = projection.rows.clone();
-        for key in removals { merged.insert(key.clone(), None); }
-        // Both backends delete first, then upsert, including when a key is in both lists.
-        merged.extend(upserts.iter().map(|(key, value)| (key.clone(), Some(value.clone()))));
-        let mut puts = vec![(AUX_NEXT.to_owned(), projection.next.to_le_bytes().to_vec())];
-        let mut deletes = Vec::new();
-        for (key, value) in merged {
-            match value { Some(value) => puts.push((key, value)), None => deletes.push(key) }
-        }
-        self.db.aux_apply_durable(&puts, &deletes)?;
-        projection.rows.clear();
-        Ok(())
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
@@ -355,8 +342,13 @@ impl ShardStore {
     ) -> Result<()> {
         let partitions = candidate.changed_partitions(current, partition_wal::PARTITION_DEPTH)?;
         let rows = self.changed_aux(rows, &[])?;
-        if partitions.is_empty() && rows.is_empty() { return Ok(()); }
-        self.commit_joint(uid, operation, PendingState::Partitions { partitions }, rows)
+        let state = if partitions.is_empty() {
+            if rows.is_empty() { return Ok(()); }
+            PendingState::Auxiliary
+        } else {
+            PendingState::Partitions { partitions }
+        };
+        self.commit_joint(uid, operation, state, rows)
     }
 
     pub(super) fn restore_operator_backup(
@@ -392,11 +384,9 @@ impl ShardStore {
     fn commit_joint(&mut self, uid: &str, operation: u16, state: PendingState, rows: AuxRows) -> Result<()> {
         self.append_applied(0, uid, operation, state, AppendDurability::Sync, &rows)?;
         if !rows.is_empty() {
-            let projection = self.aux.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
-            projection.next = self.wal.seq();
-            projection.rows.extend(rows);
-            // Already committed. If the secondary projection fails, reads still see the WAL result.
-            if let Err(error) = self.aux_apply_durable(&[], &[]) {
+            self.aux.next = self.wal.seq();
+            self.aux.rows.extend(rows);
+            if let Err(error) = self.aux.flush(&self.db) {
                 tracing::warn!(shard = self.shard_id, %error, "deferred committed WAL auxiliary projection");
             }
         }
@@ -523,7 +513,7 @@ impl ShardStore {
         // 新写入留在下一轮，不能按当前 WAL 尾部回收日志。
         let seq = cycle.cutoff;
         self.sync_wal()?;
-        self.aux_apply_durable(&[], &[])?;
+        self.aux.flush(&self.db)?;
         self.db.flush_durable(seq)?;
         self.wal.checkpoint(seq)?;
         self.snapshot_seq = seq;

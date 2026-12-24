@@ -1,6 +1,12 @@
 use super::*;
 
-pub(super) const PAY_ORDERS_KEY: &str = "pay:orders";
+const PAY_ORDERS_KEY: &str = "pay:orders";
+
+fn orders_row(orders: &[dtnext_rules::PayOrder]) -> ShardResult<(String, Vec<u8>)> {
+    let bytes = serde_json::to_vec(orders)
+        .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
+    Ok((PAY_ORDERS_KEY.to_owned(), bytes))
+}
 
 pub enum ExternalPayCommand {
     Create {
@@ -39,14 +45,11 @@ impl ShardWorker {
             .map_err(|err| ShardError::internal(format!("decode pay orders row: {err}")))
     }
 
-    fn pay_orders_save(&self, orders: &[dtnext_rules::PayOrder]) -> Result<(), ShardError> {
-        let bytes = serde_json::to_vec(orders)
-            .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
-        let Some(store) = self.store.as_ref() else {
-            return Err(ShardError::unavailable("支付订单存储需要分片持久化"));
-        };
-        store
-            .aux_set(PAY_ORDERS_KEY, &bytes)
+    fn pay_orders_save(&mut self, uid: &str, orders: &[dtnext_rules::PayOrder]) -> ShardResult<()> {
+        self.store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable("支付订单存储需要分片持久化"))?
+            .commit_aux_only(uid, &[orders_row(orders)?], &[])
             .map_err(anyhow_to_shard)
     }
 
@@ -127,7 +130,7 @@ impl ShardWorker {
         let extension = serde_json::json!({"mode":"developer","expiresAt":order.created_at.saturating_add(900)}).to_string();
         if is_new {
             orders.push(order.clone());
-            self.pay_orders_save(&orders)?;
+            self.pay_orders_save(uid, &orders)?;
         }
         Self::pay_create_response(version, 0, &order.order_id, &extension, "")
     }
@@ -196,7 +199,7 @@ impl ShardWorker {
         let reply = render(outcome, &staged.take_delta_part())?;
         if !receipt.presented {
             receipt.presented = true;
-            self.pay_orders_save(orders)?;
+            self.pay_orders_save(uid, orders)?;
         }
         self.players.get_mut(uid).expect("prepared order player").publish_request(staged);
         Ok(reply)
@@ -242,8 +245,6 @@ impl ShardWorker {
             outcome.defer_subscription_notice(&mut staged.player)?;
             None
         };
-        let orders = serde_json::to_vec(orders)
-            .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
         self.store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("支付订单存储需要分片持久化"))?
@@ -251,7 +252,7 @@ impl ShardWorker {
                 uid,
                 &mut self.players.get_mut(uid).expect("prepared player").player,
                 &mut staged.player,
-                &[(PAY_ORDERS_KEY.to_string(), orders)],
+                &[orders_row(orders)?],
             )
             .map_err(anyhow_to_shard)?;
         self.players
@@ -305,7 +306,7 @@ impl ShardWorker {
             },
             |worker, _, reply| {
                 if has_receipts {
-                    worker.pay_orders_save(&orders)?;
+                    worker.pay_orders_save(uid, &orders)?;
                 }
                 Ok(reply)
             },
@@ -508,7 +509,7 @@ impl ShardWorker {
                         return Err(ShardError::from(RuleError::bad_request("商品当前无法发货")));
                     }
                     orders.push(order);
-                    self.pay_orders_save(&orders)?;
+                    self.pay_orders_save(&uid, &orders)?;
                     orders.len() - 1
                 }
             }
@@ -569,7 +570,7 @@ impl ShardWorker {
                         .transaction_id = Some(transaction_id);
                     orders[index].status = STATUS_PAID.to_string();
                     // 支付事实独立持久化。发货暂时失败时保持已付款，供对账重试。
-                    self.pay_orders_save(&orders)?;
+                    self.pay_orders_save(&orders[index].uid.to_string(), &orders)?;
                 }
                 self.external_pay_try_deliver(now, &mut orders, index);
                 index
