@@ -598,30 +598,46 @@ pub(super) fn official_observation_target(repo: &Path) -> Result<(PathBuf, u32)>
 }
 
 pub(super) fn official_observation_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    use super::official_observation::{Block, bridge_failure};
     use std::{
         io::Read,
         process::Stdio,
         thread,
         time::{Duration, Instant},
     };
-    let mut child = backend::command(cli, cli.parent().context("桥目录无效")?)
+    fn bounded(
+        mut input: impl Read + Send + 'static,
+        limit: u64,
+    ) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            (&mut input).take(limit + 1).read_to_end(&mut bytes)?;
+            std::io::copy(&mut input, &mut std::io::sink())?;
+            Ok(bytes)
+        })
+    }
+    let mut child = backend::command(cli, cli.parent().ok_or(Block::BridgeUnavailable)?)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut pipe = child.stdout.take().context("无法读取安全桥响应")?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        (&mut pipe).take((16 << 20) + 1).read_to_end(&mut bytes)?;
-        Ok::<_, std::io::Error>(bytes)
-    });
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| Block::BridgeUnavailable)?;
+    let reader = bounded(
+        child.stdout.take().ok_or(Block::BridgeUnavailable)?,
+        16 << 20,
+    );
+    // Only the fixed error category leaves this function. Never log stderr
+    // or insert it into an observation/export.
+    let diagnostic = bounded(child.stderr.take().ok_or(Block::BridgeUnavailable)?, 4096);
     let start = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.try_wait().map_err(|_| Block::BridgeUnavailable)? {
             break Some(status);
         }
-        if start.elapsed() > Duration::from_secs(3) {
+        // The local CLI has its own 3s transport deadline; let it report the
+        // actual error before timing out the child.
+        if start.elapsed() > Duration::from_secs(5) {
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -630,10 +646,23 @@ pub(super) fn official_observation_output(cli: &Path, args: &[&str]) -> Result<V
     };
     let bytes = reader
         .join()
-        .map_err(|_| anyhow::anyhow!("安全桥输出异常"))??;
-    ensure!(
-        status.is_some_and(|s| s.success()) && bytes.len() <= 16 << 20,
-        "安全桥响应失败、超时或超过上限"
-    );
+        .map_err(|_| Block::BridgeUnavailable)?
+        .map_err(|_| Block::BridgeUnavailable)?;
+    let errors = diagnostic
+        .join()
+        .map_err(|_| Block::BridgeUnavailable)?
+        .map_err(|_| Block::BridgeUnavailable)?;
+    let status = status.ok_or(Block::ConnectionTimedOut)?;
+    if !status.success() {
+        return Err(if errors.len() <= 4096 {
+            bridge_failure(&errors)
+        } else {
+            Block::BridgeUnavailable
+        }
+        .into());
+    }
+    if bytes.len() > 16 << 20 {
+        return Err(Block::BridgeUnavailable.into());
+    }
     Ok(bytes)
 }

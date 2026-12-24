@@ -16,6 +16,8 @@ pub(crate) enum Block {
     LaunchOfficial,
     VerifyClient,
     BridgeUnavailable,
+    AccessDenied,
+    ConnectionTimedOut,
     EnableMonitor,
     SessionActive,
     Unsupported,
@@ -26,10 +28,12 @@ impl Block {
             Self::UpdateBridge => "先退出游戏，再更新客户端桥。",
             Self::LaunchOfficial => "请先启动官服 PC 客户端。",
             Self::VerifyClient => "无法核对当前官服进程。",
-            Self::BridgeUnavailable => "安全观察桥未连接。",
-            Self::EnableMonitor => "请启用网络监控的安全观察模式。",
-            Self::SessionActive => "已有记录会话，请等待结束。",
-            Self::Unsupported => "当前适配器不支持实时记录。",
+            Self::BridgeUnavailable => "客户端未连接。",
+            Self::AccessDenied => "请以管理员身份打开 DoctorateNext。",
+            Self::ConnectionTimedOut => "客户端连接超时，请重试。",
+            Self::EnableMonitor => "请开启网络监控插件（默认设置）。",
+            Self::SessionActive => "已有抓包任务，请等待结束。",
+            Self::Unsupported => "当前客户端不支持实时抓包。",
         }
     }
     pub(crate) const fn button(self) -> Option<&'static str> {
@@ -48,9 +52,46 @@ impl std::fmt::Display for Block {
     }
 }
 impl std::error::Error for Block {}
-/// Read-only setup check. Never calls the connected process or starts a producer.
+/// Classify only fixed diagnostics emitted by the verified local bridge CLI.
+/// Discard raw diagnostics; never forward them to the GUI or exports.
+pub(crate) fn bridge_failure(stderr: &[u8]) -> Block {
+    let text = String::from_utf8_lossy(stderr);
+    if text.contains("(os error 5)") {
+        Block::AccessDenied
+    } else if text.contains("safe observation pipe server PID mismatch") {
+        Block::VerifyClient
+    } else if text.contains("桥交换超时") || text.contains("(os error 121)") {
+        Block::ConnectionTimedOut
+    } else if text.contains("bridge lacks compatible safe observation capability")
+        || text.contains("safe observation capability mismatch")
+    {
+        Block::UpdateBridge
+    } else {
+        Block::BridgeUnavailable
+    }
+}
+fn producer_status(status: &SafePage) -> Result<()> {
+    if !status.supported {
+        return Err(Block::Unsupported.into());
+    }
+    if status.active {
+        return Err(Block::SessionActive.into());
+    }
+    if !status.producer_ready {
+        return Err(Block::EnableMonitor.into());
+    }
+    Ok(())
+}
+/// Read-only connection status; never starts collection or asks for records.
 pub(crate) fn preflight(repo: &Path) -> Result<()> {
-    client::official_observation_target(repo).map(|_| ())
+    let (cli, pid) = client::official_observation_target(repo)?;
+    let probe = Live {
+        cli,
+        pid,
+        session: 0,
+        since: 0,
+    };
+    producer_status(&probe.call("status")?)
 }
 
 #[derive(Clone)]
@@ -69,20 +110,11 @@ impl Live {
             session: 0,
             since: 0,
         };
-        let status = this.call("status").map_err(|_| Block::BridgeUnavailable)?;
-        if !status.supported {
-            return Err(Block::Unsupported.into());
-        }
-        if status.active {
-            return Err(Block::SessionActive.into());
-        }
-        if !status.producer_ready {
-            return Err(Block::EnableMonitor.into());
-        }
-        let page = this.call("start").map_err(|_| Block::BridgeUnavailable)?;
+        producer_status(&this.call("status")?)?;
+        let page = this.call("start")?;
         ensure!(
             page.active && page.session != 0 && page.producer_ready,
-            "无法建立安全观察租约"
+            "无法开始抓包，请重试。"
         );
         this.session = page.session;
         Ok((this, page))
@@ -92,7 +124,7 @@ impl Live {
         let page = self.call(if stop { "stop" } else { "list" })?;
         ensure!(
             page.session == self.session && (stop || (page.active && page.producer_ready)),
-            "安全观察会话已停止或失效"
+            "抓包已停止，请重新开始。"
         );
         Ok(page)
     }
@@ -109,11 +141,10 @@ impl Live {
         }
         let bytes = client::official_observation_output(&self.cli, &args)?;
         let mut page: SafePage =
-            serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("安全观察响应无法解析"))?;
-        ensure!(
-            page.capability == safe::CAPABILITY && page.rows.len() <= safe::MAX_RECORDS,
-            "安全观察能力不匹配"
-        );
+            serde_json::from_slice(&bytes).map_err(|_| Block::BridgeUnavailable)?;
+        if page.capability != safe::CAPABILITY || page.rows.len() > safe::MAX_RECORDS {
+            return Err(Block::UpdateBridge.into());
+        }
         page.rows = page
             .rows
             .into_iter()
@@ -147,10 +178,7 @@ pub(crate) fn import(path: &Path) -> Result<Vec<SafeRecord>> {
             .take(safe::MAX_RECORDS)
             .collect()
     };
-    ensure!(
-        !rows.is_empty(),
-        "没有可安全解析的业务观察记录；未知、敏感或非授权格式不显示。"
-    );
+    ensure!(!rows.is_empty(), "没有可导入的记录。");
     Ok(rows)
 }
 pub(crate) struct Export {

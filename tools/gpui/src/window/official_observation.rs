@@ -113,6 +113,16 @@ impl Observation {
         rows
     }
 }
+fn availability(value: dtnext_ops::official_observation::Availability) -> &'static str {
+    use dtnext_ops::official_observation::Availability::*;
+    match value {
+        NotCaptured => "未记录",
+        MetadataOnly => "仅元数据",
+        Projected => "可读字段",
+        TooLarge => "超过上限",
+        Undecodable => "无法解析",
+    }
+}
 fn msg(s: impl Into<SharedString>, p: Palette) -> Div {
     div().text_size(px(16.)).text_color(p.text).child(s.into())
 }
@@ -224,50 +234,61 @@ impl Desktop {
             });
             Ok::<_, anyhow::Error>((page, exported, export))
         });
-        cx.spawn(async move |this,cx|{
-            let result=task.await;
-            let _=this.update(cx,|app,cx|{
-                let o=&mut app.observation;
-                o.polling=false;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                let o = &mut app.observation;
+                o.polling = false;
                 match result {
-                    Ok((page,exported,worker))=>{
-                        let last_seq=page.last_seq;
+                    Ok((page, exported, worker)) => {
+                        let last_seq = page.last_seq;
                         o.page(page);
-                        let export_failed=matches!(exported,Some(Err(_)));
+                        let export_failed = matches!(exported, Some(Err(_)));
                         if export_failed {
-                            let current_failed=o.export.as_ref().zip(worker.as_ref()).is_some_and(|(a,b)|Arc::ptr_eq(a,b));
-                            if current_failed {o.export=None;}
-                            o.message="自动导出写盘失败：该批可能只有部分记录，已写日志保留。实时观察不受影响。".into();
+                            let current_failed = o
+                                .export
+                                .as_ref()
+                                .zip(worker.as_ref())
+                                .is_some_and(|(a, b)| Arc::ptr_eq(a, b));
+                            if current_failed {
+                                o.export = None;
+                            }
+                            o.message = "自动导出失败，抓包继续。".into();
                         }
                         if stop {
-                            let truncated=o.live.as_ref().is_some_and(|live|live.since<last_seq);
-                            o.live=None;
-                            o.stop=false;
-                            o.export=None;
-                            o.message=if export_failed {
-                                "实时观察已停止；最后一批自动导出写盘失败，可能仅保留部分记录。"
+                            let truncated =
+                                o.live.as_ref().is_some_and(|live| live.since < last_seq);
+                            o.live = None;
+                            o.stop = false;
+                            o.export = None;
+                            o.message = if export_failed {
+                                "抓包已停止；自动导出失败。"
                             } else if truncated {
-                                "实时观察已停止；最后一页有限，部分记录未返回。"
+                                "抓包已停止；部分记录未返回。"
                             } else {
-                                "实时观察及自动导出已停止。"
-                            }.into();
+                                "已停止抓包及自动导出。"
+                            }
+                            .into();
                         }
                     }
-                    Err(_)=>{
-                        o.live=None;o.stop=false;o.export=None;
-                        o.message="安全观察会话、进程或桥已失效；已停止，请核实后再开启，租约将自动过期。".into();
+                    Err(err) => {
+                        o.live = None;
+                        o.stop = false;
+                        o.export = None;
+                        o.error(err);
                     }
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
     fn observation_import(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let request = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择你已授权的安全观察 JSON/JSONL 日志".into()),
+            prompt: Some("选择 JSON/JSONL 日志".into()),
         });
         cx.spawn_in(w, async move |this, cx| {
             let Ok(Ok(Some(paths))) = request.await else {
@@ -278,14 +299,14 @@ impl Desktop {
             };
             let _ = this.update_in(cx, |app, w, cx| {
                 app.run(
-                    "导入安全日志",
+                    "导入日志",
                     move |_| obs::import(&path),
                     |app, records, _, _| {
                         let count = records.len();
                         for r in records {
                             app.observation.add(r);
                         }
-                        app.observation.message = format!("已导入 {count} 条安全记录");
+                        app.observation.message = format!("已导入 {count} 条记录");
                     },
                     w,
                     cx,
@@ -307,7 +328,7 @@ impl Desktop {
             return;
         }
         self.run(
-            "导出安全日志",
+            "导出日志",
             move |repo| obs::manual(repo, &records),
             |app, path, _, _| {
                 app.observation.message = format!("已导出：{}", path_text(&path));
@@ -453,10 +474,7 @@ impl Desktop {
                     )),
             )
             .child(status_row)
-            .child(msg(
-                "仅记录已授权 PC 官服的安全字段。Android 实时不支持。",
-                p,
-            ));
+            .child(msg("仅 PC；Android 不支持。", p));
         let filters = row()
             .flex_wrap()
             .gap(px(8.))
@@ -563,7 +581,10 @@ impl Desktop {
                 .unwrap_or_default();
             let text = format!(
                 "{time} · {} · {} · {} · {}{}",
-                r.source.label(),
+                match r.source {
+                    Source::LiveOfficial => "官服",
+                    Source::Imported => "导入",
+                },
                 r.protocol.label(),
                 r.state.label(),
                 r.subject(),
@@ -581,7 +602,7 @@ impl Desktop {
         }
         let mut body = col()
             .gap(px(12.))
-            .child(heading("官服观察", p))
+            .child(heading("官服抓包", p))
             .child(controls);
         if let Some(r) = o.selected.and_then(|id| o.rows.get(&id)) {
             let json = serde_json::to_string_pretty(r).unwrap_or_default();
@@ -589,12 +610,12 @@ impl Desktop {
                 panel(p)
                     .p(px(12.))
                     .gap(px(6.))
-                    .child(bold("安全详情", 18., p.text))
+                    .child(bold("请求与响应", 18., p.text))
                     .child(msg(
                         format!(
                             "请求：{} · 响应：{}",
-                            r.request.availability.label(),
-                            r.response.availability.label()
+                            availability(r.request.availability),
+                            availability(r.response.availability)
                         ),
                         p,
                     ))

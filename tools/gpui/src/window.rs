@@ -77,7 +77,7 @@ const PAGES: [(Page, &str, &str); 8] = [
     (Page::Saves, "archive", "存档管理"),
     (Page::Client, "monitor", "客户端"),
     (Page::Server, "server", "服务端"),
-    (Page::OfficialObservation, "requests", "官服观察"),
+    (Page::OfficialObservation, "requests", "官服抓包"),
     (Page::Logs, "terminal", "运行日志"),
     (Page::Settings, "settings", "设置"),
 ];
