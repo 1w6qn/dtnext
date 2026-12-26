@@ -17,6 +17,37 @@ const playerPage = (() => {
     return view.visit !== null && view.readonly === false && selection === view.selection;
   }
 
+  function postJson(path, body) {
+    return request(path, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+    });
+  }
+
+  function operationId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  // 页面切换使所有请求失效，同一页面的邮箱和备份各自只接收最后一次读取。
+  function panelReader(status) {
+    let revision = 0;
+
+    function begin() {
+      const visit = view.visit;
+      const {uid} = view.selection;
+      if (!visit || !uid) return null;
+      const requestId = ++revision;
+      const current = () => visit === view.visit && requestId === revision;
+      function failed(error) {
+        if (!current() || error.name === "AbortError") return;
+        if (error.auth) handle(error);
+        else setText(status, error.message);
+      }
+      return {uid, current, failed};
+    }
+
+    return {begin, invalidate() { revision++; }};
+  }
+
   function invalidateSelection() {
     // 即使 UID 不变，离开页面或权限变化也会让之前的写入确认失效。
     view.selection = {uid: view.selection.uid};
@@ -40,8 +71,8 @@ const playerPage = (() => {
       return;
     }
     checkLuaGrant(view.selection.uid);
-    loadBackups();
-    loadOperatorMail();
+    playerBackups.load();
+    playerMail.load();
     if (view.pendingPartition) loadPartition(view.pendingPartition);
   }
 
@@ -51,8 +82,8 @@ const playerPage = (() => {
     $("saveImportForm").hidden = readonly !== false;
     $("saveImportReadonly").hidden = readonly !== true;
     $("buildingFastForward").hidden = readonly !== false || !view.hasBuilding;
-    syncMailCompose();
-    syncBackupControls();
+    playerMail.syncControls();
+    playerBackups.syncControls();
     if (changed) {
       invalidateSelection();
       if (view.visit && view.selection.uid) checkLuaGrant(view.selection.uid);
@@ -112,8 +143,8 @@ const playerPage = (() => {
     view.selection = {uid: null};
     view.hasBuilding = false;
     $("detailPanel").hidden = true;
-    closeOperatorMail();
-    closeBackups();
+    playerMail.close();
+    playerBackups.close();
     clearLuaGrant();
     if (focus) (previous || $("qInput")).focus();
   }
@@ -138,8 +169,8 @@ const playerPage = (() => {
     $("buildingFastForward").hidden = view.readonly !== false || !view.hasBuilding;
     setText("buildingFastForwardStatus", "");
     $("buildingFastForwardButton").disabled = false;
-    openBackups();
-    openOperatorMail();
+    playerBackups.open();
+    playerMail.open();
     selectRow("playerRows", "uid", player.uid);
     if (focus) $("playerDetailTitle").focus();
   }
@@ -237,9 +268,7 @@ const playerPage = (() => {
         deltaTime < 1 || deltaTime > 86400) return;
     button.disabled = true;
     const path = "/players/" + encodeURIComponent(uid) + "/building/fast-forward";
-    const send = (body) => request(path, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
-    });
+    const send = (body) => postJson(path, body);
     function stillWritable() {
       if (canWrite(selection)) return true;
       if (isCurrent()) setText("buildingFastForwardStatus", "已取消");
@@ -400,8 +429,8 @@ const playerPage = (() => {
         if (marker === view.luaGrant) $("luaGrantBtn").disabled = false;
       }
     });
-    bindOperatorMail();
-    bindBackups();
+    playerMail.bind();
+    playerBackups.bind();
   }
 
   function refresh(uid) {
@@ -412,7 +441,7 @@ const playerPage = (() => {
 
   return {
     bind, reset, setActive, setReadonly, canWrite, refresh,
-    get visit() { return view.visit; },
+    postJson, operationId, panelReader,
     get selection() { return view.selection; },
     get writable() { return view.readonly === false; },
   };
