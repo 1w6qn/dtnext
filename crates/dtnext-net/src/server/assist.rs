@@ -1,11 +1,10 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
-use dtnext_rules::social::{assist_slots, ASSIST_PROFESSIONS};
+use dtnext_rules::social::ASSIST_PROFESSIONS;
 use dtnext_shard::{player_ops, PlayerOperation};
 use crate::bindings::PlayerResponse;
 use super::{ServerState, bad_request, send_to_shard, service_unavailable, shard_reply};
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 async fn dispatch<C: PlayerOperation>(
     state: &ServerState, uid: &str, now: i64, command: C,
@@ -154,26 +153,15 @@ async fn providers(
         friends
     });
     let mut profiles = Vec::new();
-    // 每批并行、按原顺序收集，既不串行等待所有分片，也不填满单个分片邮箱。
-    for batch in candidates.chunks(16) {
-        let calls = batch.iter().map(|candidate| {
-            send_to_shard(state, &candidate.uid, now, player_ops::social::SocialProfile {
-                context: None,
-                sort_keys: Arc::default(),
-                nickname: None,
-            })
-        });
-        for (candidate, out) in batch.iter().zip(futures_util::future::join_all(calls).await) {
-            let out = match out {
-                Some(Ok(out)) => out,
-                Some(Err(err)) if err.status == 400 => continue,
-                out => return Err(shard_reply(out, 200)),
-            };
-            let mut profile: Value =
-                dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())?;
-            if assist_slots(&profile).next().is_none() {
-                continue;
-            }
+    for batch in candidates.chunks(64) {
+        let uids: Vec<_> = batch.iter().map(|candidate| candidate.uid.as_str()).collect();
+        let offers = match state.router.assist_profiles(&uids, now).await {
+            Ok(Ok(offers)) => offers,
+            Ok(Err(err)) => return Err(shard_reply(Some(Err(err)), 200)),
+            Err(_) => return Err(service_unavailable()),
+        };
+        for (index, mut profile) in offers {
+            let candidate = &batch[index];
             let mut offer = json!({
                 "uid": candidate.uid,
                 "aliasName": candidate.alias,

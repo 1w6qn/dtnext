@@ -142,39 +142,58 @@ pub mod social_profile {
         let medal_board = medal_board(state);
         let medal_board_list = medal_board_list(state, package, &medal_board);
 
-        json!({
-            "nickName": nickname(state),
-            "nickNumber": nickname_number(state),
+        let mut profile = json!({
             "uid": uid,
             "registerTs": int(state, &["status", "registerTs"]),
             "mainStageProgress": state.get(&["status", "mainStageProgress"]),
             "charCnt": state.object_len(&["troop", "chars"]).unwrap_or(0),
             "furnCnt": state.object_len(&["building", "furniture"]).unwrap_or(0),
             "skinCnt": state.object_len(&["skin", "characterSkins"]).unwrap_or(0),
-            "secretary": text(state, &["status", "secretary"]),
-            "secretarySkinId": text(state, &["status", "secretarySkinId"]),
-            "secretarySkinSp": profile_bool(state, &["status", "secretarySkinSp"]),
             "resume": text(state, &["status", "resume"]),
             "teamV2": team_v2(state),
-            "serverName": text(state, &["status", "serverName"]),
-            "level": int(state, &["status", "level"]),
-            "avatar": state.get(&["status", "avatar"]),
             "assistCharList": assist_char_list(state, package),
-            "lastOnlineTime": int(state, &["status", "lastOnlineTs"]),
             "board": board,
             "infoShare": info_share,
             "infoShareVisited": 0,
             "clueSendToMe": 0,
             "clueReceiveFromMe": [],
             "activity": {},
-            "recentVisited": false,
             "skin": { "selected": skin_selected, "state": {}, "tmpl": skin_templates },
-            "friendPrivate": profile_bool(state, &["setting", "friendPrivate"]),
             "birthday": birthday,
             "medalBoard": medal_board,
             "medalBoardList": medal_board_list,
             "nameCardStyle": name_card,
-        })
+        });
+        fill_identity(state, &mut profile);
+        profile
+    }
+
+    fn fill_identity(state: &mut PlayerState, profile: &mut Value) {
+        profile["nickName"] = nickname(state).into();
+        profile["nickNumber"] = nickname_number(state).into();
+        profile["secretary"] = text(state, &["status", "secretary"]).into();
+        profile["secretarySkinId"] = text(state, &["status", "secretarySkinId"]).into();
+        profile["secretarySkinSp"] = profile_bool(state, &["status", "secretarySkinSp"]).into();
+        profile["serverName"] = text(state, &["status", "serverName"]).into();
+        profile["level"] = int(state, &["status", "level"]).into();
+        profile["avatar"] = state.get(&["status", "avatar"]).unwrap_or(Value::Null);
+        profile["lastOnlineTime"] = int(state, &["status", "lastOnlineTs"]).into();
+        profile["recentVisited"] = false.into();
+        profile["friendPrivate"] = profile_bool(state, &["setting", "friendPrivate"]).into();
+    }
+
+    pub fn assist_profile(state: &mut PlayerState, package: Option<&Package>) -> Option<Value> {
+        let slots = assist_char_list(state, package);
+        if slots.iter().all(Value::is_null) {
+            return None;
+        }
+        let mut profile = Value::Object(Default::default());
+        profile["assistCharList"] = Value::Array(slots);
+        fill_identity(state, &mut profile);
+        if let Some(package) = package {
+            project_amiya_assist_templates(state, package, &mut profile);
+        }
+        Some(profile)
     }
 
     fn visit_fields(row: &ObjectRow<'_>, keys: &[&str]) -> Value {
@@ -328,11 +347,14 @@ pub mod social_profile {
     }
 
     /// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
-    fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value {
+    fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Vec<Value> {
         let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
-            return json!([]);
+            return Vec::new();
         };
         let mut out = vec![Value::Null; entries.len()];
+        if !entries.iter().any(|entry| entry["charInstId"].as_i64().is_some()) {
+            return out;
+        }
         let unlocked = crate::meeting_board::completed_friend_assist_slots(state)
             .min(dtnext_rules_core::character::assist_rarity_limit(package).len());
         for (slot, entry) in entries.into_iter().take(unlocked).enumerate() {
@@ -388,7 +410,7 @@ pub mod social_profile {
             }
             out[slot] = view;
         }
-        Value::Array(out)
+        out
     }
 
     pub fn project_amiya_assist_templates(

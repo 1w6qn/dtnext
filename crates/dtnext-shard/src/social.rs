@@ -2,6 +2,54 @@ use crate::player_ops::social::{SocialCommandResult, SocialOutboxEntry, SocialPr
 use dtnext_ops::control::{PlayerList, PlayerListEntry};
 use super::*;
 
+struct AssistBatch(Vec<(usize, String)>);
+
+impl crate::execution::Operation for AssistBatch {
+    type Output = Vec<(usize, serde_json::Value)>;
+    const PERIODS: crate::execution::Periods = crate::execution::Periods::Skip;
+
+    fn run(self, worker: &mut ShardWorker, _uid: &str, _now: i64) -> ShardResult<Self::Output> {
+        let package = worker.resources.package.clone();
+        let mut profiles = Vec::new();
+        for (index, uid) in self.0 {
+            let Some(player) = worker.find_social_player(&uid)? else { continue };
+            if let Some(profile) = dtnext_rules::social_profile::assist_profile(&mut player.player, package.as_deref()) {
+                profiles.push((index, profile));
+            }
+        }
+        Ok(profiles)
+    }
+}
+
+impl ShardRouter {
+    pub async fn assist_profiles(
+        &self, uids: &[&str], now: i64,
+    ) -> Result<ShardResult<Vec<(usize, serde_json::Value)>>, ShardDispatchError> {
+        let mut groups = std::collections::BTreeMap::new();
+        for (index, &uid) in uids.iter().enumerate() {
+            groups.entry(self.shard_id_for(uid)).or_insert_with(Vec::new).push((index, uid));
+        }
+        // 单次占用分片的时间有界。各片先入队，最后按候选顺序合并，保留星标与轮转优先级。
+        let mut replies = Vec::with_capacity(groups.len());
+        for group in groups.values() {
+            for chunk in group.chunks(16) {
+                let uid = chunk[0].1;
+                let batch = AssistBatch(chunk.iter().map(|&(i, id)| (i, id.to_owned())).collect());
+                replies.push(self.handle_for(uid).enqueue_operation(uid, now, batch).await?);
+            }
+        }
+        let mut profiles = Vec::new();
+        for reply in replies {
+            match reply.await.map_err(|_| ShardDispatchError::ReplyLost)? {
+                Ok(batch) => profiles.extend(batch),
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        profiles.sort_unstable_by_key(|(index, _)| *index);
+        Ok(Ok(profiles))
+    }
+}
+
 pub(super) fn record_battle_assist(
     state: &mut PlayerState,
     package: Option<&Package>,
