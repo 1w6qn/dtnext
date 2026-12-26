@@ -88,6 +88,65 @@ impl WorkspacePackages {
         self.read(XTASK_MANIFEST)?;
         self.read("tools/gpui/Cargo.toml")
     }
+
+    fn local_changes(&self, file: &str) -> Result<Option<BTreeSet<String>>> {
+        let before = String::from_utf8(crate::git(&["show", &format!("HEAD:{file}")])?)?;
+        let after = std::fs::read_to_string(file)?.replace("\r\n", "\n");
+        Ok(if file == "Cargo.toml" {
+            self.added_members(&before, &after)
+        } else {
+            self.lock_changes(&before, &after)
+        })
+    }
+
+    // 仅识别本仓库逐行列出的新增成员。移除成员、修改共享配置等仍检查整个工作区。
+    fn added_members(&self, before: &str, after: &str) -> Option<BTreeSet<String>> {
+        fn split(text: &str) -> Option<(&str, BTreeSet<&str>, &str)> {
+            let (prefix, rest) = text.split_once("\nmembers = [\n")?;
+            let (members, suffix) = rest.split_once("\n]")?;
+            Some((prefix, members.lines().collect(), suffix))
+        }
+        let (head, old, tail) = split(before)?;
+        let (prefix, new, suffix) = split(after)?;
+        if head != prefix || tail != suffix || !old.is_subset(&new) {
+            return None;
+        }
+        new.difference(&old)
+            .map(|line| {
+                let dir = line.trim().strip_prefix('"')?.strip_suffix("\",")?;
+                self.members
+                    .get(&Path::new(dir).join("Cargo.toml"))
+                    .cloned()
+            })
+            .collect()
+    }
+
+    // 锁文件只改本地包的依赖列表时可按包检查。外部包的版本、特性统一等可能波及多个成员。
+    fn lock_changes(&self, before: &str, after: &str) -> Option<BTreeSet<String>> {
+        let mut old = before.split("\n[[package]]\n");
+        let mut new = after.split("\n[[package]]\n");
+        if old.next() != new.next() {
+            return None;
+        }
+        let old = old.collect::<BTreeSet<_>>();
+        let new = new.collect::<BTreeSet<_>>();
+        old.symmetric_difference(&new)
+            .map(|entry| {
+                if entry.lines().any(|line| line.starts_with("source = ")) {
+                    return None;
+                }
+                let name = entry
+                    .lines()
+                    .next()?
+                    .strip_prefix("name = \"")?
+                    .strip_suffix('"')?;
+                self.members
+                    .values()
+                    .find(|member| *member == name)
+                    .cloned()
+            })
+            .collect()
+    }
 }
 
 fn workspace_packages(cache: &mut Option<WorkspacePackages>) -> Result<&mut WorkspacePackages> {
@@ -162,6 +221,15 @@ impl Checks {
             }
             if file == "crates/dtnext-contract/src/generated.rs" {
                 checks.contracts = true;
+            }
+            if !explicit
+                && matches!(file.as_str(), "Cargo.toml" | "Cargo.lock")
+                && path.is_file()
+                && let Some(packages) = workspace_packages(&mut workspace)?.local_changes(&file)?
+            {
+                checks.contracts |= packages.contains("contract-gen");
+                checks.packages.extend(packages);
+                continue;
             }
             if matches!(
                 file.as_str(),
@@ -316,7 +384,7 @@ struct Options {
     /// 共享接口变化时追加一层直接依赖方，含独立的 xtask 和 GPUI 工作区
     #[arg(long)]
     dependents: bool,
-    /// 包名、工具 ID 或源码路径。缺省按 HEAD 及未跟踪文件选择
+    /// 包名、工具 ID、源码路径或 workspace。缺省按 HEAD 及未跟踪文件选择
     targets: Vec<String>,
 }
 
