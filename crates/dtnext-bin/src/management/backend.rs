@@ -89,7 +89,11 @@ async fn read_partition_control(
 }
 
 macro_rules! route_edits {
-    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $writes:expr;)+) => {
+    ($(
+        $(mod $module:ident;)?
+        fn $name:ident($($arg:ident: $ty:ty $(=> $owned:ty)?),+)
+            -> $result:ty => $variant:ident, $handler:ident, $writes:expr;
+    )+) => {
         $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> ControlReply<$result> {
             control_command(self.controls.handle_for(uid), $writes, |reply| ControlRequest::$variant {
                 uid: uid.to_owned(), $($arg: $arg.into(),)+ reply,
@@ -99,7 +103,7 @@ macro_rules! route_edits {
 }
 
 impl Backend for RouterBackend {
-    dtnext_manage::player_edits!(route_edits);
+    dtnext_ops::player_edits!(route_edits);
 
     fn shard_count(&self) -> usize {
         self.controls.len()

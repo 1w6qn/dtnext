@@ -32,38 +32,19 @@ pub enum SaveImportError {
     Unavailable(BackendError),
 }
 
-// 每个命令在入队前区分只读/预览与实际提交；业务结果由所属分片决定。
-#[macro_export]
-macro_rules! player_edits {
-    ($emit:ident) => {
-        $emit! {
-            edit_save(now: i64, key: &str, edit: Option<dtnext_ops::save_edit::Edit>, request_id: &str)
-                -> dtnext_ops::save_edit::EditResult => EditSave, edit.as_ref().is_some_and(|edit| edit.apply);
-            operator_gold(edit: dtnext_ops::gold::GoldEdit, request_id: &str)
-                -> dtnext_ops::gold::GoldResult => OperatorGold, edit.expected.is_some();
-            edit_squad(now: i64, squad_id: i64, edit: dtnext_ops::squad::EditSquad)
-                -> dtnext_ops::squad::EditResult => EditSquad, true;
-            edit_building_room(now: i64, edit: dtnext_ops::building_room::EditRoom)
-                -> dtnext_ops::building_room::EditResult => EditBuildingRoom, true;
-            building_fast_forward(now: i64, edit: dtnext_ops::building::FastForward)
-                -> dtnext_ops::building::FastForwardResult => BuildingFastForward, edit.expected_serial.is_some();
-            operator_backup(now: i64, operation: dtnext_ops::backup::BackupOperation, request_id: &str)
-                -> dtnext_ops::backup::BackupResult => OperatorBackup, !matches!(&operation, dtnext_ops::backup::BackupOperation::List | dtnext_ops::backup::BackupOperation::Write(dtnext_ops::backup::BackupAction::Preview { .. }));
-            operator_mail(now: i64, operation: dtnext_ops::mail::MailOperation, request_id: &str)
-                -> dtnext_ops::mail::MailResult => OperatorMail, !matches!(&operation, dtnext_ops::mail::MailOperation::List { .. } | dtnext_ops::mail::MailOperation::Templates | dtnext_ops::mail::MailOperation::Preview(_));
-        }
-    };
-}
-
 macro_rules! declare_edits {
-    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $writes:expr;)+) => {
+    ($(
+        $(mod $module:ident;)?
+        fn $name:ident($($arg:ident: $ty:ty $(=> $owned:ty)?),+)
+            -> $result:ty => $variant:ident, $handler:ident, $writes:expr;
+    )+) => {
         $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> ControlReply<$result>;)+
     };
 }
 
 #[allow(async_fn_in_trait)]
 pub trait Backend: Send + Sync {
-    player_edits!(declare_edits);
+    dtnext_ops::player_edits!(declare_edits);
 
     fn shard_count(&self) -> usize;
     async fn shard_stats(&self) -> Result<Vec<ShardStat>, BackendError>;

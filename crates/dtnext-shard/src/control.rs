@@ -1,13 +1,7 @@
-mod backup;
 mod base_plan_snapshot;
-mod building;
-mod building_room;
 mod earned_progress;
-mod gold;
 mod journey;
 mod replay;
-mod save_edit;
-mod squad;
 
 use crate::*;
 use dtnext_ops as ops;
@@ -30,6 +24,23 @@ pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Re
 }
 
 macro_rules! control_requests {
+    (@field $ty:ty) => { $ty };
+    (@field $ty:ty => $owned:ty) => { $owned };
+    (@pass $arg:ident) => { $arg };
+    (@pass $arg:ident => $owned:ty) => { &$arg };
+    ($(
+        $(mod $module:ident;)?
+        fn $name:ident($($arg:ident: $ty:ty $(=> $owned:ty)?),+)
+            -> $result:ty => $variant:ident, $handler:ident, $writes:expr;
+    )+ ; $($other:tt)*) => {
+        $($(mod $module;)?)+
+        control_requests! {
+            $($other)*
+            $($variant {
+                uid: String, $($arg: control_requests!(@field $ty $(=> $owned)?)),+
+            } -> $result => $handler(&uid, $(control_requests!(@pass $arg $(=> $owned)?)),+);)+
+        }
+    };
     ($(
         $(#[$doc:meta])* $variant:ident {
             $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)?
@@ -66,7 +77,8 @@ macro_rules! control_requests {
     };
 }
 
-control_requests! {
+ops::player_edits! {
+    control_requests;
     Stats {} -> ControlResult<ShardStat> => control_stats();
     ListPlayers { prefix: String, limit: usize } -> PlayerList
         => control_list_players(&prefix, limit);
@@ -82,26 +94,10 @@ control_requests! {
     StrongholdSave {
         uid: String, now: i64, phase_now: i64, edit: Option<ops::stronghold::SaveEdit>, request_id: String,
     } -> ops::stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
-    OperatorGold { uid: String, edit: ops::gold::GoldEdit, request_id: String }
-        -> ops::gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
-    EditSave { uid: String, now: i64, key: String, edit: Option<ops::save_edit::Edit>, request_id: String }
-        -> ops::save_edit::EditResult => control_edit_save(&uid, now, &key, edit, &request_id);
     ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
         => control_read_replay(&uid, &stage_id);
-    EditSquad { uid: String, now: i64, squad_id: i64, edit: ops::squad::EditSquad }
-        -> ops::squad::EditResult => control_edit_squad(&uid, now, squad_id, edit);
     EarnedProgress { uid: String, now: i64, input: Option<ops::earned_progress::Claim> }
         -> ops::earned_progress::Result => control_earned_progress(&uid, now, input);
-    EditBuildingRoom { uid: String, now: i64, edit: ops::building_room::EditRoom }
-        -> ops::building_room::EditResult => control_edit_building_room(&uid, now, edit);
-    BuildingFastForward { uid: String, now: i64, edit: ops::building::FastForward }
-        -> ops::building::FastForwardResult => control_building_fast_forward(&uid, now, edit);
-    OperatorBackup {
-        uid: String, now: i64, operation: ops::backup::BackupOperation, request_id: String,
-    } -> ops::backup::BackupResult => control_operator_backup(&uid, now, operation, &request_id);
-    OperatorMail {
-        uid: String, now: i64, operation: ops::mail::MailOperation, request_id: String,
-    } -> ops::mail::MailResult => control_operator_mail(&uid, now, operation, &request_id);
     ImportSave { uid: String, body: Bytes, mode: SaveImportMode }
         -> std::result::Result<SaveImport, SaveImportError> => control_import_save(&uid, &body, mode);
     PreparePlayerTemplate { uid: String, template: dtnext_rules::SaveTemplate, now: i64 }
