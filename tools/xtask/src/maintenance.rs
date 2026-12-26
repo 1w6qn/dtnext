@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -23,9 +23,18 @@ fn read_json(path: &Path) -> Result<Value> {
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask bench-multi", no_binary_name = true)]
 struct Bench {
-    /// 仅使用显式指定的测试存档
+    /// 指定独立测试存档。也可以用 --starter 从新玩家模板开始
+    #[arg(long, required_unless_present = "starter")]
+    seed_save: Option<PathBuf>,
+    /// 使用服务端新玩家模板，不读取本地存档
+    #[arg(long, conflicts_with = "seed_save")]
+    starter: bool,
+    /// 本地内容包目录
     #[arg(long)]
-    seed_save: PathBuf,
+    package: Option<PathBuf>,
+    /// 周期快照间隔，0 表示仅在退出时写快照
+    #[arg(long, default_value_t = 0)]
+    snapshot_interval_ms: u64,
     #[arg(long, default_value_t = format!("target/release/dtnext{}", std::env::consts::EXE_SUFFIX))]
     exe: String,
     #[arg(long, default_value_t = format!("target/release/dtnext-bench{}", std::env::consts::EXE_SUFFIX))]
@@ -64,15 +73,38 @@ struct Bench {
     /// 全局每秒请求数，0 表示不限速
     #[arg(long, default_value_t = 0)]
     rate: u64,
+    /// 定速压测时在每个时间槽末尾忙等的微秒数。增大此值可减小唤醒误差，会占用发压端 CPU
+    #[arg(long, default_value_t = 0, requires = "rate")]
+    pace_spin_us: u64,
 }
 
 struct Server(Child);
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
+}
+
+fn check_phase(stats: &Value, label: &str) -> Result<()> {
+    let failed = stats["failed"]
+        .as_u64()
+        .with_context(|| format!("{label}缺少失败数"))?;
+    let missed = stats["missed"]
+        .as_u64()
+        .with_context(|| format!("{label}缺少漏发数"))?;
+    ensure!(
+        failed == 0 && missed == 0,
+        "{label}失败 {failed}，漏发 {missed}"
+    );
+    ensure!(
+        stats["ok"].as_u64().is_some_and(|n| n > 0),
+        "{label}无成功请求"
+    );
+    Ok(())
 }
 
 fn server_ready(addr: SocketAddr) -> std::io::Result<bool> {
@@ -95,12 +127,17 @@ pub(crate) fn bench_multi(args: &[String]) -> Result<()> {
         opts.players > 0 && opts.duration > 0 && opts.connections > 0,
         "玩家数、测量时长和连接数必须大于 0"
     );
-    for path in [
-        Path::new(&opts.exe),
-        Path::new(&opts.bench_exe),
-        &opts.seed_save,
-    ] {
+    for path in [Path::new(&opts.exe), Path::new(&opts.bench_exe)] {
         ensure!(path.is_file(), "找不到文件 {}", path.display());
+    }
+    let mut source = String::new();
+    if let Some(path) = &opts.seed_save {
+        ensure!(path.is_file(), "找不到测试存档 {}", path.display());
+        source.push_str(&format!("seed_save = {}\n", json!(path)));
+    }
+    if let Some(path) = &opts.package {
+        ensure!(path.is_dir(), "找不到内容包 {}", path.display());
+        source.push_str(&format!("package = {}\n", json!(path)));
     }
     let mix = read_json(&opts.mix)?;
     let requests = mix["requests"]
@@ -139,15 +176,15 @@ max_players_per_shard = {}
 log_dir = {}
 config_path = {}
 social_path = {}
-seed_save = {}
-snapshot_interval_ms = 0
+snapshot_interval_ms = {}
+{source}
 "#,
             opts.shards,
             opts.max_players_per_shard,
             json!(state.path().join("players")),
             json!(state.path().join("config.redb")),
             json!(state.path().join("social.redb")),
-            json!(opts.seed_save)
+            opts.snapshot_interval_ms
         ),
     )?;
     let err_log = opts.log_dir.join("server.err");
@@ -156,6 +193,8 @@ snapshot_interval_ms = 0
         Command::new(&opts.exe)
             .arg("--config")
             .arg(config)
+            .arg("--launcher-stdin")
+            .stdin(Stdio::piped())
             .stdout(File::create(opts.log_dir.join("server.out"))?)
             .stderr(File::create(&err_log)?)
             .spawn()
@@ -200,12 +239,28 @@ snapshot_interval_ms = 0
         .arg(opts.connections.to_string())
         .arg("--rate")
         .arg(opts.rate.to_string())
+        .arg("--pace-spin-us")
+        .arg(opts.pace_spin_us.to_string())
         .status()?;
+    ensure!(
+        server.0.try_wait()?.is_none(),
+        "服务端在测量期间退出，见 {}",
+        err_log.display()
+    );
+    // wait 先关闭输入管道，服务端完成快照和 WAL 刷盘后才返回。
+    let shutdown = server.0.wait()?;
+    ensure!(
+        shutdown.success(),
+        "服务端退出失败 ({shutdown})，见 {}",
+        err_log.display()
+    );
     ensure!(status.success(), "压测程序退出 ({status})");
     let result = read_json(&report)?;
+    if opts.warmup > 0 {
+        check_phase(&result["warmup"], "预热")?;
+    }
     let stats = &result["measurement"];
-    let failed = stats["failed"].as_u64().context("缺少失败请求统计")?;
-    ensure!(failed == 0, "压测有 {failed} 个请求失败");
+    check_phase(stats, "测量")?;
     let operations = stats["operations"]
         .as_array()
         .filter(|a| a.len() == requests.len())
