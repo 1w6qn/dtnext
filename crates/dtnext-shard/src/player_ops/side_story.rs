@@ -10,8 +10,6 @@ pub const FIREWORK_UPDATE: UpdatePolicy =
     UpdatePolicy::ordinary(persist::OP_ACT38SIDE, "烟花筹委会内容包不可用");
 pub const FIREWORK_WORKSHOP_UPDATE: UpdatePolicy =
     UpdatePolicy::ordinary(persist::OP_ACT38SIDE, "烟花装配工坊内容包不可用");
-pub const ACT45SIDE_UPDATE: UpdatePolicy =
-    UpdatePolicy::ordinary(persist::OP_ACT45SIDE, "无忧梦呓活动内容包不可用");
 
 mod act12side;
 mod act13side;
@@ -24,8 +22,6 @@ mod act36side;
 mod act24side;
 mod act35side;
 mod act46side;
-mod act27side;
-mod act29side;
 mod act45side;
 mod act38side;
 mod act44side;
@@ -33,8 +29,6 @@ mod act44side;
 pub use act13side::Act13Side;
 pub use act21side::Act21Side;
 pub use act24side::Act24Side;
-pub use act27side::Act27Side;
-pub use act29side::Act29Side;
 pub use act35side::Act35Side;
 pub use act36side::Act36SideClaim;
 pub use act42side::Act42Side;
@@ -47,7 +41,6 @@ mod commands {
     pub use dtnext_rules::act13side::Action as Act13SideAction;
     pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
     pub use dtnext_rules::act21side::Command as Act21SideCommand;
-    pub use dtnext_rules::act27side::Action as Act27SideCommand;
 
     pub enum Act24SideCommand {
         Eat {
@@ -125,18 +118,6 @@ mod commands {
         },
         SettleGame {
             activity_id: String,
-        },
-    }
-
-    pub enum Act29SideCommand {
-        StartMajorInvest,
-        Synthesise {
-            fragments: Vec<String>,
-            orche_id: Option<String>,
-        },
-        CommitMelody {
-            melody_id: String,
-            npc: String,
         },
     }
 }

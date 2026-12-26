@@ -3,6 +3,8 @@ mod coupling;
 mod routes;
 mod source;
 
+pub(crate) use source::{OPERATIONS, operations};
+
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use serde::Serialize;

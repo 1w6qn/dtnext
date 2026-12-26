@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::reset::game_day_key;
+use crate::PlayerEdit;
 use answers::Answer;
 use content::{Activity, FAVOR, InvestigationKind, TYPE};
 
@@ -230,14 +231,26 @@ fn add_token(state: &mut PlayerState, id: &str, count: i64) -> RuleResult {
     Ok(())
 }
 
-pub fn synthesise(
-    state: &mut PlayerState,
+pub struct Syncthesize {
+    pub act_id: String,
+    pub fragments: Vec<String>,
+    pub orche_id: Option<String>,
+}
+
+pub struct Melody {
+    pub melody_id: String,
+}
+
+pub fn syncthesize(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    act_id: &str,
-    fragments: &[String],
-    orche_id: &str,
-) -> RuleResult<String> {
+    command: Syncthesize,
+) -> RuleResult<Melody> {
+    let state = player.state;
+    let act_id = command.act_id.as_str();
+    let fragments = command.fragments.as_slice();
+    let orche_id = command.orche_id.as_deref().unwrap_or_default();
     let activity = ready(state, package, now, act_id)?;
     RuleError::reject_if(fragments.len() != 3, "联结术式需要三枚情绪节符")?;
     let mut sorted = fragments.to_vec();
@@ -289,10 +302,21 @@ pub fn synthesise(
         state.set_value(&rare_path, json!(true))?;
     }
     settle_activity_medals(state, package, now, ActivityScope::Tuning)?;
-    Ok(product.clone())
+    Ok(Melody { melody_id: product.clone() })
 }
 
-pub fn start_major(state: &mut PlayerState, package: &Package, now: i64, act_id: &str) -> RuleResult {
+pub struct StartMajorInvest {
+    pub act_id: String,
+}
+
+pub fn start_major_invest(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: StartMajorInvest,
+) -> RuleResult {
+    let state = player.state;
+    let act_id = command.act_id.as_str();
     let activity = ready(state, package, now, act_id)?;
     let path = ["activity", TYPE, act_id, "majorNPC"];
     if state.object_row(&path).is_some_and(|row| {
@@ -313,14 +337,22 @@ pub fn start_major(state: &mut PlayerState, package: &Package, now: i64, act_id:
     Ok(())
 }
 
+pub struct CommitMelody {
+    pub act_id: String,
+    pub melody_id: String,
+    pub npc: String,
+}
+
 pub fn commit_melody(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    act_id: &str,
-    melody_id: &str,
-    npc_id: &str,
+    command: CommitMelody,
 ) -> RuleResult<InvestOutcome> {
+    let state = player.state;
+    let act_id = command.act_id.as_str();
+    let melody_id = command.melody_id.as_str();
+    let npc_id = command.npc.as_str();
     let activity = ready(state, package, now, act_id)?;
     let investigation = activity
         .investigations

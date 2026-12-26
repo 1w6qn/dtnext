@@ -6,7 +6,7 @@ Rust 明日方舟私服服务端，默认中文。文档仅留根目录 `AGENTS.
 
 - 目标明确就做。先用 `rg -n` 定位，按需读代码，复用结论。常规细节自行决定，已授权不再确认。仅追问影响做法且无法自查的信息。进度只报发现、阻碍和待决事项。
 - `cargo xtask context <端点>` 汇总处理链、读写、同类实现和检查建议。单查用 `locate`、`examples`、`state`、`impact`。用 `hotspots` 查跨包共改与依赖，`coupling` 查共改文件。均支持 `--limit N` 和 `--json`。间接调用与同名符号按源码核对。
-- 普通单玩家写入优先复用 `PlayerUpdate`。用 `cargo xtask scaffold endpoint <路径>` 或 `scaffold activity <活动 ID 或路径>` 预览骨架。
+- 普通单玩家写入优先用 `PlayerUpdate`。`persist.rs` 的 `ordinary_update_domains!` 按域登记，域内新增动作只写契约和同名规则。用 `cargo xtask scaffold endpoint <路径>` 或 `scaffold activity <活动 ID 或路径>` 预览。
 - 适合委派的独立编码或代码探索交给子代理，用配置的默认模型和最小上下文，优先 `fork_turns="none"`。主模型决定子代理思考强度，用户指定的代理、模型或强度优先。主代理规划、集成并最终核对。
 - 独立读取可并行，依赖操作和写入串行。异常先核对现状与最小差异，勿重复可能已生效的写入。
 - 临时文件统一放在仓库根目录的 `tmp/` 下。任务完成后先关闭本轮启动的临时进程和服务，再清理本轮生成的临时产物，保留交付物和原有文件。

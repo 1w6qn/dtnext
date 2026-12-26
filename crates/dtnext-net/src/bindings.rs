@@ -10,10 +10,12 @@ pub(crate) mod gacha;
 pub(crate) mod recruit;
 pub(crate) mod inventory;
 pub(crate) mod mail;
+mod ordinary;
 mod side_story;
 pub(crate) mod shop;
 pub(crate) mod template_shop;
 
+pub(crate) use ordinary::*;
 pub(crate) use side_story::*;
 
 pub(crate) type PlayerResponse = Response<Bytes>;

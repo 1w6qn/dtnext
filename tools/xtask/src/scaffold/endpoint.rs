@@ -127,7 +127,7 @@ pub(super) fn render(
     row: &Value,
     domain: &str,
     action: &str,
-    policy: &str,
+    policy: Option<&str>,
     rule: &mut String,
 ) -> Result<String> {
     let command = pascal(action);
@@ -171,24 +171,40 @@ pub(super) fn render(
         args.push(arg);
     }
     let result = if output.is_empty() { "_" } else { "outcome" };
+    let outcome = if output.is_empty() {
+        "()".to_owned()
+    } else {
+        format!("{command}Outcome")
+    };
     rule.push_str(&format!(
         r#"
 pub struct {command} {{
 {fields}}}
-
-pub struct {command}Outcome {{
-{output}}}
-
+"#
+    ));
+    if !output.is_empty() {
+        rule.push_str(&format!("\npub struct {outcome} {{\n{output}}}\n"));
+    }
+    rule.push_str(&format!(
+        r#"
 pub fn {action}(
     _player: crate::PlayerEdit<'_>,
     _package: &Package,
     _now: i64,
     _command: {command},
-) -> RuleResult<{command}Outcome> {{
+) -> RuleResult<{outcome}> {{
     Err(RuleError::internal("TODO 实现 {domain}::{action} 的规则、状态变更与结果"))
 }}
 "#
     ));
+    let Some(policy) = policy else {
+        return Ok(String::new());
+    };
+    let outcome = if output.is_empty() {
+        outcome
+    } else {
+        format!("{domain}::{outcome}")
+    };
     let args = args.join(",\n        ");
     Ok(format!(
         r#"use crate::bindings::PlayerResponse;
@@ -204,7 +220,7 @@ crate::bindings::player_commands! {{
 {values}        }});
 }}
 
-fn encode_{action}({result}: {domain}::{command}Outcome, delta: &[u8]) -> serde_json::Result<Vec<u8>> {{
+fn encode_{action}({result}: {outcome}, delta: &[u8]) -> serde_json::Result<Vec<u8>> {{
     Ok(response::{encoder}_body(
         {args},
     ))

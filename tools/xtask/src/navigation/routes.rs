@@ -91,26 +91,78 @@ fn trace(route: &Route<'_>, report: &mut Report, with_state: bool) -> Result<()>
         return Ok(());
     };
     let mut trace = Trace::default();
-    let net = source::files(
-        &[
-            "crates/dtnext-net/src/server",
-            "crates/dtnext-net/src/bindings",
-        ],
-        &[],
-    )?;
-    for file in net.iter().filter(|f| {
-        f.path.ends_with(&format!("/{domain}.rs"))
-            || (f.text.contains(domain) && f.text.contains(action) && f.text.contains("commands!"))
-    }) {
-        trace.handler(file, route, domain, action, report)?;
+    let operations = source::operations()?;
+    if let Some(op) = operations
+        .iter()
+        .find(|op| op.domain.as_deref() == Some(domain))
+    {
+        let binding = "crates/dtnext-net/src/bindings/ordinary.rs";
+        let line = fs::read_to_string(binding)?
+            .lines()
+            .position(|s| s.contains("for_each_delta_handler!"))
+            .map_or(0, |i| i + 1);
+        report.add(
+            "handler",
+            format!("{domain}::{action} · 契约绑定"),
+            binding,
+            line,
+        );
+        let command = route.variant.context("契约缺少动作类型")?;
+        report.add(
+            "command",
+            format!("PlayerUpdate → {domain}::{command}"),
+            binding,
+            line,
+        );
+        report.add(
+            "policy",
+            format!("{domain} → UpdatePolicy::ordinary"),
+            source::OPERATIONS,
+            op.line,
+        );
+        if with_state {
+            report.notes.push(format!(
+                "{domain} 的普通写入从契约生成转发和响应编码。新增同类动作只需补契约、同名规则及其命令类型，再运行 cargo xtask contract。"
+            ));
+        }
+        trace.updates.insert(op.name.clone());
+        trace.operations.insert(op.name.clone());
+        trace.rules.push(format!("{domain}::{action}"));
+    } else {
+        let net = source::files(
+            &[
+                "crates/dtnext-net/src/server",
+                "crates/dtnext-net/src/bindings",
+            ],
+            &[],
+        )?;
+        for file in net.iter().filter(|f| {
+            f.path.ends_with(&format!("/{domain}.rs"))
+                || (f.text.contains(domain)
+                    && f.text.contains(action)
+                    && f.text.contains("commands!"))
+        }) {
+            trace.handler(file, route, domain, action, report)?;
+        }
+        trace.update_policies(&net, report)?;
     }
-    trace.update_policies(&net, report)?;
     if !report.findings.contains_key("handler") {
         report
             .notes
             .push("处理器由间接绑定生成或未定位到，请按契约处理器名核对。".into());
     }
     trace.shard(report, route.variant)?;
+    for op in operations
+        .iter()
+        .filter(|op| trace.operations.contains(&op.name))
+    {
+        report.add(
+            "operation",
+            format!("{} = {}", op.name, op.number),
+            source::OPERATIONS,
+            op.line,
+        );
+    }
     let bound_action = trace
         .variants
         .get("Action")
@@ -601,25 +653,6 @@ impl Trace {
                 });
             }
         }
-        for file in &files {
-            if file.path.ends_with("/persist.rs") {
-                for (i, line) in file.text.lines().enumerate() {
-                    if let Some((decl, number)) = line.split_once(" = ")
-                        && let Some(name) = decl
-                            .strip_prefix("pub const ")
-                            .and_then(|s| s.strip_suffix(": u16"))
-                        && self.operations.contains(name)
-                    {
-                        report.add(
-                            "operation",
-                            format!("{name} = {}", number.trim_end_matches(';')),
-                            &file.path,
-                            i + 1,
-                        );
-                    }
-                }
-            }
-        }
         super::commit::resolve(&self.policies, &action_symbols, &files, report)?;
         Ok(())
     }
@@ -731,6 +764,9 @@ impl Trace {
             }
         }
         if !packages.is_empty() {
+            if !self.updates.is_empty() {
+                packages.insert("dtnext-net");
+            }
             report.checks.insert(format!(
                 "cargo xtask check --plan {}",
                 packages.into_iter().collect::<Vec<_>>().join(" ")

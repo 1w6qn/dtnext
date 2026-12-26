@@ -12,6 +12,31 @@ pub(super) fn changed_partitions(
         .map_err(crate::anyhow_to_shard)
 }
 
+// 整个域的 POST 都是普通单玩家写入时，一行同时声明操作号、缺包错误和契约绑定。
+#[macro_export]
+macro_rules! ordinary_update_domains {
+    ($emit:ident) => {
+        $emit! {
+            act27side: OP_ACT27SIDE = 329, "火山旅梦内容包不可用";
+            act29side: OP_ACT29SIDE = 316, "循心觅迹内容包不可用";
+            act45side: OP_ACT45SIDE = 332, "无忧梦呓活动内容包不可用";
+        }
+    };
+}
+
+macro_rules! define_updates {
+    ($($domain:ident: $op:ident = $number:literal, $missing:literal;)+) => {
+        $(pub const $op: u16 = $number;)+
+
+        pub mod update_policies {
+            use crate::UpdatePolicy;
+            $(pub const $op: UpdatePolicy = UpdatePolicy::ordinary(super::$op, $missing);)+
+        }
+    };
+}
+
+ordinary_update_domains!(define_updates);
+
 pub const OP_SYNC_DATA: u16 = 1;
 pub const OP_USE_ITEM: u16 = 2;
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
@@ -356,7 +381,6 @@ pub const OP_ACT55SIDE: u16 = 312;
 pub const OP_ACT38SIDE: u16 = 313;
 pub const OP_ACT44SIDE: u16 = 314;
 pub const OP_ACT54SIDE: u16 = 315;
-pub const OP_ACT29SIDE: u16 = 316;
 pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
 pub const OP_ACTIVITY_MISSION: u16 = 319;
@@ -369,10 +393,8 @@ pub const OP_ACT17SIDE: u16 = 325;
 pub const OP_ACT20SIDE: u16 = 326;
 pub const OP_ACT21SIDE: u16 = 327;
 pub const OP_ACT25SIDE: u16 = 328;
-pub const OP_ACT27SIDE: u16 = 329;
 pub const OP_ACT36SIDE: u16 = 330;
 pub const OP_ACT42SIDE: u16 = 331;
-pub const OP_ACT45SIDE: u16 = 332;
 pub const OP_ACT19SIDE: u16 = 333;
 pub const OP_ACT32SIDE: u16 = 334;
 

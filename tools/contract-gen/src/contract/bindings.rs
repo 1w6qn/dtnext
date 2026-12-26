@@ -99,6 +99,8 @@ mod render {
         out.push_str("),\n");
     }
 
+    type PostDomains<'a> = BTreeMap<&'a str, Vec<(&'a HandlerDecl, &'a PostInput)>>;
+
     fn render_handlers(contracts: &Contracts, out: &mut String) {
         let mut fields = BTreeMap::new();
         for &index in &contracts.declarations.request_rows {
@@ -114,7 +116,7 @@ mod render {
                 names.join(", "),
             );
         }
-        let mut domains = BTreeMap::<_, Vec<_>>::new();
+        let mut domains = PostDomains::new();
         out.push_str("    get_routes! {\n");
         for h in &contracts.declarations.handlers {
             match &h.input {
@@ -129,14 +131,14 @@ mod render {
             }
         }
         out.push_str("    }\n\n    post_routes! {\n");
-        for (domain, group) in domains {
+        for (&domain, group) in &domains {
             writeln!(
                 out,
                 "        {} {domain} post_{domain} {{",
                 handler_variant(domain)
             )
             .unwrap();
-            for (handler, input) in group {
+            for &(handler, input) in group {
                 let parser = match input {
                     PostInput::Request(name) => format!("{name} {{{}}}", fields[name.as_str()]),
                     PostInput::Fallible(name) => format!("fallible {name}"),
@@ -153,6 +155,95 @@ mod render {
             out.push_str("        }\n");
         }
         out.push_str("    }\n\n");
+        render_delta_handlers(contracts, &domains, &fields, out);
+    }
+
+    fn render_delta_handlers(
+        contracts: &Contracts,
+        domains: &PostDomains<'_>,
+        fields: &BTreeMap<&str, String>,
+        out: &mut String,
+    ) {
+        use std::collections::{btree_map::Entry, BTreeSet};
+
+        let mut excluded = BTreeSet::new();
+        for row in &contracts.rows {
+            if row.method == Method::Post
+                && (!row.auth || row.status != 200 || row.envelope != Envelope::Delta)
+            {
+                if let Some(handler) = &row.handler {
+                    excluded.insert(handler.domain.as_str());
+                }
+            }
+        }
+        // 别名可共用同一处理器的编码器，但不能依路径选择不同的响应布局。
+        let mut responses = BTreeMap::<_, (&str, &[ResponseFieldRow])>::new();
+        for (index, function) in &contracts.declarations.response_functions {
+            let row = &contracts.rows[*index];
+            if row.method != Method::Post {
+                continue;
+            }
+            let handler = row.handler.as_ref().expect("validated response handler");
+            let layout = row
+                .response_layout
+                .as_deref()
+                .expect("validated response layout");
+            match responses.entry(handler.name.as_str()) {
+                Entry::Vacant(entry) => {
+                    entry.insert((function, layout));
+                }
+                Entry::Occupied(entry) => {
+                    let (_, previous) = entry.get();
+                    if !previous
+                        .iter()
+                        .map(response_parameter)
+                        .eq(layout.iter().map(response_parameter))
+                    {
+                        excluded.insert(handler.domain.as_str());
+                    }
+                }
+            }
+        }
+
+        out.push_str("    #[macro_export]\n    macro_rules! for_each_delta_handler {\n");
+        'domain: for (&domain, group) in domains {
+            if excluded.contains(domain) {
+                continue;
+            }
+            let mut arm = String::new();
+            for &(handler, input) in group {
+                let (PostInput::Request(request), Some((function, layout))) =
+                    (input, responses.get(handler.name.as_str()))
+                else {
+                    continue 'domain;
+                };
+                let args: Vec<_> = layout
+                    .iter()
+                    .map(response_parameter)
+                    .map(|(name, kind, _)| format!("{name}: {kind:?}"))
+                    .collect();
+                writeln!(
+                    arm,
+                    "            $emit!({}, {}, {request}, {{{}}}, {function}, {{{}}});",
+                    handler.action,
+                    handler.variant,
+                    fields[request.as_str()],
+                    args.join(", ")
+                )
+                .unwrap();
+            }
+            writeln!(out, "        ({domain}, $emit:ident) => {{\n{arm}        }};").unwrap();
+        }
+        out.push_str("    }\n\n");
+    }
+
+    fn response_parameter(field: &ResponseFieldRow) -> (&str, RespKind, &str) {
+        let name = if field.kind == RespKind::Delta {
+            "delta"
+        } else {
+            &field.name
+        };
+        (name, field.kind, &field.wire)
     }
 
     fn render_fields(reference: Option<&TypeRefDef>, out: &mut String) {
@@ -384,13 +475,12 @@ mod render {
                 .expect("validated response layout");
             let fields: Vec<_> = layout
                 .iter()
-                .map(|field| {
-                    if field.kind == RespKind::Delta {
-                        "delta: Delta".to_owned()
-                    } else if field.wire == field.name {
-                        format!("{}: {:?}", field.name, field.kind)
+                .map(response_parameter)
+                .map(|(name, kind, wire)| {
+                    if kind == RespKind::Delta || wire == name {
+                        format!("{name}: {kind:?}")
                     } else {
-                        format!("{}: {:?}({:?})", field.name, field.kind, field.wire)
+                        format!("{name}: {kind:?}({wire:?})")
                     }
                 })
                 .collect();

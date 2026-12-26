@@ -8,6 +8,46 @@ pub(super) struct File {
     pub text: String,
 }
 
+pub(crate) const OPERATIONS: &str = "crates/dtnext-shard/src/persist.rs";
+
+pub(crate) struct Operation {
+    pub name: String,
+    pub number: u16,
+    pub line: usize,
+    pub domain: Option<String>,
+}
+
+pub(crate) fn operations() -> Result<Vec<Operation>> {
+    let file = File {
+        path: OPERATIONS.into(),
+        text: fs::read_to_string(OPERATIONS)?,
+    };
+    let tokens = file.tokens()?;
+    let mut operations = Vec::new();
+    walk(&tokens, "", &mut |ts, i, _| {
+        let op = &ts[i];
+        if !op.word.starts_with("OP_") {
+            return;
+        }
+        let (value, domain) = match (word(ts, i + 1), word(ts, i + 2), word(ts, i + 3)) {
+            (":", "u16", "=") => (i + 4, None),
+            ("=", _, ",") if i >= 2 && word(ts, i - 1) == ":" => {
+                (i + 2, Some(ts[i - 2].word.clone()))
+            }
+            _ => return,
+        };
+        if let Ok(number) = word(ts, value).parse() {
+            operations.push(Operation {
+                name: op.word.clone(),
+                number,
+                line: op.line,
+                domain,
+            });
+        }
+    });
+    Ok(operations)
+}
+
 pub(super) fn files(roots: &[&str], needles: &[&str]) -> Result<Vec<File>> {
     let mut args = vec![
         "ls-files",

@@ -11,10 +11,11 @@ use dtnext_rules_core::prelude::*;
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
 use crate::activities::shared::milestone;
+use crate::PlayerEdit;
 
 pub use event::stage_belongs;
 use content::MarketData;
-use market::{Market, Phase};
+use market::{Market, Offer, Phase};
 
 pub const ORIGINAL: &str = "act27side";
 pub const RERUN: &str = "act27sre";
@@ -23,15 +24,36 @@ pub(crate) const SUPPLY: &str = "randomMaterial_siesta2";
 pub const MAIN_ENTRY: &str = "main_01-10";
 const STARTING_POINTS: i64 = 100_000;
 
-#[derive(Debug)]
-pub enum Action {
-    NextDay,
-    Start,
-    InquirePurchase { good_id: String, shop_id: String },
-    Purchase { strategy_ids: Vec<i64> },
-    InquireSell,
-    Sell { price: i64 },
-    Settle,
+pub struct NextDay {
+    pub activity_id: String,
+}
+
+pub struct SaleStart {
+    pub activity_id: String,
+}
+
+pub struct InquirePurchase {
+    pub activity_id: String,
+    pub good_id: String,
+    pub shop_id: String,
+}
+
+pub struct Purchase {
+    pub activity_id: String,
+    pub strategy_ids: Vec<i64>,
+}
+
+pub struct InquireSell {
+    pub activity_id: String,
+}
+
+pub struct Sell {
+    pub activity_id: String,
+    pub price: i64,
+}
+
+pub struct SaleSettle {
+    pub activity_id: String,
 }
 
 pub struct Settlement {
@@ -212,139 +234,186 @@ fn remove_market_keys<'a>(
     Ok(())
 }
 
-pub fn apply(
+fn open_market<'a>(
     state: &mut PlayerState,
-    package: &Package,
+    package: &'a Package,
     now: i64,
     id: &str,
-    action: Action,
-) -> RuleResult<Option<Settlement>> {
+) -> RuleResult<(MarketData<'a>, Market, i64)> {
     if content::edition(package, now, false) != Some(id) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("汐斯塔风情街当前未营业"));
     }
     let data = MarketData::load(package, id)?;
     RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
-    let market = &mut initialize(state, id, &data, now)?;
-    let day_path = ["activity", TYPE, id, "day"];
-    let day = state.get_i64_or_zero(&day_path);
+    let market = initialize(state, id, &data, now)?;
+    let day = state.get_i64_or_zero(&["activity", TYPE, id, "day"]);
+    Ok((data, market, day))
+}
+
+fn signed_in(state: &mut PlayerState, id: &str) -> bool {
+    state.object_row(&["activity", TYPE, id])
+        .and_then(|row| row.get_bool("signedIn")) == Some(true)
+}
+
+pub fn next_day(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: NextDay,
+) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let (_, market, day) = open_market(state, package, now, id)?;
     let calendar = game_day_key(now);
     let sign_in = ["dnExt", ORIGINAL, id, "signInDate"];
-    let settled = ["dnExt", ORIGINAL, id, "settledDay"];
-    let seed_path = ["dnExt", ORIGINAL, id, "seed"];
-    let point_prev = ["dnExt", ORIGINAL, id, "pointPrev"];
-    let signed_in = state.object_row(&["activity", TYPE, id])
-        .and_then(|row| row.get_bool("signedIn")) == Some(true);
-    let registered = state.get_i64(&sign_in) == Some(calendar);
-
-    match action {
-        Action::NextDay => {
-            if signed_in || registered {
-                return Ok(None);
-            }
-            market.check_next_day()?;
-            if market.state == Phase::AfterSettle {
-                state.set_i64(&settled, day)?;
-            }
-            let next = if market.state == Phase::AfterSettle {
-                day.saturating_add(1)
-            } else {
-                day.max(1)
-            };
-            state.set_i64(&day_path, next)?;
-            state.set_value(&["activity", TYPE, id, "signedIn"], json!(true))?;
-            state.set_value(&["activity", TYPE, id, "reward"], supply_json())?;
-            state.set_i64(&sign_in, calendar)?;
-            return Ok(None);
-        }
-        Action::Start => {
-            RuleError::reject_if(!signed_in || day <= 0, "请先开启营业日")?;
-            if matches!(
-                market.state,
-                Phase::Purchase | Phase::Sell | Phase::BeforeSettle
-            ) || (market.state == Phase::AfterSettle
-                && state.get_i64(&settled).unwrap_or(day) >= day)
-            {
-                return Ok(None);
-            }
-            let launch = data
-                .launches
-                .iter()
-                .rev().find(|launch| launch.available(state, now)).or_internal("没有可营业的商品组")?;
-            let seed = market_seed(state, id, day, now);
-            market.start(
-                &data.offer(launch.id)?,
-                day,
-                data.inquiries(day, points(state, id)),
-                seed,
-            )?;
-            state.set_value(&seed_path, json!(seed))?;
-            state.set_i64(&["dnExt", ORIGINAL, id, "inquireDate"], calendar)?;
-            save_market(state, id, market)?;
-            return Ok(None);
-        }
-        _ => {}
+    if signed_in(state, id) || state.get_i64(&sign_in) == Some(calendar) {
+        return Ok(());
     }
+    market.check_next_day()?;
+    let next = if market.state == Phase::AfterSettle {
+        state.set_i64(&["dnExt", ORIGINAL, id, "settledDay"], day)?;
+        day.saturating_add(1)
+    } else {
+        day.max(1)
+    };
+    state.set_i64(&["activity", TYPE, id, "day"], next)?;
+    state.set_value(&["activity", TYPE, id, "signedIn"], json!(true))?;
+    state.set_value(&["activity", TYPE, id, "reward"], supply_json())?;
+    state.set_i64(&sign_in, calendar)?;
+    Ok(())
+}
 
-    let group = market.group_id().or_bad_request("请先开始营业")?;
-    let offer = data.offer(group)?;
+pub fn sale_start(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SaleStart,
+) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let (data, mut market, day) = open_market(state, package, now, id)?;
+    RuleError::reject_if(!signed_in(state, id) || day <= 0, "请先开启营业日")?;
+    if matches!(market.state, Phase::Purchase | Phase::Sell | Phase::BeforeSettle)
+        || (market.state == Phase::AfterSettle
+            && state.get_i64(&["dnExt", ORIGINAL, id, "settledDay"]).unwrap_or(day) >= day)
+    {
+        return Ok(());
+    }
+    let launch = data.launches.iter().rev()
+        .find(|launch| launch.available(state, now))
+        .or_internal("没有可营业的商品组")?;
+    let seed = market_seed(state, id, day, now);
+    market.start(
+        &data.offer(launch.id)?,
+        day,
+        data.inquiries(day, points(state, id)),
+        seed,
+    )?;
+    state.set_value(&["dnExt", ORIGINAL, id, "seed"], json!(seed))?;
+    state.set_i64(&["dnExt", ORIGINAL, id, "inquireDate"], game_day_key(now))?;
+    save_market(state, id, &market)
+}
+
+fn current_offer<'a>(data: &'a MarketData<'_>, market: &Market) -> RuleResult<Offer<'a>> {
+    data.offer(market.group_id().or_bad_request("请先开始营业")?)
+}
+
+fn trade(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    id: &str,
+    operation: impl FnOnce(&mut Market, &Offer<'_>, u64) -> RuleResult,
+) -> RuleResult {
+    let (data, mut market, day) = open_market(state, package, now, id)?;
+    let offer = current_offer(&data, &market)?;
     let seed = state
-        .get(&seed_path)
+        .get(&["dnExt", ORIGINAL, id, "seed"])
         .and_then(|value| value.as_u64())
         .unwrap_or_else(|| market_seed(state, id, day, 0));
-    let result = match action {
-        Action::InquirePurchase { good_id, shop_id } => {
-            market.inquire_purchase(&offer, &good_id, &shop_id, seed)?;
-            None
-        }
-        Action::Purchase { strategy_ids } => {
-            market.purchase(&offer, &strategy_ids, seed)?;
-            None
-        }
-        Action::InquireSell => {
-            market.inquire_sell(&offer, seed)?;
-            None
-        }
-        Action::Sell { price } => {
-            market.sell(&offer, price, seed)?;
-            None
-        }
-        Action::Settle => {
-            if state.get_i64(&settled) == Some(day) && market.state == Phase::AfterSettle {
-                return Ok(Some(Settlement {
-                    point_prev: state
-                        .get_i64(&point_prev)
-                        .unwrap_or_else(|| points(state, id)),
-                    rewards: vec![supply_json()],
-                }));
-            }
-            let profit = market.settle(&offer)?.or_bad_request("请先完成本日营业")?;
-            let previous = points(state, id);
-            state.set_i64(
-                &["activity", TYPE, id, "milestone", "point"],
-                previous
-                    .saturating_add(profit)
-                    .clamp(0, i64::from(i32::MAX)),
-            )?;
-            let rewards = grant_rewards_with_chars(
-                state,
-                package,
-                now,
-                &[RewardBundle::new(SUPPLY, 2, "VOUCHER_MGACHA")],
-            )?
-            .reward_items;
-            state.set_i64(&settled, day)?;
-            state.set_i64(&point_prev, previous)?;
-            state.set_i64(&sign_in, calendar)?;
-            settle_activity_medals(state, package, now, ActivityScope::Volcano)?;
-            Some(Settlement {
-                point_prev: previous,
-                rewards,
-            })
-        }
-        Action::NextDay | Action::Start => unreachable!(),
-    };
-    save_market(state, id, market)?;
-    Ok(result)
+    operation(&mut market, &offer, seed)?;
+    save_market(state, id, &market)
+}
+
+pub fn inquire_purchase(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: InquirePurchase,
+) -> RuleResult {
+    trade(player.state, package, now, &command.activity_id, |market, offer, seed| {
+        market.inquire_purchase(offer, &command.good_id, &command.shop_id, seed)
+    })
+}
+
+pub fn purchase(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Purchase,
+) -> RuleResult {
+    trade(player.state, package, now, &command.activity_id, |market, offer, seed| {
+        market.purchase(offer, &command.strategy_ids, seed)
+    })
+}
+
+pub fn inquire_sell(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: InquireSell,
+) -> RuleResult {
+    trade(player.state, package, now, &command.activity_id, Market::inquire_sell)
+}
+
+pub fn sell(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Sell,
+) -> RuleResult {
+    trade(player.state, package, now, &command.activity_id, |market, offer, seed| {
+        market.sell(offer, command.price, seed)
+    })
+}
+
+pub fn sale_settle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SaleSettle,
+) -> RuleResult<Settlement> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let (data, mut market, day) = open_market(state, package, now, id)?;
+    let offer = current_offer(&data, &market)?;
+    let settled = ["dnExt", ORIGINAL, id, "settledDay"];
+    let point_prev = ["dnExt", ORIGINAL, id, "pointPrev"];
+    if state.get_i64(&settled) == Some(day) && market.state == Phase::AfterSettle {
+        return Ok(Settlement {
+            point_prev: state.get_i64(&point_prev).unwrap_or_else(|| points(state, id)),
+            rewards: vec![supply_json()],
+        });
+    }
+    let profit = market.settle(&offer)?.or_bad_request("请先完成本日营业")?;
+    let previous = points(state, id);
+    state.set_i64(
+        &["activity", TYPE, id, "milestone", "point"],
+        previous.saturating_add(profit).clamp(0, i64::from(i32::MAX)),
+    )?;
+    let rewards = grant_rewards_with_chars(
+        state,
+        package,
+        now,
+        &[RewardBundle::new(SUPPLY, 2, "VOUCHER_MGACHA")],
+    )?
+    .reward_items;
+    state.set_i64(&settled, day)?;
+    state.set_i64(&point_prev, previous)?;
+    state.set_i64(&["dnExt", ORIGINAL, id, "signInDate"], game_day_key(now))?;
+    settle_activity_medals(state, package, now, ActivityScope::Volcano)?;
+    save_market(state, id, &market)?;
+    Ok(Settlement { point_prev: previous, rewards })
 }
 
 fn market_seed(state: &mut PlayerState, id: &str, day: i64, now: i64) -> u64 {

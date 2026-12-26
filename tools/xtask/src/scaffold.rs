@@ -1,5 +1,6 @@
 mod endpoint;
 
+use crate::navigation::{OPERATIONS, operations};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
@@ -25,7 +26,7 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Target {
-    /// 从契约生成命令、规则、分片策略及网络绑定，例如 /activity/act38side/useHint
+    /// 从契约生成命令与规则。新域默认使用契约绑定，已有手写域保留独立适配
     Endpoint { path: String },
     /// 按 ID（如 act99side）生成活动窗口与刷新入口。给出完整端点路径时同时生成绑定
     Activity { id_or_path: String },
@@ -108,7 +109,16 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     } else {
         None
     };
-    let operation = if group.is_some() {
+    let ops = operations()?;
+    let registered = ops
+        .iter()
+        .find(|op| op.domain.as_deref() == Some(domain.as_str()));
+    let prefix = format!("{domain}::");
+    let has_handlers = contracts
+        .routes()
+        .any(|r| r.method == "POST" && r.handler.is_some_and(|h| h.starts_with(&prefix)));
+    let automatic = !bare_id && (registered.is_some() || !has_handlers);
+    let operation = if group.is_some() || automatic {
         domain.to_uppercase()
     } else {
         format!("{domain}_{action}").to_uppercase()
@@ -116,17 +126,39 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let mut draft = Draft::default();
     let mut registration =
         String::from("// 按目标文件合并片段。已有模块或处理器只作参考，避免重复注册。\n");
-    let op = format!("OP_{operation}");
-    register_operation(&mut registration, &op)?;
+    let op = registered.map_or_else(|| format!("OP_{operation}"), |op| op.name.clone());
+    let existing = ops.iter().find(|entry| entry.name == op);
+    if registered.is_none() && (automatic || existing.is_none()) {
+        let number = if let Some(existing) = existing {
+            ensure!(existing.domain.is_none(), "{op} 已由其他写入域使用");
+            registration.push_str(&format!(
+                "\n// {OPERATIONS}，移入下表时删除原 {op} 常量，保留操作号\n"
+            ));
+            existing.number
+        } else {
+            registration.push_str(&format!("\n// {OPERATIONS}，合入前复核操作号未占用\n"));
+            ops.iter()
+                .map(|op| op.number)
+                .max()
+                .and_then(|n| n.checked_add(1))
+                .context("无法推导下一操作号")?
+        };
+        if automatic {
+            registration.push_str(&format!(
+                "// 加入 ordinary_update_domains!\n{domain}: {op} = {number}, \"{domain} 内容包不可用\";\n"
+            ));
+        } else {
+            registration.push_str(&format!("pub const {op}: u16 = {number};\n"));
+        }
+    }
     let rules = register_rules(&mut registration, &domain, group);
     let mut rule = format!("// {rules}\nuse dtnext_rules_core::prelude::*;\n");
-    if activity {
+    if activity && (bare_id || !Path::new(&rules).is_file()) {
         let id = if side { domain.as_str() } else { stem };
         add_refresh(&mut registration, &mut rule, id, &domain, &op);
     }
     if bare_id {
         println!("按活动 ID 生成窗口和刷新骨架。提供完整路径可一并生成命令、绑定及策略。");
-        let prefix = format!("{domain}::");
         for r in contracts
             .routes()
             .filter(|r| r.handler.is_some_and(|h| h.starts_with(&prefix)))
@@ -143,11 +175,18 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             &action,
             &mut draft,
         )?;
-        let (net, policy) = register_binding(&mut registration, &domain, group, &operation)?;
-        let binding = endpoint::render(&contract, &domain, &action, &policy, &mut rule)?;
-        draft
-            .files
-            .push(("binding.rs", format!("// {net}\n{binding}")));
+        if automatic {
+            endpoint::render(&contract, &domain, &action, None, &mut rule)?;
+            registration.push_str(&format!(
+                "\n// {domain} 的 POST 共用 {op}。命令字段和结果字段按契约同名绑定，网络层无需逐项登记。\n"
+            ));
+        } else {
+            let (net, policy) = register_binding(&mut registration, &domain, group, &operation)?;
+            let binding = endpoint::render(&contract, &domain, &action, Some(&policy), &mut rule)?;
+            draft
+                .files
+                .push(("binding.rs", format!("// {net}\n{binding}")));
+        }
         if let Some(route) = route {
             registration.push_str(&format!(
                 "\n// 已有契约位于 {}，请勿重复添加。\n",
@@ -175,46 +214,19 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     draft.emit(options.out)
 }
 
-fn register_operation(registration: &mut String, op: &str) -> Result<()> {
-    let persist = "crates/dtnext-shard/src/persist.rs";
-    let operations = fs::read_to_string(persist)?;
-    if !operations.contains(&format!("const {op}:")) {
-        let next = operations
-            .lines()
-            .filter_map(|line| {
-                line.split_once(": u16 = ")?
-                    .1
-                    .trim_end_matches(';')
-                    .parse::<u16>()
-                    .ok()
-            })
-            .max()
-            .and_then(|last| last.checked_add(1))
-            .context("无法推导下一操作号")?;
-        registration.push_str(&format!(
-            "\n// {persist}，合入前复核操作号未占用\npub const {op}: u16 = {next};\n"
-        ));
-    }
-    Ok(())
-}
-
 fn register_rules(registration: &mut String, domain: &str, group: Option<&str>) -> String {
-    if let Some(group) = group {
-        registration.push_str(&format!(
-            "\n// crates/dtnext-rules/src/activities/{group}.rs\npub mod {domain};\n"
-        ));
-        if group == "events" {
-            registration.push_str(&format!(
-                "\n// crates/dtnext-rules/src/lib.rs\npub use activities::events::{domain};\n"
-            ));
-        }
-        format!("crates/dtnext-rules/src/activities/{group}/{domain}.rs")
-    } else {
-        registration.push_str(&format!(
-            "\n// crates/dtnext-rules/src/lib.rs\npub mod {domain};\n"
-        ));
-        format!("crates/dtnext-rules/src/{domain}.rs")
+    let root = "crates/dtnext-rules/src";
+    let (parent, path) = match group {
+        Some(group) => (
+            format!("{root}/activities/{group}.rs"),
+            format!("{root}/activities/{group}/{domain}.rs"),
+        ),
+        None => (format!("{root}/lib.rs"), format!("{root}/{domain}.rs")),
+    };
+    if !Path::new(&path).is_file() {
+        registration.push_str(&format!("\n// {parent}\npub mod {domain};\n"));
     }
+    path
 }
 
 fn add_refresh(registration: &mut String, rule: &mut String, stem: &str, domain: &str, op: &str) {
@@ -252,15 +264,15 @@ fn register_binding(
         None => ("bindings", "player_ops"),
     };
     let net = format!("crates/dtnext-net/src/{parent}/{domain}.rs");
-    registration.push_str(&format!(
-        "\n// crates/dtnext-net/src/{parent}.rs\npub(crate) mod {domain};\n"
-    ));
     let policy = if group.is_some() && Path::new(&net).is_file() {
         let source = fs::read_to_string(&net)?;
         Regex::new(r"PlayerUpdate::new\(\s*([A-Z][A-Z_0-9]*),")?
             .captures(&source)
             .map(|m| m[1].to_string())
     } else {
+        registration.push_str(&format!(
+            "\n// {domain} 已有手写处理器。用 cargo xtask locate 定位现有入口，按原有模块合并 binding.rs。\n"
+        ));
         None
     }
     .unwrap_or_else(|| format!("{operation}_UPDATE"));

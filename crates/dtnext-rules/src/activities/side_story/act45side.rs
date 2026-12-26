@@ -18,13 +18,20 @@ const LOCKED: i64 = 0;
 const UNLOCK: i64 = 1;
 const ACCEPTED: i64 = 2;
 
-pub struct Command {
+pub struct ConfirmChar {
     pub activity_id: String,
-    pub action: Action,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum Action {
+pub struct ConfirmMail {
+    pub activity_id: String,
+}
+
+pub struct MailRewards {
+    pub rewards: Vec<GrantedItem>,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
     ConfirmChar,
     ConfirmMail,
 }
@@ -191,14 +198,33 @@ pub fn refresh_for_sync(state: &mut PlayerState, package: &Package, now: i64) ->
     Ok(())
 }
 
-pub fn apply(
+pub fn confirm_char(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    command: Command,
+    command: ConfirmChar,
+) -> RuleResult {
+    confirm(player.state, package, now, &command.activity_id, Action::ConfirmChar)?;
+    Ok(())
+}
+
+pub fn confirm_mail(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ConfirmMail,
+) -> RuleResult<MailRewards> {
+    let rewards = confirm(player.state, package, now, &command.activity_id, Action::ConfirmMail)?;
+    Ok(MailRewards { rewards })
+}
+
+fn confirm(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+    action: Action,
 ) -> RuleResult<Vec<GrantedItem>> {
-    let state = player.state;
-    let Command { activity_id, action } = command;
     RuleError::reject_if(activity_id != ID || !active(package, now, false) || !entered(state), "无忧梦呓演出大厅当前未开放")?;
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let data = detail(package).ok_or_else(invalid)?;

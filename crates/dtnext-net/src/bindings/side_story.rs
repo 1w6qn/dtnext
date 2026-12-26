@@ -1,12 +1,11 @@
 pub(crate) mod act17side;
 pub(crate) mod act25side;
 pub(crate) mod act38side;
-pub(crate) mod act45side;
 pub(crate) mod firework_workshop;
 
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{
-    Act27SideCommand, Act29SideCommand, Act35SideCommand, Act42SideCommand, Act44SideCommand,
+    Act35SideCommand, Act42SideCommand, Act44SideCommand,
     Act54SideCommand,
 };
 
@@ -34,27 +33,6 @@ macro_rules! side_story_bindings {
 }
 
     side_story_bindings! {
-        act27side => Act27Side { activity_id: req.activity_id, command } {
-            next_day: GroceryNextDayRequest => Act27SideCommand::NextDay;
-            sale_start: GroceryStartSaleRequest => Act27SideCommand::Start;
-            inquire_purchase: GroceryOrderInquireRequest =>
-                Act27SideCommand::InquirePurchase { good_id: req.good_id, shop_id: req.shop_id };
-            purchase: GroceryOrderPurchaseRequest =>
-                Act27SideCommand::Purchase { strategy_ids: req.strategy_ids };
-            inquire_sell: GrocerySellInquireRequest => Act27SideCommand::InquireSell;
-            sell: GrocerySellRequest => Act27SideCommand::Sell { price: req.price };
-            sale_settle: GrocerySaleSettleRequest => Act27SideCommand::Settle;
-        }
-
-        act29side => Act29Side { act_id: req.act_id, command } {
-            start_major_invest: TuningStartMajorInvestRequest =>
-                Act29SideCommand::StartMajorInvest;
-            syncthesize: TuningProductMusicRequest =>
-                Act29SideCommand::Synthesise { fragments: req.fragments, orche_id: req.orche_id };
-            commit_melody: TuningChatCommitRequest =>
-                Act29SideCommand::CommitMelody { melody_id: req.melody_id, npc: req.npc };
-        }
-
         act35side => Act35Side { activity_id: req.activity_id, command } {
             create: CarvingCreateGameRequest =>
                 Act35SideCommand::Create { challenge_id: req.challenge_id };
