@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const ASSUMPTION: &str = "在每个波次的每个片段内，每组假定选一项，并带出同包动作。包含空项；不预测客户端随机数、概率、刷新条件或特殊装置。";
 pub const MAX_CASES: u64 = 4096;
-type Location = (usize, usize, usize);
+pub(crate) type Location = (usize, usize, usize);
 
 #[derive(Debug, Serialize)]
 pub struct Deck {
