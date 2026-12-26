@@ -22,23 +22,23 @@ player_operation! {
                 provider_is_friend,
                 is_replay,
             } => {
-                return worker.quest_battle_start(
-                    uid,
-                    now,
-                    Some(&stage_id),
-                    None,
-                    use_practice_ticket,
-                    &squad,
-                    assist_friend.as_deref(),
-                    provider_uid.as_deref(),
+                return worker.quest_battle_start(uid, now, crate::quest_battle::StartEntry {
+                    stage: &stage_id,
+                    start_ts: None,
+                    squad: &squad,
+                    options: dtnext_rules::BattleStartOptions {
+                        use_practice_ticket,
+                        assist_friend: assist_friend.as_deref(),
+                        is_replay,
+                        is_retro: false,
+                    },
+                    provider_uid: provider_uid.as_deref(),
                     provider_is_friend,
-                    None,
-                    is_replay,
-                    false,
-                    None,
-                    Some(id),
-                    None,
-                )
+                    native_assist: None,
+                    six_star_tags: None,
+                    act24_id: Some(id),
+                    auto_deploy: None,
+                })
             }
             Act24SideCommand::BattleFinish { data, battle_data } => {
                 return worker.quest_battle_finish(

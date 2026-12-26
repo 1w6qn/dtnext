@@ -11,6 +11,7 @@ mod receipt;
 pub(super) use receipt::battle_receipt;
 mod reply;
 mod start;
+pub(crate) use start::StartEntry;
 
 use activity::BattleActivities;
 

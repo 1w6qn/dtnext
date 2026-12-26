@@ -54,21 +54,23 @@ player_operation! { |uid, now|
         six_star_tags: Option<Vec<String>>,
         auto_deploy: Option<dtnext_rules::battle::continuous::AutoDeploy>,
     } [Ordinary] =>
-        quest_battle_start(
-            stage_id.as_deref(),
+        quest_battle_start(crate::quest_battle::StartEntry {
+            stage: stage_id.as_deref().unwrap_or(""),
             start_ts,
-            use_practice_ticket,
-            &squad,
-            assist_friend.as_deref(),
-            provider_uid.as_deref(),
+            squad: &squad,
+            options: dtnext_rules::BattleStartOptions {
+                use_practice_ticket,
+                assist_friend: assist_friend.as_deref(),
+                is_replay,
+                is_retro,
+            },
+            provider_uid: provider_uid.as_deref(),
             provider_is_friend,
-            native_assist.as_ref(),
-            is_replay,
-            is_retro,
-            six_star_tags.as_deref(),
-            None,
+            native_assist: native_assist.as_ref(),
+            six_star_tags: six_star_tags.as_deref(),
+            act24_id: None,
             auto_deploy,
-        );
+        });
     QuestBattleContinue { data: String, battle_data: Option<serde_json::Value> } [Ordinary] =>
         quest_battle_finish(Some(&data), None, battle_data.as_ref(), false, true);
     QuestBattleFinish {
