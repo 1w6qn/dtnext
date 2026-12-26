@@ -220,18 +220,11 @@ impl Desktop {
                         }
                     }
                 };
-                // The import is already durable. Failure to refresh the desktop catalog
-                // must not be mistaken for a failed import or lead to another write.
-                Ok((library::load(repo).ok(), message))
+                Ok((library::load(repo), message))
             },
             |app, (library, message), _, cx| {
                 app.page = Page::Saves;
-                if let Some(library) = library {
-                    app.library = library;
-                    app.show_backups = false;
-                    app.backups.clear();
-                }
-                app.notice(message, false, cx);
+                app.finish_library_write(library, &message, cx);
                 app.refresh_service(cx);
             },
             w,

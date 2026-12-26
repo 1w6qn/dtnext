@@ -63,6 +63,7 @@ impl Desktop {
         if self.busy.is_some() {
             return;
         }
+        self.service_refresh = None;
         self.busy = Some(title);
         self.feedback = None;
         cx.notify();
@@ -87,6 +88,7 @@ impl Desktop {
             "正在检测本地环境…",
             |repo| Ok((library::load(repo), service::discover(repo), inspect(repo))),
             |app, (lib, services, client), _, cx| {
+                app.backups = BackupView::Slots;
                 match lib {
                     Ok(lib) => app.library = lib,
                     Err(e) => app.notice(format!("读取资源和存档失败 · {e:#}"), true, cx),
@@ -126,33 +128,48 @@ impl Desktop {
             .or_else(|| list.first())
             .cloned();
         self.services = list;
-        if pid != self.service.as_ref().map(|s| s.pid) {
-            self.backups.clear();
-            self.show_backups = false;
-        }
+        self.backups = BackupView::Slots;
     }
 
     pub(super) fn refresh_service(&mut self, cx: &mut Context<Self>) {
+        if self.service_refresh.is_some() {
+            return;
+        }
         let repo = self.repo.clone();
-        let current = self.service.as_ref().map(|s| s.pid);
         let task = cx
             .background_executor()
             .spawn(async move { service::discover(&repo) });
-        cx.spawn(async move |this, cx| {
+        self.service_refresh = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app, cx| {
-                if app.busy.is_none() && app.service.as_ref().map(|s| s.pid) == current {
-                    match result {
-                        Ok(v) => {
-                            app.set_services(v);
-                        }
-                        Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
-                    }
-                    cx.notify();
+                app.service_refresh = None;
+                match result {
+                    Ok(v) => app.set_services(v),
+                    Err(e) => app.notice(format!("服务检测失败 · {e:#}"), true, cx),
                 }
+                cx.notify();
             });
-        })
-        .detach();
+        }));
+    }
+
+    pub(super) fn finish_library_write(
+        &mut self,
+        library: Result<Library>,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.backups = BackupView::Slots;
+        match library {
+            Ok(library) => {
+                self.library = library;
+                self.notice(message, false, cx);
+            }
+            Err(e) => self.notice(
+                format!("{message} · 本地库刷新失败，请在启动台刷新，无需重复提交 · {e:#}"),
+                true,
+                cx,
+            ),
+        }
     }
 
     pub(super) fn edit_library(
@@ -165,15 +182,12 @@ impl Desktop {
             "正在更新本地库…",
             move |repo| {
                 update(repo)?;
-                library::load(repo)
+                Ok(library::load(repo))
             },
             |app, lib, _, cx| {
-                app.library = lib;
-                app.show_backups = false;
                 app.history = false;
-                app.backups.clear();
                 app.dialog = None;
-                app.notice("已更新本地库", false, cx);
+                app.finish_library_write(lib, "已更新本地库", cx);
             },
             w,
             cx,
@@ -207,15 +221,14 @@ impl Desktop {
             "正在从本机客户端生成并校验资源包…",
             move |repo| {
                 library::acquire(repo, &game, &client, &version, &schemas)?;
-                library::load(repo)
+                Ok(library::load(repo))
             },
             |app, library, _, cx| {
-                app.library = library;
                 app.history = false;
                 if matches!(app.dialog, Some(Dialog::Acquire(_))) {
                     app.dialog = None;
                 }
-                app.notice("已获取并选用本机资源包", false, cx);
+                app.finish_library_write(library, "已获取并选用本机资源包", cx);
             },
             w,
             cx,
@@ -304,9 +317,9 @@ impl Desktop {
     }
 
     pub(super) fn switch_service(&mut self, service: Option<Service>) {
+        self.service_refresh = None;
         self.service = service;
-        self.backups.clear();
-        self.show_backups = false;
+        self.backups = BackupView::Slots;
         self.dialog = None;
     }
 
@@ -406,15 +419,17 @@ impl Desktop {
     }
 
     pub(super) fn backups(&mut self, create: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self
-            .service
-            .clone()
-            .filter(|s| s.managed() && Some(&s.slot) == self.library.selected_slot.as_ref())
-        else {
-            self.show_backups = true;
-            self.backups.clear();
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(s) = self.service.as_ref().filter(|s| {
+            s.managed() && Some(&s.slot) == self.library.selected_slot.as_ref()
+        }) else {
+            self.backups = BackupView::Slots;
             return self.notice("请先启动当前存档的本地服务", true, cx);
         };
+        let s = s.clone();
+        self.backups = BackupView::Loading;
         self.run(
             if create {
                 "正在创建备份…"
@@ -422,16 +437,34 @@ impl Desktop {
                 "正在读取备份…"
             },
             move |repo| {
-                if create {
-                    s.backup(repo)?;
-                }
-                s.backups(repo)
+                let result = if create {
+                    s.backup(repo).and_then(|()| {
+                        s.backups(repo).context("备份已创建，列表刷新失败，请重新打开备份记录")
+                    })
+                } else {
+                    s.backups(repo)
+                };
+                Ok(result)
             },
-            move |app, items, _, cx| {
-                app.backups = items;
-                app.show_backups = true;
-                if create {
-                    app.notice("已创建备份", false, cx);
+            move |app, result, _, cx| {
+                let loading = matches!(app.backups, BackupView::Loading);
+                match result {
+                    Ok(items) => {
+                        if loading {
+                            app.backups = BackupView::Records(items);
+                        }
+                        if create {
+                            app.notice("已创建备份", false, cx);
+                        }
+                    }
+                    Err(e) => {
+                        if loading {
+                            app.backups = BackupView::Slots;
+                        }
+                        if loading || create {
+                            app.notice(format!("{e:#}"), true, cx);
+                        }
+                    }
                 }
             },
             w,

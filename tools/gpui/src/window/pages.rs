@@ -401,14 +401,13 @@ impl Desktop {
             ));
         }
         let mut list = panel(p);
-        if self.show_backups {
-            if self.backups.is_empty() {
-                list = list.child(hint(
-                    "暂无备份记录。启动本存档的服务后可以创建和查看备份。",
-                    p,
-                ));
+        if matches!(self.backups, BackupView::Loading) {
+            list = list.child(hint("正在加载备份记录…", p));
+        } else if let BackupView::Records(backups) = &self.backups {
+            if backups.is_empty() {
+                list = list.child(hint("当前存档暂无备份记录。", p));
             }
-            for (i, b) in self.backups.iter().enumerate() {
+            for (i, b) in backups.iter().enumerate() {
                 let date = chrono::DateTime::from_timestamp(b.created, 0)
                     .map(|t| {
                         t.with_timezone(&chrono::Local)
@@ -524,14 +523,14 @@ impl Desktop {
             .child(hero)
             .child(tabs(
                 ["全部存档", "备份记录"],
-                self.show_backups,
+                !matches!(self.backups, BackupView::Slots),
                 p,
                 cx,
                 |a, second, w, c| {
                     if second {
                         a.backups(false, w, c)
                     } else {
-                        a.show_backups = false;
+                        a.backups = BackupView::Slots;
                     }
                 },
             ))

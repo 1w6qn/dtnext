@@ -90,6 +90,12 @@ struct Preferences {
     custom: CustomColors,
 }
 
+enum BackupView {
+    Slots,
+    Loading,
+    Records(Vec<Backup>),
+}
+
 struct Desktop {
     consoles: std::collections::HashMap<u32, WindowHandle<Root>>,
     repo: PathBuf,
@@ -101,12 +107,12 @@ struct Desktop {
     client: Value,
     service: Option<Service>,
     services: Vec<Service>,
-    backups: Vec<Backup>,
+    service_refresh: Option<Task<()>>,
+    backups: BackupView,
     logs: logs::Logs,
     observation: official_observation::Observation,
     official: bool,
     history: bool,
-    show_backups: bool,
     dialog: Option<Dialog>,
     busy: Option<&'static str>,
     feedback: Option<(String, bool)>,
@@ -136,12 +142,12 @@ impl Desktop {
             client: Value::Null,
             service: None,
             services: vec![],
-            backups: vec![],
+            service_refresh: None,
+            backups: BackupView::Slots,
             logs: logs::Logs::new(window, cx),
             observation: Default::default(),
             official: false,
             history: false,
-            show_backups: false,
             dialog: None,
             busy: None,
             feedback: None,
@@ -184,6 +190,9 @@ impl Desktop {
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.dialog = None;
+        if page != Page::Saves {
+            self.backups = BackupView::Slots;
+        }
         self.page = page;
         if page == Page::Logs {
             self.refresh_logs(cx);
