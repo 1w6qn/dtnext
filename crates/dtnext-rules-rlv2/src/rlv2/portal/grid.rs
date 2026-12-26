@@ -1287,285 +1287,81 @@ fn watchtower_ap(pkg: &Package) -> Option<i64> {
         })
 }
 
+mod arrival;
+mod traversal;
+
+struct GridRoute<'a> {
+    pkg: &'a crate::Context<'a>,
+    plan: &'a MovePlan,
+    now: i64,
+    last: &'a str,
+    landing: &'a str,
+    ordinary_zone: bool,
+    weather: crate::rlv2::rogue_6_effects::Weather,
+}
+
+struct RouteDraft<'a> {
+    state: &'a mut PlayerState,
+    current: Value,
+    map: Value,
+    changed: BTreeSet<String>,
+}
+
+impl MovePlan {
+    fn path(&self) -> impl Iterator<Item = &String> {
+        self.route.iter().chain(self.tunnel_exit.iter())
+    }
+
+    fn path_without_origin(&self) -> impl Iterator<Item = &String> {
+        self.path().filter(move |id| *id != &self.origin)
+    }
+
+    fn newly_revealed<'a>(&'a self, map: &'a Value) -> impl Iterator<Item = String> + 'a {
+        self.hidden_before
+            .iter()
+            .filter(move |id| {
+                map["zones"][&self.map_key]["nodes"][*id]["visibility"].as_i64() == Some(0)
+            })
+            .cloned()
+    }
+}
+
 fn finish_grid_route(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     plan: &MovePlan,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
-    let mut map = current.get("map").cloned().or_bad_request("当前地图缺失")?;
-    let map_key = &plan.map_key;
-    let module_key = &plan.module_key;
+    let current = state
+        .get(&["rlv2", "current"])
+        .or_bad_request("当前对局状态缺失")?;
+    let map = current.get("map").cloned().or_bad_request("当前地图缺失")?;
     let zone = plan.zone;
     let ordinary_zone = (1000..=1005).contains(&zone);
-    let mut weather = crate::rlv2::rogue_6_mechanics::active_weather(&current, zone);
+    let weather = crate::rlv2::rogue_6_mechanics::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
-    let radius = dynamics::view_radius(state, pkg, &current,true)?;
-    if plan.wandering_resident {
-        let target = &mut map["zones"][map_key]["nodes"][last];
-        target["type"] = json!(plan.base_kind);
-        if let Some(stage) = &plan.covered_stage {
-            target["stage"] = stage.clone();
-        } else {
-            target.as_object_mut().expect("validated map node").remove("stage");
-        }
-    }
-    bands::record_geology_nodes(
-        state,
+    let radius = dynamics::view_radius(state, pkg, &current, true)?;
+    let route = GridRoute {
         pkg,
-        &current,
-        plan.route
-            .iter()
-            .chain(plan.tunnel_exit.iter())
-            .filter(|id| *id != &plan.origin)
-            .filter_map(|id| {
-                if id == last {
-                    Some(plan.base_kind)
-                } else {
-                    map["zones"][map_key]["nodes"][id]["type"].as_i64()
-                }
-            }),
-    )?;
-    crate::rlv2::rogue_6_relics::triggers::record_visit_kinds(
-        state, pkg, plan.route.iter().chain(plan.tunnel_exit.iter())
-            .filter(|id| *id != &plan.origin)
-            .filter_map(|id| if id == last {
-                Some(plan.base_kind)
-            } else {
-                map["zones"][map_key]["nodes"][id]["type"].as_i64()
-            }),
-    )?;
-    for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
-        let kind = if id == last { Some(plan.kind) } else { map["zones"][map_key]["nodes"][id]["type"].as_i64() };
-        if let Some(kind) = kind {
-            super::super::monthly::visit_node(state, pkg, kind);
-        }
-    }
-    let mut changed = BTreeSet::from([last.to_string()]);
-    let mut passed = BTreeSet::from([plan.origin.as_str()]);
-    passed.extend(plan.route.iter().map(String::as_str));
-    passed.remove(last);
-    for id in passed {
-        let map_node = &mut map["zones"][map_key]["nodes"][id];
-        let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
-        let kind = node_kind(map_node, grid_node).unwrap_or(EMPTY_GLADE);
-        if !is_revisitable(kind) && kind != EMPTY_GLADE
-            && !deferred_story(map_node, grid_node)
-            && !(ordinary_zone && weather.is_eye(id))
-        {
-            changed.insert(id.to_string());
-            map_node["type"] = json!(EMPTY_GLADE);
-            map_node["visibility"] = json!(0);
-            if map_node
-                .as_object_mut()
-                .and_then(|node| node.remove("stage"))
-                .is_some()
-            {
-                state.remove_value_with_delta(&[
-                    "rlv2", "current", "map", "zones", map_key, "nodes", id, "stage",
-                ])?;
-            }
-            if grid_node.pointer("/content/savage").is_some() {
-                state.remove_value_with_delta(&[
-                    "rlv2", "current", "module", "gridZone", "zones", module_key, "nodes", id,
-                    "content", "savage",
-                ])?;
-            }
-            grid_node["content"] = json!({});
-            grid_node["state"] = json!(2);
-        }
-    }
-    let mut reveal = BTreeSet::new();
-    let mut rain_ap = false;
-    let opens_scene = current.pointer("/player/pending/0/type").and_then(Value::as_str) == Some("SCENE");
-    for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
-        let map_node = &mut map["zones"][map_key]["nodes"][id];
-        map_node["fts"] = json!(now);
-        let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
-        let kind = if id == last {
-            plan.base_kind
-        } else {
-            node_kind(map_node, grid_node).unwrap_or(EMPTY_GLADE)
-        };
-        if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(GRID_FINISHED) {
-            rain_ap = true;
-        }
-        let next_state = if is_revisitable(kind)
-            && kind != EMPTY_GLADE
-            && (id == last || id == landing || grid_node["state"] == GRID_RECURSIVE)
-        {
-            GRID_RECURSIVE
-        } else if id == last && opens_scene {
-            // PC 2.7.91 的 CheckPending 按重载后的节点类型开页，FINISHED 会把事件节点视为林间空地。
-            GRID_NOT_REACHED
-        } else {
-            GRID_FINISHED
-        };
-        if grid_node["state"].as_i64() != Some(next_state) {
-            grid_node["state"] = json!(next_state);
-            changed.insert(id.clone());
-        }
-        reveal.insert(id.clone());
-        if kind == RAIN_VIEW {
-            let nodes = map["zones"][map_key]["nodes"]
-                .as_object()
-                .expect("validated map nodes");
-            reveal.extend(dynamics::nearby(nodes, id, radius).cloned());
-        } else {
-            reveal.extend(
-                dynamics::neighbours(map_node)
-                    .filter(|neighbour| !weather.blocks_natural_reveal(neighbour)),
-            );
-        }
-    }
-    if let Some(ap) = rain_ap.then(|| watchtower_ap(pkg)).flatten() {
-        current["module"]["gridZone"]["stepRemain"] = json!(plan.remaining_ap.saturating_add(ap));
-    }
-    for id in reveal {
-        if let Some(map_node) = map["zones"][map_key]["nodes"].get_mut(&id) {
-            map_node["visibility"] = json!(0);
-        }
-    }
-    if plan
-        .vehicle
-        .as_ref()
-        .is_some_and(|vehicle| vehicle.change_kind.is_some())
-    {
-        let content = if is_shop(plan.kind) {
-            json!({"shop": {"goods": []}})
-        } else {
-            json!({})
-        };
-        current["module"]["gridZone"]["zones"][module_key]["nodes"][last]["content"] = content;
-        map["zones"][map_key]["nodes"][last]["type"] = json!(plan.kind);
-    }
-    if let Some(exit) = &plan.tunnel_exit {
-        changed.insert(exit.clone());
-    }
-    if plan.route.iter().any(|id| id != &plan.origin) {
-        dynamics::step_bandits(
-            state,
-            pkg,
-            &mut map,
-            &mut current["module"],
-            map_key,
-            landing,
-            now,
-            &mut changed,
-        )?;
-        if !ordinary_zone {
-            let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
-            refresh_blind_spot(state, &detail, plan, &mut map, &mut current["module"], now, &mut changed)?;
-        }
-    }
-    changed.extend(reveal_walkable(state, &mut map, &current["module"], map_key, landing, &weather));
-    if plan.vehicle.is_some() {
-        let nodes = map["zones"][map_key]["nodes"]
-            .as_object_mut()
-            .expect("validated map nodes");
-        let move_seed = seed(
-            now,
-            "rogue_6",
-            &format!("band-vehicle|{zone}|{}|{landing}", plan.origin),
-        );
-        for id in bands::vehicle_reveals(pkg, &current, nodes, move_seed) {
-            nodes[&id]["visibility"] = json!(0);
-            changed.insert(id);
-        }
-    }
-    let revealed: Vec<_> = plan
-        .hidden_before
-        .iter()
-        .filter(|id| map["zones"][map_key]["nodes"][*id]["visibility"].as_i64() == Some(0))
-        .cloned()
-        .collect();
-    let reveals = revealed.len() as i64;
-    changed.extend(revealed);
-    let mut player = current["player"].take();
-    let mut trace = player["trace"]
-        .as_array_mut()
-        .map(std::mem::take)
-        .unwrap_or_default();
-    if plan.opens_event() {
-        // 通用终点已追加落点；用完整实际路线替换这一条。
-        trace.pop();
-    }
-    trace.extend(plan.route.iter().chain(plan.tunnel_exit.iter()).map(|id| {
-        let position = &map["zones"][map_key]["nodes"][id]["pos"];
-        json!({"zone": zone, "position": position})
-    }));
-    player["trace"] = Value::Array(trace);
-    if plan.tunnel_exit.is_some() {
-        player["cursor"]["position"] = map["zones"][map_key]["nodes"][landing]["pos"].clone();
-    }
-    current["map"] = map;
-    current["player"] = player.clone();
-    let mut pushes = scrap::movement_effects(
-        state,
-        pkg,
-        &mut current,
-        &mut player,
+        plan,
         now,
-        plan.kind,
-        plan.route.len() as i64,
-        reveals,
-        plan.vehicle
-            .as_ref()
-            .map(|vehicle| vehicle.inst_id.as_str()),
-    )?;
-    if ordinary_zone {
-        crate::rlv2::rogue_6_mechanics::weather_move(
-            pkg,
-            &mut current,
-            &mut player,
-            &mut weather,
-            plan.route
-                .iter()
-                .chain(plan.tunnel_exit.iter())
-                .filter(|id| *id != &plan.origin)
-                .map(String::as_str),
-        )?;
-    }
-    let closed = crate::rlv2::exploration::shop_closed(&crate::rlv2::catalog::loaded(pkg)?.columns, state, "rogue_6", plan.kind);
-    if !closed {
-        pushes.extend(crate::rlv2::rogue_6_relics::triggers::shop_visit(
-            state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
-        )?);
-    }
-    crate::rlv2::rogue_6_relics::triggers::dynamic_layers(state, pkg, &mut current);
-    if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop").filter(|_| !closed) {
-        // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
-        let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
-        super::super::shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, shop);
-        super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
-        super::super::shop::project_rogue_6_shelf(&mut current, map_key, last, shop);
-    }
-    changed.extend(
-        plan.hidden_before
-            .iter()
-            .filter(|id| {
-                current["map"]["zones"][map_key]["nodes"][*id]["visibility"].as_i64() == Some(0)
-            })
-            .cloned(),
-    );
-    bands::project_geology(state, pkg, &mut current);
-    bands::on_zone_revealed(state, pkg, &current, &mut player, zone, &current["map"])?;
-    if plan.vehicle.as_ref().is_some_and(|vehicle| vehicle.random) {
-        pushes.push(push::empty("rlv2VehicleRandMove"));
-    }
-    pushes.push(push::node_arrive(plan.kind));
-    pushes.push(push::node_change(changed));
-    crate::rlv2::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
-    scrap::removal_delta(state, &current)?;
-    state.save_part("map", current["map"].take())?;
-    state.save_part("module", current["module"].take())?;
-    state.save_part("player", player)?;
-    if let Some(inventory) = current.get_mut("inventory") {
-        state.save_part("inventory", inventory.take())?;
-    }
-    Ok(pushes)
+        last,
+        landing,
+        ordinary_zone,
+        weather,
+    };
+    let mut draft = RouteDraft {
+        state,
+        current,
+        map,
+        changed: BTreeSet::from([last.to_string()]),
+    };
+    route.record_visits(&mut draft)?;
+    route.clear_passed(&mut draft)?;
+    route.traverse(&mut draft, radius);
+    let reveals = route.refresh_zone(&mut draft)?;
+    route.arrive(draft, reveals)
 }
 
 // 黑潭不是常规区域切换，进出时都保留不可携带至下一区域的加工品。
