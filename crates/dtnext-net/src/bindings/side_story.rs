@@ -1,13 +1,19 @@
-    use dtnext_contract::request;
-    use dtnext_shard::player_ops::side_story::{
-        Act25SideCommand, Act27SideCommand, Act29SideCommand, Act35SideCommand, Act42SideCommand,
-        Act44SideCommand, Act45SideAction, Act54SideCommand,
-    };
+pub(crate) mod act17side;
+pub(crate) mod act25side;
+pub(crate) mod act38side;
+pub(crate) mod act45side;
+pub(crate) mod firework_workshop;
 
-    use super::PlayerResponse;
-    use crate::server::PostContext;
+use dtnext_contract::request;
+use dtnext_shard::player_ops::side_story::{
+    Act27SideCommand, Act29SideCommand, Act35SideCommand, Act42SideCommand, Act44SideCommand,
+    Act54SideCommand,
+};
 
-    macro_rules! side_story_bindings {
+use super::PlayerResponse;
+use crate::server::PostContext;
+
+macro_rules! side_story_bindings {
     ($(
         $module:ident => $family:ident { $id:ident: $req:ident.$wire_id:ident, $op:ident } {
             $( $action:ident: $parser:ident => $command:expr; )+
@@ -28,15 +34,6 @@
 }
 
     side_story_bindings! {
-        act25side => Act25Side { edition: req.act_id, command } {
-            daily_refresh: Act25sideDailyRefreshRequest => Act25SideCommand::DailyRefresh;
-            harvest: Act25sideDailyHarvestRequest => Act25SideCommand::Harvest;
-            investigate: Act25sideResearchRequest =>
-                Act25SideCommand::Investigate(req.area_id);
-            finish_investigation: Act25sideFinishInvestigationRequest =>
-                Act25SideCommand::FinishInvestigation(req.area_id);
-        }
-
         act27side => Act27Side { activity_id: req.activity_id, command } {
             next_day: GroceryNextDayRequest => Act27SideCommand::NextDay;
             sale_start: GroceryStartSaleRequest => Act27SideCommand::Start;
@@ -91,11 +88,6 @@
             select_choice: InformantSelectChoiceRequest =>
                 Act44SideCommand::SelectChoice { index: req.index };
             use_insight: InformantUseInsightRequest => Act44SideCommand::UseInsight;
-        }
-
-        act45side => Act45Side { activity_id: req.activity_id, action } {
-            confirm_char: Act45SideConfirmCharRequest => Act45SideAction::ConfirmChar;
-            confirm_mail: Act45SideConfirmMailRequest => Act45SideAction::ConfirmMail;
         }
 
         act54side => Act54Side { activity_id: req.activity_id, command } {

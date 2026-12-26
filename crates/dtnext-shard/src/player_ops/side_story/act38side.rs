@@ -1,7 +1,6 @@
-use super::FireworkWorkshopCommand;
-use dtnext_rules::act38side::{self, workshop};
+use dtnext_rules::act38side;
 
-use crate::{persist, response, ShardError, ShardWorker};
+use crate::{persist, ShardError, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act38side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -12,27 +11,5 @@ impl ShardWorker {
             dtnext_rules::template_shop::refresh_firework_exchange(&mut player.player)?;
             Ok(())
         })
-    }
-}
-
-activity_operation! {
-    impl FireworkWorkshopCommand
-    [OP_ACT38SIDE, "烟花装配工坊内容包不可用"] |player, package, uid, now, command| {
-        let action = match &command {
-            FireworkWorkshopCommand::ChangeAnimal(animal) => workshop::Action::ChangeAnimal(animal),
-            FireworkWorkshopCommand::SaveSlots(slots) => workshop::Action::SaveSlots(slots),
-        };
-        workshop::apply(&mut player.player, package, now, action)?;
-        let delta = player.take_delta_part();
-        let body = match &command {
-            FireworkWorkshopCommand::ChangeAnimal(animal) => {
-                let animal = serde_json::to_vec(animal)?;
-                response::firework_change_animal_body(&animal, delta.as_bytes())
-            }
-            FireworkWorkshopCommand::SaveSlots(_) => {
-                response::firework_save_plate_slots_body(delta.as_bytes())
-            }
-        };
-        Ok(body)
     }
 }

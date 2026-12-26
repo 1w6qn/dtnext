@@ -1,15 +1,12 @@
 use dtnext_contract::{request, response};
 use dtnext_rules::act38side::{self, CompletePuzzle, GetInfo, PlateSlot, PuzzleInfo, UseHint};
 use dtnext_rules::GrantedItem;
-use dtnext_shard::{PlayerUpdate, UpdatePolicy, OP_ACT38SIDE};
+use dtnext_shard::player_ops::side_story::FIREWORK_UPDATE;
+use dtnext_shard::PlayerUpdate;
 use serde_json::{to_vec, Value};
 
-use super::PlayerResponse;
-use crate::server::bad_request;
-use crate::server::PostContext;
-
-const FIREWORK_UPDATE: UpdatePolicy =
-    UpdatePolicy::ordinary(OP_ACT38SIDE, "烟花筹委会内容包不可用");
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
 
 crate::bindings::player_commands! {
     get_info(request: request::FireworkPuzzleGetInfoRequest) =>

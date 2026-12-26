@@ -44,11 +44,7 @@ pub use activities::{
     attendance::{activity_checkin, backflow, open_server},
     events::{act3d0, act5d0, act9d0, act11d0, act12d6, act13d5, act42d0, act_dp, mainline_clue, mainss},
     shared::template_trap,
-    side_story::{
-        act12side, act13side, act17side, act19side, act20side, act21side, act24side,
-        act25side, act27side, act29side, act32side, act35side, act36side, act38side,
-        act42side, act44side, act45side, act46side, act54side, act55side,
-    },
+    side_story::*,
     standalone::{april_fool, arcade, arkodc, default_activity, halfidle},
 };
 pub use open_server::{

@@ -4,6 +4,7 @@ use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
+use crate::PlayerEdit;
 
 pub(crate) const ID: &str = "act45side";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -16,6 +17,11 @@ const PLATFORM_PATH: [&str; 4] = ["activity", TYPE, ID, "platformUnlock"];
 const LOCKED: i64 = 0;
 const UNLOCK: i64 = 1;
 const ACCEPTED: i64 = 2;
+
+pub struct Command {
+    pub activity_id: String,
+    pub action: Action,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
@@ -186,13 +192,14 @@ pub fn refresh_for_sync(state: &mut PlayerState, package: &Package, now: i64) ->
 }
 
 pub fn apply(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    action: Action,
+    command: Command,
 ) -> RuleResult<Vec<GrantedItem>> {
-    RuleError::reject_if(id != ID || !active(package, now, false) || !entered(state), "无忧梦呓演出大厅当前未开放")?;
+    let state = player.state;
+    let Command { activity_id, action } = command;
+    RuleError::reject_if(activity_id != ID || !active(package, now, false) || !entered(state), "无忧梦呓演出大厅当前未开放")?;
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let data = detail(package).ok_or_else(invalid)?;
     let initialized = state.contains(&PLATFORM_PATH);

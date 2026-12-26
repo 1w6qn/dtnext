@@ -3,11 +3,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::activity::retro;
 use super::{battle, content, entry_unlocked, passed, PlateSlot, Unlocks, ENTRY_STAGE};
-
-pub enum Action<'a> {
-    SaveSlots(&'a [PlateSlot]),
-    ChangeAnimal(&'a str),
-}
+use crate::PlayerEdit;
 
 pub(super) fn available(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     content::edition_at(package, now, false).is_some()
@@ -125,49 +121,65 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult<
     Ok(unlocks)
 }
 
-pub fn apply(state: &mut PlayerState, package: &Package, now: i64, action: Action<'_>) -> RuleResult {
+fn open<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> RuleResult<Record<'a>> {
     if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) || !available(state, package, now) {
         return Err(RuleError::bad_request("通关 PV-TR-1 后解锁装配工坊"));
     }
-    let config = table(package)?;
-    match action {
-        Action::SaveSlots(slots) => {
-            let max_slots = config
-                .table("ConstData")
-                .and_then(|row| row.i64("MaxFireworkNum"))
-                .and_then(|count| usize::try_from(count).ok())
-                .filter(|&count| count > 0).or_internal("装配工坊槽位配置无效")?;
-            RuleError::reject_if(slots.len() > max_slots, "烟花设计超出槽位上限")?;
-            let plates = definitions(config, "PlateData")?;
-            let mut seen = HashSet::new();
-            for slot in slots {
-                let plate = plates.records()
-                    .find(|row| row.str("Key") == Some(slot.id.as_str()))
-                    .and_then(|entry| entry.table("Value"))
-                    .or_bad_request("烟花样片不存在")?;
-                let valid = plate.require_bool("IsCraft")?
-                    && (unlocked(state, plate) || state.contains(&["firework", "plate", "unlock", &slot.id]))
-                    && plate.list("PlateContents").is_some_and(|contents| {
-                        usize::try_from(slot.idx).is_ok_and(|idx| idx < contents.len())
-                    });
-                RuleError::reject_if(!valid, "样片尚未解锁或旋转角度无效")?;
-                RuleError::reject_if(!seen.insert((&slot.id, slot.idx)), "烟花设计含重复样片")?;
-            }
-            refresh_pending(state, package)?;
-            state.set_value(&["firework", "plate", "slots"], json!(slots))?;
-        }
-        Action::ChangeAnimal(id) => {
-            let animals = definitions(config, "AnimalData")?;
-            let available = animals.records()
-                .find(|row| row.str("Key") == Some(id))
-                .and_then(|entry| entry.table("Value"))
-                .is_some_and(|row| {
-                    unlocked(state, row) || state.contains(&["firework", "animal", "unlock", id])
-                });
-            RuleError::reject_if(!available, "兽主装药尚未解锁")?;
-            refresh_pending(state, package)?;
-            state.set_value(&["firework", "animal", "select"], json!(id))?;
-        }
+    table(package)
+}
+
+pub fn save_slots(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    slots: Vec<PlateSlot>,
+) -> RuleResult {
+    let state = player.state;
+    let config = open(state, package, now)?;
+    let max_slots = config
+        .table("ConstData")
+        .and_then(|row| row.i64("MaxFireworkNum"))
+        .and_then(|count| usize::try_from(count).ok())
+        .filter(|&count| count > 0)
+        .or_internal("装配工坊槽位配置无效")?;
+    RuleError::reject_if(slots.len() > max_slots, "烟花设计超出槽位上限")?;
+    let plates = definitions(config, "PlateData")?;
+    let mut seen = HashSet::new();
+    for slot in &slots {
+        let plate = plates.records()
+            .find(|row| row.str("Key") == Some(slot.id.as_str()))
+            .and_then(|entry| entry.table("Value"))
+            .or_bad_request("烟花样片不存在")?;
+        let valid = plate.require_bool("IsCraft")?
+            && (unlocked(state, plate) || state.contains(&["firework", "plate", "unlock", &slot.id]))
+            && plate.list("PlateContents").is_some_and(|contents| {
+                usize::try_from(slot.idx).is_ok_and(|idx| idx < contents.len())
+            });
+        RuleError::reject_if(!valid, "样片尚未解锁或旋转角度无效")?;
+        RuleError::reject_if(!seen.insert((&slot.id, slot.idx)), "烟花设计含重复样片")?;
     }
+    refresh_pending(state, package)?;
+    state.set_value(&["firework", "plate", "slots"], json!(slots))?;
     Ok(())
+}
+
+pub fn change_animal(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    id: String,
+) -> RuleResult<String> {
+    let state = player.state;
+    let config = open(state, package, now)?;
+    let animals = definitions(config, "AnimalData")?;
+    let available = animals.records()
+        .find(|row| row.str("Key") == Some(id.as_str()))
+        .and_then(|entry| entry.table("Value"))
+        .is_some_and(|row| {
+            unlocked(state, row) || state.contains(&["firework", "animal", "unlock", &id])
+        });
+    RuleError::reject_if(!available, "兽主装药尚未解锁")?;
+    refresh_pending(state, package)?;
+    state.set_value(&["firework", "animal", "select"], json!(id))?;
+    Ok(id)
 }

@@ -15,6 +15,7 @@ use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
+use crate::PlayerEdit;
 
 pub(crate) const ORIGINAL: &str = "act17side";
 pub(crate) const REISSUE: &str = "act17sre";
@@ -41,6 +42,11 @@ const FAVOR_BONUS_CHARS: [&str; 4] = [
 pub struct TechBranch {
     pub tech_tree_id: String,
     pub branch_id: String,
+}
+
+pub struct Command {
+    pub group_id: String,
+    pub action: Action,
 }
 
 pub enum Action {
@@ -84,10 +90,9 @@ pub enum Action {
     },
 }
 
-#[derive(Default)]
-pub struct Outcome {
-    pub items: Option<Vec<Value>>,
-    pub landmark: Option<String>,
+pub enum Outcome {
+    Progress { landmark: Option<String> },
+    Treasure(Vec<Value>),
 }
 
 pub(crate) fn is_stage(stage: &str) -> bool {
@@ -848,13 +853,14 @@ fn open_treasure(
 }
 
 pub fn apply(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    group_id: &str,
-    action: Action,
+    command: Command,
 ) -> RuleResult<Outcome> {
-    let group = Group::load(package, group_id)?.or_bad_request("愚人号入口不存在")?;
+    let state = player.state;
+    let Command { group_id, action } = command;
+    let group = Group::load(package, &group_id)?.or_bad_request("愚人号入口不存在")?;
     let claiming = matches!(action, Action::Treasure { .. });
     let advances_medals = matches!(
         action,
@@ -868,7 +874,7 @@ pub fn apply(
         return Err(RuleError::bad_request("愚人号入口未开放"));
     }
     refresh_group(state, package, &group, now)?;
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome::Progress { landmark: None };
     match action {
         Action::Discover { place } => {
             let zone = place_zone(&group, &place)?;
@@ -883,9 +889,9 @@ pub fn apply(
             require_node(state, &group, package, now, &place, &node)?;
             let landmark = group.landmarks.get(node.as_str());
             if step(state, "nodes", &node) < DONE {
-                outcome.landmark = landmark
-                    .and_then(|row| row.str("LandmarkId"))
-                    .map(str::to_owned);
+                outcome = Outcome::Progress {
+                    landmark: landmark.and_then(|row| row.str("LandmarkId")).map(str::to_owned),
+                };
             }
             if landmark.is_some()
                 || group.nodes[node.as_str()].i64("NodeType") == Some(ENDING)
@@ -912,7 +918,7 @@ pub fn apply(
             node,
             treasure,
         } => {
-            outcome.items = Some(open_treasure(
+            outcome = Outcome::Treasure(open_treasure(
                 state, package, now, &group, &place, &node, &treasure,
             )?);
         }

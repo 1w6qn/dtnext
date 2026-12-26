@@ -1,6 +1,6 @@
-use dtnext_rules::act45side::{self, Action};
+use dtnext_rules::act45side;
 
-use crate::{persist, response, ShardError, ShardWorker};
+use crate::{persist, ShardError, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act45side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -14,22 +14,5 @@ impl ShardWorker {
                 dtnext_rules::mission::refresh_act45side_missions(state, package, now)
             },
         )
-    }
-}
-
-activity_operation! {
-    Act45Side { activity_id: String, action: Action }
-    [OP_ACT45SIDE, "无忧梦呓活动内容包不可用"] |player, package, uid, now| {
-        let activity_id = activity_id.as_str();
-        let rewards = act45side::apply(&mut player.player, package, now, activity_id, action)?;
-        let delta = player.take_delta_part();
-        let body = match action {
-            Action::ConfirmChar => response::act45side_confirm_char_body(delta.as_bytes()),
-            Action::ConfirmMail => response::act45side_confirm_mail_body(
-                &serde_json::to_vec(&rewards)?,
-                delta.as_bytes(),
-            ),
-        };
-        Ok(body)
     }
 }

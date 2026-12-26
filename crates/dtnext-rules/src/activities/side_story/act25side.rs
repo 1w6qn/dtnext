@@ -3,6 +3,7 @@ use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
 use crate::reset::latest_game_day_start;
+use crate::PlayerEdit;
 use dtnext_data::record::{key_values, strings};
 use dtnext_rules_core::activity::{tables::{detail_entries, verified_basic}, window::validated_times};
 use dtnext_rules_core::prelude::*;
@@ -215,19 +216,23 @@ struct ActiveMissions {
     missions: BTreeMap<String, String>,
 }
 
-pub enum Command {
+pub struct Command {
+    pub edition: String,
+    pub action: Action,
+}
+
+pub enum Action {
     DailyRefresh,
     Harvest,
     Investigate(String),
     FinishInvestigation(String),
 }
 
-#[derive(Default)]
-pub struct Response {
-    pub token_delta: i64,
-    pub reach_recv_max: bool,
-    pub items: Vec<GrantedItem>,
-    pub additional_items: Vec<GrantedItem>,
+pub enum Outcome {
+    DailyRefresh { token_delta: i64, reach_recv_max: bool },
+    Harvest { items: Vec<GrantedItem>, additional_items: Vec<GrantedItem> },
+    InvestigationStarted,
+    InvestigationFinished(Vec<GrantedItem>),
 }
 
 fn load<T: for<'a> Deserialize<'a> + Default>(value: Option<Value>) -> RuleResult<T> {
@@ -347,23 +352,22 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
 }
 
 pub fn execute(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    edition: &str,
     command: Command,
-) -> RuleResult<Response> {
+) -> RuleResult<Outcome> {
+    let state = player.state;
+    let edition = command.edition.as_str();
     if content::edition_at(package, now, true) != Some(edition) || !cleared(state, ENTRY) {
         return Err(RuleError::bad_request("专项调查尚未开放"));
     }
     let tables = tables(package);
     let data = tables.0.get(edition).or_bad_request("当前内容包缺少孤星专项调查表")?;
     let (mut progress, mut private, _) = sync(state, edition, data, now)?;
-    let mut response = Response::default();
-    let claimed = matches!(command, Command::FinishInvestigation(_));
-    match command {
-        Command::DailyRefresh => {
-            if progress.daily_token_refresh {
+    let outcome = match command.action {
+        Action::DailyRefresh => {
+            let token_delta = if progress.daily_token_refresh {
                 let delta = data
                     .daily
                     .min(data.token_limit - progress.investigative_token)
@@ -373,22 +377,28 @@ pub fn execute(
                 progress.token_recv_cnt += delta;
                 private.token_day = Some(latest_game_day_start(now));
                 progress.daily_token_refresh = false;
-                response.token_delta = delta;
+                delta
+            } else {
+                0
+            };
+            Outcome::DailyRefresh {
+                token_delta,
+                reach_recv_max: limit_reached(&progress, data),
             }
-            response.reach_recv_max = limit_reached(&progress, data);
         }
-        Command::Harvest => {
+        Action::Harvest => {
             let (count, additional) = harvest::collect(&mut progress.incremenal_game, now);
-            response.items =
+            let items =
                 crate::grant_rewards(state, Some(package), now, &[data.harvest.bundle(count)])?;
-            response.additional_items = crate::grant_rewards(
+            let additional_items = crate::grant_rewards(
                 state,
                 Some(package),
                 now,
                 &[data.harvest.bundle(additional)],
             )?;
+            Outcome::Harvest { items, additional_items }
         }
-        Command::Investigate(id) => {
+        Action::Investigate(id) => {
             RuleError::reject_if(now > data.end || progress.investigative_token < data.cost, "授权调查许可不足或作战已结束")?;
             let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
             let mission = data
@@ -415,8 +425,9 @@ pub fn execute(
                 },
             );
             progress.investigative_token -= data.cost;
+            Outcome::InvestigationStarted
         }
-        Command::FinishInvestigation(id) => {
+        Action::FinishInvestigation(id) => {
             let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
             let mission = data
                 .areas
@@ -438,7 +449,7 @@ pub fn execute(
                 .iter()
                 .map(|reward| reward.bundle(1))
                 .collect();
-            response.items = crate::grant_rewards(state, Some(package), now, &rewards)?;
+            let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
             area.missions
                 .get_mut(&mission.id)
                 .expect("finished mission")
@@ -449,13 +460,14 @@ pub fn execute(
                     progress.buff.push(buff.clone());
                 }
             }
+            Outcome::InvestigationFinished(items)
         }
-    }
+    };
     save(state, edition, data, progress, private)?;
-    if claimed {
+    if matches!(outcome, Outcome::InvestigationFinished(_)) {
         settle_activity_medals(state, package, now, ActivityScope::LoneTrail)?;
     }
-    Ok(response)
+    Ok(outcome)
 }
 
 pub(crate) fn prepare_battle(
