@@ -1,7 +1,8 @@
-//! Draw command: validate price and pool before applying pity and real grants.
+mod cost;
+mod payment;
 
 use super::*;
-use dtnext_rules_core::{random, reset};
+use dtnext_rules_core::random;
 
 struct LinkageWell {
     threshold: i64,
@@ -62,24 +63,6 @@ fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<bool> 
         && !non_hit.is_some_and(|misses| {
             previous_count == next - 1 && misses >= 0 && misses < previous_count
         }))
-}
-
-/// 限定池每日免费次数按国服游戏日刷新，窗口与实际抽取共用最后开放秒。
-fn refresh_limit_free(
-    state: &mut PlayerState,
-    tables: &GachaTables,
-    pool_id: &str,
-    now: i64,
-) -> RuleResult {
-    let free = some_or!(tables.free.get(pool_id), return Ok(()));
-    let day = reset::game_day_key(now);
-    if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
-        return Ok(());
-    }
-    let count = if free.available(now) { free.count } else { 0 };
-    ext_set_i64(state, &["gacha", "limit", pool_id, "freeDay"], day)?;
-    state.set_i64(&["gacha", "limit", pool_id, "leastFree"], count)?;
-    Ok(())
 }
 
 fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> RuleResult {
@@ -324,228 +307,22 @@ pub enum Draw<'a> {
     Ten(&'a [(String, i64)]),
 }
 
-struct Cost<'a> {
-    id: &'a str,
-    ty: &'a str,
-    count: i64,
-}
-
-impl<'a> Cost<'a> {
-    fn ticket(ty: &'a str, count: i64) -> Self {
-        Self { id: ty, ty, count }
-    }
-
-    fn item(package: &'a Package, id: &'a str, count: i64) -> RuleResult<Self> {
-        let ty = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, id)
-            .and_then(|record| record.enum_name("ItemType", ITEM_TYPE_ENUM))
-            .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
-        Ok(Self { id, ty, count })
+impl Draw<'_> {
+    fn count(self) -> usize {
+        match self {
+            Self::Single(_) => 1,
+            Self::Ten(_) => 10,
+        }
     }
 }
 
-fn combined_costs<'a>(
-    package: &'a Package,
-    tables: &GachaTables,
-    pool: &PoolInfo,
-    now: i64,
-    items: &'a [(String, i64)],
-) -> RuleResult<Vec<Cost<'a>>> {
-    RuleError::reject_if(items.is_empty(), "使用组合券或道具十连时必须提供 itemList")?;
-    // 按首次出现顺序合并，避免同一物品分项校验通过后总余额不足。
-    let mut merged: Vec<(&str, i64)> = Vec::with_capacity(items.len());
-    for (id, count) in items {
-        RuleError::reject_if(*count <= 0, "抽卡道具数量必须为正")?;
-        if let Some((_, total)) = merged.iter_mut().find(|(key, _)| *key == id.as_str()) {
-            *total = total.saturating_add(*count);
-        } else {
-            merged.push((id, *count));
-        }
+impl PoolInfo {
+    fn is_classic(&self) -> bool {
+        matches!(
+            self.rule_type.as_str(),
+            "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
+        )
     }
-    let mut tickets = 0i64;
-    let mut shards = 0i64;
-    let mut costs = Vec::with_capacity(merged.len());
-    for (id, count) in merged {
-        let cost = Cost::item(package, id, count)?;
-        match cost.ty {
-            "DIAMOND_SHD" => shards = shards.saturating_add(count),
-            "TKT_GACHA" | "CLASSIC_TKT_GACHA" | "LINKAGE_TKT_GACHA" | "EXCLUSIVE_TKT_GACHA" => {
-                tickets = tickets.saturating_add(count);
-            }
-            "TKT_GACHA_10"
-            | "CLASSIC_TKT_GACHA_10"
-            | "LINKAGE_TKT_GACHA_10"
-            | "EXCLUSIVE_TKT_GACHA_10"
-            | "LIMITED_TKT_GACHA_10" => {
-                if cost.ty == "LIMITED_TKT_GACHA_10" {
-                    tables.check_limited_ticket(pool, id, now)?;
-                }
-                tickets = tickets.saturating_add(count.saturating_mul(10));
-            }
-            _ => return Err(RuleError::bad_request(format!("物品不可用于抽卡：{id}"))),
-        };
-        costs.push(cost);
-    }
-    let missing = 10_i64.saturating_sub(tickets).max(0);
-    let enough = if shards == 0 {
-        missing == 0
-    } else {
-        let price = pool.price.or_internal("内容包缺少有效的寻访单价")?;
-        i128::from(shards) >= i128::from(missing) * i128::from(price)
-    };
-    RuleError::reject_if(!enough, "十连所付抽卡券不足 10 抽")?;
-    Ok(costs)
-}
-
-fn valid_tickets(
-    state: &mut PlayerState,
-    item_id: &str,
-    now: i64,
-) -> RuleResult<Vec<consumable::Instance>> {
-    let mut seen = HashSet::new();
-    let mut instances = Vec::new();
-    for key in state
-        .object_keys(&["consumable", item_id])
-        .unwrap_or_default()
-    {
-        let id = key
-            .parse::<i32>()
-            .map_err(|_| RuleError::bad_request("寻访券实例键不是有效 Int32"))?;
-        RuleError::reject_if(!seen.insert(id), "寻访券实例编号重复")?;
-        let count = state.get_i64_or_zero(&["consumable", item_id, &key, "count"]);
-        let ts = state.get_i64_or_zero(&["consumable", item_id, &key, "ts"]);
-        if count > 0 && (ts < 0 || ts > now) {
-            instances.push(consumable::Instance { id, key, ts, count });
-        }
-    }
-    // 客户端按 ts 升序使用有效实例，同期限按实例编号排序。
-    instances.sort_unstable_by_key(|instance| (instance.ts, instance.id));
-    Ok(instances)
-}
-
-fn pay_draw(
-    state: &mut PlayerState,
-    package: &Package,
-    tables: &GachaTables,
-    pool: &PoolInfo,
-    now: i64,
-    use_tkt: i64,
-    draw: Draw<'_>,
-) -> RuleResult {
-    use Draw::{Single, Ten};
-    let ten = matches!(draw, Ten(_));
-    let costs = match (draw, use_tkt) {
-        (_, gacha_type::DIAMOND) => vec![Cost {
-            id: DIAMOND_SHARD_ID,
-            ty: "DIAMOND_SHD",
-            count: pool
-                .price
-                .or_internal("内容包缺少有效的寻访单价")?
-                .checked_mul(if ten { 10 } else { 1 })
-                .or_internal("寻访费用溢出")?,
-        }],
-        (Single(_), gacha_type::SINGLE_TICKET) => vec![Cost::ticket("TKT_GACHA", 1)],
-        (Single(_), gacha_type::LIMIT_SINGLE) => vec![Cost::ticket("LIMITED_FREE_GACHA", 1)],
-        (Single(_), gacha_type::CLASSIC_SINGLE) => vec![Cost::ticket("CLASSIC_TKT_GACHA", 1)],
-        (Single(item_id), gacha_type::USE_ITEM) => {
-            let id = item_id
-                .filter(|id| !id.is_empty())
-                .or_bad_request("使用道具抽卡时必须提供 itemId")?;
-            vec![Cost::item(package, id, 1)?]
-        }
-        (Ten(_), gacha_type::TEN_TICKET) => vec![Cost::ticket("TKT_GACHA_10", 1)],
-        (Ten(_), gacha_type::TEN_SINGLE_TKT) => vec![Cost::ticket("TKT_GACHA", 10)],
-        (Ten(_), gacha_type::CLASSIC_TEN) => vec![Cost::ticket("CLASSIC_TKT_GACHA_10", 1)],
-        (Ten(_), gacha_type::CLASSIC_TEN_SINGLE) => vec![Cost::ticket("CLASSIC_TKT_GACHA", 10)],
-        (Ten(items), gacha_type::COMBINE_TEN | gacha_type::USE_ITEM) => {
-            combined_costs(package, tables, pool, now, items)?
-        }
-        (Single(_), other) => {
-            return Err(RuleError::bad_request(format!(
-                "不支持的抽卡类型：{other}（单抽入口）"
-            )));
-        }
-        (Ten(_), other) => {
-            return Err(RuleError::bad_request(format!(
-                "不支持的抽卡类型：{other}（十连入口）"
-            )));
-        }
-    };
-    validate_payment(tables, pool, now, use_tkt, &costs, ten)?;
-
-    enum Debit<'a> {
-        Free(i64),
-        Ticket {
-            item: &'a str,
-            key: String,
-            left: i64,
-        },
-        Resource(Resource<'a>, &'a str, i64),
-    }
-
-    let free_path = ["gacha", "limit", &pool.pool_id, "leastFree"];
-    let mut plan = Vec::with_capacity(costs.len());
-    for cost in costs {
-        if cost.ty == "LIMITED_FREE_GACHA" {
-            let available = state.get_i64_or_zero(&free_path);
-            RuleError::reject_if(available < cost.count, "资源不足，无法抽卡")?;
-            plan.push(Debit::Free(available - cost.count));
-            continue;
-        }
-        // 自动十连优先用一张本池限定券，未指定实例且无可用限定券时再扣普通十连券。
-        let auto_ten = use_tkt == gacha_type::TEN_TICKET;
-        let ticket = if auto_ten {
-            let mut held = None;
-            for item in tables.limited_ten_tickets(pool, now) {
-                let instances = valid_tickets(state, item, now)?;
-                if !instances.is_empty() {
-                    held = Some((item, instances));
-                    break;
-                }
-            }
-            held
-        } else if is_consumable_type(cost.ty) {
-            Some((cost.id, valid_tickets(state, cost.id, now)?))
-        } else {
-            None
-        };
-        if let Some((item, instances)) = ticket {
-            let mut remaining = cost.count;
-            for instance in instances {
-                let take = instance.count.min(remaining);
-                plan.push(Debit::Ticket {
-                    item,
-                    key: instance.key,
-                    left: instance.count - take,
-                });
-                remaining -= take;
-                if remaining == 0 {
-                    break;
-                }
-            }
-            if remaining == 0 {
-                continue;
-            }
-            RuleError::reject_if(!auto_ten, "资源不足，无法抽卡")?;
-        }
-        let resource = Resource::of(cost.ty, cost.id, None);
-        RuleError::reject_if(resource.balance(state) < cost.count, "资源不足，无法抽卡")?;
-        plan.push(Debit::Resource(resource, cost.id, cost.count));
-    }
-    for debit in plan {
-        match debit {
-            Debit::Free(left) => {
-                state.set_i64(&free_path, left)?;
-            }
-            Debit::Ticket { item, key, left } => {
-                state.set_i64(&["consumable", item, &key, "count"], left)?;
-            }
-            Debit::Resource(resource, id, count) => {
-                resource.debit(state, Some((package, now)), id, count)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn validate_pool_window(
@@ -610,60 +387,6 @@ fn validate_draw<'a>(
             .get(&pool.pool_id)
             .or_internal("当期寻访缺少六星概率")?,
     })
-}
-
-fn accepted_unbound_ticket(rule_type: &str, ticket_type: &str, ten: bool) -> bool {
-    match ticket_type {
-        "TKT_GACHA" => true,
-        "TKT_GACHA_10" => ten,
-        "CLASSIC_TKT_GACHA" | "CLASSIC_TKT_GACHA_10" => {
-            matches!(
-                rule_type,
-                "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
-            ) && (ten || ticket_type == "CLASSIC_TKT_GACHA")
-        }
-        _ => false,
-    }
-}
-
-fn validate_payment(
-    tables: &GachaTables,
-    pool: &PoolInfo,
-    now: i64,
-    use_tkt: i64,
-    costs: &[Cost<'_>],
-    ten: bool,
-) -> RuleResult {
-    for cost in costs {
-        match cost.ty {
-            "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
-            // 中坚池也可使用普通券，包括组合十连。
-            kind if accepted_unbound_ticket(&pool.rule_type, kind, ten) => {}
-            "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
-                let available = tables
-                    .free
-                    .get(&pool.pool_id)
-                    .is_some_and(|entry| entry.available(now));
-                RuleError::reject_if(!available, "当前卡池没有可用免费寻访")?;
-            }
-            // 组合支付已按当前卡池和时间匹配限定券。
-            "LIMITED_TKT_GACHA_10" if ten => {}
-            "LINKAGE_TKT_GACHA"
-            | "LINKAGE_TKT_GACHA_10"
-            | "EXCLUSIVE_TKT_GACHA"
-            | "EXCLUSIVE_TKT_GACHA_10" => {
-                let ticket = tables
-                    .bound_tickets
-                    .get(cost.id)
-                    .or_bad_request("定向寻访券缺少有效配置")?;
-                if ticket.pool_id != pool.pool_id || now > ticket.end_time || (!ten && ticket.ten) {
-                    return Err(RuleError::bad_request("寻访券与当前卡池、次数或时间不匹配"));
-                }
-            }
-            _ => return Err(RuleError::bad_request("该物品或券种不可用于本次寻访")),
-        }
-    }
-    Ok(())
 }
 
 fn grant_extra_item_v3(
@@ -765,11 +488,7 @@ fn pull_one_v3(
     if let Some(linkage) = linkage {
         linkage.finish(state, pool, &char_id)?;
     }
-    let classic = matches!(
-        pool.rule_type.as_str(),
-        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
-    );
-    let from = if classic {
+    let from = if pool.is_classic() {
         "CLASSIC"
     } else {
         pool.rule_type.as_str()
@@ -797,7 +516,7 @@ pub fn draw(
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
-    let count = if matches!(draw, Draw::Ten(_)) { 10 } else { 1 };
+    let count = draw.count();
     RuleError::reject_if(
         pool.rule_type == SPECIFIED_SIX && count != 10,
         "本期卫戍寻访仅开放十连",
@@ -805,8 +524,8 @@ pub fn draw(
     let draw_pool = validate_draw(package, tables, state, pool, now)?;
     let shared = prepare_pity_v3(state, tables, pool_id, now)?;
     assert_newbee_quota(state, pool, count as i64)?;
-    refresh_limit_free(state, tables, pool_id, now)?;
-    pay_draw(state, package, tables, pool, now, use_tkt, draw)?;
+    payment::refresh_limit_free(state, tables, pool_id, now)?;
+    draw_pool.pay(state, package, now, use_tkt, draw)?;
     // 初始化目标保障时需要读取抽前的共享保底。
     store_pity_record(state, &shared)?;
     let mut progress = DrawProgress {
