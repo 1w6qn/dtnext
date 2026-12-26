@@ -37,7 +37,7 @@ pub(super) fn buy_furni_good(
         .or_internal("家具商品缺少家具定义")?;
     let (currency, price) = furniture_price(good, cost_type)?;
     StoreOrder {
-        store: "FURNI",
+        store: Store::Standard(ShopListKind::Furni),
         good_id,
         count: buy_count,
         price,
@@ -91,21 +91,16 @@ pub(super) fn buy_furni_group(
         let total = counts.entry(id).or_insert(0i64);
         *total = positive_count(total.checked_add(count).or_bad_request("家具数量溢出")?)?;
     }
-    let mut plan = Vec::new();
+    let mut history = PurchaseHistory::load(state, "FURNI");
+    let mut rewards = Vec::with_capacity(counts.len());
     let mut total = 0i64;
     let mut currency = None;
-    for (id, count) in counts {
+    for (&id, &count) in &counts {
         let good = some_or!(
             open_good(table, "goods", id, now),
             return Ok(BuyOutcome::rejected())
         );
-        if exceeds_avail(
-            state,
-            "FURNI",
-            id,
-            count,
-            field_i64(good, "count").unwrap_or(-1),
-        ) {
+        if history.exceeds(id, count, field_i64(good, "count").unwrap_or(-1)) {
             return Ok(BuyOutcome::rejected());
         }
         let furni = good
@@ -117,7 +112,7 @@ pub(super) fn buy_furni_group(
         total = total
             .checked_add(checked_product(price, count)?)
             .or_bad_request("家具购买总额溢出")?;
-        plan.push((id, furni, count));
+        rewards.push(RewardBundle::new(furni, count, "FURN"));
     }
     if !charge(
         state,
@@ -128,10 +123,12 @@ pub(super) fn buy_furni_group(
     )? {
         return Ok(BuyOutcome::rejected());
     }
+    for (id, count) in counts {
+        history.add(id, count)?;
+    }
+    history.save(state, "FURNI")?;
     let mut items = Vec::new();
-    for (id, furni, count) in plan {
-        record_purchase(state, "FURNI", id, count)?;
-        let reward = RewardBundle::new(furni, count, "FURN");
+    for reward in rewards {
         for item in grant_rewards(state, package, now, &[reward])? {
             merge_item(&mut items, item);
         }
@@ -150,7 +147,9 @@ fn acquire_shop_skin(
     if !skin_exists(package, skin_id) || owns_skin(state, skin_id) || !pay(state)? {
         return Ok(BuyOutcome::rejected());
     }
-    record_purchase(state, "SKIN", good_id, 1)?;
+    let mut history = PurchaseHistory::load(state, "SKIN");
+    history.add(good_id, 1)?;
+    history.save(state, "SKIN")?;
     let reward = RewardBundle::new(skin_id, 1, "CHAR_SKIN");
     Ok(BuyOutcome::accepted(grant_rewards(
         state,
@@ -361,7 +360,8 @@ pub(super) fn buy_gacha_skin_good(
         return Ok(BuyOutcome::rejected())
     );
     let cap = row["count"].i64_or_zero();
-    if exceeds_avail(state, "SKIN", good_id, 1, cap)
+    let mut history = PurchaseHistory::load(state, "SKIN");
+    if history.exceeds(good_id, 1, cap)
         || review_skin_voucher_detail(Some(package), tables, now).is_none()
     {
         return Ok(BuyOutcome::rejected());
@@ -404,7 +404,8 @@ pub(super) fn buy_gacha_skin_good(
     if items.is_empty() {
         return Ok(BuyOutcome::rejected());
     }
-    record_purchase(state, "SKIN", good_id, 1)?;
+    history.add(good_id, 1)?;
+    history.save(state, "SKIN")?;
     Ok(BuyOutcome {
         accepted: true,
         items,

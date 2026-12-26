@@ -148,7 +148,7 @@ fn apply_equipment(
     let Some(operator) = char_row(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    let Some(profile) = ProfileRow::for_equipment(operator, target).filter(|p| p.base_id == info.char_id) else {
+    let Some(profile) = ProfileRow::for_selection(operator, target).filter(|p| p.base_id == info.char_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
     let slot = profile.slot.to_owned_slot();

@@ -216,9 +216,7 @@ pub(crate) mod mission_rules {
     }
 
     fn progress_value(state: &mut PlayerState, id: &str) -> i64 {
-        progress_entries(state, ACTIVITY_MISSION_TYPE, id)
-            .next()
-            .map_or(0, |(_, value)| value.max(0))
+        saved_value_at(state, ACTIVITY_MISSION_TYPE, id).max(0)
     }
 
     pub(crate) fn unlocked(state: &mut PlayerState) -> bool {

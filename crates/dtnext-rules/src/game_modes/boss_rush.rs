@@ -258,21 +258,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
             .filter(|id| !id.is_empty() && slot.char_inst_id > 0)
             .or_bad_request("试炼编队包含未拥有的干员")?;
         RuleError::reject_if(!identities.insert(char_identity(&char).to_owned()), "试炼编队包含重复干员")?;
-        if let Some(tmpl) = &slot.current_tmpl {
-            if state
-                .get(&[
-                    "troop",
-                    "chars",
-                    &slot.char_inst_id.to_string(),
-                    "tmpl",
-                    tmpl,
-                ])
-                .is_none()
-                || !dtnext_rules_core::character::template_unlocked(state, package, tmpl)
-            {
-                return Err(RuleError::bad_request("试炼编队干员形态未解锁"));
-            }
-        }
+        RuleError::reject_if(!slot.template_unlocked(state, package), "试炼编队干员形态未解锁")?;
     }
     initialize(state, &season)?;
     unlock_stages(state, package, &season, now)?;
@@ -286,12 +272,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
         stage: request.stage_id.to_owned(),
         team: team_id.to_owned(),
         relic,
-        own_slots: Value::Array(
-            slots
-                .iter()
-                .map(|slot| slot.as_ref().map_or(Value::Null, squad::slot_json))
-                .collect(),
-        ),
+        own_slots: squad::slots_json(&slots),
         assist_char: assist.to_owned(),
         started_at: now,
         login_time: login_time_of(state),

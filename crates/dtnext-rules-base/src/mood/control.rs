@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn control_aegir_personal_rate(
     state: &mut PlayerState,
     package: &Package,
-    rooms: &[(String, SlotInfo)],
+    rooms: &[RoomSlot],
     char_ids: &HashMap<i64, String>,
     inst: i64,
     active: &HashMap<i64, Vec<ActiveBuff>>,
@@ -17,8 +17,8 @@ pub(super) fn control_aegir_personal_rate(
         .find(|buff| buff.buff_id.starts_with("control_mp_aegir1"))?;
     let outside_dorm = rooms
         .iter()
-        .filter(|(_, info)| !matches!(info.room_type.as_str(), "DORMITORY" | "PRIVATE"))
-        .flat_map(|(_, info)| info.members.iter())
+        .filter(|info| !matches!(info.room_type.as_str(), "DORMITORY" | "PRIVATE"))
+        .flat_map(|info| info.members.iter())
         .filter(|other| {
             char_ids
                 .get(other)
@@ -33,8 +33,8 @@ pub(super) fn control_aegir_personal_rate(
     } else {
         let dorm_full = rooms
             .iter()
-            .filter(|(_, info)| info.room_type == "DORMITORY")
-            .flat_map(|(_, info)| info.members.iter())
+            .filter(|info| info.room_type == "DORMITORY")
+            .flat_map(|info| info.members.iter())
             .any(|other| {
                 char_ids
                     .get(other)
@@ -145,7 +145,7 @@ pub(crate) fn control_trade_limit(buff: &ActiveBuff) -> i64 {
 }
 
 pub(super) fn control_room_products(
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     control_members: &[(i64, String)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
@@ -194,13 +194,13 @@ pub(super) fn control_room_products(
         return HashMap::new();
     }
     let mut result = HashMap::new();
-    for (slot, room, _, members) in slots {
+    for slot in slots {
         let mut products = ControlRoomProducts::default();
         for (target, matches, buff) in &modifiers {
-            if room != target {
+            if slot.room_type != *target {
                 continue;
             }
-            let count = members
+            let count = slot.members
                 .iter()
                 .filter_map(|inst| char_ids.get(inst))
                 .filter(|id| matches(id))
@@ -229,7 +229,7 @@ pub(super) fn control_room_products(
                 .saturating_add(member_order_limit(desc).saturating_mul(count as i64));
         }
         if products != ControlRoomProducts::default() {
-            result.insert(slot.clone(), products);
+            result.insert(slot.slot_id.clone(), products);
         }
     }
     result

@@ -1,6 +1,7 @@
 //! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
 use crate::building_timeline::ActivationFlag;
+use crate::room::RoomSlot;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::prelude::*;
 use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
@@ -179,36 +180,10 @@ fn parse_next_stat_tag(text: &str) -> Option<(&str, f64)> {
     Some((tag.kind, tag.raw.parse().ok()?))
 }
 
-fn room_staffing(state: &mut PlayerState, slot_id: &str) -> SlotInfo {
-    let room_type = state
-        .get_str(&["building", "roomSlots", slot_id, "roomId"])
-        .unwrap_or_default();
-    let level = state
-        .get_i64(&["building", "roomSlots", slot_id, "level"])
-        .unwrap_or(1);
-    let level = if room_type == "DORMITORY" {
-        crate::diy::completed_dorm_level(state, slot_id).unwrap_or(level)
-    } else {
-        level
-    };
-    let members = if room_type == "DORMITORY" && level == 0 {
-        Vec::new()
-    } else {
-        crate::room::room_members(state, slot_id).collect()
-    };
-    SlotInfo { room_type, level, members }
-}
-
-struct SlotInfo {
-    room_type: String,
-    level: i64,
-    members: Vec<i64>,
-}
-
 struct MoodProjection {
     pub outcome: MoodOutcome,
     pub active: HashMap<i64, Vec<ActiveBuff>>,
-    pub room_slots: Vec<(String, String, i64, Vec<i64>)>,
+    pub slots: Vec<RoomSlot>,
     pub highest_per_slot: bool,
 }
 
@@ -218,18 +193,12 @@ fn project_mood(
     now: i64,
     project_room_outputs: bool,
 ) -> RuleResult<Option<MoodProjection>> {
-    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
-        return Ok(None);
-    };
-
-    let mut slots: Vec<(String, SlotInfo)> = Vec::with_capacity(slot_keys.len());
-    let mut assigned: HashMap<i64, usize> = HashMap::new();
-    for slot_id in slot_keys {
-        let info = room_staffing(state, &slot_id);
-        for &inst in &info.members {
-            assigned.insert(inst, slots.len());
+    let Some(slots) = RoomSlot::for_mood(state) else { return Ok(None) };
+    let mut assigned = HashMap::new();
+    for (index, slot) in slots.iter().enumerate() {
+        for &inst in &slot.members {
+            assigned.insert(inst, index);
         }
-        slots.push((slot_id, info));
     }
 
     let mut working = HashSet::new();
@@ -241,13 +210,13 @@ fn project_mood(
     let mut insts: Vec<i64> = assigned.keys().copied().collect();
     insts.sort_unstable();
     for inst in insts {
-        let room_type = slots[assigned[&inst]].1.room_type.clone();
+        let room_type = slots[assigned[&inst]].room_type.as_str();
         let key = inst.to_string();
         let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
         // 涣散干员在宿舍仍可提供恢复。
         let dispersed = ap <= 0.0 && room_type != "DORMITORY";
-        active.insert(inst, operator.buffs(package, &room_type, dispersed, highest_per_slot));
+        active.insert(inst, operator.buffs(package, room_type, dispersed, highest_per_slot));
         if !dispersed {
             working.insert(inst);
         }
@@ -259,7 +228,7 @@ fn project_mood(
     let mut room_relief = vec![0.0_f64; slots.len()];
     let mut room_eliminate = vec![false; slots.len()];
     let mut room_self_cost_eliminate = vec![false; slots.len()];
-    for (index, (_, info)) in slots.iter().enumerate() {
+    for (index, info) in slots.iter().enumerate() {
         for inst in info.members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
                 continue;
@@ -281,29 +250,18 @@ fn project_mood(
 
     let activity_room_exclusion = crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
     let census = dorm_census(activity_room_exclusion, &slots, &char_ids, &active, highest_per_slot);
-    let room_slots: Vec<(String, String, i64, Vec<i64>)> = slots
-        .iter()
-        .map(|(slot_id, info)| {
-            (
-                slot_id.clone(),
-                info.room_type.clone(),
-                info.level,
-                info.members.clone(),
-            )
-        })
-        .collect();
     let resource_pool = crate::resource_points::resource_pool_from_active(
         state,
-        &room_slots,
+        &slots,
         &active,
         Some(package),
     )?;
     if highest_per_slot {
         let points = resource_pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64;
-        for (index, (_, info)) in slots
+        for (index, info) in slots
             .iter()
             .enumerate()
-            .filter(|(_, (_, info))| info.room_type == "TRADING")
+            .filter(|(_, info)| info.room_type == "TRADING")
         {
             for buff in info
                 .members
@@ -341,7 +299,7 @@ fn project_mood(
             }
         }
     }
-    let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&room_slots);
+    let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&slots);
     let dorm_info = dorm_bonuses(
         state, package, now, census, &resource_pool, extra_recruit_slots,
     )?;
@@ -350,14 +308,14 @@ fn project_mood(
         faction_roster: CONTROL_FACTION_ROSTER.enabled(state),
         ..RoomOccupancy::default()
     };
-    for (slot_id, info) in slots.iter() {
+    for info in &slots {
         let chars = info
             .members
             .iter()
             .filter_map(|inst| char_ids.get(inst).cloned())
             .collect::<Vec<_>>();
         if info.room_type == "TRAINING"
-            && training_specialization_active(state, slot_id, &info.members)
+            && training_specialization_active(state, &info.slot_id, &info.members)
         {
             occupancy.training_specialization = true;
         }
@@ -367,8 +325,8 @@ fn project_mood(
     }
     let control_members: Vec<(i64, String)> = slots
         .iter()
-        .filter(|(_, info)| info.room_type == "CONTROL")
-        .flat_map(|(_, info)| info.members.iter())
+        .filter(|info| info.room_type == "CONTROL")
+        .flat_map(|info| &info.members)
         .filter_map(|inst| char_ids.get(inst).map(|char_id| (*inst, char_id.clone())))
         .collect();
     let root = package.root(BUILDING_TABLE);
@@ -392,10 +350,10 @@ fn project_mood(
     let local_trade_threshold = CONTROL_TRADE_THRESHOLD.enabled(state);
     let mut control_projection = slots
         .iter()
-        .find(|(_, info)| info.room_type == "CONTROL")
-        .map(|(control_slot, _)| {
+        .find(|info| info.room_type == "CONTROL")
+        .map(|center| {
             (
-                control_slot.as_str(),
+                center.slot_id.as_str(),
                 control_projection_from_active(
                     &control_members,
                     &active,
@@ -416,7 +374,7 @@ fn project_mood(
     if highest_per_slot || control_static_skill_scope {
         if let Some((_, projection)) = &mut control_projection {
             projection.room_products = control_room_products(
-                &room_slots,
+                &slots,
                 &control_members,
                 &active,
                 &char_ids,
@@ -438,10 +396,10 @@ fn project_mood(
         if project_room_outputs {
             // 速度技能可能依赖刚重算的订单上限。
             crate::trading::apply_trade_limit_projection(
-                state, &room_slots, &active, &char_ids, package, control,
+                state, &slots, &active, &char_ids, package, control,
             )?;
             crate::room_speed::write_from_active(
-                state, &room_slots, &active, &resource_pool, Some(package), &char_ids, control,
+                state, &slots, &active, &resource_pool, Some(package), &char_ids, control,
             )?;
         }
         if highest_per_slot {
@@ -454,17 +412,17 @@ fn project_mood(
         // 先锁定下一单，再据其内容计算下一段心情费率。
         refresh_outputs(state)?;
     }
-    let trade_long_costs: Vec<bool> = slots.iter().map(|(slot, info)| {
-        allows_long_order_cost(state, slot, &info.room_type, scoped_trade_mood)
+    let trade_long_costs: Vec<bool> = slots.iter().map(|info| {
+        allows_long_order_cost(state, &info.slot_id, &info.room_type, scoped_trade_mood)
     }).collect();
     let hire_idle_mood = crate::accrue::HIRE_IDLE_MOOD.enabled(state);
     // PRTS《罗德岛基建》：停止工作的设施不再消耗基础心情。
     let mut production_idle = vec![false; slots.len()];
     if crate::trading::PRODUCTION_IDLE.enabled(state) {
-        for (index, (slot, info)) in slots.iter().enumerate() {
+        for (index, info) in slots.iter().enumerate() {
             production_idle[index] = match info.room_type.as_str() {
-                "MANUFACTURE" => crate::manufacture::idle(state, package, slot, now)?,
-                "TRADING" => crate::trading::idle(state, slot),
+                "MANUFACTURE" => crate::manufacture::idle(state, package, &info.slot_id, now)?,
+                "TRADING" => crate::trading::idle(state, &info.slot_id),
                 _ => false,
             };
         }
@@ -542,7 +500,7 @@ fn project_mood(
         if room_eliminate[index] {
             return 0;
         }
-        let (slot, info) = &slots[index];
+        let info = &slots[index];
         let room = info.room_type.as_str();
         let workers = info.members.iter().filter(|id| working.contains(*id)).count();
         let mut scale = if highest_per_slot { -STANDARD_WORK_COST + control_relief } else { WORK_BASE_SCALE };
@@ -575,7 +533,7 @@ fn project_mood(
                 .map_or(0, |(_, value)| *value);
         }
         let formula = if room == "MANUFACTURE" {
-            state.get_str(&["building", "rooms", room, slot, "formulaId"])
+            state.get_str(&["building", "rooms", room, &info.slot_id, "formulaId"])
                 .and_then(|id| crate::room_speed::formula_buff_type(package, &id))
         } else {
             None
@@ -639,7 +597,8 @@ fn project_mood(
         let scale = match assigned.get(&inst) {
             None => 0,
             Some(index) => {
-                let (slot_id, info) = &slots[*index];
+                let info = &slots[*index];
+                let slot_id = &info.slot_id;
                 match info.room_type.as_str() {
                     "CONTROL" if highest_per_slot || control_static_skill_scope => control_scale(state, inst),
                     "RECYCLE" if crate::recycle::working(state, package, slot_id, now) => {
@@ -664,7 +623,7 @@ fn project_mood(
                         }
                     }),
                     "DORMITORY" => dorm_scale(
-                        state, package, &slots[*index], inst, &char_ids,
+                        state, package, info, inst, &char_ids,
                         dorm_info.get(slot_id), &dorm_control,
                     ),
                     "WORKSHOP" if highest_per_slot => 0,
@@ -695,7 +654,7 @@ fn project_mood(
     Ok(Some(MoodProjection {
         outcome: MoodOutcome { changed, considered },
         active,
-        room_slots,
+        slots,
         highest_per_slot,
     }))
 }
@@ -756,7 +715,7 @@ fn recompute_char_scales_inner(
         return Ok(MoodOutcome::default());
     };
     crate::specialization::reconcile_training_staffing(state, package)?;
-    let Some(MoodProjection { outcome, active, room_slots, highest_per_slot }) =
+    let Some(MoodProjection { outcome, active, slots, highest_per_slot }) =
         project_mood(state, package, now, project_room_outputs)?
     else {
         return Ok(MoodOutcome::default());
@@ -771,8 +730,8 @@ fn recompute_char_scales_inner(
     crate::specialization::refresh_training_speeds(state, now)?;
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
-    crate::resource_points::write_from_active(state, &room_slots, &active, Some(package))?;
-    crate::clue::tendency::reconcile(state, &room_slots, &active, now)?;
+    crate::resource_points::write_from_active(state, &slots, &active, Some(package))?;
+    crate::clue::tendency::reconcile(state, &slots, &active, now)?;
 
     Ok(outcome)
 }

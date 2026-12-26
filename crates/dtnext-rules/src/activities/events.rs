@@ -56,13 +56,7 @@ fn squad_size(
             .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
             .or_bad_request(unowned)?;
         RuleError::reject_if(!chars.insert(char_id), duplicate)?;
-        if let Some(tmpl) = slot.current_tmpl {
-            if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
-                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
-            {
-                return Err(RuleError::bad_request(locked));
-            }
-        }
+        RuleError::reject_if(!slot.template_unlocked(state, package), locked)?;
     }
     Ok(chars.len())
 }

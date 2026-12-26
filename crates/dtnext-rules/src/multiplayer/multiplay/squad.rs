@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use super::{Catalog, field, stage_unlocked, Action, FAMILY, ID, Squad, SquadItem};
+use dtnext_rules_core::character::char_row;
 use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
@@ -51,20 +52,7 @@ pub(super) fn edit(state: &mut PlayerState, catalog: &Catalog, action: Action, a
         }
         match action {
             Action::SquadFormation => {
-                let mut submitted = args["slots"].clone();
-                if let Some(slots) = submitted.as_array_mut() {
-                    for slot in slots {
-                        let template = slot["currentTmpl"]
-                            .as_str()
-                            .filter(|template| !template.is_empty())
-                            .map(str::to_owned);
-                        if let Some(template) = template {
-                            let skill_index = slot.get("skillIndex").cloned().unwrap_or(json!(0));
-                            slot["tmpl"] = json!({template: {"skillIndex":skill_index}});
-                        }
-                    }
-                }
-                let slots = squad::parse_slots(&submitted)?;
+                let slots = squad::parse_shared_skill_slots(&args["slots"])?;
                 squads[index]["slots"] = normalized_slots(state, &slots, true)?;
             }
             Action::SetSquadName => {
@@ -114,62 +102,53 @@ fn normalized_slots(
     Ok(Value::Array(result))
 }
 
-fn int(value: &Value) -> i32 {
-    value
-        .as_i64()
-        .and_then(|number| i32::try_from(number).ok())
-        .unwrap_or(0)
+fn int(value: Option<i64>) -> i32 {
+    value.and_then(|n| i32::try_from(n).ok()).unwrap_or(0)
 }
 
 fn item(state: &mut PlayerState, slot: &squad::SquadSlot) -> Option<SquadItem> {
     let inst_id = i32::try_from(slot.char_inst_id).ok().filter(|id| *id > 0)?;
-    let operator = state.get(&["troop", "chars", &inst_id.to_string()])?;
-    let char_id = operator["charId"].as_str()?;
-    let template = slot
-        .current_tmpl
-        .as_deref()
-        .or(operator["currentTmpl"].as_str());
-    let build = if let Some(template) = template.filter(|id| !id.is_empty()) {
-        operator["tmpl"].get(template)?
-    } else {
-        &operator
+    let operator = char_row(state, slot.char_inst_id)?;
+    let char_id = operator.get_str("charId")?.into_owned();
+    let template = slot.current_tmpl.as_deref().map(std::borrow::Cow::Borrowed)
+        .or_else(|| operator.get_str("currentTmpl"));
+    let build = match template.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => operator.member("tmpl")?.member(id)?,
+        None => operator,
     };
-    let mut skill_index = i32::try_from(slot.skill_index).ok()?;
-    if let Some(config) = template.and_then(|template| slot.tmpl.as_ref()?.get(template)) {
-        skill_index = int(&config["skillIndex"]);
+    let mut skill_index = i32::try_from(slot.options.skill_index()).ok()?;
+    if let Some(config) = template.as_deref().and_then(|id| slot.template_options(id)) {
+        skill_index = int(config.requested_skill);
     }
     let mut specialize = 0;
     if skill_index >= 0 {
-        if let Some(skills) = build.field_array("skills")
-            .filter(|skills| !skills.is_empty())
-        {
-            let skill = skills.get(skill_index as usize)?;
-            if skill["unlock"].as_i64() == Some(0) {
-                return None;
+        match build.get_value("skills") {
+            Some(Value::Array(skills)) if !skills.is_empty() => {
+                let skill = skills.get(skill_index as usize)?;
+                if skill["unlock"].as_i64() == Some(0) {
+                    return None;
+                }
+                specialize = int(skill["specializeLevel"].as_i64());
             }
-            specialize = int(&skill["specializeLevel"]);
-        } else if skill_index != 0 {
-            return None;
+            _ if skill_index != 0 => return None,
+            _ => {}
         }
     } else if skill_index != -1 {
         return None;
     }
+    let number = |key| int(operator.get_i64(key));
     Some(SquadItem {
         inst_id,
-        char_id: char_id.to_owned(),
-        level: int(&operator["level"]),
-        phase: int(&operator["evolvePhase"]),
-        favor_point: int(&operator["favorPoint"]),
-        potential_rank: int(&operator["potentialRank"]),
+        char_id,
+        level: number("level"),
+        phase: number("evolvePhase"),
+        favor_point: number("favorPoint"),
+        potential_rank: number("potentialRank"),
         skill_index,
         spec_skill_level: specialize,
-        skill_level: int(&operator["mainSkillLvl"]),
-        skin_id: build["skin"]
-            .as_str()
-            .or(operator["skin"].as_str())
-            .unwrap_or_default()
-            .to_owned(),
-        tmpl_id: template.unwrap_or_default().to_owned(),
+        skill_level: number("mainSkillLvl"),
+        skin_id: build.get_str("skin").or_else(|| operator.get_str("skin")).unwrap_or_default().into_owned(),
+        tmpl_id: template.unwrap_or_default().into_owned(),
     })
 }
 
@@ -217,7 +196,7 @@ pub(super) fn admission(state: &mut PlayerState, catalog: &Catalog, uid: &str) -
     json!({"result":0, "eligible":eligible, "profile":{
         "activityPlayWindow":[catalog.battle_start,catalog.end],
         "uid":uid, "nickName":profile["nickName"].as_str().unwrap_or(uid),
-        "nickNumber":profile["nickNumber"].as_str().unwrap_or_default(), "level":int(&profile["level"]),
+        "nickNumber":profile["nickNumber"].as_str().unwrap_or_default(), "level":int(profile["level"].as_i64()),
         "avatar":profile["avatar"], "serverName":"", "lastOnlineTs":profile["lastOnlineTs"].as_i64().unwrap_or(0),
         "squads":squads,
     }})

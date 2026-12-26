@@ -13,7 +13,7 @@ pub(super) fn allows_long_order_cost(
 
 pub(super) fn write_room_ap_cost(
     state: &mut PlayerState,
-    slots: &[(String, SlotInfo)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: &Package,
 ) -> RuleResult<usize> {
@@ -22,7 +22,8 @@ pub(super) fn write_room_ap_cost(
     let scoped_manufacture = crate::building_skills::SKILL_DATA_FIXES.enabled(state).then_some(package);
     let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);
     let self_cost_elimination_fix = manufacture_self_cost_elimination_fix_enabled(state);
-    for (slot_id, info) in slots {
+    for info in slots {
+        let slot_id = &info.slot_id;
         let room_type = info.room_type.as_str();
         match room_type {
             "MANUFACTURE" | "TRADING" | "HIRE" | "POWER" | "MEETING" => {}

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM};
-use dtnext_rules_core::squad::{parse_slots, slot_json, SquadSlot};
+use dtnext_rules_core::squad::{parse_slots, slots_json};
 use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ACTIVITY_TABLE};
 use dtnext_state::DungeonStageField;
 use crate::activities::shared::medals::ActivityScope;
@@ -12,30 +12,25 @@ use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER}
 const ZONE_TABLE: &str = "zone_table";
 const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 
+fn squad_key(state: &mut PlayerState, squad_id: i64) -> RuleResult<String> {
+    let key = squad_id.to_string();
+    if !state.contains(&["troop", "squads", &key]) {
+        return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
+    }
+    Ok(key)
+}
+
 pub fn squad_formation(
     state: &mut PlayerState,
     package: Option<&Package>,
     squad_id: i64,
-    slots_json: &Value,
+    submitted: &Value,
 ) -> RuleResult<bool> {
-    let slots = parse_slots(slots_json)?;
-    apply_squad_formation(state, package, squad_id, &slots, true)
-}
-
-fn apply_squad_formation(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    squad_id: i64,
-    slots: &[Option<SquadSlot>],
-    reject_duplicates: bool,
-) -> RuleResult<bool> {
-    let key = squad_id.to_string();
-    if state.get(&["troop", "squads", key.as_str()]).is_none() {
-        return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
-    }
+    let slots = parse_slots(submitted)?;
+    let key = squad_key(state, squad_id)?;
     let mut seen = HashSet::new();
     for slot in slots.iter().flatten() {
-        if reject_duplicates && !seen.insert(slot.char_inst_id) {
+        if !seen.insert(slot.char_inst_id) {
             return Err(RuleError::bad_request(format!(
                 "编队包含重复干员实例: {}",
                 slot.char_inst_id
@@ -49,16 +44,11 @@ fn apply_squad_formation(
             )));
         }
     }
-    let value = Value::Array(
-        slots
-            .iter()
-            .map(|slot| slot.as_ref().map(slot_json).unwrap_or(Value::Null))
-            .collect(),
-    );
+    let value = slots_json(&slots);
     state.try_update(|draft| {
         draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
         if let Some(package) = package {
-            dtnext_rules_core::mission::on_squad_formation(draft, package, slots)?;
+            dtnext_rules_core::mission::on_squad_formation(draft, package, &slots)?;
         }
         Ok(true)
     })
@@ -71,19 +61,7 @@ pub fn change_squad_name(
     name: &str,
 ) -> RuleResult<bool> {
     RuleError::reject_if(name.trim().is_empty(), "编队名不能为空白")?;
-    apply_squad_name(state, package, squad_id, name)
-}
-
-fn apply_squad_name(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    squad_id: i64,
-    name: &str,
-) -> RuleResult<bool> {
-    let key = squad_id.to_string();
-    if state.get(&["troop", "squads", key.as_str()]).is_none() {
-        return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
-    }
+    let key = squad_key(state, squad_id)?;
     state.try_update(|draft| {
         let changed = draft.set_value(
             &["troop", "squads", key.as_str(), "name"],

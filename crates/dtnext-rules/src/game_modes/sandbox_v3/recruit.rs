@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SquadSlot};
+use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SlotOptions, SquadSlot};
 use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
@@ -59,7 +59,8 @@ fn is_unavailable(troop: &Value, id: &str) -> bool {
         })
 }
 
-fn selected_profile(char: &Value, skill: i64, equip: Option<&str>) -> Result<()> {
+fn selected_profile(char: &Value, options: &SlotOptions) -> Result<()> {
+    let skill = options.skill_index();
     let skills = list(&char["skills"]);
     let unlocked = usize::try_from(skill)
         .ok()
@@ -71,7 +72,7 @@ fn selected_profile(char: &Value, skill: i64, equip: Option<&str>) -> Result<()>
             || skill == -1 && !skills.iter().any(|row| flag(&row["unlock"])),
         "招募所选技能尚未解锁"
     );
-    if let Some(equip) = equip {
+    if let Some(equip) = options.current_equip.as_deref() {
         let current = &char["equip"][equip];
         ensure!(
             current.is_object() && !flag(&current["locked"]),
@@ -82,22 +83,18 @@ fn selected_profile(char: &Value, skill: i64, equip: Option<&str>) -> Result<()>
 }
 
 fn validate_slot(char: &Value, slot: &SquadSlot) -> Result<()> {
-    if let (Some(_), Some(Value::Object(choices))) = (&slot.current_tmpl, &slot.tmpl) {
-        for (id, choice) in choices {
+    if slot.current_tmpl.is_some() {
+        for (id, options) in slot.templates() {
             let patch = &char["tmpl"][id];
             ensure!(patch.is_object(), "未持有所选干员形态");
-            selected_profile(
-                patch,
-                number(&choice["skillIndex"]),
-                choice["currentEquip"].as_str(),
-            )?;
+            selected_profile(patch, options)?;
         }
     } else {
         ensure!(
             char["tmpl"].as_object().is_none_or(Map::is_empty),
             "缺少所选干员形态"
         );
-        selected_profile(char, slot.skill_index, slot.current_equip.as_deref())?;
+        selected_profile(char, &slot.options)?;
     }
     Ok(())
 }

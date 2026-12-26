@@ -1,6 +1,9 @@
 use dtnext_rules_core::character::{
-    profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    char_row, profession_from_mask, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER,
+    CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
+use dtnext_rules_core::squad::SlotOptions;
+use dtnext_state::ObjectRow;
 use super::*;
 use std::sync::Arc;
 
@@ -98,50 +101,24 @@ pub(super) fn capture(
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     for slot in slots.into_iter().flatten() {
-        let char = state
-            .get(&["troop", "chars", &slot.char_inst_id.to_string()])
-            .filter(Value::is_object).or_bad_request("危机合约 V2 编队干员不属于玩家")?;
-        let id = json_str(&char, "charId");
-        if id.is_empty() || id == json_str(assist, "charId") || !seen.insert(id.to_owned()) {
+        let operator = char_row(state, slot.char_inst_id).or_bad_request("危机合约 V2 编队干员不属于玩家")?;
+        let id = operator.get_str("charId").unwrap_or_default();
+        if id.is_empty() || id == json_str(assist, "charId") || !seen.insert(id.into_owned()) {
             return Err(RuleError::bad_request("危机合约 V2 编队干员重复或无效"));
         }
-        let active = slot.current_tmpl.as_deref();
-        let mut shared = profile(
-            &char,
-            slot.skill_index,
-            slot.current_equip.as_deref(),
-            active.is_none(),
-        )?;
-        let favor_point = char["favorPoint"]
-            .as_f64()
-            .unwrap_or_default()
-            .floor()
-            .clamp(0.0, f64::from(i32::MAX)) as i32;
-        for field in [
-            "charId",
-            "mainSkillLvl",
-            "evolvePhase",
-            "potentialRank",
-            "level",
-        ] {
-            shared[field] = char[field].clone();
+        let mut shared = profile(operator, &slot.options, slot.current_tmpl.is_none())?;
+        for field in ["charId", "mainSkillLvl", "evolvePhase", "potentialRank", "level"] {
+            shared[field] = operator.get_value(field).unwrap_or(Value::Null);
         }
-        shared["favorPoint"] = json!(favor_point);
+        let favor_point = operator.get_f64("favorPoint").unwrap_or_default()
+            .floor().clamp(0.0, f64::from(i32::MAX)) as i32;
+        shared["favorPoint"] = favor_point.into();
 
-        if let Some(id) = active {
-            let template = child(&char["tmpl"], id).or_bad_request("危机合约 V2 未拥有该干员形态")?;
-            let chosen = slot
-                .tmpl
-                .as_ref()
-                .and_then(|templates| templates.get(id)).or_bad_request("危机合约 V2 缺少干员形态配置")?;
-            shared["tmpl"] = json!({
-                id: profile(template, json_i64(chosen, "skillIndex"), chosen["currentEquip"].as_str(), true)?
-            });
-            shared["currentTmpl"] = json!(id);
-        } else if char["tmpl"]
-            .as_object()
-            .is_some_and(|templates| !templates.is_empty())
-        {
+        if let Some(id) = slot.current_tmpl.as_deref() {
+            let form = ProfileRow::template(operator, id).or_bad_request("危机合约 V2 未拥有该干员形态")?;
+            shared["tmpl"][id] = profile(form.data, slot.selected_options(), true)?;
+            shared["currentTmpl"] = id.into();
+        } else if operator.member("tmpl").and_then(|forms| forms.field_count()).is_some_and(|n| n > 0) {
             return Err(RuleError::bad_request("危机合约 V2 缺少出战干员形态"));
         }
         result.push(shared);
@@ -150,11 +127,12 @@ pub(super) fn capture(
     Ok(result)
 }
 
-fn profile(char: &Value, skill: i64, equip: Option<&str>, validate: bool) -> RuleResult<Value> {
-    let skills = char["skills"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+fn profile(row: ObjectRow<'_>, options: &SlotOptions, validate: bool) -> RuleResult<Value> {
+    let skill = options.skill_index();
+    let skills = match row.get_value("skills") {
+        Some(Value::Array(skills)) => skills,
+        _ => Vec::new(),
+    };
     if validate && !(skills.is_empty() && matches!(skill, -1 | 0)) {
         let chosen = usize::try_from(skill)
             .ok()
@@ -167,20 +145,22 @@ fn profile(char: &Value, skill: i64, equip: Option<&str>, validate: bool) -> Rul
             return Err(RuleError::bad_request("危机合约 V2 所选技能未解锁"));
         }
     }
+    let equip = row.get_value("equip").unwrap_or_else(|| json!({}));
     if validate {
-        if let Some(id) = equip {
-            if !char["equip"][id].is_object()
-                || char["equip"][id]["locked"].as_bool() == Some(true)
-                || char["equip"][id]["locked"]
-                    .as_i64()
-                    .is_some_and(|locked| locked != 0)
+        if let Some(id) = options.current_equip.as_deref() {
+            let entry = &equip[id];
+            if !entry.is_object()
+                || entry["locked"].as_bool() == Some(true)
+                || entry["locked"].as_i64().is_some_and(|locked| locked != 0)
             {
                 return Err(RuleError::bad_request("危机合约 V2 所选模组未解锁"));
             }
         }
     }
-    Ok(json!({
-        "skinId": char["skin"], "skillIndex": skill, "currentEquip": equip,
-        "skills": skills, "equip": char.get("equip").cloned().unwrap_or_else(|| json!({})),
-    }))
+    let mut shared = json!({
+        "skinId": row.get_value("skin"), "skillIndex": skill, "currentEquip": options.current_equip,
+    });
+    shared["skills"] = Value::Array(skills);
+    shared["equip"] = equip;
+    Ok(shared)
 }

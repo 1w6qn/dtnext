@@ -313,7 +313,7 @@ fn settle_open_activity_missions(state: &mut PlayerState, package: &Package, now
 
 fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::{
-        mission::{MissionTarget, conditions_met, first_progress, target_of},
+        mission::{MissionProgress, conditions_met},
         tables::GACHA_TABLE,
     };
 
@@ -339,11 +339,8 @@ fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, no
                     && (meta.count_end_ts <= 0 || now <= meta.count_end_ts)
                     && conditions_met(state, package, &meta))
                 .then(|| {
-                    let (target, value) =
-                        first_progress(state, &meta).unwrap_or((target_of(&meta), 0));
-                    MissionTarget::new(&meta, target)
-                        .required()
-                        .saturating_sub(value.max(0))
+                    let progress = MissionProgress::saved_or_initial(state, &meta);
+                    progress.required(&meta).saturating_sub(progress.value.max(0))
                 })
             })
             .max()
@@ -445,7 +442,7 @@ fn seed_private_counter(
     now: i64,
     settled_credit: i64,
 ) -> RuleResult {
-    use dtnext_rules_core::mission::{MissionTarget, conditions_met, set_node, target_of};
+    use dtnext_rules_core::mission::{conditions_met, set_node, single_progress, target_of};
 
     // 独立任务计数不能证明购买、助战或战斗等关联记录存在。
     let branch = meta.param.first().map(String::as_str).unwrap_or("");
@@ -516,20 +513,14 @@ fn seed_private_counter(
     {
         return Ok(());
     }
-    let progress = some_or!(state.get(&["mission", "missions", &meta.ty, &meta.id, "progress"]), return Ok(()));
-    let Some([row]) = progress.as_array().map(Vec::as_slice) else {
-        return Ok(());
-    };
-    let target = some_or!(row.field_i64("target"), return Ok(()));
-    if target <= 0 || target != target_of(meta) {
+    let Some(progress) = single_progress(state, meta) else { return Ok(()) };
+    if progress.target <= 0 || progress.target != target_of(meta) {
         return Ok(());
     }
-    let required = MissionTarget::new(meta, target).required();
+    let required = progress.required(meta);
     let initialized = campaign_kills.unwrap_or(required).min(required);
-    if row.field_i64("value")
-        .is_some_and(|value| value >= 0 && value < initialized)
-    {
-        set_node(state, meta, MISSION_STATE_ACTIVE, target, initialized)?;
+    if progress.value >= 0 && progress.value < initialized {
+        set_node(state, meta, MISSION_STATE_ACTIVE, progress.target, initialized)?;
     }
     Ok(())
 }

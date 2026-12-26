@@ -1,6 +1,7 @@
 //! 官服贸易站 slot_14 的加成为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
 use crate::building_timeline::ActivationFlag;
+use crate::room::RoomSlot;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{
     char_row, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
@@ -179,25 +180,29 @@ fn count_scaled_value(
     resource_scaled_bonus(description, pool, multi_resource_speed)
 }
 
-pub(crate) fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
-    let slot_ids = some_or!(state.object_keys(&["building", "roomSlots"]), return Vec::new());
-    let mut out = Vec::with_capacity(slot_ids.len());
-    for slot in slot_ids {
-        let Some(row) = state.object_row(&["building", "roomSlots", &slot]) else { continue };
-        let Some(room_type) = row.get_str("roomId").map(|id| id.into_owned()) else { continue };
-        let level = row.get_i64("level").unwrap_or(1);
-        let members = crate::room::room_members(state, &slot).collect();
-        out.push((slot, room_type, level, members));
+fn unique_control(slots: &[RoomSlot]) -> Option<&RoomSlot> {
+    let mut centers = slots.iter().filter(|slot| slot.room_type == "CONTROL");
+    let center = centers.next()?;
+    centers.next().is_none().then_some(center)
+}
+
+fn previous_control_team<'a>(
+    package: &Package, slots: &'a [RoomSlot], slot: &str, chosen: &[i64],
+) -> Option<&'a [i64]> {
+    let center = unique_control(slots)?;
+    let cap = usize::try_from(crate::room_capacity(package, "CONTROL", center.level)?).ok()?;
+    if center.slot_id != slot || chosen.len() > cap || center.members.len() > cap {
+        return None;
     }
-    out
+    Some(&center.members)
 }
 
 /// 全宿舍等级和（`每间宿舍每级 +M%` 口径；官方对空宿舍也计等级）。
-fn dorm_level_total(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
+fn dorm_level_total(slots: &[RoomSlot]) -> i64 {
     slots
         .iter()
-        .filter(|(_, room_type, _, _)| room_type == "DORMITORY")
-        .map(|(_, _, level, _)| *level)
+        .filter(|slot| slot.room_type == "DORMITORY")
+        .map(|slot| slot.level)
         .sum()
 }
 
@@ -298,26 +303,8 @@ pub(crate) fn formula_buff_type(package: &Package, formula_id: &str) -> Option<S
         .and_then(|record| record.str("BuffType").map(str::to_string))
 }
 
-fn gold_line_base(
-    state: &mut PlayerState,
-    package: &Package,
-    slots: &[(String, String, i64, Vec<i64>)],
-) -> i64 {
-    let mut lines = 0;
-    for (slot, room_type, _, _) in slots {
-        if room_type != "MANUFACTURE" {
-            continue;
-        }
-        let formula_id = some_or!(state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"]), continue);
-        if formula_buff_type(package, &formula_id).as_deref() == Some("M_GOLD") {
-            lines += 1;
-        }
-    }
-    lines
-}
-
 fn stationed_term_count_scoped(
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     char_ids: &HashMap<i64, String>,
     package: &Package,
     term_id: &str,
@@ -329,8 +316,8 @@ fn stationed_term_count_scoped(
     let mut seen = HashSet::new();
     let stationed = slots
         .iter()
-        .filter(|(_, room, _, _)| room != "PRIVATE")
-        .flat_map(|(_, _, _, members)| members)
+        .filter(|slot| slot.room_type != "PRIVATE")
+        .flat_map(|slot| &slot.members)
         .filter(|inst| seen.insert(**inst))
         .filter_map(|inst| char_ids.get(inst));
     term_count(stationed, package, term_id)
@@ -341,7 +328,7 @@ struct RoomMemberContext<'a> {
     mood_by_member: &'a HashMap<i64, f64>,
     working_room_chars: &'a [String],
     stationed: &'a HashMap<i64, String>,
-    slots: &'a [(String, String, i64, Vec<i64>)],
+    slots: &'a [RoomSlot],
     package: &'a Package,
     elapsed: bool,
     activity_room_exclusion: bool,
@@ -484,7 +471,7 @@ fn training_base_roster_value(description: &str, context: &RoomMemberContext<'_>
     // 副手任命不算进驻；同一干员也在有效设施里排班时，只按该工位计一次。
     let mut seen = HashSet::new();
     let mut count = 0;
-    for (_, room, level, members) in context.slots {
+    for RoomSlot { room_type: room, level, members, .. } in context.slots {
         if *level <= 0 || room == "PRIVATE" || room.is_empty() || room == "NONE" {
             continue;
         }
@@ -780,9 +767,9 @@ fn rooms_with_term(
     context
         .slots
         .iter()
-        .filter(|(_, room, _, _)| !exclude_activity_room || room != "PRIVATE")
-        .filter(|(_, _, _, members)| {
-            let chars = members
+        .filter(|slot| !exclude_activity_room || slot.room_type != "PRIVATE")
+        .filter(|slot| {
+            let chars = slot.members
                 .iter()
                 .filter_map(|inst| context.stationed.get(inst));
             term_count(chars, context.package, term_id) > 0
@@ -806,9 +793,9 @@ fn is_work_place(room_type: &str) -> bool {
 }
 
 fn name_in_work_place(context: &RoomMemberContext<'_>, name: &str) -> bool {
-    context.slots.iter().any(|(_, room_type, _, members)| {
-        is_work_place(room_type)
-            && members.iter().any(|inst| {
+    context.slots.iter().any(|slot| {
+        is_work_place(&slot.room_type)
+            && slot.members.iter().any(|inst| {
                 context
                     .stationed
                     .get(inst)
@@ -820,11 +807,11 @@ fn name_in_work_place(context: &RoomMemberContext<'_>, name: &str) -> bool {
 
 /// 具名组合技能检查进驻；训练室条件只接受协助位。
 fn stationed_name(context: &RoomMemberContext<'_>, name: &str, room: Option<&str>) -> bool {
-    context.slots.iter().any(|(_, kind, _, members)| {
-        if room.map_or(kind == "PRIVATE", |room| kind != room) {
+    context.slots.iter().any(|slot| {
+        if room.map_or(slot.room_type == "PRIVATE", |room| slot.room_type != room) {
             return false;
         }
-        members.iter().any(|inst| {
+        slot.members.iter().any(|inst| {
             (room != Some("TRAINING") || context.training_helpers.contains(inst))
                 && context
                     .stationed
@@ -842,26 +829,26 @@ struct PowerLinks<'a> {
 }
 
 fn power_links<'a>(
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
     package: &Package,
 ) -> PowerLinks<'a> {
     let stations: Vec<_> = slots
         .iter()
-        .filter(|(_, room, _, _)| room == "POWER")
+        .filter(|slot| slot.room_type == "POWER")
         .collect();
     let mut links = PowerLinks::default();
-    for (slot, _, _, members) in &stations {
-        for buff in members.iter().filter_map(|inst| active.get(inst)).flatten() {
+    for station in &stations {
+        for buff in station.members.iter().filter_map(|inst| active.get(inst)).flatten() {
             let desc = &buff.description;
             match buff_group_key(&buff.buff_id) {
                 "power_count" => {
                     let term = some_or!(description_term_id(desc), continue);
                     let others = stations
                         .iter()
-                        .filter(|(other, _, _, _)| other != slot)
-                        .flat_map(|(_, _, _, members)| members)
+                        .filter(|other| other.slot_id != station.slot_id)
+                        .flat_map(|slot| &slot.members)
                         .filter_map(|inst| char_ids.get(inst));
                     if term_count(others, package, &term) == 0 {
                         links.extra_facilities = links
@@ -897,8 +884,8 @@ fn partner_speed_value(
             let others = context
                 .slots
                 .iter()
-                .filter(|(_, room, _, _)| room == "POWER")
-                .flat_map(|(_, _, _, members)| members)
+                .filter(|slot| slot.room_type == "POWER")
+                .flat_map(|slot| &slot.members)
                 .filter(|other| **other != inst)
                 .filter_map(|other| context.stationed.get(other));
             (
@@ -1128,15 +1115,15 @@ struct GoldLineProviders {
     global: i64,
 }
 
-struct GoldContext {
+struct GoldContext<'a> {
     base: i64,
     global: bool,
     global_durin_lines: i64,
     global_provider_lines: i64,
-    providers: HashMap<String, GoldLineProviders>,
+    providers: HashMap<&'a str, GoldLineProviders>,
 }
 
-impl GoldContext {
+impl GoldContext<'_> {
     fn lines_for_slot(&self, slot: &str) -> i64 {
         let own = self.providers.get(slot).copied().unwrap_or_default();
         if !self.global {
@@ -1148,36 +1135,31 @@ impl GoldContext {
     }
 }
 
-fn gold_context(
+fn gold_context<'a>(
     state: &mut PlayerState,
     package: &Package,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &'a [RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
-) -> GoldContext {
-    let has_provider = slots.iter().any(|(_, room_type, _, members)| {
-        room_type == "TRADING"
-            && members.iter().any(|inst| {
-                active.get(inst).is_some_and(|buffs| {
-                    buffs
-                        .iter()
-                        .any(|buff| buff.buff_id.starts_with("trade_ord_line_durin"))
-                })
-            })
-    });
-    let base = gold_line_base(state, package, slots);
-    let activity_room_exclusion =
-        crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
-    let durin_excludes_activity = slots
-        .iter()
-        .filter(|(_, room, _, _)| room == "TRADING")
-        .flat_map(|(_, _, _, members)| members)
+    base: i64,
+) -> GoldContext<'a> {
+    let trading = || slots.iter().filter(|slot| slot.room_type == "TRADING");
+    let mut has_provider = false;
+    let mut durin_excludes_activity = false;
+    for buff in trading()
+        .flat_map(|slot| &slot.members)
         .filter_map(|inst| active.get(inst))
         .flatten()
-        .any(|buff| {
-            buff.buff_id.starts_with("trade_ord_line_durin")
-                && buff.description.contains("活动室")
-        });
+        .filter(|buff| buff.buff_id.starts_with("trade_ord_line_durin"))
+    {
+        has_provider = true;
+        if buff.description.contains("活动室") {
+            durin_excludes_activity = true;
+            break;
+        }
+    }
+    let activity_room_exclusion =
+        crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
     let durin_count = if has_provider {
         stationed_term_count_scoped(
             slots,
@@ -1190,15 +1172,15 @@ fn gold_context(
         0
     };
     let global = trade_gold_line_global_enabled(state);
-    let mut providers = HashMap::<String, GoldLineProviders>::new();
-    for (slot, _, _, members) in slots.iter().filter(|(_, room, _, _)| room == "TRADING") {
+    let mut providers = HashMap::<&str, GoldLineProviders>::new();
+    for slot in trading() {
         let mut lines = GoldLineProviders::default();
-        for buffs in members.iter().filter_map(|inst| active.get(inst)) {
+        for buffs in slot.members.iter().filter_map(|inst| active.get(inst)) {
             lines.durin = lines
                 .durin
                 .saturating_add(durin_provider_lines(buffs, durin_count));
         }
-        providers.insert(slot.clone(), lines);
+        providers.insert(&slot.slot_id, lines);
     }
     if global {
         let global_base = base.saturating_add(
@@ -1207,9 +1189,9 @@ fn gold_context(
                 .map(|provider| provider.durin)
                 .fold(0_i64, i64::saturating_add),
         );
-        for (slot, _, _, members) in slots.iter().filter(|(_, room, _, _)| room == "TRADING") {
+        for slot in trading() {
             let mut added = 0_i64;
-            for buff in members
+            for buff in slot.members
                 .iter()
                 .filter_map(|inst| active.get(inst))
                 .flatten()
@@ -1218,7 +1200,7 @@ fn gold_context(
                 added = added
                     .saturating_add(gold_line_provider_value(&buff.description, global_base));
             }
-            if let Some(lines) = providers.get_mut(slot) {
+            if let Some(lines) = providers.get_mut(slot.slot_id.as_str()) {
                 lines.global = added;
             }
         }
@@ -1442,7 +1424,11 @@ pub fn manufacture_capacity_bonus_bound(
 ) -> Option<i64> {
     crate::accrue::building_clock(state)?;
     let members = i64::try_from(seats).ok()?;
-    let rooms: HashSet<_> = room_slots_of(state).into_iter().map(|(_, room, _, _)| room).collect();
+    let rooms: HashSet<_> = state.object_rows(&["building", "roomSlots"])
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, row)| row.get_str("roomId").map(|room| room.into_owned()))
+        .collect();
     let mut roster = Vec::new();
     let mut workers = Vec::new();
     let mut sources = Vec::new();
@@ -1780,8 +1766,8 @@ impl<'a> RoomEfficiency<'a> {
             (Some(context), "manu_token_prod_spd") => {
                 let term = description_term_id(desc)?;
                 let stationed = context.slots.iter()
-                    .filter(|(_, room, _, _)| room == "POWER")
-                    .flat_map(|(_, _, _, members)| members)
+                    .filter(|slot| slot.room_type == "POWER")
+                    .flat_map(|slot| &slot.members)
                     .filter_map(|inst| context.stationed.get(inst));
                 let step = number_after(desc, "每有")?.max(1);
                 let count = term_count(stationed, context.package, &term);
@@ -1987,7 +1973,7 @@ fn station_scaled_room_bonus(
 
 pub(crate) fn write_from_active(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     pool: &HashMap<String, i64>,
     package: Option<&Package>,
@@ -2016,8 +2002,8 @@ pub(crate) fn write_from_active(
             let names = term_member_names(package, "cc.g.abyssal");
             let matches = slots
                 .iter()
-                .filter(|(_, room, _, _)| room == "MANUFACTURE")
-                .flat_map(|(_, _, _, members)| members)
+                .filter(|slot| slot.room_type == "MANUFACTURE")
+                .flat_map(|slot| &slot.members)
                 .filter_map(|inst| char_ids.get(inst))
                 .filter(|id| {
                     character_name(package, id)
@@ -2029,18 +2015,18 @@ pub(crate) fn write_from_active(
     let training_helpers: HashSet<_> = if elapsed {
         slots
             .iter()
-            .filter(|(_, room, _, _)| room == "TRAINING")
-            .filter_map(|(slot, _, _, members)| training_assistant(state, slot, members))
+            .filter(|slot| slot.room_type == "TRAINING")
+            .filter_map(|slot| training_assistant(state, &slot.slot_id, &slot.members))
             .collect()
     } else {
         HashSet::new()
     };
     let training_room_level = if elapsed {
-        let mut training = slots.iter().filter(|(_, room, _, _)| room == "TRAINING");
+        let mut training = slots.iter().filter(|slot| slot.room_type == "TRAINING");
         match (training.next(), training.next()) {
             (None, _) => Some(0),
-            (Some((slot, _, _, _)), None) => state
-                .get_i64(&["building", "roomSlots", slot, "level"])
+            (Some(slot), None) => state
+                .get_i64(&["building", "roomSlots", &slot.slot_id, "level"])
                 .filter(|level| *level > 0),
             _ => None,
         }
@@ -2049,40 +2035,36 @@ pub(crate) fn write_from_active(
     };
     let dorm_levels = dorm_level_total(slots);
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots(slots);
-    let gold = package.map(|package| gold_context(state, package, slots, active, char_ids));
     let power_rooms = slots
         .iter()
-        .filter(|(_, room_type, _, _)| room_type == "POWER")
+        .filter(|slot| slot.room_type == "POWER")
         .count() as i64
         + control.map_or(0, |projection| projection.extra_power_facilities)
         + power_links.extra_facilities;
     let trading_rooms = slots
         .iter()
-        .filter(|(_, room_type, _, _)| room_type == "TRADING")
+        .filter(|slot| slot.room_type == "TRADING")
         .count() as i64;
     let meeting_level_sum = slots
         .iter()
-        .filter(|(_, room_type, _, _)| room_type == "MEETING")
-        .map(|(_, _, level, _)| *level)
+        .filter(|slot| slot.room_type == "MEETING")
+        .map(|slot| slot.level)
         .sum();
-    let formula_type_count = package
-        .map(|package| {
-            let mut types = HashSet::new();
-            for (slot, room_type, _, _) in slots {
-                if room_type != "MANUFACTURE" {
-                    continue;
-                }
-                if let Some(formula_id) =
-                    state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
-                {
-                    if let Some(buff_type) = formula_buff_type(package, &formula_id) {
-                        types.insert(buff_type);
-                    }
-                }
+    let mut formula_types = HashSet::new();
+    let mut gold_lines = 0;
+    if let Some(package) = package {
+        for slot in slots.iter().filter(|slot| slot.room_type == "MANUFACTURE") {
+            let Some(formula_id) = state.get_str(&[
+                "building", "rooms", "MANUFACTURE", &slot.slot_id, "formulaId",
+            ]) else { continue };
+            if let Some(buff_type) = formula_buff_type(package, &formula_id) {
+                gold_lines += i64::from(buff_type == "M_GOLD");
+                formula_types.insert(buff_type);
             }
-            types.len() as i64
-        })
-        .unwrap_or(0);
+        }
+    }
+    let formula_type_count = formula_types.len() as i64;
+    let gold = package.map(|package| gold_context(state, package, slots, active, char_ids, gold_lines));
     let mut written = 0;
     for (room, field, families, per_member) in ROOM_SPEEDS {
         let Some(basic) = package.and_then(|pkg| basic_speed_buff(pkg, room)) else { continue };
@@ -2090,8 +2072,8 @@ pub(crate) fn write_from_active(
         for slot in room_slots {
             let members: &[i64] = slots
                 .iter()
-                .find(|(slot_id, room_type, _, _)| slot_id == &slot && room_type == room)
-                .map(|(_, _, _, members)| members.as_slice())
+                .find(|info| info.slot_id == slot && info.room_type == room)
+                .map(|info| info.members.as_slice())
                 .unwrap_or(&[]);
             let elapsed_training = elapsed && room == "TRAINING";
             let reset_production = matches!(room, "MANUFACTURE" | "TRADING" | "POWER")
@@ -2143,28 +2125,12 @@ pub(crate) fn write_from_active(
                 .filter(|inst| read_building_ap(state, &inst.to_string()).unwrap_or(1.0) > 0.0)
                 .filter_map(|inst| char_ids.get(inst).cloned())
                 .collect();
-            let room_formula_type = if room == "MANUFACTURE" {
-                package.and_then(|package| {
-                    state
-                        .get_str(&["building", "rooms", room, &slot, "formulaId"])
-                        .and_then(|formula_id| formula_buff_type(package, &formula_id))
-                })
-            } else {
-                None
-            };
-            let formula_work_seconds = if elapsed && room == "MANUFACTURE" {
-                state
-                    .get_str(&["building", "rooms", room, &slot, "formulaId"])
-                    .and_then(|id| {
-                        package
-                            .and_then(|package| {
-                                package.record(dtnext_rules_core::tables::BUILDING_TABLE, "ManufactFormulas", &id)
-                            })
-                            .and_then(|formula| formula.i64("CostPoint"))
-                    })
-            } else {
-                None
-            };
+            let formula = package.filter(|_| room == "MANUFACTURE").and_then(|package| {
+                let id = state.get_str(&["building", "rooms", room, &slot, "formulaId"])?;
+                package.record(dtnext_rules_core::tables::BUILDING_TABLE, "ManufactFormulas", &id)
+            });
+            let room_formula_type = formula.as_ref().and_then(|row| row.str("BuffType"));
+            let formula_work_seconds = formula.filter(|_| elapsed).and_then(|row| row.i64("CostPoint"));
             let trade_order_limit = if room == "TRADING" {
                 state.get_i64_or_zero(&["building", "rooms", "TRADING", &slot, "buff", "limit"])
             } else {
@@ -2215,14 +2181,14 @@ pub(crate) fn write_from_active(
                 training_room_level,
                 formula_work_seconds,
                 formula_type_count,
-                formula_type: room_formula_type.as_deref(),
+                formula_type: room_formula_type,
                 labor_capacity,
                 room_members: members,
                 active,
                 training_target,
                 training_helpers: &training_helpers,
             });
-            let gold_formula = room_formula_type.as_deref() == Some("M_GOLD");
+            let gold_formula = room_formula_type == Some("M_GOLD");
             let local = control
                 .and_then(|projection| projection.room_products.get(&slot))
                 .copied()
@@ -2244,7 +2210,7 @@ pub(crate) fn write_from_active(
                 })
                 .unwrap_or(0.0)
                 + local.speed
-                + match room_formula_type.as_deref() {
+                + match room_formula_type {
                     Some("M_EXP") => local.experience_speed,
                     Some("M_GOLD") => local.gold_speed,
                     _ => 0.0,
@@ -2318,9 +2284,7 @@ pub(crate) fn write_from_active(
                     }
                 }
             }
-            let current = state
-                .get(&["building", "rooms", room, &slot, "buff", field])
-                .and_then(|value| value.as_f64());
+            let current = state.get_f64(&["building", "rooms", room, &slot, "buff", field]);
             let speed_changed = match current {
                 Some(current) => (current - outcome.speed).abs() > 1e-9,
                 None => true,

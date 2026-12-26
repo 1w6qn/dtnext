@@ -247,10 +247,6 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
         None | Some(Value::Null) => return predefined,
         Some(slots) => slots,
     };
-    let items = some_or!(slots.as_array(), return false);
-    if items.len() > 12 {
-        return false;
-    }
     let Ok(slots) = dtnext_rules_core::squad::parse_slots(slots) else {
         return false;
     };
@@ -259,9 +255,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
         let inst = slot.char_inst_id;
         if inst <= 0
             || !instances.insert(inst)
-            || state
-                .get(&["troop", "chars", &inst.to_string()])
-                .is_none()
+            || !state.contains(&["troop", "chars", &inst.to_string()])
         {
             return false;
         }
@@ -767,7 +761,7 @@ fn battle_finish_checked(
         "当前原包无法确认本关信赖是否按实际消耗理智结算")?;
     activity.apply_favor(state, &mut outcome, &rewards)?;
     if let Some((kind, _)) = campaign_gain {
-        outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now)?.0;
+        outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now)?.current;
         let gained = crate::campaign::accrue_campaign_result(
             state, package, now, &stage.stage_id, kind, kills, !assist_friend && !auto_replay_cancelled,
         )?;

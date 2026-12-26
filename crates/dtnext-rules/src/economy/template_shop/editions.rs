@@ -37,7 +37,7 @@ pub(super) mod authored {
                 let groups = some_or!(shop["shopGroup"].as_object(), continue);
                 for _ in 0..=groups.len() {
                     let mut changed = false;
-                    for (group_id, group) in groups {
+                    for group in groups.values() {
                         for (good_id, good) in group["shopGood"].object_entries() {
                             if !local_act9d0_good_supported(package, edition, shop, group, good) {
                                 continue;
@@ -51,11 +51,11 @@ pub(super) mod authored {
                                 1
                             };
                             for _ in 0..steps {
-                                let entry = state
-                                    .get(&[ROOT, shop_id])
-                                    .and_then(|row| row.as_object().cloned())
-                                    .unwrap_or_default();
-                                if !group_unlocked(&entry, shop, group_id, now) {
+                                let entry = match state.get(&[ROOT, shop_id]) {
+                                    Some(Value::Object(entry)) => entry,
+                                    _ => Map::new(),
+                                };
+                                if !group_unlocked(&entry, shop, group, now) {
                                     break;
                                 }
                                 let (count, price) = some_or!(
@@ -134,13 +134,13 @@ pub(super) mod authored {
             return Ok(Some((count, price)));
         }
         let id = some_or!(good["progressGoodId"].as_str(), return Ok(None));
-        let (current, complete) = progress_state(entry, id);
-        if complete != 0 {
+        let progress = Progress::read(entry, id);
+        if progress.count != 0 {
             return Ok(None);
         }
         let Some(tier) = group["progressGoods"][id]
             .array_items()
-            .find(|tier| tier["order"].as_i64() == Some(current))
+            .find(|tier| tier["order"].as_i64() == Some(progress.order))
         else {
             return Ok(None);
         };

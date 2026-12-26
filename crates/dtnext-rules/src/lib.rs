@@ -77,7 +77,7 @@ pub use tower::{
     battle_finish, battle_start, choose_sub_god_card, create_game, init_card,
     init_game, init_god_card, layer_reward, recruit,
     season_mission_award, settle_game, sweep_game,
-    tower_seed, BattleFinishOutcome, SweepReward, TallyDrop, TowerSettleOutcome, TowerSlot,
+    tower_seed, BattleFinishOutcome, SweepReward, TallyDrop, TowerSettleOutcome,
     TowerSweepOutcome, TrapInfo,
 };
 pub use training_ground::{
@@ -220,7 +220,7 @@ pub use resource_points::{
 pub use room::{
     add_preset_queue, assign_char, batch_change_work_char, batch_rest_char, delete_preset_queue,
     edit_preset_queue, room_capacity, use_one_preset_queue, AssignOutcome, AssignReject,
-    BatchOutcome, PresetQueueOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
+    BatchOutcome, PresetQueueOutcome, RestOutcome, RoomSlot, UsePresetOutcome, FULL_AP,
 };
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,

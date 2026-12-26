@@ -87,15 +87,11 @@ pub fn conditioned_trade_opening_base(
     package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], frozen: &[(String, Vec<i64>)],
 ) -> Option<i64> {
     if !multi_resource_speed_enabled(state) || !crate::trading::PRODUCTION_IDLE.enabled(state) { return None; }
-    let slots = room_slots_of(state);
-    let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
-    let (id, _, level, old) = centers.next()?;
-    if id != slot || centers.next().is_some() { return None; }
-    let limit = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
-    if chosen.len() > limit || old.len() > limit { return None; }
-    let (pool, _) = crate::resource_points::production_pool_with_frozen_crew(package, state, frozen)?;
-    let before = crate::mood::trade_control_ceiling(package, state, &pool, Some(old), None)?;
-    let after = crate::mood::trade_control_ceiling(package, state, &pool, Some(chosen), None)?;
+    let slots = RoomSlot::registered(state);
+    let old = previous_control_team(package, &slots, slot, chosen)?;
+    let production = crate::resource_points::production_ceiling(package, state, &slots, frozen)?;
+    let before = crate::mood::trade_control_ceiling(package, state, &production, Some(old), None)?;
+    let after = crate::mood::trade_control_ceiling(package, state, &production, Some(chosen), None)?;
     let basic = basic_speed_buff(package, "TRADING")?.max(0.0);
     Some(((1.0 + 3.0 * basic + before.max(after)) * 10000.0 + 0.5).ceil() as i64 + 2)
 }
@@ -109,13 +105,11 @@ pub fn trade_opening_base_with_required_center(
     if mandatory <= 0 || !allowed.contains(&mandatory) || !multi_resource_speed_enabled(state)
         || !crate::trading::PRODUCTION_IDLE.enabled(state)
     { return None; }
-    let slots = room_slots_of(state);
-    let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
-    let (_, _, _, original) = centers.next()?;
-    if centers.next().is_some() { return None; }
-    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
-    let old = crate::mood::trade_control_ceiling(package, state, &pool, Some(original), None)?;
-    let new = crate::mood::trade_control_ceiling(package, state, &pool, Some(allowed), Some(mandatory))?;
+    let slots = RoomSlot::registered(state);
+    let original = &unique_control(&slots)?.members;
+    let production = crate::resource_points::production_ceiling(package, state, &slots, &[])?;
+    let old = crate::mood::trade_control_ceiling(package, state, &production, Some(original), None)?;
+    let new = crate::mood::trade_control_ceiling(package, state, &production, Some(allowed), Some(mandatory))?;
     let basic = basic_speed_buff(package, "TRADING")?.max(0.0);
     Some(((1.0 + 3.0 * basic + old.max(new)) * 10_000.0 + 0.5).ceil() as i64 + 2)
 }
@@ -124,6 +118,7 @@ pub fn trade_opening_base_with_required_center(
 pub(crate) fn long_order_rate_bound(
     package: &Package,
     state: &mut PlayerState,
+    slots: &[RoomSlot],
     holder: i64,
     limit: i64,
 ) -> Option<TradeRates> {
@@ -134,27 +129,26 @@ pub(crate) fn long_order_rate_bound(
         return None;
     }
     // 资源池同时校验内容包哈希和最高档技能选取所需的业务时钟。
-    let pool = crate::resource_points::production_pool_ceiling(package, state)?;
-    let control = crate::mood::trade_control_ceiling(package, state, &pool, None, None)?;
-    let slots = room_slots_of(state);
+    let production = crate::resource_points::production_ceiling(package, state, slots, &[])?;
+    let control = crate::mood::trade_control_ceiling(package, state, &production, None, None)?;
     let fixed: HashSet<_> = slots
         .iter()
-        .filter(|(_, room, _, _)| {
-            !matches!(room.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
+        .filter(|slot| {
+            !matches!(slot.room_type.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
         })
-        .flat_map(|(_, _, _, members)| members.iter().copied())
+        .flat_map(|slot| slot.members.iter().copied())
         .collect();
     let mut old = 0.0_f64;
     let mut level = 0;
-    for (slot, _, lv, members) in slots.iter().filter(|s| s.1 == "TRADING") {
-        if *lv > 3 || members.len() > 3 {
+    for slot in slots.iter().filter(|slot| slot.room_type == "TRADING") {
+        if slot.level > 3 || slot.members.len() > 3 {
             return None;
         }
-        level = level.max(*lv);
+        level = level.max(slot.level);
         let speed = state
-            .get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"])
+            .get_f64(&["building", "rooms", "TRADING", &slot.slot_id, "buff", "speed"])
             .unwrap_or_default();
-        let imported_limit = state.get_i64_or_zero(&["building", "rooms", "TRADING", slot, "buff", "limit"]);
+        let imported_limit = state.get_i64_or_zero(&["building", "rooms", "TRADING", &slot.slot_id, "buff", "limit"]);
         if speed <= -1.0 || imported_limit > limit {
             return None;
         }
@@ -164,7 +158,7 @@ pub(crate) fn long_order_rate_bound(
     let mut roster = Vec::new();
     let mut central = Vec::new();
     let mut unknown = false;
-    let mut lines = slots.iter().filter(|s| s.1 == "MANUFACTURE").count() as i64;
+    let mut lines = slots.iter().filter(|slot| slot.room_type == "MANUFACTURE").count() as i64;
     for key in state.object_keys(&["troop", "chars"])? {
         let inst = key.parse::<i64>().ok()?;
         let operator = Operator::read(state, &key)?;
@@ -185,7 +179,7 @@ pub(crate) fn long_order_rate_bound(
     }
     if slots
         .iter()
-        .flat_map(|s| &s.3)
+        .flat_map(|slot| &slot.members)
         .any(|id| !roster.iter().any(|r| r.0 == *id))
     {
         return None;
@@ -251,10 +245,10 @@ pub(crate) fn long_order_rate_bound(
                     if p.iter().any(|&v| v < 0.0) { return None; }
                     gold_line_value(desc, gold)
                 }
-                "trade_ord_spd&dorm&lv" => p.first()?.max(0.0) * dorm_level_total(&slots) as f64,
+                "trade_ord_spd&dorm&lv" => p.first()?.max(0.0) * dorm_level_total(slots) as f64,
                 "trade_ord_spd&limit&bd" | "trade_ord_spd_bd_n2" => {
                     if p.iter().any(|&v| v < 0.0) { return None; }
-                    resource_scaled_bonus(desc, &pool, true)?
+                    resource_scaled_bonus(desc, &production.pool, true)?
                 }
                 "trade_ord_spd&share" => p.first()?.max(0.0) * 2.0,
                 "trade_ord_spd&limit_tag" | "trade_ord_spd_par" if p.len() == 1 => {

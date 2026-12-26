@@ -184,7 +184,7 @@ pub(crate) fn special_training_completed(
     special_operator_mission(pkg, mission).is_some_and(|meta| {
         meta.mission_group == char_id
             && state_of(state, &meta.ty, mission) >= MISSION_STATE_ACTIVE
-            && first_progress(state, &meta).is_some_and(|(_, actual)| actual >= target_of(&meta))
+            && first_progress(state, &meta).is_some_and(|progress| progress.value >= target_of(&meta))
     })
 }
 

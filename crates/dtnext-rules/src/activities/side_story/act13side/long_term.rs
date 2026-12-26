@@ -3,7 +3,9 @@ use super::{
     content::{Activity, LongMission, LongRequirement},
     give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
 };
-use dtnext_rules_core::mission::{ACTIVITY_MISSION_TYPE, state_of, progress_entries, write_mission_node};
+use dtnext_rules_core::mission::{
+    ACTIVITY_MISSION_TYPE, MissionProgress, saved_value_at, state_of, write_mission_node,
+};
 
 fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
     state
@@ -14,7 +16,7 @@ fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
                 .iter()
                 .filter_map(|(id, mission)| {
                     matches!(mission.requirement, LongRequirement::Daily { .. })
-                        .then(|| act13side_mission_progress(state, id).1)
+                        .then(|| saved_value_at(state, ACTIVITY_MISSION_TYPE, id))
                 })
                 .max()
                 .unwrap_or(0)
@@ -46,27 +48,23 @@ pub(super) fn refresh(
         {
             continue;
         }
-        let (status, saved) = act13side_mission_progress(state, id);
-        if status == MISSION_STATE_CLAIMED {
+        if state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED {
             continue;
         }
-        let (target, next) = match &mission.requirement {
-            LongRequirement::Stage {
-                stage_id,
-                stars,
-                target,
-            } => {
-                let advance =
-                    win.is_some_and(|(stage, grade)| stage == stage_id && grade >= *stars);
-                (*target, saved.saturating_add(i64::from(advance)))
+        let saved = saved_value_at(state, ACTIVITY_MISSION_TYPE, id);
+        let target = target(&mission.requirement);
+        let value = match &mission.requirement {
+            LongRequirement::Stage { stage_id, stars, .. } => {
+                let advance = win.is_some_and(|(stage, grade)| stage == stage_id && grade >= *stars);
+                saved.saturating_add(i64::from(advance))
             }
-            LongRequirement::Stages { stages, target } => {
+            LongRequirement::Stages { stages, .. } => {
                 let advance = win.is_some_and(|(stage, _)| stages.iter().any(|id| id == stage));
-                (*target, saved.saturating_add(i64::from(advance)))
+                saved.saturating_add(i64::from(advance))
             }
-            LongRequirement::Daily { target } => (*target, saved.max(daily)),
+            LongRequirement::Daily { .. } => saved.max(daily),
         };
-        write_act13side_mission(state, id, MISSION_STATE_ACTIVE, target, next)?;
+        write_act13side_mission(state, id, MISSION_STATE_ACTIVE, MissionProgress { target, value })?;
     }
     Ok(())
 }
@@ -86,9 +84,8 @@ fn claimable(
     id: &str,
     mission: &LongMission,
 ) -> bool {
-    let (status, value) = act13side_mission_progress(state, id);
-    status == MISSION_STATE_ACTIVE
-        && value >= target(&mission.requirement)
+    state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_ACTIVE
+        && saved_value_at(state, ACTIVITY_MISSION_TYPE, id) >= target(&mission.requirement)
         && activity
             .orgs
             .get(&mission.org_id)
@@ -162,7 +159,7 @@ fn claim(
         .collect::<Vec<_>>();
     let result = give_rewards(state, package, now, activity, &mission.org_id, &rewards)?;
     let target = target(&mission.requirement);
-    write_act13side_mission(state, id, MISSION_STATE_CLAIMED, target, target)?;
+    write_act13side_mission(state, id, MISSION_STATE_CLAIMED, MissionProgress { target, value: target })?;
     Ok(result)
 }
 
@@ -178,7 +175,7 @@ fn rerun_reward(
     }
     let suffix = mission_id.strip_prefix("13sreActivity_")?;
     let original_id = format!("13sideActivity_{suffix}");
-    if act13side_mission_progress(state, &original_id).0 != MISSION_STATE_CLAIMED {
+    if state_of(state, ACTIVITY_MISSION_TYPE, &original_id) != MISSION_STATE_CLAIMED {
         return None;
     }
     let entries = package
@@ -200,27 +197,21 @@ fn after_claim(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleRe
     if activity
         .long_missions
         .keys()
-        .all(|id| act13side_mission_progress(state, id).0 == MISSION_STATE_CLAIMED)
+        .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
     {
         state.set_i64(&["mission", "missionGroups", &activity.id], 1)?;
     }
     Ok(())
 }
 
-fn act13side_mission_progress(state: &mut PlayerState, id: &str) -> (i64, i64) {
-    let status = state_of(state, ACTIVITY_MISSION_TYPE, id);
-    let value = progress_entries(state, ACTIVITY_MISSION_TYPE, id)
-        .next()
-        .map_or(0, |(_, value)| value);
-    (status, value)
-}
-
 fn write_act13side_mission(
     state: &mut PlayerState,
     id: &str,
     status: i64,
-    target: i64,
-    value: i64,
+    progress: MissionProgress,
 ) -> RuleResult<bool> {
-    write_mission_node(state, ACTIVITY_MISSION_TYPE, id, status, target, value.clamp(0, target))
+    write_mission_node(
+        state, ACTIVITY_MISSION_TYPE, id, status,
+        progress.target, progress.value.clamp(0, progress.target),
+    )
 }

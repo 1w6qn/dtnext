@@ -47,15 +47,6 @@ const TACTICAL_KEYS: [&str; 8] = [
 
 const STATE_NONE: &str = "NONE";
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TowerSlot {
-    pub char_inst_id: i64,
-    pub skill_index: Option<i64>,
-    pub current_equip: Option<String>,
-    pub current_tmpl: Option<String>,
-    pub tmpl: Option<Value>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TrapInfo {
     pub id: String,

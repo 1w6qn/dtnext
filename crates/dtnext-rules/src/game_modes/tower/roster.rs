@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::squad::SquadSlot;
 use dtnext_rules_core::character::{CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use super::{
     advance_recruit_mission, at_i64, at_str, detail_const, load_run,
-    store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
+    store_tower, tower_seed, Rng, ASSIST_USED,
     CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
 use crate::ext::ext_set;
@@ -27,7 +28,7 @@ const ELITE_OPERATORS: [&str; 5] = [
 pub fn init_card(
     state: &mut PlayerState,
     package: Option<&Package>,
-    slots: &[TowerSlot],
+    slots: &[SquadSlot],
     assist: &Value,
     resolved_assists: &[Value],
     now: i64,
@@ -51,43 +52,34 @@ pub fn init_card(
             init_char_count
         )));
     }
-    let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
     let mut seen = BTreeSet::new();
     let mut squad = Vec::with_capacity(slots.len());
     let mut cards = Map::new();
     for slot in slots {
         let relation = slot.char_inst_id.to_string();
-        let char = chars
-            .get(&relation)
+        let char = state.get(&["troop", "chars", &relation])
             .ok_or_else(|| RuleError::bad_request(format!("未知干员实例：{relation}")))?;
-        let char_id = at_str(char, "charId");
-        RuleError::reject_if(char_id.is_empty() || !seen.insert(char_id), "保全派驻编队包含无效或重复干员")?;
+        let char_id = at_str(&char, "charId");
+        RuleError::reject_if(char_id.is_empty() || !seen.insert(char_id.to_owned()), "保全派驻编队包含无效或重复干员")?;
         let id = cards.len() + 1;
-        let mut card = char_card_from(char, id, "CHAR", &relation);
+        let mut card = char_card_from(&char, id, "CHAR", &relation);
         let mut memory = json!({
             "charInstId": slot.char_inst_id,
-            "skillIndex": slot.skill_index
-                .or_else(|| char["defaultSkillIndex"].as_i64())
-                .unwrap_or(0),
-            "currentEquip": slot.current_equip,
+            "skillIndex": slot.options.requested_skill.or_else(|| char["defaultSkillIndex"].as_i64()).unwrap_or(0),
+            "currentEquip": slot.options.current_equip,
         });
-        if let Some(template) = slot.current_tmpl.as_deref().filter(|id| !id.is_empty()) {
-            let templates = slot
-                .tmpl
-                .as_ref()
-                .and_then(Value::as_object)
-                .filter(|map| map.contains_key(template))
-                .or_bad_request("保全派驻所选形态缺少编队技能和模组")?;
+        if let Some(template) = slot.current_tmpl.as_deref() {
             let mut patch_memory = Map::new();
-            for (form, selection) in templates {
+            for (form, options) in slot.templates() {
                 let profile = card["tmpl"]
                     .get_mut(form)
                     .filter(|profile| profile.is_object()).or_bad_request("保全派驻所选干员形态未解锁")?;
-                let skill = selection["skillIndex"].as_i64();
-                let equip = selection["currentEquip"].as_str();
-                select_skill_equip(package, profile, char_id, form, skill, equip)?;
+                select_skill_equip(
+                    package, profile, char_id, form,
+                    Some(options.skill_index()), options.current_equip.as_deref(),
+                )?;
                 patch_memory.insert(
-                    form.clone(),
+                    form.to_owned(),
                     json!({
                         "skillIndex": profile["defaultSkillIndex"],
                         "currentEquip": profile["currentEquip"],
@@ -106,8 +98,8 @@ pub fn init_card(
                 &mut card,
                 char_id,
                 char_id,
-                slot.skill_index,
-                slot.current_equip.as_deref(),
+                slot.options.requested_skill,
+                slot.options.current_equip.as_deref(),
             )?;
         }
         squad.push(memory);
@@ -122,7 +114,7 @@ pub fn init_card(
             || char_id.is_empty()
             || char_id != at_str(char, "charId")
             || template != at_str(char, "templateId")
-            || !seen.insert(char_id)
+            || !seen.insert(char_id.to_owned())
         {
             return Err(RuleError::bad_request("保全派驻助战干员无效或重复"));
         }
@@ -216,17 +208,15 @@ fn char_card_from(char: &Value, inst_id: usize, kind: &str, relation: &str) -> V
 }
 
 pub(super) fn refresh_owned_cards(state: &mut PlayerState, current: &mut Value) {
-    let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
     let cards = some_or!(current["cards"].as_object_mut(), return);
     for (id, card) in cards {
         if at_str(card, "type") != "CHAR" {
             continue;
         }
         let relation = at_str(card, "relation");
-        let (Some(char), Ok(inst_id)) = (chars.get(relation), id.parse::<usize>()) else {
-            continue;
-        };
-        let mut refreshed = char_card_from(char, inst_id, "CHAR", relation);
+        let Ok(inst_id) = id.parse::<usize>() else { continue };
+        let Some(char) = state.get(&["troop", "chars", relation]) else { continue };
+        let mut refreshed = char_card_from(&char, inst_id, "CHAR", relation);
         for key in ["defaultSkillIndex", "currentEquip", "currentTmpl"] {
             refreshed[key] = card[key].clone();
         }
@@ -376,20 +366,19 @@ fn build_recruit_candidate(
         .filter(|card| at_str(card, "type") != "NPC")
         .map(|card| at_str(card, "charId"))
         .collect();
-    let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
-    let mut owned: Vec<_> = chars.object_entries()
-        .filter_map(|(inst, char)| inst.parse::<i64>().ok().map(|id| (id, inst, char)))
+    let mut owned: Vec<_> = state.object_rows(&["troop", "chars"]).into_iter().flatten()
+        .filter_map(|(inst, row)| inst.parse::<i64>().ok().map(|id| (id, inst.as_ref(), row)))
         .collect();
     owned.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     let mut seen = BTreeSet::new();
     let mut pool: Vec<_> = owned
         .into_iter()
-        .filter_map(|(_, inst, char)| {
-            let id = at_str(char, "charId");
-            if id.is_empty() || used.contains(id) || !seen.insert(id) {
+        .filter_map(|(_, inst, row)| {
+            let id = row.get_str("charId")?;
+            if id.is_empty() || used.contains(id.as_ref()) || !seen.insert(id) {
                 return None;
             }
-            candidate(package, char_card_from(char, 0, "CHAR", inst))
+            candidate(package, char_card_from(&row.to_value(), 0, "CHAR", inst))
         })
         .collect();
     let optimize = at_str(&current["status"], "strategy") == "OPTIMIZE";

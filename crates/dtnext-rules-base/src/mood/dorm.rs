@@ -559,7 +559,7 @@ pub(super) struct DormControl {
 
 pub(super) fn dorm_control(
     package: &Package,
-    slots: &[(String, SlotInfo)],
+    slots: &[RoomSlot],
     assigned: &HashMap<i64, usize>,
     active: &HashMap<i64, Vec<ActiveBuff>>,
     highest_per_slot: bool,
@@ -567,7 +567,7 @@ pub(super) fn dorm_control(
     let mut control_best: HashMap<String, f64> = HashMap::new();
     let mut elite_dorm_recovery = 0.0_f64;
     for (inst, buffs) in active.iter() {
-        if slots[assigned[inst]].1.room_type != "CONTROL" {
+        if slots[assigned[inst]].room_type != "CONTROL" {
             continue;
         }
         for buff in buffs {
@@ -610,7 +610,7 @@ pub(super) fn dorm_control(
 }
 
 pub(super) struct DormCensus<'a> {
-    slots: &'a [(String, SlotInfo)],
+    slots: &'a [RoomSlot],
     char_ids: &'a HashMap<i64, String>,
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
     highest_per_slot: bool,
@@ -622,7 +622,7 @@ pub(super) struct DormCensus<'a> {
 
 pub(super) fn dorm_census<'a>(
     activity_room_exclusion: bool,
-    slots: &'a [(String, SlotInfo)],
+    slots: &'a [RoomSlot],
     char_ids: &'a HashMap<i64, String>,
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
     highest_per_slot: bool,
@@ -631,8 +631,8 @@ pub(super) fn dorm_census<'a>(
         let mut insts: Vec<i64> = if activity_room_exclusion {
             slots
                 .iter()
-                .filter(|(_, info)| info.room_type != "PRIVATE")
-                .flat_map(|(_, info)| info.members.iter().copied())
+                .filter(|info| info.room_type != "PRIVATE")
+                .flat_map(|info| info.members.iter().copied())
                 .collect()
         } else {
             char_ids.keys().copied().collect()
@@ -646,7 +646,7 @@ pub(super) fn dorm_census<'a>(
     };
     let mut room_counts: HashMap<&'static str, i64> =
         HashMap::new();
-    for (_, info) in slots.iter() {
+    for info in slots {
         if info.room_type == "POWER" {
             *room_counts.entry("POWER").or_insert(0) += 1;
         } else if info.room_type == "HIRE" {
@@ -683,7 +683,8 @@ pub(super) fn dorm_bonuses(
     let dorm_self_count_fix = DORM_SELF_COUNT_FIX.enabled_at(state).is_some_and(|at| now >= at);
 
     let mut dorm_info: BTreeMap<String, DormInfo> = BTreeMap::new();
-    for (slot_id, info) in slots.iter() {
+    for info in slots {
+        let slot_id = &info.slot_id;
         if info.room_type != "DORMITORY" {
             continue;
         }
@@ -924,13 +925,13 @@ pub(super) fn dorm_bonuses(
 pub(super) fn dorm_scale(
     state: &mut PlayerState,
     package: &Package,
-    (slot_id, info): &(String, SlotInfo),
+    info: &RoomSlot,
     inst: i64,
     char_ids: &HashMap<i64, String>,
     dorm: Option<&DormInfo>,
     control: &DormControl,
 ) -> i64 {
-    let comfort = crate::diy::effective_dorm_comfort(state, Some(package), slot_id) as f64;
+    let comfort = crate::diy::effective_dorm_comfort(state, Some(package), &info.slot_id) as f64;
     if let Some(dorm) = dorm.filter(|dorm| dorm.exclude_other.contains(&inst)) {
         let self_points = dorm.self_of.get(&inst).copied().unwrap_or(0.0);
         points_to_scale(self_points)

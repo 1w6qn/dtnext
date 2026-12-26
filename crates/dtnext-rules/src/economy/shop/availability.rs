@@ -71,20 +71,17 @@ pub(crate) fn eligible_group<'a>(
     }
     let groups = table["groups"].as_array()?;
     let mut current = groups.first()?.as_str()?;
+    let history = super::PurchaseHistory::load(state, "LS");
+    let purchased = history.counts();
     for pair in groups.windows(2) {
         let prev = pair[0].as_str()?;
-        let goods: Vec<_> = table["goodList"]
-            .array_items()
-            .filter(|r| r["groupId"] == prev)
-            .collect();
-        if goods.is_empty()
-            || !goods.iter().all(|r| {
-                r["availCount"].as_i64().is_some_and(|n| n > 0)
-                    && r.field_str("goodId").is_some_and(|id| {
-                        super::bought_count(state, "LS", id) >= r["availCount"].i64_or_zero()
-                    })
-            })
-        {
+        let mut goods = table["goodList"].array_items().filter(|row| row["groupId"] == prev).peekable();
+        if goods.peek().is_none() || !goods.all(|row| {
+            let limit = row["availCount"].i64_or_zero();
+            limit > 0 && row.field_str("goodId")
+                .and_then(|id| purchased.get(id))
+                .is_some_and(|count| *count >= limit)
+        }) {
             break;
         }
         current = pair[1].as_str()?;

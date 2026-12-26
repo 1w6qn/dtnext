@@ -4,8 +4,8 @@ use super::*;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 
 fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
-    let node = state.get(&["shop", "GP", sub]).unwrap_or_default();
-    node["info"]
+    let info = state.get(&["shop", "GP", sub, "info"]).unwrap_or_default();
+    info
         .array_items()
         .filter(|row| row.field_str("id") == Some(good_id))
         .filter_map(|row| field_i64(row, "count"))
@@ -139,7 +139,8 @@ pub(in crate::economy) fn buy_cash_good(
     }
     let raw_id = some_or!(good.field_str("goodId"), return Ok(BuyOutcome::rejected()));
     let canonical = strip_revision_suffix(raw_id);
-    let first_purchase = !purchased_contains(state, "CASH", canonical);
+    let mut history = PurchaseHistory::load(state, "CASH");
+    let first_purchase = !history.contains_direct(canonical);
     let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
     let plus = field_i64(good, "plusNum").unwrap_or(0);
     let double_count = field_i64(good, "doubleCount").unwrap_or(0);
@@ -152,7 +153,8 @@ pub(in crate::economy) fn buy_cash_good(
     if amount <= 0 {
         return Ok(BuyOutcome::rejected());
     }
-    record_purchase(state, "CASH", canonical, 1)?;
+    history.add(canonical, 1)?;
+    history.save(state, "CASH")?;
     let items = grant_rewards(
         state,
         package,
@@ -234,7 +236,7 @@ pub(in crate::economy) fn buy_gp_good(
                         expiry,
                         dtnext_rules_core::item::consumable::GrantSource::Shop,
                     )?;
-                    add_purchase(next, &["shop", "GP", offer.ledger(), "info"], good_id, 1)?;
+                    PurchaseHistory::record_pack(next, offer.ledger(), good_id)?;
                     Ok(BuyOutcome::accepted(vec![GrantedItem {
                         id: voucher.to_owned(),
                         ty: "VOUCHER_CGACHA".into(),
@@ -340,7 +342,7 @@ pub(in crate::economy) fn buy_gp_good(
             }
         }
         if avail > 0 {
-            add_purchase(candidate, &["shop", "GP", sub, "info"], good_id, 1)?;
+            PurchaseHistory::record_pack(candidate, sub, good_id)?;
         }
         let items = shop_items::grant_gp_rewards(candidate, package, now, &rewards, gift)?;
         Ok(BuyOutcome::accepted(items))

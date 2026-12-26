@@ -7,6 +7,7 @@ use dtnext_rules_core::character::GAME_DATA_TABLE;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{Operator, buff_group_key, ActiveBuff};
 use dtnext_rules_core::prelude::*;
+use crate::room::RoomSlot;
 use crate::room_speed::{stable_points, work_ratio};
 
 mod long_bound;
@@ -757,7 +758,7 @@ pub fn order_envelope(
 
 pub(crate) fn apply_trade_limit_projection(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
     package: &Package,
@@ -769,8 +770,8 @@ pub(crate) fn apply_trade_limit_projection(
     {
         slots
             .iter()
-            .filter(|(_, room, _, _)| room == "CONTROL")
-            .flat_map(|(_, _, _, members)| members)
+            .filter(|slot| slot.room_type == "CONTROL")
+            .flat_map(|slot| &slot.members)
             .filter_map(|inst| active.get(inst))
             .flatten()
             .filter_map(named_order_limit)
@@ -779,7 +780,7 @@ pub(crate) fn apply_trade_limit_projection(
         Vec::new()
     };
     let mut written = 0;
-    for (slot_id, room_type, level, members) in slots {
+    for RoomSlot { slot_id, room_type, level, members } in slots {
         if room_type != "TRADING" {
             continue;
         }

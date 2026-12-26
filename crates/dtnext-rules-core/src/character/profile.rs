@@ -49,6 +49,12 @@ impl<'a> ProfileRef<'a> {
         Self::resolve(base, target, operator, template)
     }
 
+    pub fn for_selection(operator: &'a Map<String, Value>, target: &'a str) -> Option<Self> {
+        let base = operator.field_str("charId")?;
+        let template = operator.field_object("tmpl").and_then(|forms| forms.field_object(target));
+        Self::resolve(base, target, operator, template)
+    }
+
     pub fn skills(&self) -> Option<&'a [Value]> {
         self.data.field_array("skills").map(Vec::as_slice)
     }
@@ -63,11 +69,15 @@ impl<'a> ProfileRow<'a> {
         Self::lookup(operator, None)
     }
 
-    pub fn for_equipment(operator: ObjectRow<'a>, target: &'a str) -> Option<Self> {
+    /// 模组和编队选择基础职业时允许非对象的旧模板退回本体。
+    pub fn for_selection(operator: ObjectRow<'a>, target: &'a str) -> Option<Self> {
         let base = operator.get_str("charId")?;
-        // 模组接口允许基础模板不是对象时沿用本体。
         let template = operator.member("tmpl").and_then(|map| map.member(target)).filter(ObjectRow::is_object);
         Self::resolve(base, Cow::Borrowed(target), operator, template)
+    }
+
+    pub fn template(operator: ObjectRow<'a>, id: &'a str) -> Option<Self> {
+        Self::for_selection(operator, id).filter(|profile| matches!(profile.slot, ProfileSlot::Template(_)))
     }
 
     fn lookup(operator: ObjectRow<'a>, selected: Option<Cow<'a, str>>) -> Option<Self> {

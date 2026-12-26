@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use crate::{
     PlayerEdit, RuleError, ShopInputs, ShopListKind, ShopPurchase, ShopTables,
     purchase_shop_good,
-    shop::{bought_count, good_window_open, store_key},
+    shop::{good_window_open, store_key, PurchaseHistory},
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub(super) fn seed(
             let limit = some_or!(row["availCount"].as_i64().filter(|count| (1..=8).contains(count)), continue);
             let price = some_or!(row["price"].as_i64().filter(|price| *price > 0), continue);
             let store = store_key(kind);
-            let count = limit.saturating_sub(bought_count(&mut draft, store, id));
+            let count = limit.saturating_sub(PurchaseHistory::load(&mut draft, store).count(id));
             if count <= 0 {
                 continue;
             }

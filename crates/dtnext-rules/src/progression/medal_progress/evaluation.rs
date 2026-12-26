@@ -496,12 +496,15 @@ pub(super) mod progress {
             "CampaignsDiamondLimit" => {
                 // 只有参战记录才能证明参与剿灭，getInfo 也会给新号建立上限字段。
                 let target = positive_param(param, 0)?;
-                let root = state.get(&["campaignsV2"])?;
-                let participated = root["campaignCurrentFee"].as_i64().is_some_and(|fee| fee > 0)
-                    || root["instances"].as_object().is_some_and(|instances| {
-                        instances.values().any(|entry| entry["maxKills"].as_i64().is_some_and(|kills| kills > 0))
-                    });
-                crate::campaign::total_fee(&root, pkg).filter(|_| participated).map(|fee| (fee, target))
+                let participated = state.get_i64_or_zero(&["campaignsV2", "campaignCurrentFee"]) > 0
+                    || state.object_rows(&["campaignsV2", "instances"])
+                        .is_some_and(|mut instances| instances.any(|(_, entry)| {
+                            entry.get_i64("maxKills").is_some_and(|kills| kills > 0)
+                        }));
+                if !participated {
+                    return None;
+                }
+                crate::campaign::total_fee(state, pkg).map(|fee| (fee, target))
             }
             _ => return ctx.editions.evaluate(state, template, param, &ctx.baselines),
         }?;

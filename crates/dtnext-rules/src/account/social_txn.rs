@@ -5,11 +5,12 @@ pub mod social_ops {
     use dtnext_data::record::strings;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::{
-        char_object, character_rarity, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-        GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+        assist_rarity_limit, char_row, character_rarity, template_unlocked, ProfileRow,
+        CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
     };
-    use dtnext_rules_core::squad::{slot_skill_index, slot_string};
+    use dtnext_rules_core::squad::{slot_string, SlotOptions};
     use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
+    use dtnext_state::ObjectRow;
 
     pub use dtnext_rules_core::tables::MEDAL_TABLE;
 
@@ -20,15 +21,22 @@ pub mod social_ops {
         pub count: usize,
     }
 
-    fn assist_limits(package: Option<&Package>) -> Option<(&Package, Vec<i64>)> {
-        let package = package?;
-        let slots = package.root(GAME_DATA_TABLE)?.list("FriendAssistRarityLimit")?;
-        if slots.is_empty() {
-            return None;
+    pub(crate) struct AssistSlots<'a> {
+        package: &'a Package,
+        limits: Vec<i64>,
+        pub(crate) unlocked: usize,
+    }
+
+    impl<'a> AssistSlots<'a> {
+        pub(crate) fn load(state: &mut PlayerState, package: Option<&'a Package>) -> Option<Self> {
+            let package = package?;
+            let limits = assist_rarity_limit(Some(package));
+            if limits.is_empty() {
+                return None;
+            }
+            let unlocked = crate::meeting_board::completed_friend_assist_slots(state).min(limits.len());
+            Some(Self { package, limits, unlocked })
         }
-        // 缺失的星级限制不能跳过，否则后续栏位会错位。
-        let limits = (0..slots.len()).map(|i| slots.i64(i)).collect::<Option<_>>()?;
-        Some((package, limits))
     }
 
     fn stored_assists(state: &mut PlayerState) -> RuleResult<Option<Vec<Value>>> {
@@ -45,8 +53,7 @@ pub mod social_ops {
         state: &mut PlayerState,
         package: Option<&Package>,
     ) -> RuleResult<bool> {
-        let Some((_, limits)) = assist_limits(package) else { return Ok(false) };
-        let width = crate::meeting_board::completed_friend_assist_slots(state).min(limits.len());
+        let Some(AssistSlots { unlocked: width, .. }) = AssistSlots::load(state, package) else { return Ok(false) };
         if width == 0 {
             return Ok(false);
         }
@@ -66,19 +73,15 @@ pub mod social_ops {
         assist_char_list: &[Value],
     ) -> RuleResult<AssistOutcome> {
         let prior = stored_assists(state)?;
-        let Some((package, rarity_limit)) = assist_limits(package) else {
+        let Some(AssistSlots { package, limits, unlocked }) = AssistSlots::load(state, package) else {
             if prior.as_deref() == Some(assist_char_list) {
                 return Ok(AssistOutcome { count: assist_char_list.iter().filter(|v| !v.is_null()).count() });
             }
             return Err(RuleError::internal("内容包缺少有效的助战栏位限制"));
         };
-        if assist_char_list.len() > rarity_limit.len() {
-            return Err(RuleError::bad_request(format!(
-                "助战干员数量超过上限（{}）",
-                rarity_limit.len()
-            )));
+        if assist_char_list.len() > limits.len() {
+            return Err(RuleError::bad_request(format!("助战干员数量超过上限（{}）", limits.len())));
         }
-        let unlocked = crate::meeting_board::completed_friend_assist_slots(state).min(rarity_limit.len());
         let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
         for (slot, entry) in assist_char_list.iter().enumerate() {
             // 原生列表按槽位读取；删除助战不能压缩后续槽位、绕过第一槽稀有度限制。
@@ -88,17 +91,19 @@ pub mod social_ops {
             RuleError::reject_if(slot >= unlocked, "会客室尚未解锁该助战栏位")?;
             let object = entry.as_object().or_bad_request("助战干员条目必须是对象")?;
             let inst_id = object.field_i64("charInstId").or_bad_request("助战干员缺少 charInstId")?;
-            let char = char_object(state, inst_id)
+            // 先查询职业解锁状态，再借用干员行。错误仍按实例、重复项、职业选项的顺序返回。
+            let selection = AssistSelection::read(state, package, object);
+            let operator = char_row(state, inst_id)
                 .ok_or_else(|| RuleError::bad_request(format!("未知干员实例: {inst_id}")))?;
-            let char_id = char.field_str("charId")
+            let char_id = operator.get_str("charId")
                 .ok_or_else(|| RuleError::internal(format!("助战干员实例缺少 charId: {inst_id}")))?;
             if !seen.insert(inst_id) {
                 return Err(RuleError::bad_request(format!("助战干员重复: {inst_id}")));
             }
-            validate_assist_selection(state, package, object, &char, char_id)?;
-            let limit = rarity_limit[slot];
+            selection?.validate(package, operator, &char_id)?;
+            let limit = limits[slot];
             if limit >= 0 {
-                let rarity = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                let rarity = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
                     .as_ref().and_then(character_rarity)
                     .ok_or_else(|| RuleError::internal(format!("助战干员缺少稀有度: {char_id}")))?;
                 if rarity > limit {
@@ -109,7 +114,7 @@ pub mod social_ops {
                 }
             }
         }
-        let old = prior.as_deref().unwrap_or_default();
+        let old = prior.unwrap_or_default();
         if old.iter().skip(unlocked).any(|entry| {
             entry["charInstId"].as_i64().is_some_and(|id| seen.contains(&id))
         }) {
@@ -118,81 +123,74 @@ pub mod social_ops {
         // 会客室降级时仅替换已解锁的前缀，保留其余槽位的原选择。
         let mut entries = assist_char_list[..assist_char_list.len().min(unlocked)].to_vec();
         entries.resize(unlocked, Value::Null);
-        entries.extend(old.iter().skip(unlocked).cloned());
-        if entries != old {
+        if !entries.iter().eq(old.iter().take(unlocked)) {
+            entries.extend(old.into_iter().skip(unlocked));
             state.set_value(ASSIST_LIST, Value::Array(entries))?;
             crate::mission_progress::on_set_assist_char_list(state, package)?;
         }
         Ok(AssistOutcome { count: seen.len() })
     }
 
-    /// 不依赖干员当前在角色页选择的职业，按本次助战选项校验每个模板节点。
-    fn validate_assist_selection(
-        state: &mut PlayerState,
-        package: &Package,
-        selection: &Map<String, Value>,
-        char: &Map<String, Value>,
-        char_id: &str,
-    ) -> RuleResult {
-        let current_template = slot_string(selection, "currentTmpl")?;
-        let saved_templates = char.field_object("tmpl");
-        let requested_templates = match selection.get("tmpl") {
-            None | Some(Value::Null) => None,
-            Some(Value::Object(templates)) => Some(templates),
-            _ => return Err(RuleError::bad_request("助战 tmpl 必须是对象或 null")),
-        };
-        if let Some(template) = current_template {
-            if !template_unlocked(state, package, template) {
-                return Err(RuleError::bad_request(format!(
-                    "助战职业模板尚未解锁: {template}"
-                )));
-            }
-            if !requested_templates.is_some_and(|templates| templates.contains_key(template)) {
-                return Err(RuleError::bad_request("助战缺少当前职业的 tmpl 选项"));
-            }
-        }
-        if let Some(templates) = requested_templates {
-            let allowed = package
-                .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
-                .and_then(|record| record.list("TmplIds"));
-            for (template, options) in templates {
-                if !strings(allowed).any(|id| id == template) {
-                    return Err(RuleError::bad_request(format!(
-                        "助战职业模板不属于干员: {template}"
-                    )));
+    struct AssistSelection<'a> {
+        base: Option<&'a Map<String, Value>>,
+        templates: Option<&'a Map<String, Value>>,
+    }
+
+    impl<'a> AssistSelection<'a> {
+        fn read(state: &mut PlayerState, package: &Package, entry: &'a Map<String, Value>) -> RuleResult<Self> {
+            let current = slot_string(entry, "currentTmpl")?;
+            let templates = match entry.get("tmpl") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(templates)) => Some(templates),
+                _ => return Err(RuleError::bad_request("助战 tmpl 必须是对象或 null")),
+            };
+            if let Some(id) = current {
+                if !template_unlocked(state, package, id) {
+                    return Err(RuleError::bad_request(format!("助战职业模板尚未解锁: {id}")));
                 }
-                let options = options.as_object().or_bad_request("助战职业选项必须是对象")?;
-                let profile = saved_templates
-                    .and_then(|saved| saved.get(template))
-                    .and_then(Value::as_object)
-                    .ok_or_else(|| RuleError::bad_request(format!("未拥有助战职业模板: {template}")))?;
-                validate_assist_options(package, options, char, profile, char_id, template)?;
+                if !templates.is_some_and(|templates| templates.contains_key(id)) {
+                    return Err(RuleError::bad_request("助战缺少当前职业的 tmpl 选项"));
+                }
             }
+            // 指定职业时只校验请求中的模板。未指定时另按基础职业校验顶层选项。
+            Ok(Self { base: current.is_none().then_some(entry), templates })
         }
-        // 模板请求不发送顶层技能/模组；普通请求默认使用基础职业（可能也保存在 tmpl[charId]）。
-        if current_template.is_none() {
-            let profile = saved_templates
-                .and_then(|templates| templates.get(char_id))
-                .and_then(Value::as_object)
-                .unwrap_or(char);
-            validate_assist_options(package, selection, char, profile, char_id, char_id)?;
+
+        fn validate(self, package: &Package, operator: ObjectRow<'_>, char_id: &str) -> RuleResult {
+            if let Some(templates) = self.templates {
+                let allowed = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+                    .and_then(|record| record.list("TmplIds"));
+                for (id, options) in templates {
+                    if !strings(allowed).any(|candidate| candidate == id) {
+                        return Err(RuleError::bad_request(format!("助战职业模板不属于干员: {id}")));
+                    }
+                    let options = options.as_object().or_bad_request("助战职业选项必须是对象")?;
+                    let profile = ProfileRow::template(operator, id)
+                        .ok_or_else(|| RuleError::bad_request(format!("未拥有助战职业模板: {id}")))?;
+                    validate_assist_options(package, operator, profile, SlotOptions::parse(options)?)?;
+                }
+            }
+            if let Some(options) = self.base {
+                let profile = ProfileRow::for_selection(operator, char_id).or_internal("助战干员基础职业缺失")?;
+                validate_assist_options(package, operator, profile, SlotOptions::parse(options)?)?;
+            }
+            Ok(())
         }
-        Ok(())
     }
 
     fn validate_assist_options(
         package: &Package,
-        options: &Map<String, Value>,
-        char: &Map<String, Value>,
-        profile: &Map<String, Value>,
-        char_id: &str,
-        template: &str,
+        operator: ObjectRow<'_>,
+        profile: ProfileRow<'_>,
+        options: SlotOptions,
     ) -> RuleResult {
-        let skill_index = slot_skill_index(options)?;
+        let char_id = profile.base_id.as_ref();
+        let template = profile.id();
+        let skill_index = options.skill_index();
         RuleError::reject_if(skill_index < -1, "助战技能下标无效")?;
         if skill_index >= 0 {
-            let skill = profile.field_array("skills")
-                .and_then(|skills| skills.get(skill_index as usize));
+            let skills = profile.skills();
+            let skill = skills.as_ref().and_then(|skills| skills.get(skill_index as usize));
             RuleError::reject_if(!skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)), "助战技能不存在或尚未解锁")?;
             let definition = if template == char_id {
                 package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
@@ -211,14 +209,15 @@ pub mod social_ops {
                 condition.and_then(|condition| condition.i64("Level")).unwrap_or(1),
             );
             let current = (
-                char.field_i64("evolvePhase").unwrap_or(0),
-                char.field_i64("level").unwrap_or(1),
+                operator.get_i64("evolvePhase").unwrap_or(0),
+                operator.get_i64("level").unwrap_or(1),
             );
             RuleError::reject_if(current < required, "助战技能尚未满足解锁条件")?;
         }
-        if let Some(equip_id) = slot_string(options, "currentEquip")? {
-            let equip = profile.get("equip").and_then(|equips| equips.get(equip_id));
-            RuleError::reject_if(!equip.is_some_and(|equip| equip.field_i64("locked") == Some(0)), "助战模组未拥有或尚未解锁")?;
+        if let Some(equip_id) = options.current_equip.as_deref() {
+            let lock = profile.data.member("equip").and_then(|equips| equips.member(equip_id))
+                .and_then(|equip| equip.get_i64("locked"));
+            RuleError::reject_if(lock != Some(0), "助战模组未拥有或尚未解锁")?;
             let equip = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).or_bad_request("助战模组不存在")?;
             let equip_template = equip.nonempty_str("TmplId").unwrap_or(char_id);
             RuleError::reject_if(equip.str("CharId") != Some(char_id) || equip_template != template, "助战模组不属于所选干员职业")?;

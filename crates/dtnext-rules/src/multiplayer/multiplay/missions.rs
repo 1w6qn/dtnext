@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
     activity_missions, complete_rewardless_activity_group, conditions_met, group_unlocked, param_at,
-    saved_value, state_of, write_node, MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+    saved_value, state_of, write_node, MissionDef, MissionProgress, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use super::content::{catalog, Catalog, KillScope, Stage, FAMILY};
@@ -175,7 +175,11 @@ pub(crate) fn mission_reward_activity(state: &mut PlayerState, package: &Package
     (catalog.rewards_open(now) && catalog.entry_unlocked(state)).then(|| catalog.linked_activity.clone())
 }
 
-pub(crate) fn claim_progress(state: &mut PlayerState, package: &Package, meta: &MissionDef) -> Option<(i64, i64)> {
+pub(crate) fn claim_progress(
+    state: &mut PlayerState,
+    package: &Package,
+    meta: &MissionDef,
+) -> Option<MissionProgress> {
     let data = catalog(package)?;
     let objective = Objective::from_mission(meta, &data)?;
     let previous = match state_of(state, &meta.ty, &meta.id) {
@@ -183,5 +187,8 @@ pub(crate) fn claim_progress(state: &mut PlayerState, package: &Package, meta: &
         MISSION_STATE_ACTIVE => saved_value(state, meta).max(0),
         _ => 0,
     };
-    Some((objective.target(), objective.progress(state, previous, 0)))
+    Some(MissionProgress {
+        target: objective.target(),
+        value: objective.progress(state, previous, 0),
+    })
 }

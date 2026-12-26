@@ -12,6 +12,8 @@ use dtnext_rules_core::tables::SHOP_CLIENT_TABLE as SHOP_TABLE;
 
 pub(crate) mod availability;
 mod catalog;
+mod history;
+pub(crate) use history::PurchaseHistory;
 mod recurring;
 pub use catalog::{credit_shop, limited_shop};
 use catalog::{
@@ -356,10 +358,12 @@ impl ShopTables {
                         value.get_mut("goodList").and_then(Value::as_array_mut),
                         return
                     );
-                    // The client builds its group views from these rows and subtracts its purchase counts.
+                    // 客户端用限购数减去已购数，已结束的分组仍需保留原商品。
+                    let history = PurchaseHistory::load(state, store_key(kind));
+                    let purchased = history.counts();
                     for good in goods {
                         if let Some(id) = good.field_str("goodId") {
-                            let count = bought_count(state, store_key(kind), id);
+                            let count = purchased.get(id).copied().unwrap_or(0);
                             good["availCount"] = json!(count);
                         }
                     }
@@ -533,8 +537,8 @@ impl ShopTables {
         if let Some(map) = good_id_map.as_object() {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
-                let history = state.get(&["shop", store]);
-                let mut purchased: BTreeMap<String, i64> = purchase_counts(history.as_ref())
+                let history = PurchaseHistory::load(state, store);
+                let mut purchased: BTreeMap<String, i64> = history.counts()
                     .into_iter()
                     .map(|(id, n)| (id.to_owned(), n))
                     .collect();
@@ -552,8 +556,7 @@ impl ShopTables {
                         };
                         let completed = good["progressGoodId"]
                             .as_str()
-                            .and_then(|key| history.as_ref()?.get("progressInfo")?.get(key))
-                            .and_then(|entry| entry["count"].as_i64())
+                            .and_then(|key| state.get_i64(&["shop", store, "progressInfo", key, "count"]))
                             .is_some_and(|count| count > 0);
                         let owned = good["item"]["type"] == "CHAR_SKIN"
                             && good["item"]["id"]
@@ -838,8 +841,8 @@ pub fn refresh_ls_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -
 
 /// REP：`availCount` 抬到已购数量，避免客户端 `RemainCount = availCount - 已购` 为负。
 fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str) {
-    let history = state.get(&["shop", store]);
-    let bought = purchase_counts(history.as_ref());
+    let history = PurchaseHistory::load(state, store);
+    let bought = history.counts();
     let goods = some_or!(
         value.get_mut("goodList").and_then(Value::as_array_mut),
         return
@@ -945,35 +948,6 @@ fn add_furni_image_lists(value: &mut Value) {
                 .or_insert_with(|| json!([]));
         }
     }
-}
-
-fn purchase_rows(history: &Value) -> impl Iterator<Item = &Value> {
-    let direct = history.field_array("info");
-    let groups = history.object_values().filter(move |_| direct.is_none());
-    direct
-        .into_iter()
-        .flatten()
-        .chain(groups.flat_map(|group| group["info"].array_items()))
-}
-
-// 购买记录只要有 ID 就算已购，count 缺失或非正也不例外。
-fn purchase_counts(history: Option<&Value>) -> HashMap<&str, i64> {
-    let mut counts = HashMap::new();
-    for row in history.into_iter().flat_map(purchase_rows) {
-        if let Some(id) = row.field_str("id") {
-            let best = counts.entry(id).or_insert(0);
-            *best = (*best).max(row["count"].i64_or_zero());
-        }
-    }
-    counts
-}
-
-pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) -> i64 {
-    let history = some_or!(state.get(&["shop", store]), return 0);
-    purchase_rows(&history)
-        .filter(|row| row.field_str("id") == Some(good_id))
-        .map(|row| row["count"].i64_or_zero())
-        .fold(0, i64::max)
 }
 
 /// 未接入外部支付时，保留客户端货架结构，隐藏只能现金购买的商品。

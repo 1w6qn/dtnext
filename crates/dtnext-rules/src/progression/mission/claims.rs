@@ -46,8 +46,8 @@ fn confirm_one(
         }
     }
     match common::claim_reward(state, pkg, now, &meta) {
-        Some(common::ClaimReward::Standard) => {
-            common::confirm_standard(state, pkg, now, meta, out, period_claim, &RULES)
+        Some(common::ClaimReward::Standard(progress)) => {
+            common::confirm_standard(state, pkg, now, meta, progress, out, period_claim, &RULES)
         }
         Some(common::ClaimReward::Special { recipient, amount }) => {
             let mut remaining = crate::special_operator::gain_exp(state, pkg, now, &recipient, amount)?;

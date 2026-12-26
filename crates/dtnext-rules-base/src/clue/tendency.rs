@@ -4,7 +4,7 @@ use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_TABLE};
 use crate::building_skills::{ActiveBuff, Operator};
-use crate::room::seats;
+use crate::room::{seats, RoomSlot};
 use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -180,14 +180,14 @@ fn tendency_skill_rule(room: &str, buff: &ActiveBuff) -> Option<&'static Tendenc
 
 pub(crate) fn reconcile(
     state: &mut PlayerState,
-    rooms: &[(String, String, i64, Vec<i64>)],
+    rooms: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     now: i64,
 ) -> RuleResult {
     let since = some_or!(ext_get_i64(state, ENABLED).filter(|since| *since <= now), return Ok(()));
     let mut existing = read_runs(state)?;
     let mut current = Runs::new();
-    for (slot, room, _, members) in rooms {
+    for RoomSlot { slot_id: slot, room_type: room, members, .. } in rooms {
         if !matches!(room.as_str(), "CONTROL" | "HIRE" | "MEETING") || members.is_empty() {
             continue;
         }

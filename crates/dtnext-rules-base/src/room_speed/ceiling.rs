@@ -371,19 +371,15 @@ pub fn conditioned_manufacture_opening_base(
     if !(1..=3).contains(&factory_seats) || !manufacture_formula_speed_scope_enabled(state)
         || !multi_resource_speed_enabled(state) || !crate::trading::PRODUCTION_IDLE.enabled(state)
     { return None; }
-    let rooms = room_slots_of(state);
-    let mut centers = rooms.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
-    let (id, _, level, before) = centers.next()?;
-    if id != slot || centers.next().is_some() { return None; }
-    let cap = usize::try_from(crate::room_capacity(package, "CONTROL", *level)?).ok()?;
-    if chosen.len() > cap || before.len() > cap { return None; }
-    let (pool, suppliers) = crate::resource_points::production_pool_with_frozen_crew(package, state, frozen)?;
+    let rooms = RoomSlot::registered(state);
+    let before = previous_control_team(package, &rooms, slot, chosen)?;
+    let production = crate::resource_points::production_ceiling(package, state, &rooms, frozen)?;
     let all = state.object_keys(&["troop", "chars"])?.iter().map(|id| id.parse::<i64>())
         .collect::<Result<HashSet<_>, _>>().ok()?;
     let ceiling = |state: &mut PlayerState, allowed: &[i64]| -> Option<f64> {
         if allowed.iter().any(|id| *id > 0 && !all.contains(id)) { return None; }
         let excluded: HashSet<_> = all.iter().copied().filter(|id| !allowed.contains(id)).collect();
-        let control = crate::mood::manufacture_control_ceiling(package, state, &pool, &excluded, &suppliers)?;
+        let control = crate::mood::manufacture_control_ceiling(package, state, &production, &excluded)?;
         Some(control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap)))
     };
     let team = ceiling(state, before)?.max(ceiling(state, chosen)?);
@@ -409,12 +405,12 @@ pub fn manufacture_speed_ceiling(
     {
         return Err("需要当前生产时钟、1–9 间制造站和每站 1–3 座".into());
     }
-    let (pool, suppliers) = crate::resource_points::production_pool_with_control(package, state)
+    let slots = RoomSlot::registered(state);
+    let production = crate::resource_points::production_ceiling(package, state, &slots, &[])
         .ok_or("资源点公式或设施数据不满足已核对的范围")?;
-    let slots = room_slots_of(state);
     let mut old = Vec::new();
     let mut locked = HashSet::new();
-    for (slot, room, level, members) in &slots {
+    for RoomSlot { slot_id: slot, room_type: room, level, members } in &slots {
         if room == "MANUFACTURE" {
             if crate::room_capacity(package, room, *level) != Some(seats as i64)
                 || members.len() > seats
@@ -436,7 +432,7 @@ pub fn manufacture_speed_ceiling(
         return Err("制造站清单和模型的可用房间数不同".into());
     }
     let control =
-        crate::mood::manufacture_control_ceiling(package, state, &pool, &locked, &suppliers)
+        crate::mood::manufacture_control_ceiling(package, state, &production, &locked)
             .ok_or("当前中枢联动尚无已核对的工时上界")?;
     let mut chars = HashMap::new();
     let mut fixed = HashMap::new();
@@ -459,7 +455,7 @@ pub fn manufacture_speed_ceiling(
     }
     if slots
         .iter()
-        .flat_map(|s| &s.3)
+        .flat_map(|slot| &slot.members)
         .any(|id| !chars.contains_key(id))
     {
         return Err("存在未登记的驻扎干员".into());
@@ -467,15 +463,15 @@ pub fn manufacture_speed_ceiling(
     let links = power_links(&slots, &fixed, &chars, package);
     let power_staff: Vec<_> = slots
         .iter()
-        .filter(|(_, room, _, _)| room == "POWER")
-        .flat_map(|(_, _, _, team)| team)
+        .filter(|slot| slot.room_type == "POWER")
+        .flat_map(|slot| &slot.members)
         .filter_map(|id| chars.get(id))
         .collect();
     let facilities = FacilityCounts {
-        power: slots.iter().filter(|s| s.1 == "POWER").count() as i64
+        power: slots.iter().filter(|slot| slot.room_type == "POWER").count() as i64
             + control.power
             + links.extra_facilities,
-        trading: slots.iter().filter(|s| s.1 == "TRADING").count() as i64,
+        trading: slots.iter().filter(|slot| slot.room_type == "TRADING").count() as i64,
         members: seats as i64,
     };
     let mut opening = old
@@ -487,7 +483,7 @@ pub fn manufacture_speed_ceiling(
         let ctx = Context {
             package,
             workers: &workers,
-            pool: &pool,
+            pool: &production.pool,
             facilities: FacilityCounts { ..facilities },
             power_staff: &power_staff,
             formulas,
@@ -646,13 +642,12 @@ pub fn manufacture_speed_ceiling(
         }
         let is_hunter = |id: &i64| chars.get(id).and_then(|c| character_name(package, c))
             .is_some_and(|n| group.iter().any(|g| n == g));
-        let controls = slots.iter().filter(|s| s.1 == "CONTROL").collect::<Vec<_>>();
-        if controls.len() != 1 || controls[0].3.contains(&hunt.holder)
-            || slots.iter().filter(|s| s.1 == "MANUFACTURE").flat_map(|s| &s.3).any(is_hunter)
+        if unique_control(&slots)?.members.contains(&hunt.holder)
+            || slots.iter().filter(|slot| slot.room_type == "MANUFACTURE").flat_map(|slot| &slot.members).any(is_hunter)
         {
             return None;
         }
-        let fixed_rooms = slots.iter().filter(|s| s.1 == "MANUFACTURE");
+        let fixed_rooms = slots.iter().filter(|slot| slot.room_type == "MANUFACTURE");
         let ordinary_control = (control.speed * 10000.0).ceil() as i64;
         let hunt_control = (hunt.control_speed * 10000.0).ceil() as i64;
         let base = ((1.0 + basic_speed_buff(package, "MANUFACTURE")?.max(0.0) * seats as f64) * 10000.0 + 0.5).ceil() as i64;
@@ -661,7 +656,7 @@ pub fn manufacture_speed_ceiling(
         // formulas and global resources already use all-configured maxima.
         let prior_peak = fixed_rooms.zip(old).try_fold(0_i64, |peak, (slot, saved)| {
             let saved = ((1.0 + saved) * 10000.0).ceil() as i64;
-            let projected = slot.3.iter().try_fold(base.checked_add(ordinary_control.max(hunt_control))?, |sum, id| {
+            let projected = slot.members.iter().try_fold(base.checked_add(ordinary_control.max(hunt_control))?, |sum, id| {
                 sum.checked_add(*fresh_caps.get(id)?)
             })?;
             Some(peak.max(saved).max(projected))

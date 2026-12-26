@@ -1,20 +1,24 @@
 // BreakFeeAdd 提高周上限，不计入当周合成玉收益。训练场景不产出合成玉。
+mod period;
+mod sweep;
 
-use dtnext_rules_core::str_list;
+pub use period::{
+    campaign_budget, ex_mission_reward, needs_return_training_refresh, refresh,
+    settle_earned_ex_missions, CampaignBudget,
+};
+pub(crate) use period::total_fee;
+pub use sweep::{battle_sweep, SweepOutcome};
+pub(crate) use sweep::sweep_preview;
+
+use period::CampaignPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
-use dtnext_state::{DungeonStageEntry, DungeonStageField};
+use dtnext_rules_core::backflow::campaign::{campaign_root, CAMPAIGN_TABLE};
 use crate::grant::grant_rewards;
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
-const MISSIONS_CONTAINER: &str = "CampaignMissions";
-const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
-const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
-const DAY_SECONDS: i64 = 86_400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i64)]
@@ -132,347 +136,10 @@ pub fn campaign_max_kills(package: &Package, stage_id: &str) -> RuleResult<i64> 
     Ok(max_kills)
 }
 
-fn root_value(state: &mut PlayerState) -> Value {
-    state
-        .get(&["campaignsV2"])
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
-}
+const CAMPAIGN: &str = "campaignsV2";
 
-fn object_mut<'a>(root: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
-    if !root.is_object() {
-        *root = json!({});
-    }
-    let value = root
-        .as_object_mut()
-        .expect("object")
-        .entry(key.to_string())
-        .or_insert_with(|| json!({}));
-    if !value.is_object() {
-        *value = json!({});
-    }
-    value.as_object_mut().expect("object")
-}
-
-fn initial_total_fee(package: &Package) -> Option<i64> {
-    package
-        .root(GAME_DATA_TABLE)
-        .and_then(|root| root.i64("InitCampaignTotalFee"))
-        .filter(|value| *value > 0)
-}
-
-pub(crate) fn total_fee(root: &Value, package: &Package) -> Option<i64> {
-    root.field_i64("campaignTotalFee")
-        .filter(|value| *value > 0)
-        .or_else(|| initial_total_fee(package))
-}
-
-fn current_fee(root: &Value) -> i64 {
-    root.field_i64("campaignCurrentFee")
-        .unwrap_or(0)
-        .max(0)
-}
-
-fn budget(root: &Value, package: &Package, now: i64) -> RuleResult<(i64, i64, i64)> {
-    let last = root.field_i64("lastRefreshTs")
-        .unwrap_or(0);
-    let before = if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
-        0
-    } else {
-        current_fee(root)
-    };
-    let total = total_fee(root, package).or_bad_request("当前内容包缺少剿灭初始周收益上限")?;
-    Ok((before, total, total.saturating_sub(before).max(0)))
-}
-
-pub fn campaign_budget(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<(i64, i64, i64)> {
-    budget(&root_value(state), package, now)
-}
-
-fn ensure_week(root: &mut Value, package: &Package, now: i64) -> RuleResult {
-    let (current, total, _) = budget(root, package, now)?;
-    object_mut(root, "instances");
-    object_mut(root, "missions");
-    object_mut(root, "sweepMaxKills");
-    root["campaignTotalFee"] = json!(total);
-    root["campaignCurrentFee"] = json!(current);
-    let last = root.field_i64("lastRefreshTs")
-        .unwrap_or(0);
-    if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
-        root["lastRefreshTs"] = json!(now);
-    }
-    Ok(())
-}
-
-fn increase_total(root: &mut Value, package: &Package, gain: i64) -> RuleResult<i64> {
-    let gain = gain.max(0);
-    let before = total_fee(root, package).or_internal("剿灭周收益尚未初始化")?;
-    let after = before.saturating_add(gain);
-    root["campaignTotalFee"] = json!(after);
-    Ok(after - before)
-}
-
-fn add_fee(root: &mut Value, package: &Package, gain: i64) -> RuleResult<i64> {
-    let before = current_fee(root);
-    let total = total_fee(root, package).or_internal("剿灭周收益尚未初始化")?;
-    let gain = gain.max(0).min(total.saturating_sub(before).max(0));
-    root["campaignCurrentFee"] = json!(before.saturating_add(gain));
-    Ok(gain)
-}
-
-#[derive(Clone, Copy)]
-struct ReturnTrainingWindow {
-    start: i64,
-    end: i64,
-}
-
-/// 原生今天开关和剩余天数来自可信玩家存档。没有回归权益时，不凭离线时间推导。
-fn return_training_window(state: &mut PlayerState, package: &Package, now: i64) -> Option<ReturnTrainingWindow> {
-    if let Some(open) = crate::backflow::campaign_open(state, package, now) {
-        return open.then(|| ReturnTrainingWindow { start: now, end: crate::next_daily_boundary(now) });
-    }
-    if state.get(&["backflow", "open"]).and_then(|v| v.as_bool()) != Some(true) {
-        return None;
-    }
-    let current = state.get(&["backflow", "currentV2"])?;
-    let start = current["start"].as_i64().filter(|ts| *ts > 0 && *ts <= now)?;
-    let finish = current["finishTs"].as_i64().filter(|ts| *ts > start)?;
-    let open = &current["campaignFullOpen"];
-    if open["today"].as_bool() != Some(true) {
-        return None;
-    }
-    let days = open["remain"].as_i64().and_then(|n| i32::try_from(n).ok())?;
-    if days <= 0 {
-        return None;
-    }
-
-    let end = if let Some(frozen) = crate::ext::ext_get(state, RETURN_WINDOW)
-        .filter(|anchor| anchor["start"].as_i64() == Some(start))
-    {
-        frozen["end"].as_i64()?.min(finish)
-    } else {
-        // 首次读取导入权益时，按存档的登录游戏日计算，不从导入当天重新计满。
-        let observed = state
-            .get_i64(&["status", "lastOnlineTs"])
-            .filter(|ts| *ts >= start && *ts <= now)
-            .unwrap_or(start);
-        crate::reset::latest_game_day_start(observed)
-            .saturating_add(i64::from(days) * DAY_SECONDS)
-            .min(finish)
-    };
-    Some(ReturnTrainingWindow { start, end })
-}
-
-fn refresh_return_training(
-    state: &mut PlayerState,
-    now: i64,
-    window: Option<ReturnTrainingWindow>,
-) -> RuleResult<bool> {
-    let window = some_or!(window.filter(|_| !crate::backflow::owns_period(state)), return Ok(false));
-    let mut changed = crate::ext::ext_set(
-        state,
-        RETURN_WINDOW,
-        json!({"start": window.start, "end": window.end}),
-    )?;
-    let game_day = crate::reset::latest_game_day_start(now);
-    let seconds = window.end.saturating_sub(game_day).max(0);
-    let remain = seconds.saturating_add(DAY_SECONDS - 1) / DAY_SECONDS;
-    let active = now < window.end;
-    let mut native = state.get(RETURN_OPEN).unwrap_or(Value::Null);
-    if let Some(fields) = native.as_object_mut() {
-        fields.insert("today".into(), json!(active));
-        fields.insert("remain".into(), json!(if active { remain } else { 0 }));
-        changed |= state.set_value(RETURN_OPEN, native)?;
-    }
-    Ok(changed)
-}
-
-/// 只有存在回流权益的账号才在高频状态同步中检查此窗口；到期那次也要下发关闭。
-pub fn needs_return_training_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
-    return_training_window(state, package, now).is_some()
-}
-
-fn refresh_root(
-    root: &mut Value,
-    package: &Package,
-    now: i64,
-    return_window: Option<ReturnTrainingWindow>,
-) -> RuleResult {
-    ensure_week(root, package, now)?;
-    let data = campaign_root(package).or_bad_request("剿灭开放配置缺失")?;
-    let permanent = active_period(data, "CampaignGroups", now);
-    let rotate = active_period(data, "CampaignRotateStageOpenTimes", now);
-    let training = active_period(data, "CampaignTrainingStageOpenTimes", now);
-    let all_open = active_period(data, "CampaignTrainingAllOpenTimes", now);
-    let permanent_stages = permanent
-        .map(|entry| str_list(&entry, "ActiveCamps"))
-        .unwrap_or_default();
-    let rotate_stage = rotate.and_then(|entry| entry.str("StageId")).unwrap_or("");
-    let mut training_stages: std::collections::BTreeSet<String> = training
-        .map(|entry| str_list(&entry, "Stages"))
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    if all_open.is_some() || return_window.is_some_and(|window| now < window.end) {
-        // 公共／回流全开只包含已结束轮换的委托，当前委托和未来关卡保持原规则。
-        if let Some(list) = data.list("CampaignRotateStageOpenTimes") {
-            for entry in list.records() {
-                let end = entry.i64_or_zero("EndTs");
-                if end > 0 && end < now {
-                    if let Some(stage_id) = entry.str("StageId") {
-                        training_stages.insert(stage_id.to_string());
-                    }
-                }
-            }
-        }
-    }
-    training_stages.retain(|id| id != rotate_stage && !permanent_stages.contains(id));
-    root["activeGroupId"] = json!(permanent
-        .and_then(|entry| entry.str("GroupId"))
-        .unwrap_or(""));
-    let open = object_mut(root, "open");
-    open.insert("permanent".to_string(), json!(permanent_stages));
-    open.insert("rotate".to_string(), json!(rotate_stage));
-    open.insert(
-        "rGroup".to_string(),
-        json!(rotate.and_then(|entry| entry.str("GroupId")).unwrap_or("")),
-    );
-    open.insert(
-        "training".to_string(),
-        json!(training_stages.into_iter().collect::<Vec<_>>()),
-    );
-    open.insert(
-        "tGroup".to_string(),
-        json!(training
-            .and_then(|entry| entry.str("GroupId"))
-            .unwrap_or("")),
-    );
-    open.insert(
-        "tAllOpen".to_string(),
-        json!(all_open
-            .and_then(|entry| entry.str("GroupId"))
-            .unwrap_or("")),
-    );
-    let mut mission_ids = package
-        .keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER)
-        .unwrap_or_default();
-    mission_ids.sort();
-    for id in mission_ids {
-        object_mut(root, "missions")
-            .entry(id)
-            .or_insert_with(|| json!(0));
-    }
-    Ok(())
-}
-
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
-    let mut root = root_value(state);
-    if campaign_root(package).is_none() || total_fee(&root, package).is_none() {
-        return Ok(false);
-    }
-    let before = root.clone();
-    let return_window = return_training_window(state, package, now);
-    refresh_root(&mut root, package, now, return_window)?;
-    refresh_missions(&mut root, package, now);
-    let seeded = seed_unlocked_campaigns(state, package, now, &root)?;
-    let returned = refresh_return_training(state, now, return_window)?;
-    let projected = root != before && state.set_value(&["campaignsV2"], root)?;
-    Ok(seeded || returned || projected)
-}
-
-fn seed_unlocked_campaigns(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    root: &Value,
-) -> RuleResult<bool> {
-    let mut stages = std::collections::BTreeMap::new();
-    for (key, kind) in [
-        ("permanent", CampaignStageKind::Permanent),
-        ("training", CampaignStageKind::Training),
-    ] {
-        if let Some(list) = root
-            .get("open")
-            .and_then(|open| open.get(key))
-            .and_then(Value::as_array)
-        {
-            for id in list.iter().filter_map(Value::as_str) {
-                stages.insert(id.to_string(), kind);
-            }
-        }
-    }
-    if let Some(id) = root
-        .get("open")
-        .and_then(|open| open.get("rotate"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-    {
-        stages.insert(id.to_string(), CampaignStageKind::Rotate);
-    }
-    let mut changed = false;
-    for (stage_id, kind) in stages {
-        if state.contains(&["dungeon", "stages", &stage_id])
-            || check_campaign_unlock(state, package, kind, &stage_id).is_err()
-            || crate::battle::stage_not_open_yet(package, &stage_id, now)
-        {
-            continue;
-        }
-        let mut entry = DungeonStageEntry::new(&stage_id);
-        entry.set(DungeonStageField::NoCostCount, 0);
-        changed |= state.put_dungeon_stage_entry(entry)?;
-    }
-    Ok(changed)
-}
-
-fn commit_root(state: &mut PlayerState, package: &Package, now: i64, root: Value) -> RuleResult {
-    seed_unlocked_campaigns(state, package, now, &root)?;
-    let return_window = return_training_window(state, package, now);
-    refresh_return_training(state, now, return_window)?;
-    state.set_value(&["campaignsV2"], root)?;
-    Ok(())
-}
-
-fn rotation_active(package: &Package, now: i64, stage_id: &str) -> bool {
-    let Some(list) =
-        campaign_root(package).and_then(|root| root.list("CampaignRotateStageOpenTimes"))
-    else {
-        return false;
-    };
-    list.records()
-        .any(|entry| entry.str("StageId") == Some(stage_id) && in_period(entry, now))
-}
-
-fn contains_stage(root: &Value, key: &str, stage_id: &str) -> bool {
-    root.get("open")
-        .and_then(|open| open.get(key))
-        .and_then(Value::as_array)
-        .is_some_and(|list| list.iter().any(|value| value.as_str() == Some(stage_id)))
-}
-
-fn stage_kind(
-    root: &Value,
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-) -> RuleResult<CampaignStageKind> {
-    campaign(package, stage_id)?;
-    let kind = if contains_stage(root, "permanent", stage_id) {
-        CampaignStageKind::Permanent
-    } else if root
-        .get("open")
-        .and_then(|open| open.get("rotate"))
-        .and_then(Value::as_str)
-        == Some(stage_id)
-        && rotation_active(package, now, stage_id)
-    {
-        CampaignStageKind::Rotate
-    } else if contains_stage(root, "training", stage_id) {
-        CampaignStageKind::Training
-    } else {
-        return Err(RuleError::bad_request("剿灭关卡当前未开放"));
-    };
-    gain_ladders(package, stage_id, kind)?;
-    Ok(kind)
+fn write(state: &mut PlayerState, path: &[&str], value: Value) -> RuleResult<bool> {
+    Ok(state.set_value_with_delta_root(&[CAMPAIGN], path, value)?)
 }
 
 fn check_campaign_unlock(
@@ -506,63 +173,16 @@ pub fn validate_campaign_stage(
     now: i64,
     stage_id: &str,
 ) -> RuleResult<CampaignStageKind> {
-    let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    let kind = stage_kind(&root, package, now, stage_id)?;
+    let period = CampaignPeriod::load(state, package, now)?;
+    let kind = period.stage(stage_id)?.kind;
     check_campaign_unlock(state, package, kind, stage_id)?;
     Ok(kind)
 }
 
-fn instance_max_kills(root: &Value, stage_id: &str) -> i64 {
-    root.get("instances")
-        .and_then(|instances| instances.get(stage_id))
-        .and_then(|instance| instance.get("maxKills"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0)
-}
-
-fn mission_cfg(package: &Package, mission_id: &str, small_scale: bool) -> Option<(i64, i64)> {
-    let record = package.record(CAMPAIGN_TABLE, MISSIONS_CONTAINER, mission_id)?;
-    let target = record
-        .list("Param")?
-        .str(usize::from(small_scale))?
-        .parse::<i64>()
-        .ok()?;
-    (target > 0).then_some((target, record.i64_or_zero("BreakFeeAdd").max(0)))
-}
-
-fn refresh_missions_for(root: &mut Value, package: &Package, stage_id: &str) {
-    let data = some_or!(package.record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id), return);
-    let small_scale = data.i64_or_zero("IsSmallScale") != 0;
-    let max_kills = instance_max_kills(root, stage_id);
-    let mut ids = package
-        .keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER)
-        .unwrap_or_default();
-    ids.sort();
-    for id in ids {
-        let (target, _) = some_or!(mission_cfg(package, &id, small_scale), continue);
-        let status = root
-            .get("missions")
-            .and_then(|missions| missions.get(&id))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if status == 0 && max_kills >= target {
-            object_mut(root, "missions").insert(id, json!(1));
-        }
-    }
-}
-
-fn refresh_missions(root: &mut Value, package: &Package, now: i64) {
-    let stage_id = root
-        .get("open")
-        .and_then(|open| open.get("rotate"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    if rotation_active(package, now, &stage_id) {
-        refresh_missions_for(root, package, &stage_id);
-    }
+fn stage_instance(state: &mut PlayerState, stage_id: &str) -> Value {
+    state.get(&[CAMPAIGN, "instances", stage_id])
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({"maxKills": 0, "rewardStatus": []}))
 }
 
 // kind 须来自开战快照，防止跨轮换重分类。
@@ -577,32 +197,23 @@ pub fn accrue_campaign_result(
 ) -> RuleResult<i64> {
     let kills = kills.clamp(0, campaign_max_kills(package, stage_id)?);
     let gain = campaign_gain(package, stage_id, kind, kills)?;
-    let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    let instances = object_mut(&mut root, "instances");
-    let instance = instances
-        .entry(stage_id.to_string())
-        .or_insert_with(|| json!({"maxKills":0,"rewardStatus":[]}));
-    if !instance.is_object() {
-        *instance = json!({"maxKills":0,"rewardStatus":[]});
-    }
-    let recorded = instance.field_i64("maxKills")
-        .unwrap_or(0);
+    let mut period = CampaignPeriod::load(state, package, now)?;
+    let mut instance = stage_instance(state, stage_id);
+    let recorded = instance["maxKills"].i64_or_zero();
     if kills > recorded {
         instance["maxKills"] = json!(kills);
     }
     if kind == CampaignStageKind::Rotate {
-        refresh_missions_for(&mut root, package, stage_id);
+        period.advance_missions(state, stage_id, recorded.max(kills));
     }
-    if eligible_for_sweep && kind != CampaignStageKind::Training {
-        let sweep = object_mut(&mut root, "sweepMaxKills");
-        let recorded = sweep.get(stage_id).and_then(Value::as_i64).unwrap_or(0);
-        if kills > recorded {
-            sweep.insert(stage_id.to_string(), json!(kills));
-        }
+    let fee = period.budget.earn(gain.diamond_shd);
+    period.commit(state)?;
+    write(state, &["instances", stage_id], instance)?;
+    if eligible_for_sweep && kind != CampaignStageKind::Training
+        && kills > state.get_i64_or_zero(&[CAMPAIGN, "sweepMaxKills", stage_id])
+    {
+        write(state, &["sweepMaxKills", stage_id], json!(kills))?;
     }
-    let fee = add_fee(&mut root, package, gain.diamond_shd)?;
-    commit_root(state, package, now, root)?;
     crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, fee)?;
     Ok(fee)
 }
@@ -615,21 +226,10 @@ pub fn break_reward(
     index_list: &[i64],
 ) -> RuleResult<BreakRewardOutcome> {
     let ladders = ladders(package, stage_id)?;
-    let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    let max_kills = instance_max_kills(&root, stage_id);
-    let instances = object_mut(&mut root, "instances");
-    let instance = instances
-        .entry(stage_id.to_string())
-        .or_insert_with(|| json!({"maxKills":0,"rewardStatus":[]}));
-    if !instance.is_object() {
-        *instance = json!({"maxKills":0,"rewardStatus":[]});
-    }
-    if !instance
-        .get("rewardStatus")
-        .map(Value::is_array)
-        .unwrap_or(false)
-    {
+    let mut period = CampaignPeriod::load(state, package, now)?;
+    let mut instance = stage_instance(state, stage_id);
+    let max_kills = instance["maxKills"].i64_or_zero().max(0);
+    if !instance["rewardStatus"].is_array() {
         instance["rewardStatus"] = json!([]);
     }
     let status = instance["rewardStatus"].as_array_mut().expect("array");
@@ -659,8 +259,9 @@ pub fn break_reward(
         && status[..ladders.len()]
             .iter()
             .all(|value| value.as_i64() == Some(1));
-    let fee_add = increase_total(&mut root, package, fee)?;
-    commit_root(state, package, now, root)?;
+    let fee_add = period.budget.raise_limit(fee);
+    period.commit(state)?;
+    write(state, &["instances", stage_id], instance)?;
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     if newly_claimed && all_claimed {
         dtnext_rules_core::mission::on_complete_break_reward(state, package)?;
@@ -669,269 +270,6 @@ pub fn break_reward(
         fee_add,
         items,
         all_claimed,
-    })
-}
-
-/// 委托任务同样增加周上限；Param[0]/[1] 分别为普通/小型轮换委托门槛。
-pub fn ex_mission_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    mission_id: &str,
-) -> RuleResult<i64> {
-    let (_, fee) = some_or!(mission_cfg(package, mission_id, false), return Ok(0));
-    let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    refresh_missions(&mut root, package, now);
-    let status = root
-        .get("missions")
-        .and_then(|missions| missions.get(mission_id))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let fee_add = if status == 1 {
-        object_mut(&mut root, "missions").insert(mission_id.to_string(), json!(2));
-        increase_total(&mut root, package, fee)?
-    } else {
-        0
-    };
-    commit_root(state, package, now, root)?;
-    Ok(fee_add)
-}
-
-// 在副本上预览，避免无奖励时仍修改周时间戳和解锁状态。
-pub fn settle_earned_ex_missions(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> RuleResult<usize> {
-    let mut ids = package.keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER).unwrap_or_default();
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    ids.sort_unstable();
-    let mut draft = state.fork();
-    let mut preview = root_value(&mut draft);
-    refresh_root(&mut preview, package, now, return_training_window(&mut draft, package, now))?;
-    refresh_missions(&mut preview, package, now);
-    let mut claimed = 0;
-    for id in ids {
-        if mission_cfg(package, &id, false).is_none()
-            || preview["missions"][&id].as_i64() != Some(1)
-        {
-            continue;
-        }
-        ex_mission_reward(&mut draft, package, now, &id)?;
-        if draft.get_i64(&["campaignsV2", "missions", &id]) == Some(2) {
-            claimed += 1;
-        }
-    }
-    if claimed > 0 {
-        *state = draft;
-    }
-    Ok(claimed)
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SweepOutcome {
-    pub result: i64,
-    pub current_fee_before: i64,
-    pub current_fee_after: i64,
-    pub diamond_rewards: Vec<GrantedItem>,
-    pub rewards: Vec<GrantedItem>,
-    pub ap_return: i64,
-    pub exp_gain: i64,
-    pub gold_gain: i64,
-}
-
-fn reject_sweep(before: i64) -> SweepOutcome {
-    SweepOutcome {
-        result: 1,
-        current_fee_before: before,
-        current_fee_after: before,
-        ..SweepOutcome::default()
-    }
-}
-
-fn valid_agent_instance(state: &mut PlayerState, item_id: &str, inst: &str, now: i64) -> bool {
-    let count = state.get_i64_or_zero(&["consumable", item_id, inst, "count"]);
-    let expires = state
-        .get_i64(&["consumable", item_id, inst, "ts"])
-        .unwrap_or(-1);
-    count > 0 && (expires <= 0 || expires > now)
-}
-
-fn agent_instance(
-    state: &mut PlayerState,
-    item_id: &str,
-    inst_id: Option<i64>,
-    now: i64,
-) -> Option<String> {
-    if let Some(inst_id) = inst_id {
-        if inst_id < 0 {
-            return None;
-        }
-        let mut inst = inst_id.to_string();
-        if inst_id == 0 && !state.contains(&["consumable", item_id, "0"]) {
-            inst.clear();
-        }
-        return valid_agent_instance(state, item_id, &inst, now).then_some(inst);
-    }
-    let mut keys = state.object_keys(&["consumable", item_id])?;
-    keys.sort_by_key(|key| {
-        let expires = state
-            .get_i64(&["consumable", item_id, key, "ts"])
-            .unwrap_or(-1);
-        (if expires > 0 { expires } else { i64::MAX }, key.clone())
-    });
-    keys.into_iter()
-        .find(|inst| valid_agent_instance(state, item_id, inst, now))
-}
-
-struct SweepPlan {
-    inst: String,
-    ap_cost: i64,
-    ap_return: i64,
-    kills: i64,
-    gain: CampaignGain,
-    gained: i64,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sweep_plan(
-    state: &mut PlayerState, package: &Package, now: i64, stage_id: &str, item_id: &str,
-    inst_id: Option<i64>, root: &Value, remaining: i64,
-) -> RuleResult<Result<SweepPlan, &'static str>> {
-    let Ok(kind) = stage_kind(root, package, now, stage_id) else {
-        return Ok(Err("剿灭委托未开放，或轮换期已结束"));
-    };
-    if check_campaign_unlock(state, package, kind, stage_id).is_err() {
-        return Ok(Err("请先完成剿灭前置主线和关卡条件"));
-    }
-    let sweep_start = campaign_root(package)
-        .and_then(|root| root.table("CampaignConstTable"))
-        .and_then(|table| table.i64("SweepStartTime"))
-        .unwrap_or(i64::MAX);
-    if kind == CampaignStageKind::Training { return Ok(Err("演习委托不可扫荡")); }
-    if now < sweep_start { return Ok(Err("当前活动期尚未开放扫荡")); }
-    if remaining <= 0 { return Ok(Err("本周合成玉额度已满")); }
-    let kills = root
-        .get("sweepMaxKills")
-        .and_then(|sweep| sweep.get(stage_id))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if kills <= 0 {
-        return Ok(Err("缺少本关有效歼灭记录，请先完成实际委托"));
-    }
-    if dtnext_rules_core::item::item_type_name(package, item_id).as_deref() != Some("EXTERMINATION_AGENT") {
-        return Ok(Err("缺少可用的剿灭代理卡"));
-    }
-    let inst = some_or!(agent_instance(state, item_id, inst_id, now), return Ok(Err("没有可用的代理卡，或代理卡已过期")));
-    let stage = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id), return Ok(Err("内容包缺少此委托")));
-    let ap_cost = stage.i64_or_zero("ApCost").max(0);
-    if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
-        return Ok(Err("理智不足，需先达到本关开战消耗"));
-    }
-    let gains = gain_ladders(package, stage_id, kind)?;
-    let Some(mut gain) = gains
-        .iter()
-        .rev()
-        .find(|gain| gain.kill_cnt <= kills)
-        .copied()
-    else {
-        return Ok(Err("未达到可领取的击杀档位"));
-    };
-    if gain.diamond_shd <= 0 {
-        return Ok(Err("当前歼灭记录没有可领取的合成玉"));
-    }
-    // 本周只需较低收益档即可封顶时，按该档返还理智，避免仍收取全歼理智。
-    if let Some(lower) = gains
-        .iter()
-        .find(|candidate| candidate.kill_cnt <= gain.kill_cnt && candidate.diamond_shd >= remaining)
-    {
-        gain = *lower;
-    }
-    let gained = gain.diamond_shd.min(remaining);
-    let ap_return = gain.ap_return.min(ap_cost);
-    Ok(Ok(SweepPlan { inst, ap_cost, ap_return, kills, gain, gained }))
-}
-
-pub(crate) fn sweep_preview(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> String {
-    let mut root = root_value(state);
-    if refresh_root(&mut root, package, now, return_training_window(state, package, now)).is_err() {
-        return "剿灭排期无法核对".to_owned();
-    }
-    let Ok((_, _, remaining)) = budget(&root, package, now) else {
-        return "当前内容包缺少剿灭初始周收益上限".to_owned();
-    };
-    let card = state.object_keys(&["consumable"]).unwrap_or_default().into_iter().find(|item| {
-        dtnext_rules_core::item::item_type_name(package, item).as_deref() == Some("EXTERMINATION_AGENT")
-            && agent_instance(state, item, None, now).is_some()
-    });
-    match sweep_plan(state, package, now, id, card.as_deref().unwrap_or(""), None, &root, remaining) {
-        Ok(Ok(plan)) => format!("当前歼灭 {} · 合成玉 +{} · 净耗 {} 理智、1 张代理卡",
-            plan.kills, plan.gained, plan.ap_cost - plan.ap_return),
-        Ok(Err(reason)) => reason.to_owned(),
-        Err(_) => "剿灭配置不完整，无法核对".into(),
-    }
-}
-
-pub fn battle_sweep(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-    item_id: &str,
-    inst_id: Option<i64>,
-) -> RuleResult<SweepOutcome> {
-    let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
-    let (before, _, remaining) = budget(&root, package, now)?;
-    let Ok(SweepPlan { inst, ap_cost, ap_return, kills, gain, gained }) =
-        sweep_plan(state, package, now, stage_id, item_id, inst_id, &root, remaining)?
-    else {
-        return Ok(reject_sweep(before));
-    };
-    let owned = state.get_i64_or_zero(&["consumable", item_id, &inst, "count"]);
-    state.set_i64(&["consumable", item_id, &inst, "count"], owned - 1)?;
-    if ap_cost > 0 {
-        dtnext_rules_core::item::grant_ap(state, Some(package), now, ap_return - ap_cost)?;
-        crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;
-    }
-    crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
-        stage_id,
-        started_at: now,
-        ap_spent: ap_cost - ap_return,
-        rank: 3,
-        kills,
-        campaign: true,
-        squad: &Value::Null,
-    })?;
-    add_fee(&mut root, package, gained)?;
-    commit_root(state, package, now, root)?;
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, gained)?;
-    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_cost - ap_return)?;
-    let diamond_rewards = grant_rewards(
-        state,
-        Some(package),
-        now,
-        &[RewardBundle::new("4003", gained, "DIAMOND_SHD")],
-    )?;
-    let rewards = grant_rewards(
-        state,
-        Some(package),
-        now,
-        &[RewardBundle::new("4001", gain.gold_gain, "GOLD")],
-    )?;
-    crate::battle::grant_player_exp(state, package, now, gain.exp_gain)?;
-    Ok(SweepOutcome {
-        result: 0,
-        current_fee_before: before,
-        current_fee_after: before.saturating_add(gained),
-        diamond_rewards,
-        rewards,
-        ap_return,
-        exp_gain: gain.exp_gain,
-        gold_gain: gain.gold_gain,
     })
 }
 

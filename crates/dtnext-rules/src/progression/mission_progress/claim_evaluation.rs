@@ -5,7 +5,7 @@ pub(super) mod claims {
     use super::super::*;
 
     pub(crate) enum ClaimReward {
-        Standard,
+        Standard(MissionProgress),
         Special { recipient: String, amount: i64 },
     }
 
@@ -15,10 +15,10 @@ pub(super) mod claims {
         now: i64,
         meta: &MissionDef,
     ) -> Option<ClaimReward> {
-        use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
+        use dtnext_rules_core::mission::{claim_progress, ClaimGate};
 
         let mut special_recipient = None;
-        let status = claim_status(
+        let progress = claim_progress(
             state, pkg, meta,
             |state| match meta.ty.as_str() {
                 "DAILY" if meta.mission_group != daily_mission_group(pkg, now) => ClaimGate::Expired,
@@ -35,12 +35,10 @@ pub(super) mod claims {
                 }
                 _ => ClaimGate::Open,
             },
-            |state| progress_full(state, meta),
-        );
-        if status != MissionStatus::Claimable {
-            return None;
-        }
-        let Some(recipient) = special_recipient else { return Some(ClaimReward::Standard); };
+        )?;
+        let Some(recipient) = special_recipient else {
+            return Some(ClaimReward::Standard(progress));
+        };
         let amount = meta.rewards.iter()
             .filter(|reward| reward.item_type == "SO_CHAR_EXP" && reward.count > 0)
             .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
@@ -60,12 +58,12 @@ pub(super) mod claims {
         pkg: &Package,
         now: i64,
         meta: MissionDef,
+        progress: MissionProgress,
         out: &mut MissionOutcome,
         period_claim: PeriodClaim,
         rules: &MissionRules,
     ) -> RuleResult {
-        let (target, value) = first_progress(state, &meta).or_internal("已完成任务缺少领取进度")?;
-        write_node(state, &meta, MISSION_STATE_CLAIMED, target, value)?;
+        progress.write(state, &meta, MISSION_STATE_CLAIMED)?;
         out.changed = true;
         let mut rewards: Vec<RewardBundle> = Vec::new();
         match meta.ty.as_str() {
@@ -99,9 +97,7 @@ pub(super) mod claims {
         complete_rewardless_group(state, pkg, &meta.mission_group)?;
         if meta.ty == "MAIN" {
             if let Some(next_meta) = next_main_mission(state, pkg, &meta.id) {
-                let (target, value) = first_progress(state, &next_meta)
-                    .unwrap_or_else(|| (target_of(&next_meta), 0));
-                if write_node(state, &next_meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
+                if activate_mission(state, &next_meta, None)? {
                     refresh_mission(state, pkg, &next_meta)?;
                 }
             }

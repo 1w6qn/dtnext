@@ -7,7 +7,7 @@ pub mod social_profile {
     use crate::reset::game_day_key;
     use dtnext_rules_core::prelude::*;
     use dtnext_data::record::strings;
-    use dtnext_rules_core::character::char_object;
+    use dtnext_rules_core::character::{char_row, ProfileRow};
     use dtnext_state::ObjectRow;
     use serde::{Deserialize, Serialize};
 
@@ -355,46 +355,41 @@ pub mod social_profile {
         if !entries.iter().any(|entry| entry["charInstId"].as_i64().is_some()) {
             return out;
         }
-        let unlocked = crate::meeting_board::completed_friend_assist_slots(state)
-            .min(dtnext_rules_core::character::assist_rarity_limit(package).len());
-        for (slot, entry) in entries.into_iter().take(unlocked).enumerate() {
+        let Some(slots) = crate::social_ops::AssistSlots::load(state, package) else { return out };
+        for (slot, entry) in entries.into_iter().take(slots.unlocked).enumerate() {
             let Some(inst_id) = entry["charInstId"].as_i64() else { continue };
-            let Some(mut char) = char_object(state, inst_id) else { continue };
-            let Some(base) = char.field_str("charId") else { continue };
-            // 转职前发布的基础职业仍使用顶层助战选项，但技能、皮肤和模组进度已迁到 tmpl。
+            let Some(operator) = char_row(state, inst_id) else { continue };
+            let Some(base) = operator.get_str("charId").map(|id| id.into_owned()) else { continue };
+            // 转职前发布的基础职业仍使用顶层助战选项，但进度可能已迁到 tmpl[charId]。
             let simple = entry["currentTmpl"].as_str().is_none_or(str::is_empty);
-            let base_profile = char.get("tmpl")
-                .and_then(|profiles| profiles.get(base))
-                .and_then(Value::as_object)
-                .filter(|_| simple)
-                .unwrap_or(&char);
-            // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
-            let favor_point = package
-                .and_then(|pkg| dtnext_rules_core::favor::shared_for_display(state, pkg, base))
-                .or_else(|| char.get("favorPoint").and_then(Value::as_f64))
-                .filter(|value| value.is_finite())
-                .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)
-                .unwrap_or(0);
-            let zero = Value::from(0);
+            let base_profile = if simple {
+                let Some(profile) = ProfileRow::for_selection(operator, &base) else { continue };
+                profile.data
+            } else {
+                operator
+            };
+            let number = |field| operator.get_value(field).unwrap_or_else(|| 0.into());
             let mut view = json!({
                 "charId": base,
-                "skinId": base_profile.get("skin").or_else(|| base_profile.get("skinId")),
-                "skills": base_profile.get("skills").unwrap_or(&json!([])),
-                "mainSkillLvl": char.get("mainSkillLvl").unwrap_or(&zero),
-                "skillIndex": entry.get("skillIndex").unwrap_or(&zero),
-                "evolvePhase": char.get("evolvePhase").unwrap_or(&zero),
-                "favorPoint": favor_point,
-                "potentialRank": char.get("potentialRank").unwrap_or(&zero),
-                "level": char.get("level").unwrap_or(&zero),
+                "skinId": base_profile.get_value("skin").or_else(|| base_profile.get_value("skinId")),
+                "skills": null,
+                "mainSkillLvl": number("mainSkillLvl"),
+                "skillIndex": entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0)),
+                "evolvePhase": number("evolvePhase"),
+                "favorPoint": 0,
+                "potentialRank": number("potentialRank"),
+                "level": number("level"),
                 "crisisRecord": {},
                 "crisisV2Record": {},
                 "currentEquip": entry["currentEquip"],
-                "equip": base_profile.get("equip").unwrap_or(&json!({})),
+                "equip": null,
             });
+            view["skills"] = base_profile.get_value("skills").unwrap_or_else(|| json!([]));
+            view["equip"] = base_profile.get_value("equip").unwrap_or_else(|| json!({}));
             if let Some(current_tmpl) = entry.get("currentTmpl") {
                 view["currentTmpl"] = current_tmpl.clone();
             }
-            if let Some(Value::Object(mut templates)) = char.remove("tmpl") {
+            if let Some(Value::Object(mut templates)) = operator.get_value("tmpl") {
                 for (id, profile) in &mut templates {
                     let profile = some_or!(profile.as_object_mut(), continue);
                     if let Some(skin) = profile.get("skin").cloned() {
@@ -408,6 +403,15 @@ pub mod social_profile {
                 }
                 view["tmpl"] = Value::Object(templates);
             }
+            // SharedCharData.favorPoint 要求整数，仅在投影时取整以保留基建累计的小数。
+            let saved_favor = operator.get_f64("favorPoint");
+            let favor = package
+                .and_then(|pkg| dtnext_rules_core::favor::shared_for_display(state, pkg, &base))
+                .or(saved_favor)
+                .filter(|value| value.is_finite())
+                .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)
+                .unwrap_or(0);
+            view["favorPoint"] = favor.into();
             out[slot] = view;
         }
         out

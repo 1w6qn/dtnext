@@ -1,21 +1,62 @@
 use std::collections::BTreeSet;
+use crate::character::{char_row, template_unlocked};
 use crate::prelude::*;
 use dtnext_state::STANDARD_SQUAD_SLOTS;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct SquadSlot {
-    pub char_inst_id: i64,
-    pub skill_index: i64,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotOptions {
+    pub requested_skill: Option<i64>,
     pub current_equip: Option<String>,
-    pub current_tmpl: Option<String>,
-    pub tmpl: Option<Value>,
 }
 
-pub fn slot_skill_index(item: &Map<String, Value>) -> RuleResult<i64> {
-    // 原生请求省略 skillIndex 时使用第一技能。
-    match item.get("skillIndex") {
-        None => Ok(0),
-        Some(value) => value.as_i64().or_bad_request("skillIndex 必须是整数"),
+impl SlotOptions {
+    pub fn parse(item: &Map<String, Value>) -> RuleResult<Self> {
+        let requested_skill = item.get("skillIndex")
+            .map(|value| value.as_i64().or_bad_request("skillIndex 必须是整数"))
+            .transpose()?;
+        let current_equip = slot_string(item, "currentEquip")?.map(str::to_owned);
+        Ok(Self { requested_skill, current_equip })
+    }
+
+    /// 普通编队省略时选第一技能，保全派驻的顶层选项则沿用干员默认技能。
+    pub fn skill_index(&self) -> i64 {
+        self.requested_skill.unwrap_or(0)
+    }
+
+    fn fields(&self) -> [(String, Value); 2] {
+        [
+            ("skillIndex".into(), self.skill_index().into()),
+            ("currentEquip".into(), self.current_equip.as_deref().into()),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SquadSlot {
+    pub char_inst_id: i64,
+    pub options: SlotOptions,
+    pub current_tmpl: Option<String>,
+    templates: Option<Vec<(String, SlotOptions)>>,
+}
+
+impl SquadSlot {
+    pub fn templates(&self) -> impl Iterator<Item = (&str, &SlotOptions)> {
+        self.templates.iter().flatten().map(|(id, options)| (id.as_str(), options))
+    }
+
+    pub fn template_options(&self, id: &str) -> Option<&SlotOptions> {
+        self.templates().find_map(|(key, options)| (key == id).then_some(options))
+    }
+
+    pub fn selected_options(&self) -> &SlotOptions {
+        self.current_tmpl.as_deref().and_then(|id| self.template_options(id)).unwrap_or(&self.options)
+    }
+
+    pub fn template_unlocked(&self, state: &mut PlayerState, package: &Package) -> bool {
+        self.current_tmpl.as_deref().is_none_or(|id| {
+            state.contains(&["troop", "chars", &self.char_inst_id.to_string(), "tmpl", id])
+                && template_unlocked(state, package, id)
+        })
     }
 }
 
@@ -23,101 +64,95 @@ pub fn slot_string<'a>(item: &'a Map<String, Value>, field: &str) -> RuleResult<
     match item.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok((!text.is_empty()).then_some(text.as_str())),
-        Some(_) => Err(RuleError::bad_request(format!(
-            "{field} 必须是字符串或 null"
-        ))),
+        Some(_) => Err(RuleError::bad_request(format!("{field} 必须是字符串或 null"))),
     }
 }
 
-/// RequestSquadSlot.Patch / PlayerSquadTmpl 仅含 skillIndex 与 currentEquip。
-/// 不把任意 JSON 写进强类型模板字典，否则后续同步会导致客户端反序列化失败。
-fn slot_templates(item: &Map<String, Value>) -> RuleResult<Option<Value>> {
+fn slot_templates(item: &Map<String, Value>) -> RuleResult<Option<Vec<(String, SlotOptions)>>> {
     let templates = match item.get("tmpl") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Object(map)) => map,
         Some(_) => return Err(RuleError::bad_request("tmpl 必须是对象或 null")),
     };
-    let mut normalized = Map::new();
+    let mut options = Vec::with_capacity(templates.len());
     for (id, template) in templates {
         let template = template.as_object().or_bad_request("编队模板必须是对象")?;
-        normalized.insert(
-            id.clone(),
-            json!({
-                "skillIndex": slot_skill_index(template)?,
-                "currentEquip": slot_string(template, "currentEquip")?,
-            }),
-        );
+        options.push((id.clone(), SlotOptions::parse(template)?));
     }
-    Ok(Some(Value::Object(normalized)))
+    Ok(Some(options))
 }
 
-/// null 空槽有位置语义。
+#[derive(Clone, Copy)]
+enum TemplateInput {
+    PerTemplate,
+    SlotSkill,
+}
+
 pub fn parse_slots(slots: &Value) -> RuleResult<Vec<Option<SquadSlot>>> {
+    read_slots(slots, TemplateInput::PerTemplate)
+}
+
+/// 多维合作直接把所选职业的技能放在顶层，不沿用提交的模板字典。
+pub fn parse_shared_skill_slots(slots: &Value) -> RuleResult<Vec<Option<SquadSlot>>> {
+    read_slots(slots, TemplateInput::SlotSkill)
+}
+
+fn read_slots(slots: &Value, source: TemplateInput) -> RuleResult<Vec<Option<SquadSlot>>> {
     let items = slots.as_array().or_bad_request("slots 必须是数组")?;
     if items.len() > STANDARD_SQUAD_SLOTS {
         return Err(RuleError::bad_request(format!("编队最多包含 {STANDARD_SQUAD_SLOTS} 个槽位")));
     }
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        if item.is_null() {
-            out.push(None);
-            continue;
-        }
-        out.push(Some(parse_squad_slot(item)?));
-    }
-    Ok(out)
+    items.iter().map(|item| {
+        if item.is_null() { Ok(None) } else { read_slot(item, source).map(Some) }
+    }).collect()
 }
 
 pub fn parse_squad_slot(item: &Value) -> RuleResult<SquadSlot> {
+    read_slot(item, TemplateInput::PerTemplate)
+}
+
+fn read_slot(item: &Value, source: TemplateInput) -> RuleResult<SquadSlot> {
     let item = item.as_object().or_bad_request("编队槽位必须是对象")?;
-    let char_inst_id = item.field_i64("charInstId")
-        .or_bad_request("编队槽位缺少 charInstId")?;
-    let skill_index = slot_skill_index(item)?;
-    let current_equip = slot_string(item, "currentEquip")?.map(str::to_owned);
+    let char_inst_id = item.field_i64("charInstId").or_bad_request("编队槽位缺少 charInstId")?;
+    let options = SlotOptions::parse(item)?;
     let current_tmpl = slot_string(item, "currentTmpl")?.map(str::to_owned);
-    let tmpl = slot_templates(item)?;
-    if let Some(id) = &current_tmpl {
-        if tmpl.as_ref().and_then(|templates| templates.get(id)).is_none() {
-            return Err(RuleError::bad_request("currentTmpl 缺少对应 tmpl 配置"));
-        }
+    let templates = match (source, &current_tmpl) {
+        (TemplateInput::SlotSkill, Some(id)) => Some(vec![(id.clone(), SlotOptions {
+            requested_skill: options.requested_skill,
+            current_equip: None,
+        })]),
+        _ => slot_templates(item)?,
+    };
+    let slot = SquadSlot { char_inst_id, options, current_tmpl, templates };
+    if let Some(id) = &slot.current_tmpl {
+        RuleError::reject_if(slot.template_options(id).is_none(), "currentTmpl 缺少对应 tmpl 配置")?;
     }
-    Ok(SquadSlot {
-        char_inst_id,
-        skill_index,
-        current_equip,
-        current_tmpl,
-        tmpl,
-    })
+    Ok(slot)
 }
 
 pub fn slot_json(slot: &SquadSlot) -> Value {
     let mut map = Map::new();
-    map.insert("charInstId".to_string(), json!(slot.char_inst_id));
-    map.insert("skillIndex".to_string(), json!(slot.skill_index));
-    map.insert(
-        "currentEquip".to_string(),
-        match &slot.current_equip {
-            Some(id) => Value::String(id.clone()),
-            None => Value::Null,
-        },
-    );
-    if let Some(current_tmpl) = &slot.current_tmpl {
-        map.insert(
-            "currentTmpl".to_string(),
-            Value::String(current_tmpl.clone()),
-        );
+    map.insert("charInstId".into(), slot.char_inst_id.into());
+    map.extend(slot.options.fields());
+    if let Some(id) = &slot.current_tmpl {
+        map.insert("currentTmpl".into(), id.clone().into());
     }
-    if let Some(tmpl) = &slot.tmpl {
-        map.insert("tmpl".to_string(), tmpl.clone());
+    if let Some(templates) = &slot.templates {
+        let fields = templates.iter().map(|(id, options)| {
+            (id.clone(), Value::Object(Map::from_iter(options.fields())))
+        });
+        map.insert("tmpl".into(), Value::Object(fields.collect()));
     }
     Value::Object(map)
 }
 
+pub fn slots_json(slots: &[Option<SquadSlot>]) -> Value {
+    Value::Array(slots.iter().map(|slot| slot.as_ref().map_or(Value::Null, slot_json)).collect())
+}
+
 /// 旧档可能有重复槽位，同一实例只累计一次信赖。
 pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
-    let slots = some_or!(squad.field_array("slots"), return Vec::new());
-    slots
-        .iter()
+    squad["slots"].array_items()
         .filter_map(|slot| slot.field_i64("charInstId"))
         .filter(|id| *id > 0)
         .collect::<BTreeSet<_>>()
@@ -126,17 +161,12 @@ pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
 }
 
 pub fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
-    let slots = some_or!(squad.field_array("slots"), return Vec::new());
-    let mut out = Vec::new();
-    for slot in slots {
-        let inst = some_or!(slot.field_i64("charInstId"), continue);
-        let key = inst.to_string();
-        let entry = some_or!(state.get(&["troop", "chars", key.as_str()]), continue);
-        let char_id = some_or!(entry.field_str("charId"), continue);
-        let phase = entry.field_i64("evolvePhase")
-            .unwrap_or(0);
-        let level = entry.field_i64("level").unwrap_or(0);
-        out.push((char_id.to_string(), phase, level));
-    }
-    out
+    squad["slots"].array_items().filter_map(|slot| {
+        let row = char_row(state, slot.field_i64("charInstId")?)?;
+        Some((
+            row.get_str("charId")?.into_owned(),
+            row.get_i64("evolvePhase").unwrap_or(0),
+            row.get_i64("level").unwrap_or(0),
+        ))
+    }).collect()
 }

@@ -21,18 +21,18 @@ pub mod construction {
 }
 
 pub mod diy {
-    use dtnext_state::PlayerState;
+    use dtnext_state::{ObjectRow, PlayerState};
+
+    pub(crate) fn completed_dorm_level_of(room: ObjectRow<'_>) -> Option<i64> {
+        Some(crate::construction::completed_slot_level(room.get_i64("state")?, room.get_i64("level")?))
+    }
 
     pub fn completed_dorm_level(state: &mut PlayerState, slot: &str) -> Option<i64> {
-        let path = ["building", "roomSlots", slot];
-        let room = state.get(&path)?;
-        if room["roomId"].as_str() != Some("DORMITORY") {
+        let room = state.object_row(&["building", "roomSlots", slot])?;
+        if room.get_str("roomId").as_deref() != Some(crate::room::DORMITORY_ROOM) {
             return None;
         }
-        Some(crate::construction::completed_slot_level(
-            room["state"].as_i64()?,
-            room["level"].as_i64()?,
-        ))
+        completed_dorm_level_of(room)
     }
 
     pub fn clamp_dorm_comfort(

@@ -120,8 +120,8 @@ use dtnext_rules_core::mission::{
     load_group,
     begin_period_reset, conditions_met, first_progress, group_unlocked, int_or,
     meta_from_record, meta_of, mission_index, mission_node, param_at,
-    period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
-    saved_value, set_node, state_of, state_path, target_of, write_node,
+    period_rewards_for_group, periodic_predecessor, MissionProgress, repair_mission_progress,
+    saved_value, set_node, state_of, state_path, target_of,
     MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, tracking,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
@@ -533,29 +533,7 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> 
             if bucket != meta.ty || mission_id.as_ref() != meta.id {
                 continue;
             }
-            let phase = state_of(state, &bucket, &mission_id);
-            if !matches!(phase, MISSION_STATE_LOCKED | MISSION_STATE_ACTIVE | MISSION_STATE_CLAIMED) {
-                continue;
-            }
-            let raw = state.get(&["mission", "missions", &bucket, &mission_id, "progress"]);
-            let entries = raw.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
-            // 只合并完全相同的重复条目，不把不同子目标压成第一项。
-            if entries.windows(2).any(|pair| pair[0] != pair[1]) {
-                continue;
-            }
-            let first = entries.first();
-            let target = first.and_then(|row| row.get("target")?.as_i64()).filter(|&n| n > 0);
-            let value = first.and_then(|row| row.get("value")?.as_i64()).filter(|&n| n >= 0);
-            if entries.len() == 1 && target.is_some() && value.is_some() {
-                continue;
-            }
-            let target = target.unwrap_or_else(|| target_of(&meta).max(1));
-            let minimum = if phase == MISSION_STATE_CLAIMED {
-                MissionTarget::new(&meta, target).required()
-            } else {
-                0
-            };
-            touched += usize::from(write_node(state, &meta, phase, target, value.unwrap_or(0).max(minimum))?);
+            touched += usize::from(repair_mission_progress(state, &meta)?);
         }
     }
     Ok(touched)
@@ -689,6 +667,19 @@ fn next_main_mission(state: &mut PlayerState, pkg: &Package, id: &str) -> Option
         .then_some(next)
 }
 
+fn activate_mission(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    predecessor: Option<&MissionDef>,
+) -> RuleResult<bool> {
+    let mut progress = MissionProgress::saved_or_initial(state, meta);
+    progress.target = progress.target.max(1);
+    if let Some(prior) = predecessor {
+        progress.value = progress.value.max(saved_value(state, prior));
+    }
+    progress.write(state, meta, MISSION_STATE_ACTIVE)
+}
+
 fn unlock_ready_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -706,11 +697,8 @@ fn unlock_ready_missions(
             if (rules.external_progress)(pkg, &meta) || !conditions_met(state, pkg, &meta) {
                 continue;
             }
-            let (target, value) = first_progress(state, &meta)
-                .unwrap_or_else(|| (target_of(&meta), 0));
-            let value = periodic_predecessor(&meta, &index.definitions)
-                .map_or(value, |prior| value.max(saved_value(state, prior)));
-            if write_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
+            let predecessor = periodic_predecessor(&meta, &index.definitions);
+            if activate_mission(state, &meta, predecessor)? {
                 touched += 1;
             }
             if refresh_mission(state, pkg, &meta)? {

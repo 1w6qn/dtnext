@@ -23,8 +23,13 @@ struct Progress {
     char_exp: i64,
 }
 
+struct Objective {
+    delta: i64,
+    target: i64,
+}
+
 impl Progress {
-    fn objective(&self, meta: &MissionDef) -> Option<(i64, i64)> {
+    fn objective(&self, meta: &MissionDef) -> Option<Objective> {
         let delta = match (meta.template.as_str(), param_at(meta, 0)) {
             ("CostAp", "0") => self.ap,
             ("StageWithEnemyKill", "1") => self.kills,
@@ -33,31 +38,31 @@ impl Progress {
             _ => return None,
         };
         let target = param_at(meta, 1).parse().ok()?;
-        (target > 0).then_some((delta, target))
+        (target > 0).then_some(Objective { delta, target })
     }
 }
 
 fn update(state: &mut PlayerState, pkg: &Package, now: i64, progress: Progress) -> RuleResult {
-    let (group, missions) = some_or!(activity_missions(pkg, ID), return Ok(()));
+    let group = some_or!(activity_group(pkg, ID), return Ok(()));
     if !group_unlocked(state, &group) || (group.start_ts >= 0 && now < group.start_ts) {
         return Ok(());
     }
+    let missions = some_or!(activity_group_members(pkg, ID, &group, false), return Ok(()));
     state.set_if_missing(ACTIVITY_PATH, || json!({}))?;
     ensure_group_marker(state, ID)?;
-    for meta in &missions {
-        let (mut delta, target) = some_or!(progress.objective(meta), continue);
+    for meta in missions {
+        let objective = some_or!(progress.objective(&meta), continue);
         let status = state_of(state, ACTIVITY_MISSION_TYPE, &meta.id);
-        if status == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
+        if status == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, &meta) {
             continue;
         }
-        if (group.end_ts >= 0 && now > group.end_ts)
-            || (meta.count_end_ts >= 0 && now > meta.count_end_ts)
-        {
-            delta = 0;
-        }
-        let value = saved_value(state, meta).max(0);
-        let next = value.max(value.saturating_add(delta.max(0)).min(target));
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, next)?;
+        let counting = (group.end_ts < 0 || now <= group.end_ts)
+            && (meta.count_end_ts < 0 || now <= meta.count_end_ts);
+        let saved = saved_value(state, &meta).max(0);
+        let delta = if counting { objective.delta.max(0) } else { 0 };
+        let target = objective.target;
+        let value = saved.max(saved.saturating_add(delta).min(target));
+        MissionProgress { target, value }.write(state, &meta, MISSION_STATE_ACTIVE)?;
     }
     Ok(())
 }
@@ -141,7 +146,5 @@ pub fn record_char_exp(
 pub fn objective_complete(state: &mut PlayerState, meta: &MissionDef) -> bool {
     Progress::default()
         .objective(meta)
-        .is_some_and(|(_, target)| {
-            first_progress(state, meta).is_some_and(|(_, value)| value >= target)
-        })
+        .is_some_and(|objective| saved_value(state, meta) >= objective.target)
 }

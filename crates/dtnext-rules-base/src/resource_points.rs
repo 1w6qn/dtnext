@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::prelude::*;
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
-use crate::room_speed::room_slots_of;
+use crate::room::RoomSlot;
 use crate::skill_text::{cc_terms, percentages, skill_values, stat_values, SkillValue};
 
 pub const LOCAL_DORM_POINTS: ActivationFlag = ActivationFlag(&["building", "localDormPointsSince"]);
@@ -34,11 +34,11 @@ pub struct ResourcePointCtx {
 }
 
 fn ctx_from_slots(
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     exclude_private_facility_level: bool,
 ) -> ResourcePointCtx {
     let mut ctx = ResourcePointCtx::default();
-    for (_, room_type, level, members) in slots {
+    for RoomSlot { room_type, level, members, .. } in slots {
         if room_type != "CORRIDOR"
             && room_type != "ELEVATOR"
             && (!exclude_private_facility_level || room_type != "PRIVATE")
@@ -57,31 +57,20 @@ fn ctx_from_slots(
 }
 
 /// 额外招募位不含初始位。异常存档可能有多个办公室，取最高等级以免重复计算。
-pub(crate) fn extra_recruit_slots(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
+pub(crate) fn extra_recruit_slots(slots: &[RoomSlot]) -> i64 {
     slots
         .iter()
-        .filter(|(_, room_type, _, _)| room_type == "HIRE")
-        .map(|(_, _, level, _)| (*level).max(0))
+        .filter(|slot| slot.room_type == "HIRE")
+        .map(|slot| slot.level.max(0))
         .max()
         .unwrap_or(0)
 }
 
 pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
-    let slot_keys = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
-    let mut best = 0_i64;
-    for slot_id in slot_keys {
-        if state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .as_deref()
-            == Some("HIRE")
-        {
-            best = best.max(
-                state.get_i64_or_zero(&["building", "roomSlots", slot_id.as_str(), "level"])
-                    .max(0),
-            );
-        }
-    }
-    best
+    let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return 0 };
+    rows.filter(|(_, row)| row.get_str("roomId").as_deref() == Some("HIRE"))
+        .filter_map(|(_, row)| row.get_i64("level"))
+        .fold(0, i64::max)
 }
 
 /// 「每有 N 名…」的步长：N 既可能是富文本标签，也可能是纯数字（官方中枢技能用纯数字）。
@@ -155,7 +144,7 @@ fn term_counts(
 
 fn ctx_from_active(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> ResourcePointCtx {
@@ -164,18 +153,16 @@ fn ctx_from_active(
     let mut control = Vec::new();
     let mut external = Vec::new();
     let mut work = Vec::new();
-    for (_, room, _, occupants) in slots {
+    for RoomSlot { room_type: room, members: occupants, .. } in slots {
         if matches!(room.as_str(), "PRIVATE" | "CORRIDOR" | "ELEVATOR") {
             continue;
         }
-        let members = occupants.iter().copied().filter(|inst| *inst > 0);
-        if room == "CONTROL" {
-            control.extend(members.clone());
-        } else {
-            external.extend(members.clone());
-        }
-        if room != "DORMITORY" {
-            work.extend(members);
+        let roster = if room == "CONTROL" { &mut control } else { &mut external };
+        for &inst in occupants.iter().filter(|&&inst| inst > 0) {
+            roster.push(inst);
+            if room != "DORMITORY" {
+                work.push(inst);
+            }
         }
     }
     let control_terms = control
@@ -196,38 +183,38 @@ fn ctx_from_active(
     ctx
 }
 
-fn for_each_producer(
+fn for_each_producer<'a>(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &'a [RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
-    mut visit: impl FnMut(&str, &str, &[ActiveBuff], HashMap<String, i64>),
+    mut visit: impl FnMut(&'a RoomSlot, &[ActiveBuff], HashMap<String, i64>),
 ) {
     let ctx = ctx_from_active(state, slots, active, package);
     let local = LOCAL_DORM_POINTS.enabled(state);
-    for (slot, room, level, members) in slots {
-        let dorm = (local && room == "DORMITORY").then_some(DormRoom {
-            level: *level,
-            occupants: members.len() as i64,
+    for slot in slots {
+        let dorm = (local && slot.room_type == "DORMITORY").then_some(DormRoom {
+            level: slot.level,
+            occupants: slot.members.len() as i64,
         });
-        for inst in members {
+        for inst in &slot.members {
             let buffs = some_or!(active.get(inst), continue);
             let ap = read_building_ap(state, &inst.to_string()).unwrap_or(MAX_AP as f64);
             let points = produce_for_room(buffs, &ctx, Some(ap), dorm);
-            visit(slot, room, buffs, points);
+            visit(slot, buffs, points);
         }
     }
 }
 
 pub fn resource_pool_from_active(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> RuleResult<HashMap<String, i64>> {
     let mut pool = HashMap::new();
     let mut rules = Vec::new();
-    for_each_producer(state, slots, active, package, |_, _, buffs, points| {
+    for_each_producer(state, slots, active, package, |_, buffs, points| {
         for (tag, value) in points {
             *pool.entry(tag).or_insert(0) += value;
         }
@@ -238,30 +225,21 @@ pub fn resource_pool_from_active(
     Ok(pool)
 }
 
-/// 固定布局和养成下放宽派驻冲突。该包资源产出随人数、等级单调不减，
-/// 心情条件只有大于 12 和不超过 12 两档，转化不消耗源点数。
-pub(crate) fn production_pool_ceiling(
-    package: &Package,
-    state: &mut PlayerState,
-) -> Option<HashMap<String, i64>> {
-    production_pool_with_control(package, state).map(|(pool, _)| pool)
+pub(crate) struct ProductionCeiling<'a> {
+    pub slots: &'a [RoomSlot],
+    pub pool: HashMap<String, i64>,
+    /// 按实际可用中枢席位扣除互斥的热情值产出。
+    pub suppliers: BTreeMap<i64, i64>,
 }
 
-/// 另记中枢直接产出的热情值，供制造速度界按实际可用席位扣除互斥的产出。
-pub(crate) fn production_pool_with_control(
+/// 固定布局和养成下放宽派驻冲突。锁定干员可在换班前的原房间或换班后的新房间产出。
+/// 该包资源产出随人数、等级单调不减，心情条件只有大于 12 和不超过 12 两档，转化不消耗源点数。
+pub(crate) fn production_ceiling<'a>(
     package: &Package,
     state: &mut PlayerState,
-) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
-    production_pool_with_frozen_crew(package, state, &[])
-}
-
-/// Room-specific sources for a proved same-time roster prefix. Each fixed
-/// operator may still contribute in its old room before being moved, and
-/// old or newly chosen occupants may contribute with any allowed mood.
-/// All transformations stay enabled, even beyond what the prefix can use.
-pub(crate) fn production_pool_with_frozen_crew(
-    package: &Package, state: &mut PlayerState, frozen: &[(String, Vec<i64>)],
-) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
+    slots: &'a [RoomSlot],
+    frozen: &[(String, Vec<i64>)],
+) -> Option<ProductionCeiling<'a>> {
     if package.content_hash != "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3"
         || !LOCAL_DORM_POINTS.enabled(state)
         || !facility_level_scope_enabled(state)
@@ -269,7 +247,6 @@ pub(crate) fn production_pool_with_frozen_crew(
         return None;
     }
     crate::accrue::building_clock(state)?;
-    let slots = room_slots_of(state);
     // 缺失 roomId 的槽位在心情投影中仍可能计入设施等级。
     if slots.len() != state.object_len(&["building", "roomSlots"])? {
         return None;
@@ -278,7 +255,7 @@ pub(crate) fn production_pool_with_frozen_crew(
     let mut assigned_home = BTreeMap::new();
     let mut fixed_slots = BTreeSet::new();
     for (id, final_team) in frozen {
-        let (_, kind, level, _) = slots.iter().find(|(slot, _, _, _)| slot == id)?;
+        let RoomSlot { room_type: kind, level, .. } = slots.iter().find(|slot| &slot.slot_id == id)?;
         if !matches!(kind.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL") || !fixed_slots.insert(id.as_str()) {
             return None;
         }
@@ -287,8 +264,8 @@ pub(crate) fn production_pool_with_frozen_crew(
             if assigned_home.insert(inst, kind.as_str()).is_some() { return None; }
         }
     }
-    let room_fully_fixed = |kind: &str| slots.iter().filter(|(_, room, _, _)| room == kind)
-        .all(|(slot, _, _, _)| fixed_slots.contains(slot.as_str()));
+    let room_fully_fixed = |kind: &str| slots.iter().filter(|slot| slot.room_type == kind)
+        .all(|slot| fixed_slots.contains(slot.slot_id.as_str()));
     let mut occupied = BTreeSet::new();
     let mut rooms = BTreeSet::new();
     let mut dorm = DormRoom {
@@ -299,7 +276,7 @@ pub(crate) fn production_pool_with_frozen_crew(
     let mut room_seats = BTreeMap::<&str, Option<usize>>::new();
     let can_change = |room: &str| matches!(room, "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY");
     let mut fixed = BTreeMap::<i64, &str>::new();
-    for (_, room, level, members) in &slots {
+    for RoomSlot { room_type: room, level, members, .. } in slots {
         if *level < 0 || members.iter().any(|inst| !occupied.insert(*inst)) {
             return None;
         }
@@ -327,7 +304,7 @@ pub(crate) fn production_pool_with_frozen_crew(
             dorm.occupants = dorm.occupants.max(seats);
         }
     }
-    let mut ctx = ctx_from_slots(&slots, true);
+    let mut ctx = ctx_from_slots(slots, true);
     ctx.dorm_occupants = dorm_seats;
 
     let mut roster = Vec::new();
@@ -413,7 +390,7 @@ pub(crate) fn production_pool_with_frozen_crew(
     }
     apply_rules(&mut pool, &rules).ok()?;
     pool.retain(|_, value| *value > 0);
-    Some((pool, suppliers))
+    Some(ProductionCeiling { slots, pool, suppliers })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -838,11 +815,11 @@ fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) ->
 fn active_from_state(
     state: &mut PlayerState,
     package: &Package,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
 ) -> HashMap<i64, Vec<ActiveBuff>> {
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut active = HashMap::new();
-    for (_, room, _, members) in slots {
+    for RoomSlot { room_type: room, members, .. } in slots {
         for inst in members {
             let key = inst.to_string();
             let Some(operator) = Operator::read(state, &key) else { continue };
@@ -859,7 +836,7 @@ pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
 ) -> RuleResult<HashMap<String, i64>> {
-    let slots = room_slots_of(state);
+    let slots = RoomSlot::registered(state);
     let active = active_from_state(state, package, &slots);
     resource_pool_from_active(state, &slots, &active, Some(package))
 }
@@ -867,92 +844,43 @@ pub fn resource_pool_from_state(
 /// 客户端以零表示失效的旧产出，未产出过的标签保持缺失。
 pub fn write_from_active(
     state: &mut PlayerState,
-    slots: &[(String, String, i64, Vec<i64>)],
+    slots: &[RoomSlot],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> RuleResult<usize> {
-    let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
-    for_each_producer(state, slots, active, package, |slot, room, _, points| {
+    let mut produced: HashMap<(&str, &str), HashMap<String, i64>> = HashMap::new();
+    for_each_producer(state, slots, active, package, |slot, _, points| {
         if !points.is_empty() {
-            let totals = produced.entry((room.to_owned(), slot.to_owned())).or_default();
+            let totals = produced.entry((&slot.room_type, &slot.slot_id)).or_default();
             for (tag, value) in points {
                 *totals.entry(tag).or_insert(0) += value;
             }
         }
     });
     let mut changed = 0usize;
-    for (slot_id, room_type, _, _) in slots {
-        let base = |state: &mut PlayerState| -> bool {
-            state
-                .get(&[
-                    "building",
-                    "rooms",
-                    room_type.as_str(),
-                    slot_id.as_str(),
-                    "buff",
-                ])
-                .is_some()
-        };
-        if !base(state) {
+    let empty = HashMap::new();
+    for slot in slots {
+        let room = slot.room_type.as_str();
+        let id = slot.slot_id.as_str();
+        if !state.contains(&["building", "rooms", room, id, "buff"]) {
             continue;
         }
-        let path_point = [
-            "building",
-            "rooms",
-            room_type.as_str(),
-            slot_id.as_str(),
-            "buff",
-            "point",
-        ];
-        let current = state.object_keys(&path_point).unwrap_or_default();
-        let desired = produced
-            .get(&(room_type.clone(), slot_id.clone()))
-            .cloned()
+        let current = state.object_keys(&["building", "rooms", room, id, "buff", "point"])
             .unwrap_or_default();
+        let desired = produced.get(&(room, id)).unwrap_or(&empty);
         for tag in &current {
-            let have = state
-                .get_i64_or_zero(&[
-                    "building",
-                    "rooms",
-                    room_type.as_str(),
-                    slot_id.as_str(),
-                    "buff",
-                    "point",
-                    tag.as_str(),
-                ]);
+            let path = ["building", "rooms", room, id, "buff", "point", tag];
             let want = desired.get(tag).copied().unwrap_or(0);
-            if have != want {
-                state.set_i64(
-                    &[
-                        "building",
-                        "rooms",
-                        room_type.as_str(),
-                        slot_id.as_str(),
-                        "buff",
-                        "point",
-                        tag.as_str(),
-                    ],
-                    want,
-                )?;
+            if state.get_i64_or_zero(&path) != want {
+                state.set_i64(&path, want)?;
                 changed += 1;
             }
         }
-        for (tag, want) in &desired {
+        for (tag, want) in desired {
             if *want <= 0 || current.iter().any(|existing| existing == tag) {
                 continue;
             }
-            state.set_i64(
-                &[
-                    "building",
-                    "rooms",
-                    room_type.as_str(),
-                    slot_id.as_str(),
-                    "buff",
-                    "point",
-                    tag.as_str(),
-                ],
-                *want,
-            )?;
+            state.set_i64(&["building", "rooms", room, id, "buff", "point", tag], *want)?;
             changed += 1;
         }
     }

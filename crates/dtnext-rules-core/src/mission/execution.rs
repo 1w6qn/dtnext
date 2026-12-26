@@ -104,6 +104,20 @@
         gate: impl FnOnce(&mut PlayerState) -> ClaimGate,
         completed: impl FnOnce(&mut PlayerState) -> bool,
     ) -> MissionStatus {
+        let status = claim_availability(state, pkg, meta, gate);
+        if status == MissionStatus::InProgress && completed(state) {
+            MissionStatus::Claimable
+        } else {
+            status
+        }
+    }
+
+    fn claim_availability(
+        state: &mut PlayerState,
+        pkg: &Package,
+        meta: &MissionDef,
+        gate: impl FnOnce(&mut PlayerState) -> ClaimGate,
+    ) -> MissionStatus {
         let tracked = tracking_status(state, pkg, meta);
         if tracked != MissionStatus::InProgress {
             return tracked;
@@ -111,7 +125,6 @@
         match gate(state) {
             ClaimGate::Locked => MissionStatus::Locked,
             ClaimGate::Expired => MissionStatus::Expired,
-            ClaimGate::Open if completed(state) => MissionStatus::Claimable,
             ClaimGate::Open => MissionStatus::InProgress,
         }
     }
@@ -124,15 +137,22 @@
         }
     }
 
-    pub fn claimable_progress(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
-        claim_status(
-            state,
-            pkg,
-            meta,
-            |_| ClaimGate::Open,
-            |state| progress_full(state, meta),
-        ) == MissionStatus::Claimable
+    pub fn claim_progress(
+        state: &mut PlayerState,
+        pkg: &Package,
+        meta: &MissionDef,
+        gate: impl FnOnce(&mut PlayerState) -> ClaimGate,
+    ) -> Option<MissionProgress> {
+        if claim_availability(state, pkg, meta, gate) != MissionStatus::InProgress {
+            return None;
+        }
+        completed_progress(state, meta)
     }
+
+    pub fn claimable_progress(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+        claim_progress(state, pkg, meta, |_| ClaimGate::Open).is_some()
+    }
+
     pub enum ProgressUpdate {
         /// 达标后停计。未领取的周期链头须继续记录后继所需的累计量。
         Increment(i64),
@@ -168,32 +188,37 @@
             meta: &MissionDef,
         ) -> RuleResult<bool> {
             // 导入后可能先收到业务事件，再进行首次同步。缺失进度不能吞掉这次事件。
-            let (target, value) = first_progress(state, meta).unwrap_or_default();
-            let target = if target > 0 {
-                target
-            } else {
-                target_of(meta).max(1)
-            };
-            let value = value.max(0);
-            let (next_target, next) = match self {
+            let mut current = first_progress(state, meta).unwrap_or_default();
+            if current.target <= 0 {
+                current.target = target_of(meta).max(1);
+            }
+            current.value = current.value.max(0);
+            let mut next = current;
+            match self {
                 Self::Increment(delta) if delta > 0 => {
-                    let required = MissionTarget::new(meta, target).required();
+                    let required = current.required(meta);
                     let limit = index.periodic_limits.get(&meta.id).copied().unwrap_or(0);
-                    if required <= 0 || value >= required.max(limit) {
+                    if required <= 0 || current.value >= required.max(limit) {
                         return Ok(false);
                     }
-                    (target, value.saturating_add(delta))
+                    next.value = current.value.saturating_add(delta);
                 }
                 Self::Accumulate(delta) if delta > 0 => {
-                    (target_of(meta).max(1), value.saturating_add(delta).max(0))
+                    next.target = target_of(meta).max(1);
+                    next.value = current.value.saturating_add(delta);
                 }
-                Self::Maximum(observed) if observed >= 0 => (target_of(meta), value.max(observed)),
-                Self::Level(level) if value < target && level > value => (target, level),
+                Self::Maximum(observed) if observed >= 0 => {
+                    next.target = target_of(meta);
+                    next.value = current.value.max(observed);
+                }
+                Self::Level(level) if current.value < current.target && level > current.value => {
+                    next.value = level;
+                }
                 _ => return Ok(false),
-            };
-            if next == value && next_target == target {
+            }
+            if next == current {
                 return Ok(false);
             }
-            write_node(state, meta, MISSION_STATE_ACTIVE, next_target, next)
+            next.write(state, meta, MISSION_STATE_ACTIVE)
         }
     }

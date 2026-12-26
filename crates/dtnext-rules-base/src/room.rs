@@ -1,6 +1,7 @@
 use crate::building_timeline::ActivationFlag;
 use std::collections::HashSet;
 use dtnext_rules_core::prelude::*;
+use dtnext_state::ObjectRow;
 use crate::mood::read_building_ap;
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
@@ -9,19 +10,76 @@ pub const TRAINING_ROOM: &str = "TRAINING";
 pub const DORMITORY_ROOM: &str = "DORMITORY";
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 
-pub(crate) fn slot_ids(state: &mut PlayerState, room: &str) -> Vec<String> {
-    state.object_keys(&["building", "roomSlots"]).unwrap_or_default().into_iter()
-        .filter(|slot| state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() == Some(room))
-        .collect()
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSlot {
+    pub slot_id: String,
+    pub room_type: String,
+    pub level: i64,
+    pub members: Vec<i64>,
 }
 
-pub(crate) fn seats(state: &mut PlayerState, slot: &str) -> impl Iterator<Item = (usize, i64)> {
-    let ids = match state.get(&["building", "roomSlots", slot, "charInstIds"]) {
+impl RoomSlot {
+    fn ordered(slots: impl Iterator<Item = Self>) -> Vec<Self> {
+        let mut slots: Vec<_> = slots.collect();
+        slots.sort_unstable_by(|a, b| a.slot_id.cmp(&b.slot_id));
+        slots
+    }
+
+    pub(crate) fn registered(state: &mut PlayerState) -> Vec<Self> {
+        let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return Vec::new() };
+        Self::ordered(rows.filter_map(|(id, row)| {
+            Some(Self {
+                slot_id: id.to_string(),
+                room_type: row.get_str("roomId")?.into_owned(),
+                level: row.get_i64("level").unwrap_or(1),
+                members: members_of(row),
+            })
+        }))
+    }
+
+    /// 心情投影保留缺失房型的槽位，未建成的宿舍不计入进驻。
+    pub(crate) fn for_mood(state: &mut PlayerState) -> Option<Vec<Self>> {
+        let rows = state.object_rows(&["building", "roomSlots"])?;
+        Some(Self::ordered(rows.map(|(id, row)| {
+            let room_type = row.get_str("roomId").unwrap_or_default();
+            let dorm = room_type == DORMITORY_ROOM;
+            let level = dorm.then(|| crate::diy::completed_dorm_level_of(row)).flatten()
+                .or_else(|| row.get_i64("level"))
+                .unwrap_or(1);
+            Self {
+                slot_id: id.to_string(),
+                room_type: room_type.into_owned(),
+                level,
+                members: if dorm && level == 0 { Vec::new() } else { members_of(row) },
+            }
+        })))
+    }
+}
+
+pub(crate) fn slot_ids(state: &mut PlayerState, room: &str) -> Vec<String> {
+    let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return Vec::new() };
+    let mut ids: Vec<_> = rows.filter(|(_, row)| row.get_str("roomId").as_deref() == Some(room))
+        .map(|(slot, _)| slot.to_string())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn occupied_seats(ids: Option<Value>) -> impl Iterator<Item = (usize, i64)> {
+    let ids = match ids {
         Some(Value::Array(ids)) => ids,
         _ => Vec::new(),
     };
     ids.into_iter().enumerate()
         .filter_map(|(seat, value)| Some((seat, value.as_i64().filter(|id| *id > 0)?)))
+}
+
+fn members_of(row: ObjectRow<'_>) -> Vec<i64> {
+    occupied_seats(row.get_value("charInstIds")).map(|(_, inst)| inst).collect()
+}
+
+pub(crate) fn seats(state: &mut PlayerState, slot: &str) -> impl Iterator<Item = (usize, i64)> {
+    occupied_seats(state.get(&["building", "roomSlots", slot, "charInstIds"]))
 }
 
 pub(crate) fn room_members(state: &mut PlayerState, slot: &str) -> impl Iterator<Item = i64> {

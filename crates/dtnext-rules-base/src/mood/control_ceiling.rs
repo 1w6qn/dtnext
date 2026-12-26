@@ -1,21 +1,21 @@
 use super::*;
+use crate::resource_points::ProductionCeiling;
 
 /// 长单工时界使用的贸易加成。全球技能按族取最高，局部技能按持有者放宽，
 /// 允许贸易分支和最大资源池同时生效。仅由已核对内容包的速度界调用。
 pub(crate) fn trade_control_ceiling(
     package: &Package,
     state: &mut PlayerState,
-    pool: &HashMap<String, i64>,
+    production: &ProductionCeiling<'_>,
     allowed: Option<&[i64]>,
     mandatory: Option<i64>,
 ) -> Option<f64> {
     if !CONTROL_TRADE_THRESHOLD.enabled(state) {
         return None;
     }
-    let slots = crate::room_speed::room_slots_of(state);
     let mut seats = 0;
     let mut fixed = HashSet::new();
-    for (_, room, level, members) in &slots {
+    for RoomSlot { room_type: room, level, members, .. } in production.slots {
         if room == "CONTROL" {
             let cap = usize::try_from(crate::room_capacity(package, room, *level)?).ok()?;
             seats += cap.max(members.len());
@@ -47,7 +47,7 @@ pub(crate) fn trade_control_ceiling(
                 }
                 "control_tra_spd" => (0, *parse_percent_values(desc).first()?),
                 "control_prod_tra_spd" => (1, *parse_percent_values(desc).first()?),
-                "control_mp_bd&trade" => (2, resource_scaled_control_value(desc, pool)?.1),
+                "control_mp_bd&trade" => (2, resource_scaled_control_value(desc, &production.pool)?.1),
                 _ if control_target_room(&buff.buff_id) == Some("TRADING") => return None,
                 _ => continue,
             };
@@ -237,9 +237,8 @@ fn broad_manufacture_occupancy_gain(desc: &str, rooms: usize, roster: usize) -> 
 pub(crate) fn manufacture_control_ceiling(
     package: &Package,
     state: &mut PlayerState,
-    pool: &HashMap<String, i64>,
+    production: &ProductionCeiling<'_>,
     excluded: &HashSet<i64>,
-    suppliers: &BTreeMap<i64, i64>,
 ) -> Option<ControlBound> {
     let mut seats = 0;
     let mut factory_seats = 0;
@@ -248,19 +247,20 @@ pub(crate) fn manufacture_control_ceiling(
         faction_roster: CONTROL_FACTION_ROSTER.enabled(state),
         ..RoomOccupancy::default()
     };
-    let layout = crate::room_speed::room_slots_of(state);
-    let room_count = layout.len();
+    let pool = &production.pool;
+    let suppliers = &production.suppliers;
+    let room_count = production.slots.len();
     let troop_size = state.object_len(&["troop", "chars"])?;
-    for (_, room, level, members) in layout {
+    for RoomSlot { room_type: room, level, members, .. } in production.slots {
         if room == "POWER" {
             power_staff.extend(members.iter().copied());
             let ids = members
                 .iter()
                 .filter_map(|inst| state.get_str(&["troop", "chars", &inst.to_string(), "charId"]))
                 .collect();
-            occupancy.slots.push((room, ids));
+            occupancy.slots.push((room.clone(), ids));
         } else if matches!(room.as_str(), "CONTROL" | "MANUFACTURE") {
-            let capacity = usize::try_from(crate::room_capacity(package, &room, level)?).ok()?;
+            let capacity = usize::try_from(crate::room_capacity(package, room, *level)?).ok()?;
             let capacity = capacity.max(members.len());
             if room == "CONTROL" {
                 seats += capacity;

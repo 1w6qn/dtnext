@@ -165,21 +165,7 @@ impl ShardWorker {
     }
 }
 
-fn tower_slots(value: &Value) -> Result<Vec<dtnext_rules::TowerSlot>, ShardError> {
-    let slots = value
-        .as_array()
-        .ok_or_else(|| RuleError::bad_request("slots 必须是数组"))?;
-    slots
-        .iter()
-        .map(|value| {
-            let slot = dtnext_rules::parse_squad_slot(value)?;
-            Ok(dtnext_rules::TowerSlot {
-                char_inst_id: slot.char_inst_id,
-                skill_index: value.get("skillIndex").map(|_| slot.skill_index),
-                current_equip: slot.current_equip,
-                current_tmpl: slot.current_tmpl,
-                tmpl: slot.tmpl,
-            })
-        })
-        .collect()
+fn tower_slots(value: &Value) -> Result<Vec<dtnext_rules::SquadSlot>, ShardError> {
+    let slots = value.as_array().ok_or_else(|| RuleError::bad_request("slots 必须是数组"))?;
+    Ok(slots.iter().map(dtnext_rules::parse_squad_slot).collect::<Result<_, _>>()?)
 }

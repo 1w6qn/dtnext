@@ -52,8 +52,8 @@ pub(super) mod multiplay {
         {
             return Ok(());
         }
-        let (target, value) = some_or!(claim_progress(state, pkg, meta), return Ok(()));
-        if value < target {
+        let progress = some_or!(claim_progress(state, pkg, meta), return Ok(()));
+        if progress.value < progress.target {
             return Ok(());
         }
 
@@ -72,7 +72,7 @@ pub(super) mod multiplay {
             ));
         }
         grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty)?;
-        write_node(state, meta, MISSION_STATE_CLAIMED, target, value)?;
+        progress.write(state, meta, MISSION_STATE_CLAIMED)?;
         out.changed = true;
         complete_rewardless_activity_group(state, ID, group)
     }

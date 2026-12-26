@@ -122,7 +122,7 @@ pub mod mission_only;
 pub use definitions::*;
 pub use events::*;
 pub use execution::{
-    claim_status, claimable_progress, tracking, ClaimGate, MissionExecutor, MissionStatus,
+    claim_progress, claim_status, claimable_progress, tracking, ClaimGate, MissionExecutor, MissionStatus,
     MissionTemplate, ProgressUpdate,
 };
 
@@ -255,35 +255,159 @@ pub fn group_unlocked(state: &mut PlayerState, group: &GroupDef) -> bool {
         || state.get_i64(&["mission", "missionGroups", &group.pre_mission_group]) == Some(1)
 }
 
-pub fn progress_entries(
-    state: &mut PlayerState,
-    bucket: &str,
-    id: &str,
-) -> impl ExactSizeIterator<Item = (i64, i64)> {
-    let entries = match state.get(&["mission", "missions", bucket, id, "progress"]) {
-        Some(Value::Array(entries)) => entries,
-        _ => Vec::new(),
-    };
-    entries.into_iter().map(|entry| {
-        (
-            entry.field_i64("target").unwrap_or(0),
-            entry.field_i64("value").unwrap_or(0),
-        )
-    })
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionProgress {
+    pub target: i64,
+    pub value: i64,
 }
 
-pub fn first_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i64)> {
-    progress_entries(state, &meta.ty, &meta.id).next()
+impl MissionProgress {
+    pub fn saved_or_initial(state: &mut PlayerState, meta: &MissionDef) -> Self {
+        first_progress(state, meta).unwrap_or_else(|| Self { target: target_of(meta), value: 0 })
+    }
+
+    pub fn required(self, meta: &MissionDef) -> i64 {
+        MissionTarget::new(meta, self.target).required()
+    }
+
+    fn reached(self, meta: &MissionDef) -> bool {
+        MissionTarget::new(meta, self.target).reached(self.value)
+    }
+
+    pub fn write(self, state: &mut PlayerState, meta: &MissionDef, phase: i64) -> RuleResult<bool> {
+        let target = MissionTarget::new(meta, self.target);
+        let value = target.team_requirement.map_or(self.value, |cap| self.value.clamp(0, cap));
+        write_mission_node(state, &meta.ty, &meta.id, phase, target.display, value)
+    }
+
+    fn from_entry(entry: &Value) -> Self {
+        Self {
+            target: entry.field_i64("target").unwrap_or(0),
+            value: entry.field_i64("value").unwrap_or(0),
+        }
+    }
+}
+
+enum SavedProgress {
+    Single(MissionProgress),
+    Other(Vec<Value>),
+}
+
+impl SavedProgress {
+    fn read(row: &dtnext_state::ObjectRow<'_>) -> Self {
+        let Some(raw) = row.array_json("progress") else {
+            return Self::Other(Vec::new());
+        };
+        // serde 也接受按字段顺序编码的数组，旧档中的非对象条目应按缺字段处理。
+        if raw.starts_with(b"[{") {
+            if let Ok([progress]) = serde_json::from_slice::<[MissionProgress; 1]>(raw) {
+                return Self::Single(progress);
+            }
+        }
+        match row.get_value("progress") {
+            Some(Value::Array(entries)) => Self::Other(entries),
+            _ => Self::Other(Vec::new()),
+        }
+    }
+
+    fn first(&self) -> Option<MissionProgress> {
+        match self {
+            Self::Single(progress) => Some(*progress),
+            Self::Other(entries) => entries.first().map(MissionProgress::from_entry),
+        }
+    }
+
+    fn single(&self) -> Option<MissionProgress> {
+        match self {
+            Self::Single(progress) => Some(*progress),
+            Self::Other(entries) => {
+                let [entry] = entries.as_slice() else { return None };
+                Some(MissionProgress {
+                    target: entry.field_i64("target")?,
+                    value: entry.field_i64("value")?,
+                })
+            }
+        }
+    }
+
+    fn matches(&self, expected: MissionProgress) -> bool {
+        match self {
+            Self::Single(progress) => *progress == expected,
+            Self::Other(entries) => {
+                matches!(entries.as_slice(), [Value::Object(entry)] if entry.len() == 2)
+                    && self.single() == Some(expected)
+            }
+        }
+    }
+}
+
+fn progress_at(state: &mut PlayerState, bucket: &str, id: &str) -> Option<SavedProgress> {
+    Some(SavedProgress::read(&state.object_row(&state_path(bucket, id))?))
+}
+
+pub fn first_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
+    progress_at(state, &meta.ty, &meta.id)?.first()
+}
+
+pub fn single_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
+    progress_at(state, &meta.ty, &meta.id)?.single()
+}
+
+pub fn saved_value_at(state: &mut PlayerState, bucket: &str, id: &str) -> i64 {
+    progress_at(state, bucket, id)
+        .and_then(|saved| saved.first())
+        .map_or(0, |progress| progress.value)
 }
 
 pub fn saved_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    first_progress(state, meta).map_or(0, |(_, value)| value)
+    saved_value_at(state, &meta.ty, &meta.id)
+}
+
+fn completed_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<MissionProgress> {
+    let progress = progress_at(state, &meta.ty, &meta.id)?;
+    let first = progress.first()?;
+    if !first.reached(meta) {
+        return None;
+    }
+    if let SavedProgress::Other(entries) = progress {
+        if entries.iter().skip(1).any(|entry| !MissionProgress::from_entry(entry).reached(meta)) {
+            return None;
+        }
+    }
+    Some(first)
 }
 
 pub fn progress_full(state: &mut PlayerState, meta: &MissionDef) -> bool {
-    let mut progress = progress_entries(state, &meta.ty, &meta.id);
-    progress.len() > 0
-        && progress.all(|(target, value)| MissionTarget::new(meta, target).reached(value))
+    completed_progress(state, meta).is_some()
+}
+
+pub fn repair_mission_progress(state: &mut PlayerState, meta: &MissionDef) -> RuleResult<bool> {
+    let Some(row) = state.object_row(&state_path(&meta.ty, &meta.id)) else {
+        return Ok(false);
+    };
+    let Some(phase @ (MISSION_STATE_LOCKED | MISSION_STATE_ACTIVE | MISSION_STATE_CLAIMED)) =
+        row.get_i64("state")
+    else {
+        return Ok(false);
+    };
+    let saved = SavedProgress::read(&row);
+    if saved.single().is_some_and(|entry| entry.target > 0 && entry.value >= 0) {
+        return Ok(false);
+    }
+    // 只能合并完全相同的重复条目，不把不同子目标压成第一项。
+    if let SavedProgress::Other(entries) = &saved {
+        if entries.windows(2).any(|pair| pair[0] != pair[1]) {
+            return Ok(false);
+        }
+    }
+    let mut progress = saved.first().unwrap_or_default();
+    if progress.target <= 0 {
+        progress.target = target_of(meta).max(1);
+    }
+    let minimum = if phase == MISSION_STATE_CLAIMED { progress.required(meta) } else { 0 };
+    progress.value = progress.value.max(minimum);
+    progress.write(state, meta, phase)
 }
 
 pub struct MissionTarget {
@@ -343,17 +467,13 @@ pub fn write_node(
     target: i64,
     value: i64,
 ) -> RuleResult<bool> {
-    let target = MissionTarget::new(meta, target);
-    let value = target
-        .team_requirement
-        .map_or(value, |cap| value.clamp(0, cap));
-    write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
+    MissionProgress { target, value }.write(state, meta, node_state)
 }
 
 pub fn mission_node(node_state: i64, target: i64, value: i64) -> Value {
     json!({
         "state": node_state,
-        "progress": [{ "target": target, "value": value }],
+        "progress": [MissionProgress { target, value }],
     })
 }
 
@@ -384,13 +504,15 @@ pub fn write_mission_node(
     target: i64,
     value: i64,
 ) -> RuleResult<bool> {
-    let node = mission_node(node_state, target, value);
     let path = state_path(bucket, mission_id);
-    let current = state.get(&path);
-    if current.as_ref() == Some(&node) {
+    if state.object_row(&path).is_some_and(|row| {
+        row.field_count() == Some(2)
+            && row.get_i64("state") == Some(node_state)
+            && SavedProgress::read(&row).matches(MissionProgress { target, value })
+    }) {
         return Ok(false);
     }
-    state.set_value(&path, node)?;
+    state.set_value(&path, mission_node(node_state, target, value))?;
     Ok(true)
 }
 
@@ -759,16 +881,24 @@ pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
 
 pub fn activity_missions(pkg: &Package, group_id: &str) -> Option<(GroupDef, Vec<MissionDef>)> {
     let group = activity_group(pkg, group_id)?;
-    let missions = activity_mission_list(pkg)?
-        .records()
-        .filter(|row| row.str("MissionGroup") == Some(group_id))
-        .filter(|row| {
+    let missions = activity_group_members(pkg, group_id, &group, true)?.collect();
+    Some((group, missions))
+}
+
+fn activity_group_members<'a>(
+    pkg: &'a Package,
+    group_id: &'a str,
+    group: &'a GroupDef,
+    with_rewards: bool,
+) -> Option<impl Iterator<Item = MissionDef> + 'a> {
+    let rows = activity_mission_list(pkg)?.records();
+    Some(rows
+        .filter(move |row| row.str("MissionGroup") == Some(group_id))
+        .filter(move |row| {
             row.str("Id")
                 .is_some_and(|id| group.mission_ids.iter().any(|member| member == id))
         })
-        .filter_map(|row| activity_definition(pkg, &row, true))
-        .collect();
-    Some((group, missions))
+        .filter_map(move |row| activity_definition(pkg, &row, with_rewards)))
 }
 
 #[derive(Debug, Clone, Default)]

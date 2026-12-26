@@ -1304,12 +1304,12 @@ impl LongOrderBound {
         let mut opening_histories = Vec::new();
         let mut opening_locks = Vec::new();
         let mut ids = BTreeSet::new();
-        let slots = crate::room_speed::room_slots_of(state);
-        let trade: Vec<_> = slots.iter().filter(|s| s.1 == "TRADING").collect();
+        let slots = RoomSlot::registered(state);
+        let trade: Vec<_> = slots.iter().filter(|slot| slot.room_type == "TRADING").collect();
         if trade.len() != state.object_len(&["building", "rooms", "TRADING"])? {
             return None;
         }
-        for (slot, _, level, members) in &trade {
+        for RoomSlot { slot_id: slot, level, members, .. } in &trade {
             let room = state.get(&["building", "rooms", "TRADING", slot])?;
             let stock = room["stock"].as_array()?;
             initial = initial.max(stock.len() as i64);
@@ -1372,7 +1372,7 @@ impl LongOrderBound {
             .checked_mul(room_count)?
             .checked_mul(durations.len() as i64)?;
         ids.last()?.checked_add(growth)?.checked_add(room_count)?;
-        let speed = crate::room_speed::long_order_rate_bound(package, state, holder, limit)?;
+        let speed = crate::room_speed::long_order_rate_bound(package, state, &slots, holder, limit)?;
         let curve = &speed.curve;
         let shortest = ORDER_SECONDS
             .iter()

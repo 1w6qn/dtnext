@@ -230,11 +230,11 @@ impl TemplateShopTables {
                 spent = spent.saturating_add(price.saturating_mul(bought_count(entry, id).max(0)));
             }
             for (id, tiers) in group["progressGoods"].object_entries() {
-                let (order, consumed) = progress_state(entry, id);
+                let progress = Progress::read(entry, id);
                 for tier in tiers.array_items() {
                     if tier["order"]
                         .as_i64()
-                        .is_some_and(|value| value < order || (value == order && consumed == 1))
+                        .is_some_and(|order| progress.includes(order))
                     {
                         spent = spent.saturating_add(tier["price"].i64_or_zero().max(0));
                     }
@@ -398,9 +398,8 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     shop
 }
 
-fn purchase_entry(root: &mut Value, shop_id: &str) -> RuleResult<Map<String, Value>> {
-    let shops = root.as_object_mut().or_internal("模板商店存档必须是对象")?;
-    let mut entry = match shops.get_mut(shop_id).map(Value::take) {
+fn purchase_entry(state: &mut PlayerState, shop_id: &str) -> RuleResult<Map<String, Value>> {
+    let mut entry = match state.get(&[ROOT, shop_id]) {
         None => Map::new(),
         Some(Value::Object(entry)) => entry,
         _ => return Err(RuleError::internal("模板商店存档字段形状无效")),
@@ -448,12 +447,6 @@ fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBun
     let reward = RewardBundle::from_record(package, token);
     (reward.id == "REP_COIN" && reward.item_type == "REP_COIN" && reward.count > 0)
         .then_some(reward)
-}
-
-fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, &'a Value)> {
-    shop["shopGroup"]
-        .object_entries()
-        .find_map(|(id, group)| Some((id.as_str(), group, group["shopGood"].get(good_id)?)))
 }
 
 /// 活动按 BasicInfo.RewardEndTime 截止兑换。复刻可能共用 TemplateShopId，任一期开放即可营业。
@@ -520,9 +513,13 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
 }
 
 fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
+    let windows = shop_windows(package);
+    open_for_edition(shop, now, windows.as_ref().and_then(|index| index.unique_open(shop_id, now)))
+}
+
+fn open_for_edition(shop: &Value, now: i64, edition: Option<&ShopWindow>) -> bool {
     if shop["price"]["type"] == "ACTIVITY_ITEM" {
-        return shop_windows(package)
-            .is_some_and(|index| index.unique_open(shop_id, now).is_some());
+        return edition.is_some();
     }
     // 常驻独立玩法的发布目录本身声明了营业时间，不属于活动货架。
     shop["startTime"].as_i64().is_some_and(|start| start > 0)
@@ -588,9 +585,7 @@ fn coin_mirrors(
 }
 
 /// 组开放后仍须买完 preGroup，对应 lockDesc 的「购买完前一阶段解锁新奖励」。
-fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now: i64) -> bool {
-    let groups = some_or!(shop.field_object("shopGroup"), return false);
-    let group = some_or!(groups.get(group_id), return false);
+fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group: &Value, now: i64) -> bool {
     if !shop_time_open(group, now) {
         return false;
     }
@@ -598,7 +593,7 @@ fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now:
         .field_str("preGroup")
         .filter(|id| !id.is_empty())
         .is_none_or(|id| {
-            groups
+            shop["shopGroup"]
                 .get(id)
                 .is_some_and(|group| group_purchased_out(entry, group))
         })
@@ -615,7 +610,7 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
                 .filter_map(|tier| tier.field_i64("order"))
                 .max()
                 .unwrap_or(0);
-            last > 0 && progress_state(entry, id) == (last, 1)
+            last > 0 && Progress::read(entry, id).completed_at(last)
         } else {
             let avail = good["availCount"].i64_or_zero();
             avail <= 0 || bought_count(entry, good_id) >= avail
@@ -648,24 +643,50 @@ fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
     }
 }
 
-fn progress_state(entry: &Map<String, Value>, progress_id: &str) -> (i64, i64) {
-    let record = some_or!(
-        entry
-            .get("progressInfo")
-            .and_then(|map| map.get(progress_id)),
-        return (1, 0)
-    );
-    (
-        record.field_i64("order").unwrap_or(1),
-        record["count"].i64_or_zero(),
-    )
+#[derive(Clone, Copy)]
+struct Progress {
+    order: i64,
+    count: i64,
 }
 
-fn store_progress(entry: &mut Map<String, Value>, progress_id: &str, order: i64, extra: i64) {
-    let progress = entry
-        .get_mut("progressInfo")
-        .expect("validated progress history");
-    progress[progress_id] = json!({ "order": order, "count": extra });
+impl Progress {
+    fn read(entry: &Map<String, Value>, id: &str) -> Self {
+        let record = entry.get("progressInfo").and_then(|info| info.get(id));
+        Self {
+            order: record.and_then(|row| row.field_i64("order")).unwrap_or(1),
+            count: record.and_then(|row| row.field_i64("count")).unwrap_or(0),
+        }
+    }
+
+    fn for_purchase(entry: &Map<String, Value>, id: &str) -> RuleResult<Self> {
+        let Some(record) = entry.get("progressInfo").and_then(|info| info.get(id)) else {
+            return Ok(Self { order: 1, count: 0 });
+        };
+        Ok(Self {
+            order: record.field_i64("order").or_internal("模板商店阶梯存档无效")?,
+            count: record.field_i64("count").or_internal("模板商店阶梯存档无效")?,
+        })
+    }
+
+    fn completed_at(self, order: i64) -> bool {
+        self.order == order && self.count == 1
+    }
+
+    fn includes(self, order: i64) -> bool {
+        order < self.order || self.completed_at(order)
+    }
+
+    fn advance(self, next: Option<i64>) -> Self {
+        match next {
+            Some(order) => Self { order, count: 0 },
+            None => Self { order: self.order, count: 1 },
+        }
+    }
+
+    fn store(self, entry: &mut Map<String, Value>, id: &str) {
+        let progress = entry.get_mut("progressInfo").expect("validated progress history");
+        progress[id] = json!({ "order": self.order, "count": self.count });
+    }
 }
 
 /// 商品数值缺失或为负属于配置错误，不能降为免费商品。
