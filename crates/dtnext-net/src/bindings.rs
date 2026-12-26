@@ -81,7 +81,7 @@ macro_rules! scoped_commands {
 }
 pub(crate) use scoped_commands;
 
-// 只转发同名字段。增删字段或修改类型时，分片命令的构造会同步受到编译检查。
+// request 组的请求本身就是分片操作，其余按契约字段构造对应命令。
 macro_rules! forward_commands {
     ($domain:ident; $($scope:tt { $($name:ident $(as $rename:ident)?,)+ })+) => {
         macro_rules! forward {
@@ -93,6 +93,11 @@ macro_rules! forward_commands {
             ($other:ident, $variant:ident, $input:tt) => {};
         }
         dtnext_contract::for_each_post_handler!($domain, forward);
+    };
+    (@select $name:ident $input:ident $fields:tt request $variant:ident) => {
+        $crate::bindings::player_commands! {
+            $name(req: dtnext_contract::request::$input) => req;
+        }
     };
     (@select $name:ident $input:ident $fields:tt $scope:tt $variant:ident as $rename:ident) => {
         $crate::bindings::forward_commands!(@select $name $input $fields $scope $rename);

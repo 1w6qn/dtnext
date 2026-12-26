@@ -22,9 +22,8 @@ impl ShardWorker {
             };
             return ShardReply::json(&response);
         }
-        // The matchmaking outbox removes this result only after the player's receipt survives a crash.
         let durability = if action == Action::RecordOutcome {
-            AppendDurability::Sync
+            super::commit::MULTIPLAYER_RECEIPT
         } else {
             AppendDurability::Flush
         };

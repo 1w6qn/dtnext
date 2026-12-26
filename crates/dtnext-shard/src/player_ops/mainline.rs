@@ -36,18 +36,20 @@ mod worker {
 use dtnext_rules as rules;
 
 player_rules! { |now, player|
-    UnlockHideStage { stage_id: String } [user OP_UNLOCK_HIDE_STAGE]
-        |package| changed = rules::unlock_hide_stage(package, now, &stage_id)
-        log("player::progression", stage_id, changed, "unlockHideStage") => quest_unlock_hide_stage_body;
-    EditStageSixStarTag { stage_id: String, selected: Vec<String> } [user OP_EDIT_SIX_STAR_TAG]
-        |package: "内容包未加载，无法校验六星关卡"| _ = rules::edit_stage_six_star_tag(package, &stage_id, &selected)
-        log("player::progression", stage_id, runes = selected.len(), "editStageSixStarTag")
+    UnlockHideStage(req: HiddenStageUnlockRequest) [user OP_UNLOCK_HIDE_STAGE]
+        |package| changed = rules::unlock_hide_stage(package, now, &req.stage_id)
+        log("player::progression", stage_id = req.stage_id, changed, "unlockHideStage") => quest_unlock_hide_stage_body;
+    EditStageSixStarTag(req: EditStageSixStarTagRequest) [user OP_EDIT_SIX_STAR_TAG]
+        |package: "内容包未加载，无法校验六星关卡"| _ = rules::edit_stage_six_star_tag(package, &req.stage_id, &req.selected)
+        log("player::progression", stage_id = req.stage_id, runes = req.selected.len(), "editStageSixStarTag")
         => quest_edit_stage_six_star_tag_body;
-    ConfirmSixStarReward { group_id: String, reward_ids: Vec<String> } [event OP_CONFIRM_SIX_STAR_REWARD]
-        |package: "内容包未加载，无法处理六星里程碑"| items = rules::confirm_six_star_reward(package, now, &group_id, &reward_ids)
-        log("player::progression", group_id, rewards = items.len(), "confirmSixStarReward")
+    ConfirmSixStarReward(req: ConfirmSixStarRewardRequest) [event OP_CONFIRM_SIX_STAR_REWARD]
+        |package: "内容包未加载，无法处理六星里程碑"| items = rules::confirm_six_star_reward(
+            package, now, &req.group_id, &req.reward_ids,
+        )
+        log("player::progression", group_id = req.group_id, rewards = items.len(), "confirmSixStarReward")
         => quest_confirm_six_star_reward_body[items];
-    GetMainlineCache {} [event OP_GET_MAINLINE_CACHE]
+    GetMainlineCache(_req: GetMainlineCacheRequest) [event OP_GET_MAINLINE_CACHE]
         |package| items = rules::mainline_cache(package, now)
         log("player::progression", items = items.len(), "getMainlineCache") => quest_get_mainline_cache_body[items];
     GetCowLevelReward { stage_id: String } [event OP_GET_COW_LEVEL_REWARD]

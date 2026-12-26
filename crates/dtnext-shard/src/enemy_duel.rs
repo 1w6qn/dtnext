@@ -1,5 +1,5 @@
 use dtnext_rules::{RuleError, enemy_duel};
-use dtnext_store::wal::AppendDurability;
+use super::commit::MULTIPLAYER_RECEIPT;
 use serde_json::{Value, json};
 
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist};
@@ -66,7 +66,7 @@ impl ShardWorker {
         match action {
             "claimMilestone" | "claimAllMilestones" => self.commit_reward_request(uid, now, persist::OP_ENEMY_DUEL, apply),
             "recordMulti" | "multiBattleFinish" => self.commit_user_partitions(
-                uid, now, persist::OP_ENEMY_DUEL, AppendDurability::Sync, apply,
+                uid, now, persist::OP_ENEMY_DUEL, MULTIPLAYER_RECEIPT, apply,
             ),
             _ => self.commit_user_request_checked(uid, now, persist::OP_ENEMY_DUEL, apply),
         }

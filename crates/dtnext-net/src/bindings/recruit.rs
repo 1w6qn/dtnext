@@ -5,12 +5,15 @@ use super::PlayerResponse;
 use crate::server::bad_request;
 use crate::server::PostContext;
 
+crate::bindings::forward_commands! {
+    recruit;
+    request {
+        sync_normal_gacha, cancel_normal_gacha, buy_recruit_slot,
+    }
+}
+
 crate::bindings::player_commands! {
-    sync_normal_gacha(_: request::SyncNormalGachaRequest) =>
-        player_ops::recruit::RecruitSync {};
     finish_normal_gacha(request::FinishNormalGachaRequest => player_ops::recruit::RecruitFinish { slot_id });
-    cancel_normal_gacha(request::CancelNormalGachaRequest => player_ops::recruit::RecruitCancel { slot_id });
-    buy_recruit_slot(request::BuyRecruitSlotRequest => player_ops::recruit::RecruitBuySlot { slot_id });
     refresh_tags(request::RefreshTagsGachaRequest => player_ops::recruit::RecruitRefreshTags { slot_id });
     normal_gacha(req: request::NormalGachaRequest) prepare {
         // 特殊招募池不属于普通标签。

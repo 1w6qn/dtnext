@@ -15,14 +15,17 @@ pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
 
 crate::bindings::forward_commands! {
     building;
+    request {
+        clean_room_slot, confirm_private_dorm_intimacy, change_diy_solution,
+        upgrade_diy_level, get_assist_report,
+    }
     [BuildingCommand] {
         change_manufacture_solution, accelerate_solution, delivery_order, delivery_batch_order,
         accelerate_order, change_strategy, delete_order,
     }
     [player_ops::building] {
         build_room, upgrade_room, complete_upgrade_room, degrade_room, change_bgm,
-        set_building_assist, clean_room_slot, gain_intimacy, gain_assist_intimacy,
-        confirm_private_dorm_intimacy, workshop_decomposition, change_diy_solution,
+        set_building_assist, gain_intimacy, gain_assist_intimacy, workshop_decomposition,
         upgrade_specialization, workshop_synthesis, assign_char, batch_change_work_char,
         batch_rest_char,
     }
@@ -107,14 +110,10 @@ crate::bindings::player_commands! {
         };
     gain_all_intimacy(_: request::BuildingGainAllIntimacyRequest) =>
         player_ops::building::GainAllIntimacy {};
-    get_assist_report(_: request::BuildingGetAssistReportRequest) =>
-        player_ops::building::GetAssistReport {};
     get_thumbnail_url(req: request::BuildingGetThumbnailUrlRequest) =>
         player_ops::building::GetThumbnailUrl {
             solution_ids: req.solution_ids.unwrap_or_default(),
         };
-    upgrade_diy_level(_: request::BuildingUpgradeDiyLevelRequest) =>
-        player_ops::building::UpgradeDiyLevel {};
     change_preset_name(req: request::BuildingDIYRenamePresetSolutionRequest) prepare {
         let slot_id = req
             .slot_id

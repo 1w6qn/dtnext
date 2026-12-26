@@ -7,14 +7,15 @@ use dtnext_shard::player_ops::activity::Act5D1Action;
 
 crate::bindings::forward_commands! {
     event_routes;
+    request {
+        user_recv_long_term_check_in_reward, activity_get_chain_log_in_reward,
+        activity_get_chain_log_in_final_rewards, activity_get_open_server_check_in_reward,
+        performance_story_start_story,
+    }
     [player_ops::activity] {
         default_activity_shop_info, default_activity_exchange_shop,
         type_act9d0_read_news as Act9D0ReadNews, act5d0_get_reward as Act5D0ClaimReward,
-        user_recv_long_term_check_in_reward,
-        activity_get_chain_log_in_reward as ActivityChainLogInReward,
-        activity_get_open_server_check_in_reward as ActivityOpenServerCheckInReward,
         template_trap_set_trap_squad as TemplateTrapSetSquad,
-        performance_story_start_story as PerformanceStoryStart,
     }
     [player_ops::side_story] {
         act36side_confirm_dex_nav_reward as Act36SideClaim,
@@ -53,8 +54,6 @@ crate::bindings::player_commands! {
             cards: req.card_list,
         };
     user_check_in(_: request::CheckInRequest) => player_ops::activity::CheckIn {};
-    activity_get_chain_log_in_final_rewards(_: request::GetChainLogInFinalRewardsRequest) =>
-        player_ops::activity::ActivityChainLogInFinalRewards {};
     backflow_v2_get_show_detail(req: request::BackflowV2GetShowDetailRequest) =>
         player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list };
     backflow_v2_get_disposable_reward(_: request::BackflowV2GetDisposableRewardRequest) =>

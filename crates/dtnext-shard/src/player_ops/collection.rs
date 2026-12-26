@@ -2,50 +2,54 @@ use crate::*;
 use dtnext_rules as rules;
 
 player_rules! { |now, player|
-    MedalReward { medal_id: String, group: String } [user OP_MEDAL_REWARD]
-        |package: "内容包未加载，无法校验勋章"| outcome = rules::medal::reward_medal_v2(package, now, &medal_id, &group)
-        log("player::progression", medal_id, items = outcome.items.len(), finished = outcome.finished, "rewardMedal")
+    MedalReward(req: GetRewardMedalRequest) [user OP_MEDAL_REWARD]
+        |package: "内容包未加载，无法校验勋章"| outcome = rules::medal::reward_medal_v2(package, now, &req.medal_id, &req.group)
+        log("player::progression", medal_id = req.medal_id, items = outcome.items.len(),
+            finished = outcome.finished, "rewardMedal")
         => medal_reward_medal_body[outcome.items];
-    CgAddCollection { cg_id: String } [user OP_CG_COLLECTION]
-        |package: "内容包未加载，无法校验 CG"| list = rules::add_cg_collection(package, &cg_id) => cg_add_collection_body[list];
-    CgRemoveCollection { cg_id: String } [user OP_CG_COLLECTION]
-        |_| list = rules::remove_cg_collection(&cg_id) => cg_remove_collection_body[list];
-    MainlineClueRewards { ids: Vec<String> } [event OP_MAINLINE_CLUE]
-        |package: "内容包未加载，无法结算主线线索奖励"| items = rules::claim_mainline_clue_rewards(package, now, &ids)
+    CgAddCollection(req: CGGalleryAddFavouriteRequest) [user OP_CG_COLLECTION]
+        |package: "内容包未加载，无法校验 CG"| list = rules::add_cg_collection(package, &req.cg_id)
+        => cg_add_collection_body[list];
+    CgRemoveCollection(req: CGGalleryRemoveFavouriteRequest) [user OP_CG_COLLECTION]
+        |_| list = rules::remove_cg_collection(&req.cg_id) => cg_remove_collection_body[list];
+    MainlineClueRewards(req: Anniv7thGetRewardsRequest) [event OP_MAINLINE_CLUE]
+        |package: "内容包未加载，无法结算主线线索奖励"| items = rules::claim_mainline_clue_rewards(package, now, &req.ids)
         => mainline_clue_rewards_body[items];
-    UnlockSpecialOperatorNode { inst_id: String, node_id: String } [user OP_UNLOCK_SPECIAL_OPERATOR_NODE]
-        |package: "内容包未加载"| _ = rules::special_operator::unlock_training_node(package, now, &inst_id, &node_id)
+    UnlockSpecialOperatorNode(req: SpecialOperatorBoardUnlockNodeRequest) [user OP_UNLOCK_SPECIAL_OPERATOR_NODE]
+        |package: "内容包未加载"| _ = rules::special_operator::unlock_training_node(package, now, &req.inst_id, &req.node_id)
         => troop_unlock_special_operator_node_body;
-    PinSpecialOperator { inst_id: String } [user OP_PIN_SPECIAL_OPERATOR]
-        |package: "内容包未加载"| changed = rules::special_operator::pin(package, &inst_id)
-        log(worker, inst_id, changed, "pinSpecialOperator") => troop_pin_special_operator_body;
-    TeamCollectionReward { reward_id: String } [event OP_TEAM_COLLECTION_REWARD]
-        |package: "内容包未加载，无法校验团队收集奖励"| items = rules::team_collection_reward(package, now, &reward_id)
-        log("player::progression", reward_id, items = items.len(), "receiveTeamCollectionReward")
+    PinSpecialOperator(req: ChangePinnedSpecialOperatorRequest) [user OP_PIN_SPECIAL_OPERATOR]
+        |package: "内容包未加载"| changed = rules::special_operator::pin(package, &req.inst_id)
+        log(worker, inst_id = req.inst_id, changed, "pinSpecialOperator") => troop_pin_special_operator_body;
+    TeamCollectionReward(req: ReceiveTeamCollectionRewardRequest) [event OP_TEAM_COLLECTION_REWARD]
+        |package: "内容包未加载，无法校验团队收集奖励"| items = rules::team_collection_reward(package, now, &req.reward_id)
+        log("player::progression", reward_id = req.reward_id, items = items.len(), "receiveTeamCollectionReward")
         => user_receive_team_collection_reward_body[items];
-    StoryReviewMarkAcceKnown {} [user OP_STORY_REVIEW_MARK_ACCE_KNOWN]
+    StoryReviewMarkAcceKnown(_req: MarkStoryAcceKnownRequest) [user OP_STORY_REVIEW_MARK_ACCE_KNOWN]
         |_| changed = rules::mark_story_acce_known()
         log("player::progression", changed, "markStoryAcceKnown") => storyreview_mark_acce_known_body;
-    StoryReviewRead { story_id: String } [event OP_STORY_REVIEW_READ]
-        |package| read_count = rules::read_story(package, now, &story_id)
-        log("player::progression", story_id, read_count, "readStory")
+    StoryReviewRead(req: ReadStoryRequest) [event OP_STORY_REVIEW_READ]
+        |package| read_count = rules::read_story(package, now, &req.story_id)
+        log("player::progression", story_id = req.story_id, read_count, "readStory")
         => storyreview_read_story_body(read_count.unwrap_or(0));
-    StoryReviewUnlock { story_id: String } [event OP_STORY_REVIEW_UNLOCK_BY_COIN]
-        |package| unlock_ts = rules::unlock_story_by_coin(package, now, &story_id)
-        log("player::progression", story_id, unlock_ts, "unlockStoryByCoin")
+    StoryReviewUnlock(req: UnlockReviewByCoinRequest) [event OP_STORY_REVIEW_UNLOCK_BY_COIN]
+        |package| unlock_ts = rules::unlock_story_by_coin(package, now, &req.story_id)
+        log("player::progression", story_id = req.story_id, unlock_ts, "unlockStoryByCoin")
         => storyreview_unlock_story_by_coin_body(unlock_ts.unwrap_or(0));
-    StoryReviewRewardGroup { group_id: String } [event OP_STORY_REVIEW_REWARD_GROUP]
-        |package| items = rules::reward_group(package, now, &group_id)
-        log("player::progression", group_id, items = items.len(), "rewardGroup")
+    StoryReviewRewardGroup(req: StoryReviewRewardRequest) [event OP_STORY_REVIEW_REWARD_GROUP]
+        |package| items = rules::reward_group(package, now, &req.group_id)
+        log("player::progression", group_id = req.group_id, items = items.len(), "rewardGroup")
         => storyreview_reward_group_body[items];
-    SpCharMissionReward { char_id: String, mission_id: String } [event OP_SP_CHAR_MISSION_REWARD]
-        |package: "内容包未加载，无法领取异格干员任务奖励"| outcome = rules::get_sp_char_mission_reward(package, now, &char_id, &mission_id)
-        log("player::progression", char_id, mission_id, items = outcome.items.len(), changed = outcome.changed, "getSpCharMissionReward")
+    SpCharMissionReward(req: GetSpCharMissionRewardRequest) [event OP_SP_CHAR_MISSION_REWARD]
+        |package: "内容包未加载，无法领取异格干员任务奖励"| outcome = rules::get_sp_char_mission_reward(
+            package, now, &req.char_id, &req.mission_id,
+        )
+        log("player::progression", char_id = req.char_id, mission_id = req.mission_id,
+            items = outcome.items.len(), changed = outcome.changed, "getSpCharMissionReward")
         => char_build_get_sp_char_mission_reward_body[outcome.items];
     /// 历史复刻的回溯通关奖励补领；rewardPerm 是待领取权限。
-    RetroPassReward { retro_id: String, activity_id: String }
-        [event OP_RETRO_PASS_REWARD]
-        |package: "内容包未加载，无法处理回溯补领"| items = rules::retro_pass_reward(package, now, &retro_id, &activity_id)
+    RetroPassReward(req: RetroGetPassRewardRequest) [event OP_RETRO_PASS_REWARD]
+        |package: "内容包未加载，无法处理回溯补领"| items = rules::retro_pass_reward(package, now, &req.retro_id, &req.activity_id)
         => retro_pass_reward_body[items];
 }
 

@@ -18,9 +18,9 @@ impl ShardWorker {
         if action == Action::SettleLike && !self.store.as_ref().is_some_and(super::ShardStore::wal_usable) {
             return Err(ShardError::unavailable("促融共竞点赞需要可用的玩家日志"));
         }
-        // 前台结算和后台投递共享回执，后到的一方可能只读缓存，不再追加 WAL。
         let durability = match action {
-            Action::SettleLike | Action::BattleFinish | Action::RecordOutcome => AppendDurability::Sync,
+            Action::BattleFinish | Action::RecordOutcome => super::commit::MULTIPLAYER_RECEIPT,
+            Action::SettleLike => AppendDurability::Sync,
             _ => AppendDurability::Flush,
         };
         self.commit_staged_request(uid, |player, package| {

@@ -195,16 +195,16 @@ player_rules! { |now, player|
         |_| outcome = rules::set_private_dorm_owner(&slot_id, char_inst_id)
         log("player::building::construction", slot = slot_id.as_str(), char_inst_id, changed = outcome.changed,
             reject = ?outcome.reject, "setPrivateDormOwner") => set_private_dorm_owner_body;
-    CleanRoomSlot { room_slot_id: String } [user OP_CLEAR_CONSTRUCTION_SLOT]
-        |package| outcome = construction::clean_room_slot(package, now, &room_slot_id)
-        log("player::building::construction", slot = room_slot_id.as_str(), cleaned = outcome.is_none(),
+    CleanRoomSlot(req: BuildingCleanRoomRequest) [user OP_CLEAR_CONSTRUCTION_SLOT]
+        |package| outcome = construction::clean_room_slot(package, now, &req.room_slot_id)
+        log("player::building::construction", slot = req.room_slot_id.as_str(), cleaned = outcome.is_none(),
             reject = ?outcome, "cleanRoomSlot") => clean_room_slot_body(i64::from(outcome.is_some()));
     BuyLabor { buy_count: Option<i64>, cost_ap: Option<i64> } [timed OP_BUY_LABOR]
         |_| outcome = rules::labor::buy_labor_at(player.package.as_deref(), now, buy_count, cost_ap)
         log("player::building", applied = outcome.applied, reject = ?outcome.reject, ap_spent = outcome.ap_spent,
             diamond_spent = outcome.diamond_spent, labor_gained = outcome.labor_gained,
             labor_value = outcome.labor_value, "buyLabor") => buy_labor_body;
-    UpgradeDiyLevel {} [user OP_UPGRADE_DIY_LEVEL]
+    UpgradeDiyLevel(_req: BuildingUpgradeDiyLevelRequest) [user OP_UPGRADE_DIY_LEVEL]
         |_| outcome = rules::upgrade_diy_level(now) map_err(anyhow_to_shard)
         log("player::building::workshop", changed = outcome.changed, event_building = outcome.event_building,
             "upgradeDiyLevel") => upgrade_diy_level_body;
@@ -213,20 +213,21 @@ player_rules! { |now, player|
         log("player::building::workshop", key = outcome.key, applied = outcome.applied,
             unknown = outcome.unknown_furniture.len(), invalid = outcome.invalid, "saveDiyPresetSolution")
         => save_diy_preset_solution_body;
-    ChangeDiySolution { room_slot_id: String, solution: serde_json::Value } [timed OP_CHANGE_DIY_SOLUTION]
+    ChangeDiySolution(req: BuildingDIYChangeDIYSolutionRequest) [timed OP_CHANGE_DIY_SOLUTION]
         |resources| outcome = rules::diy::change_diy_solution_at(
-            &resources.furniture, &room_slot_id, &solution, player.package.as_deref(), now,
+            &resources.furniture, &req.room_slot_id, &req.solution, player.package.as_deref(), now,
         ) map_err(anyhow_to_shard)
         log("player::building::workshop", slot = outcome.slot_id, applied = outcome.applied,
             comfort = outcome.comfort, "changeDiySolution") => change_diy_solution_body;
-    ConfirmPrivateDormIntimacy { char_inst_id: i64 } [building OP_CONFIRM_PRIVATE_DORM_INTIMACY]
+    ConfirmPrivateDormIntimacy(req: BuildingPayloadConfirmPrivateDormIntimacyRequest)
+        [building OP_CONFIRM_PRIVATE_DORM_INTIMACY]
         |resources| outcome = rules::intimacy::consume_private_dorm_intimacy(
-            player.package.as_deref(), char_inst_id, resources.max_favor()?,
+            player.package.as_deref(), req.char_inst_id, resources.max_favor()?,
         ) map_err(anyhow_to_shard)
-        log("player::building::social", applied = outcome.applied, char = char_inst_id,
+        log("player::building::social", applied = outcome.applied, char = req.char_inst_id,
             favor = outcome.favor, "confirmPrivateDormIntimacy") => confirm_private_dorm_intimacy_body;
     /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
-    GetAssistReport {} [building OP_GET_ASSIST_REPORT]
+    GetAssistReport(_req: BuildingGetAssistReportRequest) [building OP_GET_ASSIST_REPORT]
         |resources| reports = rules::building_report::assist_report_read(now, resources.max_favor)
         => get_assist_report_body[reports];
 }

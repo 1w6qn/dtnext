@@ -3,6 +3,9 @@
 use super::*;
 use dtnext_store::wal::AppendDurability;
 
+// 前台结算和后台投递共享回执。后到的一方可能只读缓存并移除待投递结果。
+pub(super) const MULTIPLAYER_RECEIPT: AppendDurability = AppendDurability::Sync;
+
 enum WalPolicy {
     AllowMemory,
     Required(&'static str),

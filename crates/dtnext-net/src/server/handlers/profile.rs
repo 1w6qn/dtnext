@@ -5,18 +5,18 @@ use dtnext_shard::player_ops;
 
 crate::bindings::forward_commands! {
     profile;
+    request {
+        change_avatar, change_resume, bind_nick_name, home_theme_change, set_background,
+        bind_birthday, set_low_power, char_rotation_create_preset, user_receive_team_collection_reward,
+    }
     [player_ops::building] {
         use_item,
     }
     [player_ops::profile] {
-        change_avatar, change_resume, bind_nick_name, use_rename_card,
-        home_theme_change as SetHomeTheme, set_background, bind_birthday, set_low_power,
+        use_rename_card,
     }
     [player_ops::inventory] {
         exchange_diamond_shard, use_items,
-    }
-    [player_ops::collection] {
-        user_receive_team_collection_reward as TeamCollectionReward,
     }
 }
 
@@ -45,8 +45,6 @@ crate::bindings::player_commands! {
             enabled: req.enabled,
             preset_id: req.inst_id.unwrap_or_default(),
         };
-    char_rotation_create_preset(_: request::CharRotationCreatePresetRequest) =>
-        player_ops::profile::CharRotationCreatePreset {};
     char_rotation_delete_preset(req: request::CharRotationDeletePresetRequest) =>
         player_ops::profile::CharRotationDeletePreset {
             preset_id: req.inst_id,

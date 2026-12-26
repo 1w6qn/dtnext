@@ -1,5 +1,5 @@
 use dtnext_rules::multiplay_verify2::{self, Action};
-use dtnext_store::wal::AppendDurability;
+use super::commit::MULTIPLAYER_RECEIPT;
 use serde_json::Value;
 
 use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
@@ -33,7 +33,7 @@ impl ShardWorker {
         match action {
             Action::ClaimMilestone => self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
             Action::BattleFinish | Action::RecordOutcome => self.commit_user_partitions(
-                uid, now, persist::OP_MULTIPLAY_VERIFY2, AppendDurability::Sync, apply,
+                uid, now, persist::OP_MULTIPLAY_VERIFY2, MULTIPLAYER_RECEIPT, apply,
             ),
             _ => self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply),
         }

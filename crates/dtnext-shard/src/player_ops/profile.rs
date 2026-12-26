@@ -6,28 +6,29 @@ player_rules! { |now, player|
     ChangeSecretary { char_inst_id: i64, skin_id: Option<String> } [user OP_CHANGE_SECRETARY]
         |_| applied = rules::change_secretary(player.package.as_deref(), char_inst_id, skin_id.as_deref().unwrap_or_default())
         log("player::account", applied, char_inst_id, "changeSecretary") => change_secretary_body;
-    ChangeAvatar { avatar_type: String, avatar_id: String } [user OP_CHANGE_AVATAR]
-        |package| _ = rules::change_avatar(package, &avatar_type, &avatar_id)
-        log("player::account", avatar_type, avatar_id, "changeAvatar") => change_avatar_body;
-    ChangeResume { resume: String } [user OP_CHANGE_RESUME]
-        |_| _ = rules::change_resume(&resume)
+    ChangeAvatar(req: ChangeAvatarRequest) [user OP_CHANGE_AVATAR]
+        |package| _ = rules::change_avatar(package, &req.avatar_type, &req.avatar_id)
+        log("player::account", avatar_type = req.avatar_type, avatar_id = req.avatar_id, "changeAvatar")
+        => change_avatar_body;
+    ChangeResume(req: ChangeResumeRequest) [user OP_CHANGE_RESUME]
+        |_| _ = rules::change_resume(&req.resume)
         log("player::account", "changeResume") => change_resume_body(0);
-    BindNickName { nick_name: String } [user OP_BIND_NICK_NAME]
-        |_| result = rules::bind_nick_name(&nick_name)
+    BindNickName(req: BindNickNameRequest) [user OP_BIND_NICK_NAME]
+        |_| result = rules::bind_nick_name(&req.nick_name)
         log("player::account", result, "bindNickName") => bind_nick_name_body(result);
-    SetHomeTheme { theme_id: String } [user OP_SET_HOME_THEME]
-        |package| changed = rules::set_home_theme(package, &theme_id)
-        log("player::account", theme = %theme_id, changed, "homeThemeChange") => home_theme_change_body;
-    SetBackground { bg_id: String } [user OP_SET_BACKGROUND]
-        |package| changed = rules::set_background(package, &bg_id)
-        log("player::account", background = %bg_id, changed, "setBackground") => set_background_body;
-    BindBirthday { month: i64, day: i64 } [user OP_BIND_BIRTHDAY]
-        |package| _ = rules::birthday::bind_birthday(package, month, day) => bind_birthday_body;
+    SetHomeTheme(req: HomeThemeChangeRequest) [user OP_SET_HOME_THEME]
+        |package| changed = rules::set_home_theme(package, &req.theme_id)
+        log("player::account", theme = %req.theme_id, changed, "homeThemeChange") => home_theme_change_body;
+    SetBackground(req: SetBackgroundRequest) [user OP_SET_BACKGROUND]
+        |package| changed = rules::set_background(package, &req.bg_id)
+        log("player::account", background = %req.bg_id, changed, "setBackground") => set_background_body;
+    BindBirthday(req: BirthdaySettingRequest) [user OP_BIND_BIRTHDAY]
+        |package| _ = rules::birthday::bind_birthday(package, req.month, req.day) => bind_birthday_body;
     SetFriendPrivate { enabled: bool } [user OP_SET_FRIEND_PRIVATE]
         |_| _ = rules::social_profile::set_friend_private(enabled) => set_friend_private_body;
-    SetLowPower { new_value: i64 } [user OP_SET_LOW_POWER]
-        |_| changed = rules::set_low_power(new_value)
-        log("player::account", new_value, changed, "setLowPower") => set_low_power_body;
+    SetLowPower(req: SetLowPowerRequest) [user OP_SET_LOW_POWER]
+        |_| changed = rules::set_low_power(req.new_value)
+        log("player::account", new_value = req.new_value, changed, "setLowPower") => set_low_power_body;
     NpcAudioChangeLan { char_id: String, voice_lan: String } [user OP_NPC_AUDIO_CHANGE_LAN]
         |package| outcome = rules::npc_audio_change_lan(package, &char_id, &voice_lan)
         log("player::account", char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan")
@@ -38,7 +39,7 @@ player_rules! { |now, player|
         |package| changed = rules::set_current(package, &preset_id)
         log("player::account", inst_id = %preset_id, changed, "charRotationSetCurrent")
         => char_rotation_set_current_body;
-    CharRotationCreatePreset {} [user OP_CHAR_ROTATION_CREATE_PRESET]
+    CharRotationCreatePreset(_req: CharRotationCreatePresetRequest) [user OP_CHAR_ROTATION_CREATE_PRESET]
         |package| inst_id = rules::create_preset(package)
         log("player::account", inst_id = %inst_id, "charRotationCreatePreset")
         => char_rotation_create_preset_body[inst_id];

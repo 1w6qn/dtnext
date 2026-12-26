@@ -8,7 +8,7 @@ macro_rules! operation_info {
     };
 }
 
-// 同形操作直接绑定到领域处理函数，字段由调用方在所属模块构造。
+// 一种契约请求只能对应一个操作。多个入口共用请求类型或需要转换参数时，单独声明命令字段。
 macro_rules! player_operation {
     (|$worker:ident, $uid:ident, $now:ident| $(
         $(#[$doc:meta])* $name:ident $fields:tt $periods:tt => $body:block
@@ -24,6 +24,16 @@ macro_rules! player_operation {
             $(#[$doc])* $name $fields $periods
             |worker, $uid, $now| worker.$method($uid, $now $(, $arg)*)
         })+
+    };
+    ($(#[$doc:meta])* $name:ident ($req:ident: $input:ident)
+        [$periods:ident] |$worker:ident, $uid:ident, $now:ident| $body:expr
+    ) => {
+        $(#[$doc])*
+        pub use dtnext_contract::request::$input as $name;
+
+        player_operation! {
+            impl $name [$periods] |$worker, $uid, $now, $req| $body
+        }
     };
     (impl $command:ty [$periods:ident] |$worker:ident, $uid:ident, $now:ident, $value:ident|
         $body:expr $(; $extra:item)*

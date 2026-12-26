@@ -5,15 +5,17 @@ use dtnext_shard::player_ops;
 
 crate::bindings::forward_commands! {
     operators;
-    [player_ops::operators] {
-        set_default_skill, upgrade_skill, change_char_skin, change_char_template,
+    request {
+        set_default_skill, upgrade_skill, change_char_skin,
         change_skin_sp_state, boost_potential, set_char_voice_lan, batch_set_char_voice_lan,
-        evolve_char, set_equipment, unlock_equipment, upgrade_equipment,
+        set_equipment, unlock_equipment, upgrade_equipment,
+        troop_unlock_special_operator_node, troop_pin_special_operator,
+        char_build_get_sp_char_mission_reward,
+    }
+    [player_ops::operators] {
+        change_char_template, evolve_char,
     }
     [player_ops::collection] {
-        troop_unlock_special_operator_node as UnlockSpecialOperatorNode,
-        troop_pin_special_operator as PinSpecialOperator,
-        char_build_get_sp_char_mission_reward as SpCharMissionReward,
         char_build_addon_story_unlock as AddonStoryUnlock,
     }
     [player_ops::building] {

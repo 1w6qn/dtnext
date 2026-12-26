@@ -3,33 +3,39 @@ use dtnext_contract::response;
 use dtnext_rules::{self as rules, char_growth::with_building_growth};
 
 player_rules! { |now, player|
-    SetDefaultSkill { char_inst_id: i64, default_skill_index: i64 } [user OP_SET_DEFAULT_SKILL]
-        |_| outcome = rules::set_default_skill(char_inst_id, default_skill_index)
-        log("player::operators", char_inst_id, default_skill_index, changed = outcome.changed, "setDefaultSkill")
+    SetDefaultSkill(req: SetDefaultSkillRequest) [user OP_SET_DEFAULT_SKILL]
+        |_| outcome = rules::set_default_skill(req.char_inst_id, req.default_skill_index)
+        log("player::operators", char_inst_id = req.char_inst_id,
+            default_skill_index = req.default_skill_index, changed = outcome.changed, "setDefaultSkill")
         => set_default_skill_body;
-    UpgradeSkill { char_inst_id: i64, target_level: i64 } [user OP_UPGRADE_SKILL]
-        |package| outcome = rules::upgrade_skill(package, now, char_inst_id, target_level)
-        log("player::operators", char_inst_id, target_level, changed = outcome.changed, "upgradeSkill")
+    UpgradeSkill(req: UpgradeSkillRequest) [user OP_UPGRADE_SKILL]
+        |package| outcome = rules::upgrade_skill(package, now, req.char_inst_id, req.target_level)
+        log("player::operators", char_inst_id = req.char_inst_id, target_level = req.target_level,
+            changed = outcome.changed, "upgradeSkill")
         => upgrade_skill_body;
-    ChangeCharSkin { char_inst_id: i64, skin_id: String } [user OP_CHANGE_CHAR_SKIN]
-        |package| outcome = rules::change_char_skin(package, char_inst_id, &skin_id)
-        log("player::operators", char_inst_id, skin = %skin_id, changed = outcome.changed, "changeCharSkin")
+    ChangeCharSkin(req: ChangeCharSkinRequest) [user OP_CHANGE_CHAR_SKIN]
+        |package| outcome = rules::change_char_skin(package, req.char_inst_id, &req.skin_id)
+        log("player::operators", char_inst_id = req.char_inst_id, skin = %req.skin_id,
+            changed = outcome.changed, "changeCharSkin")
         => change_char_skin_body;
-    ChangeSkinSpState { skin_id: String, is_special: bool } [user OP_CHANGE_SKIN_SP_STATE]
-        |package| outcome = rules::change_skin_sp_state(package, &skin_id, is_special)
-        log("player::operators", skin = %skin_id, is_special, changed = outcome.changed, "changeSkinSpState")
+    ChangeSkinSpState(req: ChangeCharSkinSpStateRequest) [user OP_CHANGE_SKIN_SP_STATE]
+        |package| outcome = rules::change_skin_sp_state(package, &req.skin_id, req.is_special)
+        log("player::operators", skin = %req.skin_id, is_special = req.is_special,
+            changed = outcome.changed, "changeSkinSpState")
         => change_skin_sp_state_body;
-    BoostPotential { char_inst_id: i64, item_id: String, target_rank: i64 } [user OP_BOOST_POTENTIAL]
-        |package| outcome = rules::boost_potential(package, now, char_inst_id, &item_id, target_rank)
-        log("player::operators", char_inst_id, item = %item_id, changed = outcome.changed, "boostPotential")
+    BoostPotential(req: BoostPotentialRequest) [user OP_BOOST_POTENTIAL]
+        |package| outcome = rules::boost_potential(package, now, req.char_inst_id, &req.item_id, req.target_rank)
+        log("player::operators", char_inst_id = req.char_inst_id, item = %req.item_id,
+            changed = outcome.changed, "boostPotential")
         => boost_potential_body(outcome.result);
-    SetCharVoiceLan { char_list: Vec<i64>, voice_lan: String } [user OP_SET_CHAR_VOICE_LAN]
-        |package| outcome = rules::set_char_voice_lan(package, &char_list, &voice_lan)
-        log("player::operators", count = char_list.len(), voice_lan = %voice_lan, changed = outcome.changed, "setCharVoiceLan")
+    SetCharVoiceLan(req: SetCharVoiceLanRequest) [user OP_SET_CHAR_VOICE_LAN]
+        |package| outcome = rules::set_char_voice_lan(package, &req.char_list, &req.voice_lan)
+        log("player::operators", count = req.char_list.len(), voice_lan = %req.voice_lan,
+            changed = outcome.changed, "setCharVoiceLan")
         => set_char_voice_lan_body;
-    BatchSetCharVoiceLan { voice_lan: String } [user OP_BATCH_SET_CHAR_VOICE_LAN]
-        |package| outcome = rules::batch_set_char_voice_lan(package, &voice_lan)
-        log("player::operators", voice_lan = %voice_lan, changed = outcome.changed, "batchSetCharVoiceLan")
+    BatchSetCharVoiceLan(req: BatchSetCharVoiceLanRequest) [user OP_BATCH_SET_CHAR_VOICE_LAN]
+        |package| outcome = rules::batch_set_char_voice_lan(package, &req.voice_lan)
+        log("player::operators", voice_lan = %req.voice_lan, changed = outcome.changed, "batchSetCharVoiceLan")
         => batch_set_char_voice_lan_body;
     ChangeMarkStar { marks: serde_json::Map<String, serde_json::Value> } [user OP_CHANGE_MARK_STAR]
         |_| outcome = rules::change_mark_star(&marks)
@@ -45,20 +51,26 @@ player_rules! { |now, player|
         |package| outcome = rules::upgrade_specialized_skill_use_item(package, char_inst_id, skill_index, &item_id, &inst_id, now)
         log("player::operators", char_inst_id, skill_index, item = %item_id, changed = outcome.changed, "upgradeSpecializedSkillUseItem")
         => upgrade_specialized_skill_use_item_body;
-    UnlockEquipment { char_inst_id: i64, template_id: Option<String>, equip_id: String } [user OP_UNLOCK_EQUIPMENT]
-        |package| outcome = rules::unlock_equipment(package, now, char_inst_id, template_id.as_deref(), &equip_id)
-        log("player::operators", char_inst_id, equip = %equip_id, changed = outcome.changed, "unlockEquipment")
+    UnlockEquipment(req: UnlockEquipmentRequest) [user OP_UNLOCK_EQUIPMENT]
+        |package| outcome = rules::unlock_equipment(
+            package, now, req.char_inst_id, req.template_id.as_deref(), &req.equip_id,
+        )
+        log("player::operators", char_inst_id = req.char_inst_id, equip = %req.equip_id,
+            changed = outcome.changed, "unlockEquipment")
         reject(outcome.result != 0, "无法解锁该模组：请检查干员、解锁条件与材料")
         => unlock_equipment_body(outcome.result);
-    UpgradeEquipment { char_inst_id: i64, template_id: Option<String>, equip_id: String, target_level: i64 }
-        [user OP_UPGRADE_EQUIPMENT]
-        |package| outcome = rules::upgrade_equipment(package, now, char_inst_id, template_id.as_deref(), &equip_id, target_level)
-        log("player::operators", char_inst_id, equip = %equip_id, target_level, changed = outcome.changed, "upgradeEquipment")
+    UpgradeEquipment(req: UpgradeEquipmentRequest) [user OP_UPGRADE_EQUIPMENT]
+        |package| outcome = rules::upgrade_equipment(
+            package, now, req.char_inst_id, req.template_id.as_deref(), &req.equip_id, req.target_level,
+        )
+        log("player::operators", char_inst_id = req.char_inst_id, equip = %req.equip_id,
+            target_level = req.target_level, changed = outcome.changed, "upgradeEquipment")
         reject(outcome.result != 0, "无法升级该模组：请检查目标等级、信赖与材料")
         => upgrade_equipment_body(outcome.result);
-    SetEquipment { char_inst_id: i64, template_id: Option<String>, equip_id: String } [user OP_SET_EQUIPMENT]
-        |package| outcome = rules::set_equipment(package, char_inst_id, template_id.as_deref(), &equip_id)
-        log("player::operators", char_inst_id, equip = %equip_id, changed = outcome.changed, "setEquipment")
+    SetEquipment(req: SetEquipmentRequest) [user OP_SET_EQUIPMENT]
+        |package| outcome = rules::set_equipment(package, req.char_inst_id, req.template_id.as_deref(), &req.equip_id)
+        log("player::operators", char_inst_id = req.char_inst_id, equip = %req.equip_id,
+            changed = outcome.changed, "setEquipment")
         => set_equipment_body;
     SquadFormation { squad_id: i64, slots: serde_json::Value } [user OP_SQUAD_FORMATION]
         |_| changed = rules::squad_formation(player.package.as_deref(), squad_id, &slots)
