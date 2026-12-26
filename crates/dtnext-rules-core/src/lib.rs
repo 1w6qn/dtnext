@@ -13,6 +13,7 @@ pub mod tables;
 pub mod item;
 pub mod medal;
 pub mod mission;
+pub mod multiplay;
 pub mod prelude;
 pub mod random;
 pub mod report;

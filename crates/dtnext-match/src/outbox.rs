@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{ensure, Result};
-use dtnext_rules::multiplay::ID;
+use dtnext_rules_core::multiplay::ID;
 use dtnext_store::AuxStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,8 +82,8 @@ impl Record {
             self.args["won"] != true || self.args["eligible"] == true,
             "inconsistent Multiplay victory"
         );
-        dtnext_rules::multiplay::Floor::deserialize(&self.args["floor"])?;
-        dtnext_rules::multiplay::BattleCounters::deserialize(&self.args["counters"])?;
+        dtnext_rules_core::multiplay::Floor::deserialize(&self.args["floor"])?;
+        dtnext_rules_core::multiplay::BattleCounters::deserialize(&self.args["counters"])?;
         Ok(())
     }
 }

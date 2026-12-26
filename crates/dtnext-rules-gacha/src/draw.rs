@@ -1,6 +1,7 @@
 //! Draw command: validate price and pool before applying pity and real grants.
 
 use super::*;
+use dtnext_rules_core::{random, reset};
 
 struct LinkageWell {
     threshold: i64,
@@ -71,7 +72,7 @@ fn refresh_limit_free(
     now: i64,
 ) -> RuleResult {
     let free = some_or!(tables.free.get(pool_id), return Ok(()));
-    let day = crate::reset::game_day_key(now);
+    let day = reset::game_day_key(now);
     if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
         return Ok(());
     }
@@ -192,14 +193,14 @@ impl Rng {
     }
 
     fn next_f64(&mut self) -> f64 {
-        crate::random::next_f64(&mut self.state)
+        random::next_f64(&mut self.state)
     }
 
     pub(super) fn pick<'a>(&mut self, items: &'a [String]) -> Option<&'a String> {
         if items.is_empty() {
             return None;
         }
-        let index = crate::random::next_u64(&mut self.state) % items.len() as u64;
+        let index = random::next_u64(&mut self.state) % items.len() as u64;
         items.get(index as usize)
     }
 
@@ -300,7 +301,7 @@ fn choose_char(rng: &mut Rng, draw: &DrawPool<'_>, rank: i64) -> RuleResult<Stri
                 .try_fold(0_u64, |sum, (_, weight)| sum.checked_add(*weight))
                 .filter(|total| *total > 0)
                 .or_internal("本期寻访缺少非 UP 候选或权重无效")?;
-            let mut point = crate::random::next_u64(&mut rng.state) % range;
+            let mut point = random::next_u64(&mut rng.state) % range;
             for (id, weight) in options {
                 if point < weight {
                     return Ok(id);
@@ -694,6 +695,7 @@ fn pull_one_v3(
     now: i64,
     rng: &mut Rng,
     shared: &mut GachaPityRecord,
+    grant_char: GrantChar,
 ) -> RuleResult<CharGetOutcome> {
     let pool = draw.pool;
     let tables = draw.tables;
@@ -779,6 +781,7 @@ pub fn draw(
     use_tkt: i64,
     draw: Draw<'_>,
     seed: u64,
+    grant_char: GrantChar,
 ) -> RuleResult<Vec<CharGetOutcome>> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
@@ -806,6 +809,7 @@ pub fn draw(
             now,
             &mut rng,
             &mut cursor,
+            grant_char,
         )?);
     }
     store_pity_record(state, &cursor)?;

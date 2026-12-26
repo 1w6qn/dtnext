@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
-use dtnext_rules::multiplay::{BattleCounters, Floor, Squad, ID};
+use dtnext_rules_core::multiplay::{BattleCounters, Floor, Squad, ID};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -2,6 +2,7 @@
 
 pub(super) mod shared {
     use super::super::*;
+    use dtnext_rules_core::ext::{ext_remove, ext_set};
 
     #[derive(Debug, Clone, Copy)]
     pub(in super::super) struct PityState {
@@ -108,14 +109,14 @@ pub(super) mod shared {
         Ok(())
     }
 
-    pub(crate) fn reset_return_pity(
+    pub fn reset_return_pity(
         state: &mut PlayerState,
         pool_id: &str,
         now: i64,
     ) -> RuleResult {
         state.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
         state.remove_value_with_delta(&["gacha", "normal", pool_id])?;
-        crate::ext::ext_remove(state, &["gacha", "normal", pool_id])?;
+        ext_remove(state, &["gacha", "normal", pool_id])?;
         fresh_origin_v3(state)?;
         store_pity_record(
             state,
@@ -134,7 +135,7 @@ pub(super) mod shared {
     ) -> RuleResult {
         let path = ["gacha", "pityV3", record.scope.as_str()];
         ext_set_i64(state, &[path[0], path[1], path[2], "version"], 3)?;
-        crate::ext::ext_set(
+        ext_set(
             state,
             &[path[0], path[1], path[2], "source"],
             json!(record.source),
@@ -147,7 +148,7 @@ pub(super) mod shared {
         if let Some(count) = record.non_hit_before {
             ext_set_i64(state, &[path[0], path[1], path[2], "nonHit"], count)?;
         } else {
-            crate::ext::ext_remove(state, &[path[0], path[1], path[2], "nonHit"])?;
+            ext_remove(state, &[path[0], path[1], path[2], "nonHit"])?;
         }
         Ok(())
     }
@@ -302,7 +303,7 @@ pub(super) mod guarantee {
         FIVE_STAR, GachaTables, PoolInfo, SIX_STAR, avail_chars, char_rarity, gacha_pity_scope,
         static_up_list,
     };
-    use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
+    use dtnext_rules_core::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
     use dtnext_rules_core::prelude::*;
     use serde::{Deserialize, Serialize};
     use std::collections::BTreeSet;

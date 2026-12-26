@@ -590,7 +590,7 @@ pub(super) fn contract_members(pool: &PoolInfo) -> Option<Vec<(String, i64)>> {
     Some(members)
 }
 
-pub(crate) fn historical_regular_union(pkg: &Package, through: &str) -> Option<[Vec<String>; 3]> {
+pub fn historical_regular_union(pkg: &Package, through: &str) -> Option<[Vec<String>; 3]> {
     let native = pkg.record(GACHA_TABLE, "GachaPoolClient", through)?;
     let w = FEATURED.iter().map(|r| &r.0).find(|w| w.0 == through)?;
     if native.str("GachaPoolId") != Some(w.0)

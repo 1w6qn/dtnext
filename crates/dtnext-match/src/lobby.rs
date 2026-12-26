@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use dtnext_rules::multiplay::{Squad, ID};
+use dtnext_rules_core::multiplay::{Squad, ID};
 use rand::{rngs::OsRng, seq::SliceRandom, Rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

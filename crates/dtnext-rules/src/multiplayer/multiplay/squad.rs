@@ -1,31 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use serde::{Deserialize, Serialize};
-use super::{Catalog, field, stage_unlocked, Action, FAMILY, ID};
+use super::{Catalog, field, stage_unlocked, Action, FAMILY, ID, Squad, SquadItem};
 use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Squad {
-    pub name: String,
-    pub squad: Vec<SquadItem>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct SquadItem {
-    pub inst_id: i32,
-    pub char_id: String,
-    pub level: i32,
-    pub phase: i32,
-    pub favor_point: i32,
-    pub potential_rank: i32,
-    pub skill_index: i32,
-    pub spec_skill_level: i32,
-    pub skill_level: i32,
-    pub skin_id: String,
-    pub tmpl_id: String,
-}
 
 fn empty_squads() -> Vec<Value> {
     (0..SQUAD_COUNT)

@@ -700,7 +700,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dtnext-json",
- "dtnext-rules",
+ "dtnext-rules-core",
  "dtnext-store",
  "rand 0.8.8",
  "serde",
@@ -795,6 +795,7 @@ dependencies = [
  "dtnext-json",
  "dtnext-rules-base",
  "dtnext-rules-core",
+ "dtnext-rules-gacha",
  "dtnext-rules-rlv2",
  "dtnext-state",
  "rand 0.8.8",
@@ -833,6 +834,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "dtnext-rules-gacha"
+version = "0.1.0"
+dependencies = [
+ "dtnext-data",
+ "dtnext-rules-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -20,4 +20,5 @@ rand = { workspace = true }
 zip = { workspace = true }
 dtnext-rules-core = { path = "../dtnext-rules-core" }
 dtnext-rules-base = { path = "../dtnext-rules-base" }
+dtnext-rules-gacha = { path = "../dtnext-rules-gacha" }
 dtnext-rules-rlv2 = { path = "../dtnext-rules-rlv2" }

@@ -6,24 +6,7 @@ use dtnext_rules_core::character::{
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_item;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub struct CharPotent {
-    pub delta: i64,
-    pub now: i64,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CharGetOutcome {
-    pub char_inst_id: i64,
-    pub char_id: String,
-    pub is_new: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub potent: Option<CharPotent>,
-    #[serde(rename = "itemGet")]
-    pub items: Vec<GrantedItem>,
-}
+pub use dtnext_rules_core::reward::{CharGetOutcome, CharPotent};
 
 const HGG_VOUCHER_ID: &str = "4004";
 const HGG_VOUCHER_TYPE: &str = "HGG_SHD";

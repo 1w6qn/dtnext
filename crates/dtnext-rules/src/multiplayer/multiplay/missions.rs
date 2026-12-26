@@ -4,7 +4,8 @@ use dtnext_rules_core::mission::{
     saved_value, state_of, write_node, MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use super::content::{catalog, Catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
+use super::content::{catalog, Catalog, KillScope, Stage, FAMILY};
+use super::{BattleCounters, Floor, ID};
 
 enum Objective<'a> {
     Clear {

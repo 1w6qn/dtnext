@@ -221,6 +221,24 @@ impl RewardBundle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct CharPotent {
+    pub delta: i64,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharGetOutcome {
+    pub char_inst_id: i64,
+    pub char_id: String,
+    pub is_new: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub potent: Option<CharPotent>,
+    #[serde(rename = "itemGet")]
+    pub items: Vec<GrantedItem>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GrantOutcome {
     pub items: Vec<GrantedItem>,
