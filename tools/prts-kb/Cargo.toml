@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 dtnext-data = { path = "../../crates/dtnext-data" }
-dtnext-rules-core = { path = "../../crates/dtnext-rules-core" }
+dtnext-rules-drops = { path = "../../crates/dtnext-rules-drops" }
 chrono = "0.4"
 clap.workspace = true
 html5ever = "0.27"

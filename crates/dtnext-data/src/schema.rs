@@ -297,7 +297,7 @@ impl Schema {
             enums: HashMap<String, BTreeMap<String, i64>>,
         }
 
-        let doc: SchemaDoc = dtnext_json::from_slice(bytes).context("schema json")?;
+        let doc: SchemaDoc = serde_json::from_slice(bytes).context("schema json")?;
         if doc.version != 1 {
             bail!("unsupported schema version {}", doc.version);
         }

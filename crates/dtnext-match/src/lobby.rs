@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use dtnext_rules_core::multiplay::{Squad, ID};
+use dtnext_multiplay_types::{Squad, ID};
 use rand::{rngs::OsRng, seq::SliceRandom, Rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -108,7 +108,7 @@ impl Member {
             self.squads.get(index)?.as_ref()?;
             return Some(index);
         }
-        let requested = dtnext_json::from_str::<Squad>(squad).ok()?;
+        let requested = serde_json::from_slice::<Squad>(squad.as_bytes()).ok()?;
         self.squads.iter().position(|saved| {
             saved.as_ref().is_some_and(|saved| {
                 saved

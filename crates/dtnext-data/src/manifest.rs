@@ -32,7 +32,7 @@ impl PackageManifest {
     pub fn load(directory: &Path) -> Result<Self> {
         let path = directory.join("manifest.json");
         let bytes = fs::read(&path).with_context(|| format!("read manifest {}", path.display()))?;
-        dtnext_json::from_slice(&bytes).with_context(|| format!("parse manifest {}", path.display()))
+        serde_json::from_slice(&bytes).with_context(|| format!("parse manifest {}", path.display()))
     }
 
     pub fn requires_schema(&self) -> bool {

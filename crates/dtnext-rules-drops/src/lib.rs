@@ -1,4 +1,5 @@
-use crate::{prelude::*, stage::StandardBattleStage};
+use anyhow::{bail, Context};
+use dtnext_data::Package;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,82 +79,76 @@ fn ident(s: &str) -> bool {
 }
 
 impl DropPatterns {
-    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
-        let data: Document = dtnext_json::from_slice(bytes)
-            .map_err(|e| RuleError::internal(format!("data/drop.json: {e}")))?;
-        RuleError::internal_if(
-            data.schema_version != 1
-                || data.region != "CN"
-                || data.minimum_samples == 0
-                || data.releases.is_empty()
-                || data.windows.is_empty(),
-            "data/drop.json: 版本、区服、发行或样本不足",
-        )?;
+    pub fn from_json(bytes: &[u8]) -> anyhow::Result<Self> {
+        let data: Document = serde_json::from_slice(bytes)
+            .map_err(|e| anyhow::anyhow!("data/drop.json: {e}"))?;
+        if data.schema_version != 1
+            || data.region != "CN"
+            || data.minimum_samples == 0
+            || data.releases.is_empty()
+            || data.windows.is_empty()
+        {
+            bail!("data/drop.json: 版本、区服、发行或样本不足");
+        }
         let mut releases = BTreeSet::new();
         for (client, res) in data.releases {
-            RuleError::internal_if(
-                !ident(&client) || !ident(&res) || !releases.insert((client, res)),
-                "data/drop.json: 资源版无效或重复",
-            )?;
+            if !ident(&client) || !ident(&res) || !releases.insert((client, res)) {
+                bail!("data/drop.json: 资源版无效或重复");
+            }
         }
         let mut stages = BTreeMap::<String, Vec<Window>>::new();
         for row in data.windows {
-            RuleError::internal_if(
-                !ident(&row.stage)
-                    || !ident(&row.zone)
-                    || row.start < 0
-                    || row.end.is_some_and(|t| t <= row.start)
-                    || row.samples == 0
-                    || row.outcomes.is_empty()
-                    || row.items.len() > 1024
-                    || row.items.iter().any(|s| !ident(s))
-                    || row.items.iter().collect::<BTreeSet<_>>().len() != row.items.len(),
-                "data/drop.json: 关卡、时间、样本或物品索引不合法",
-            )?;
+            if !ident(&row.stage)
+                || !ident(&row.zone)
+                || row.start < 0
+                || row.end.is_some_and(|t| t <= row.start)
+                || row.samples == 0
+                || row.outcomes.is_empty()
+                || row.items.len() > 1024
+                || row.items.iter().any(|s| !ident(s))
+                || row.items.iter().collect::<BTreeSet<_>>().len() != row.items.len()
+            {
+                bail!("data/drop.json: 关卡、时间、样本或物品索引不合法");
+            }
             let mut total = 0u64;
             let mut outcomes = Vec::with_capacity(row.outcomes.len());
             let mut seen = BTreeSet::new();
             for compact in row.outcomes {
-                RuleError::internal_if(
-                    compact.len() % 2 == 0 || compact.len() > 257 || compact[0] == 0,
-                    "data/drop.json: 逐局组合格式或频数错误",
-                )?;
+                if compact.len() % 2 == 0 || compact.len() > 257 || compact[0] == 0 {
+                    bail!("data/drop.json: 逐局组合格式或频数错误");
+                }
                 let mut items = Vec::with_capacity(compact.len() / 2);
                 for pair in compact[1..].chunks_exact(2) {
                     let i = usize::try_from(pair[0])
                         .ok()
                         .filter(|i| *i < row.items.len())
-                        .or_internal("掉落物品索引越界")?;
+                        .context("掉落物品索引越界")?;
                     let units = i64::try_from(pair[1])
                         .ok()
                         .filter(|n| *n > 0)
-                        .or_internal("掉落件数无效")?;
+                        .context("掉落件数无效")?;
                     items.push((i, units));
                 }
                 items.sort_unstable_by_key(|(i, _)| *i);
-                RuleError::internal_if(
-                    items.windows(2).any(|pair| pair[0].0 == pair[1].0)
-                        || !seen.insert(items.clone()),
-                    "data/drop.json: 重复条目或重复组合",
-                )?;
-                total = total
-                    .checked_add(compact[0])
-                    .or_internal("掉落样本总数溢出")?;
+                if items.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    || !seen.insert(items.clone())
+                {
+                    bail!("data/drop.json: 重复条目或重复组合");
+                }
+                total = total.checked_add(compact[0]).context("掉落样本总数溢出")?;
                 outcomes.push((total, items));
             }
-            RuleError::internal_if(
-                total != row.samples,
-                &format!("data/drop.json: {} 组合次数与总局数不一致", row.stage),
-            )?;
+            if total != row.samples {
+                bail!("data/drop.json: {} 组合次数与总局数不一致", row.stage);
+            }
             let list = stages.entry(row.stage).or_default();
-            RuleError::internal_if(
-                list.iter().any(|w| {
-                    w.zone == row.zone
-                        && row.end.is_none_or(|end| w.start < end)
-                        && w.end.is_none_or(|end| row.start < end)
-                }),
-                "data/drop.json: 同一关卡分区的观测期重叠",
-            )?;
+            if list.iter().any(|w| {
+                w.zone == row.zone
+                    && row.end.is_none_or(|end| w.start < end)
+                    && w.end.is_none_or(|end| row.start < end)
+            }) {
+                bail!("data/drop.json: 同一关卡分区的观测期重叠");
+            }
             list.push(Window {
                 zone: row.zone,
                 start: row.start,
@@ -165,93 +160,96 @@ impl DropPatterns {
         }
         let mut fixed = BTreeMap::new();
         for row in data.fixed {
-            RuleError::internal_if(
-                !ident(&row.edition)
-                    || !ident(&row.stage)
-                    || !ident(&row.item)
-                    || !matches!(row.rank, 2 | 3)
-                    || row.count < 0
-                    || fixed
-                        .insert(
-                            (row.edition, row.stage, row.rank, row.first, row.item),
-                            (row.count, false),
-                        )
-                        .is_some(),
-                "data/drop.json: 定额掉落规则无效或重复",
-            )?;
+            if !ident(&row.edition)
+                || !ident(&row.stage)
+                || !ident(&row.item)
+                || !matches!(row.rank, 2 | 3)
+                || row.count < 0
+                || fixed
+                    .insert(
+                        (row.edition, row.stage, row.rank, row.first, row.item),
+                        (row.count, false),
+                    )
+                    .is_some()
+            {
+                bail!("data/drop.json: 定额掉落规则无效或重复");
+            }
         }
         for (edition, items) in data.event_tokens {
-            RuleError::internal_if(
-                !ident(&edition) || items.is_empty(),
-                "无效活动代币期次或空目录",
-            )?;
+            if !ident(&edition) || items.is_empty() {
+                bail!("无效活动代币期次或空目录");
+            }
             for (item, stages) in items {
-                RuleError::internal_if(!ident(&item) || stages.is_empty(), "无效活动代币或空关卡")?;
+                if !ident(&item) || stages.is_empty() {
+                    bail!("无效活动代币或空关卡");
+                }
                 for (stage, amounts) in stages {
-                    RuleError::internal_if(
-                        !ident(&stage) || amounts.iter().all(Option::is_none),
-                        "无效活动代币关卡或未指定条件",
-                    )?;
+                    if !ident(&stage) || amounts.iter().all(Option::is_none) {
+                        bail!("无效活动代币关卡或未指定条件");
+                    }
                     for (i, amount) in amounts.into_iter().enumerate() {
                         if let Some(n) = amount {
                             let key = (edition.clone(), stage.clone(), 3, i == 0, item.clone());
-                            RuleError::internal_if(
-                                n <= 0 || fixed.insert(key, (n, true)).is_some(),
-                                "活动代币定额无效或重复",
-                            )?;
+                            if n <= 0 || fixed.insert(key, (n, true)).is_some() {
+                                bail!("活动代币定额无效或重复");
+                            }
                         }
                     }
                 }
             }
         }
         for (mode, editions) in &data.mode_pools {
-            RuleError::internal_if(!ident(mode), "data/drop.json: 奖池名称无效")?;
+            if !ident(mode) {
+                bail!("data/drop.json: 奖池名称无效");
+            }
             for (edition, choices) in editions {
-                RuleError::internal_if(
-                    !ident(edition) || choices.is_empty(),
-                    "data/drop.json: 奖池期次或候选无效",
-                )?;
+                if !ident(edition) || choices.is_empty() {
+                    bail!("data/drop.json: 奖池期次或候选无效");
+                }
                 let mut ids = BTreeSet::new();
                 let mut total = 0u64;
                 for (weight, item, qty) in choices {
-                    RuleError::internal_if(
-                        *weight == 0
-                            || item.as_deref().is_some_and(|id| !ident(id))
-                            || (item.is_some() && *qty <= 0)
-                            || (item.is_none() && *qty != 0)
-                            || !ids.insert((item, qty)),
-                        "data/drop.json: 奖池权重、数量或空奖无效",
-                    )?;
-                    total = total.checked_add(*weight).or_internal("奖池总权重溢出")?;
+                    if *weight == 0
+                        || item.as_deref().is_some_and(|id| !ident(id))
+                        || (item.is_some() && *qty <= 0)
+                        || (item.is_none() && *qty != 0)
+                        || !ids.insert((item, qty))
+                    {
+                        bail!("data/drop.json: 奖池权重、数量或空奖无效");
+                    }
+                    total = total.checked_add(*weight).context("奖池总权重溢出")?;
                 }
-                if mode == "voucher.singleMaterial" {
-                    RuleError::internal_if(
-                        total < data.minimum_samples
-                            || choices.iter().any(|(_, i, q)| i.is_none() || *q != 1),
-                        "data/drop.json: 单件补给箱缺少完整的有效单选样本",
-                    )?;
+                if mode == "voucher.singleMaterial"
+                    && (total < data.minimum_samples
+                        || choices.iter().any(|(_, i, q)| i.is_none() || *q != 1))
+                {
+                    bail!("data/drop.json: 单件补给箱缺少完整的有效单选样本");
                 }
             }
         }
         for (mode, fields) in &data.bundles {
-            RuleError::internal_if(!ident(mode), "无效的组合掉落域")?;
+            if !ident(mode) {
+                bail!("无效的组合掉落域");
+            }
             for (id, opts) in fields {
                 let mut total = 0u64;
-                RuleError::internal_if(!ident(id) || opts.is_empty(), "无效的组合掉落关卡或空池")?;
+                if !ident(id) || opts.is_empty() {
+                    bail!("无效的组合掉落关卡或空池");
+                }
                 let mut combos = BTreeSet::new();
                 for (weight, items) in opts {
                     let set = items.iter().map(|(id, _)| id).collect::<BTreeSet<_>>();
                     let mut sorted = items.clone();
                     sorted.sort();
-                    RuleError::internal_if(
-                        *weight == 0
-                            || items.len() > 128
-                            || set.len() != items.len()
-                            || !combos.insert(sorted)
-                            || items.iter().any(|(id, q)| !ident(id) || *q <= 0),
-                        "无效的组合掉落权重或奖励",
-                    )?;
-                    total = total.checked_add(*weight).or_internal("组合掉落权重溢出")?;
+                    if *weight == 0
+                        || items.len() > 128
+                        || set.len() != items.len()
+                        || !combos.insert(sorted)
+                        || items.iter().any(|(id, q)| !ident(id) || *q <= 0)
+                    {
+                        bail!("无效的组合掉落权重或奖励");
+                    }
+                    total = total.checked_add(*weight).context("组合掉落权重溢出")?;
                 }
             }
         }
@@ -346,14 +344,14 @@ impl DropPatterns {
     pub fn window(
         &self,
         pkg: &Package,
-        stage: &StandardBattleStage,
+        stage_id: &str,
         zone: &str,
         now: i64,
     ) -> Result<&Window, &'static str> {
         if !self.same_release(pkg) {
             return Err("unmatchedRelease");
         }
-        let windows = self.stages.get(&stage.stage_id).ok_or("missingSamples")?;
+        let windows = self.stages.get(stage_id).ok_or("missingSamples")?;
         let t = now.checked_mul(1000).ok_or("outsideWindow")?;
         let w = windows
             .iter()

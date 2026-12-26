@@ -10,6 +10,5 @@ dtnext-data = { path = "../dtnext-data" }
 dtnext-state = { path = "../dtnext-state" }
 serde_json = { workspace = true }
 serde = { workspace = true }
-dtnext-json = { workspace = true }
 tracing = { workspace = true }
 anyhow.workspace = true

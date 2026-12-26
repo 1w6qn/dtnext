@@ -1,7 +1,7 @@
 use super::{seeded_stage_drop, StageDropEntry, StandardBattleStage};
-pub(crate) use dtnext_rules_core::drop_catalog::{fixed, mode_pool, Window};
-pub use dtnext_rules_core::drop_catalog::{DropCoverage, DropPatterns};
 use dtnext_rules_core::prelude::*;
+pub(crate) use dtnext_rules_drops::{fixed, mode_pool, Window};
+pub use dtnext_rules_drops::{DropCoverage, DropPatterns};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +31,7 @@ fn sample_window<'a>(
     now: i64,
 ) -> Result<&'a Window, &'static str> {
     let zone = sample_zone(pkg, stage, now)?;
-    p.window(pkg, stage, zone.as_ref(), now)
+    p.window(pkg, &stage.stage_id, zone.as_ref(), now)
 }
 
 pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Value {
@@ -344,7 +344,7 @@ pub(crate) fn mode_bundle<'a>(
     key: &str,
     seed: u64,
 ) -> Option<&'a [(String, i64)]> {
-    let choices = dtnext_rules_core::drop_catalog::bundle_pool(pkg, mode, key)?;
+    let choices = dtnext_rules_drops::bundle_pool(pkg, mode, key)?;
     let mut draw =
         StdRng::seed_from_u64(seed).gen_range(0..choices.iter().map(|(n, _)| n).sum::<u64>());
     for (n, items) in choices {

@@ -62,7 +62,7 @@ fn validate_numeric_reward_rule(rule: &Rule) -> RuleResult {
 
 impl Catalog {
     pub fn parse(bytes: &[u8]) -> RuleResult<Self> {
-        let doc: Document = dtnext_json::from_slice(bytes)
+        let doc: Document = serde_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("data/rlv2.json: {err}")))?;
         if doc.schema_version != 1 {
             return Err(RuleError::internal(format!(
@@ -277,7 +277,7 @@ pub mod pools {
 
     impl PoolConfig {
         pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
-            let config: Self = dtnext_json::from_slice(bytes)
+            let config: Self = serde_json::from_slice(bytes)
                 .map_err(|err| RuleError::internal(format!("集成战略池配置 JSON：{err}")))?;
             for (theme, run) in &config.0 {
                 if !matches!(

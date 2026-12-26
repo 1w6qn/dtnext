@@ -771,7 +771,7 @@ pub(super) fn settle(
 fn loot(package:&Package, topic: &str, group:&str, seed:u64, stolen:i64)->Vec<(String,i64)> {
     let key=format!("{topic}.{group}");
     let mut out=crate::battle::drop_patterns::mode_bundle(package,"sandbox.raid",&key,seed).unwrap_or_default().to_vec();
-    if dtnext_rules_core::drop_catalog::lacks_weights(package,"sandbox.raid",&key){
+    if dtnext_rules_drops::lacks_weights(package,"sandbox.raid",&key){
         tracing::debug!(group,"敌袭候选只有数量档而无权重，不抽无法确认的奖励");
     }
     if stolen>0 && matches!(group,"thief_group1" | "thief_group2") {

@@ -139,7 +139,7 @@ impl RotatingFile {
             match self.rotate() {
                 Ok(()) => self.retry_rotation = None,
                 Err(error) => {
-                    eprintln!("WARN dtnext-log: rotation deferred; active log retained: {}", sanitize(&error.to_string()));
+                    let _ = writeln!(io::stderr().lock(), "WARN dtnext-log: rotation deferred; active log retained: {}", sanitize(&error.to_string()));
                     self.retry_rotation = Some(Instant::now() + Duration::from_secs(30));
                 }
             }
@@ -205,13 +205,13 @@ fn worker(mut file: RotatingFile, receiver: Receiver<Message>, dropped: Arc<Atom
             if was_line { dropped.fetch_add(1, Ordering::Relaxed); }
             if !reported_failure || stopping {
                 let message = sanitize(&error.to_string());
-                eprintln!("ERROR dtnext-log: file logging failed: {message}");
+                let _ = writeln!(io::stderr().lock(), "ERROR dtnext-log: file logging failed: {message}");
                 reported_failure = true;
             }
         }
         let count = dropped.load(Ordering::Relaxed);
         if count > reported && (stopping || last_report.elapsed() >= Duration::from_secs(1)) {
-            eprintln!("WARN dtnext-log: {count} file log records lost (queue overflow or I/O failure)");
+            let _ = writeln!(io::stderr().lock(), "WARN dtnext-log: {count} file log records lost (queue overflow or I/O failure)");
             reported = count;
             last_report = Instant::now();
         }

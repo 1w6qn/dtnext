@@ -15,7 +15,6 @@ required-features = ["cli"]
 
 [dependencies]
 dtnext-log = { workspace = true, features = ["runtime"], optional = true }
-dtnext-json = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true, optional = true }
 sha2.workspace = true

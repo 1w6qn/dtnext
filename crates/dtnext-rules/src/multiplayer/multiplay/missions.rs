@@ -7,6 +7,35 @@ use dtnext_rules_core::stage::COMPLETE_STATE;
 use super::content::{catalog, Catalog, KillScope, Stage, FAMILY};
 use super::{BattleCounters, Floor, ID};
 
+fn event_count(counters: &BattleCounters, units: &str, event: &str) -> i64 {
+    let mut recorded = units
+        .split('^')
+        .filter_map(|unit| counters.recorded_events.get(unit)?.get(event))
+        .copied()
+        .peekable();
+    if recorded.peek().is_some() {
+        return recorded.fold(0, i64::saturating_add);
+    }
+    if !matches!(event, "born" | "killed") {
+        return counters
+            .skill_triggers
+            .iter()
+            .filter(|(skill, _)| {
+                *skill == event
+                    || skill
+                        .strip_prefix(event)
+                        .is_some_and(|suffix| suffix.starts_with('_'))
+            })
+            .map(|(_, count)| (*count).max(0))
+            .fold(0, i64::saturating_add);
+    }
+    units
+        .split('^')
+        .filter_map(|unit| counters.events.get(unit)?.get(event))
+        .map(|count| (*count).max(0))
+        .fold(0, i64::saturating_add)
+}
+
 enum Objective<'a> {
     Clear {
         stage: &'a str,
@@ -67,9 +96,9 @@ impl<'a> Objective<'a> {
                 units,
                 event,
                 count,
-            } => i64::from(won && stage.id == id && counters.count(units, event) >= count),
+            } => i64::from(won && stage.id == id && event_count(counters, units, event) >= count),
             Self::KillEnemies { scope, enemies, .. } if scope.matches(stage, floor, won) => {
-                counters.count(enemies, "killed")
+                event_count(counters, enemies, "killed")
             }
             Self::Clear { .. } | Self::KillEnemies { .. } => 0,
         }

@@ -14,7 +14,7 @@ dtnext-ops = { path = "../../crates/dtnext-ops" }
 zeroize = "1"
 dtnext-contract = { path = "../../crates/dtnext-contract" }
 image = { version = "0.25", default-features = false, features = ["png"] }
-dtnext-log = { path = "../../crates/dtnext-log" }
+dtnext-log = { path = "../../crates/dtnext-log", default-features = false }
 dtnext-json = { path = "../../crates/dtnext-json" }
 dtnext-client-bridge = { path = "../../crates/dtnext-client-bridge" }
 gpui = { version = "=0.2.2", default-features = false }

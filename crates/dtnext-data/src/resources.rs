@@ -505,7 +505,7 @@ pub fn current_id_if_present(root: &Path) -> Result<Option<String>> {
     let current = root.join("current.json");
     match fs::symlink_metadata(&current) {
         Ok(_) => {
-            let pointer: Current = dtnext_json::from_slice(&fs::read(&current)?)
+            let pointer: Current = serde_json::from_slice(&fs::read(&current)?)
                 .with_context(|| format!("read resource current pointer {}", current.display()))?;
             Ok(Some(pointer.release))
         }
@@ -664,7 +664,7 @@ pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
     if sha256(bytes) != id {
         bail!("resource release manifest hash mismatch");
     }
-    let manifest: Manifest = dtnext_json::from_slice(bytes)?;
+    let manifest: Manifest = serde_json::from_slice(bytes)?;
     if manifest.format_version != 1 || manifest.files.is_empty() {
         bail!("unsupported or empty resource release");
     }
@@ -706,7 +706,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
         .filter(|key| !archived_rule_key(key))
     {
         let bytes = fs::read(root.join(format!("configs/{key}")))?;
-        let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         validate_config_shape(key, &value)
             .with_context(|| format!("invalid resource config {key}"))?;
     }

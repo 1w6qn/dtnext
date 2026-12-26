@@ -120,7 +120,6 @@ dependencies = [
  "clap",
  "crc32fast",
  "der",
- "dtnext-json",
  "dtnext-log",
  "flate2",
  "hex",
@@ -131,7 +130,6 @@ dependencies = [
  "sha2",
  "signature",
  "x509-cert",
- "zip",
 ]
 
 [[package]]
@@ -383,7 +381,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "dtnext-json",
  "dtnext-log",
  "serde",
  "serde_json",
@@ -642,7 +639,6 @@ name = "dtnext-data"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dtnext-json",
  "memmap2",
  "serde",
  "serde_json",
@@ -662,7 +658,6 @@ dependencies = [
 name = "dtnext-log"
 version = "0.1.0"
 dependencies = [
- "dtnext-json",
  "fs2",
  "serde",
  "serde_json",
@@ -699,13 +694,19 @@ name = "dtnext-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dtnext-json",
- "dtnext-rules-core",
+ "dtnext-multiplay-types",
  "dtnext-store",
  "rand 0.8.8",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "dtnext-multiplay-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -793,8 +794,10 @@ dependencies = [
  "base64 0.22.1",
  "dtnext-data",
  "dtnext-json",
+ "dtnext-multiplay-types",
  "dtnext-rules-base",
  "dtnext-rules-core",
+ "dtnext-rules-drops",
  "dtnext-rules-gacha",
  "dtnext-rules-rlv2",
  "dtnext-state",
@@ -811,7 +814,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dtnext-data",
- "dtnext-json",
  "dtnext-rules-core",
  "dtnext-state",
  "serde",
@@ -837,6 +839,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-rules-drops"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dtnext-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dtnext-rules-gacha"
 version = "0.1.0"
 dependencies = [
@@ -852,7 +864,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dtnext-data",
- "dtnext-json",
  "dtnext-rules-core",
  "dtnext-state",
  "serde",
@@ -892,7 +903,6 @@ name = "dtnext-social"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "dtnext-json",
  "dtnext-rules",
  "dtnext-shard",
  "dtnext-store",
@@ -1942,7 +1952,7 @@ dependencies = [
  "chrono",
  "clap",
  "dtnext-data",
- "dtnext-rules-core",
+ "dtnext-rules-drops",
  "html5ever",
  "indexmap",
  "percent-encoding",

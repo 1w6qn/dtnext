@@ -15,7 +15,6 @@ path = "src/main.rs"
 
 [dependencies]
 dtnext-log = { workspace = true, features = ["runtime"] }
-dtnext-json = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
@@ -23,7 +22,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 crc32fast = { workspace = true }
 flate2 = { workspace = true }
-zip = { workspace = true }
 rsa = { workspace = true }
 pkcs8 = { workspace = true }
 der = { workspace = true }

@@ -207,7 +207,7 @@ fn sanitize_fields(fields: &mut BTreeMap<String, Value>) {
 
 pub fn level(line: &str) -> Option<Level> {
     let line = line.trim_start_matches('\u{feff}');
-    if let Ok(record) = dtnext_json::from_str::<Record>(line) {
+    if let Ok(record) = serde_json::from_slice::<Record>(line.as_bytes()) {
         return Some(record.level);
     }
     let clean = strip_controls(line);
@@ -263,7 +263,7 @@ pub fn tail(path: &Path, byte_limit: usize, line_limit: usize, char_limit: usize
         .map(|line| line.trim_start_matches('\u{feff}'))
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let clean = if let Ok(mut record) = dtnext_json::from_str::<Record>(line) {
+            let clean = if let Ok(mut record) = serde_json::from_slice::<Record>(line.as_bytes()) {
                 record.sanitize();
                 record.text()
             } else {

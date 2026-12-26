@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{ensure, Result};
-use dtnext_rules_core::multiplay::ID;
+use dtnext_multiplay_types::{BattleCounters, Floor, ID};
 use dtnext_store::AuxStore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,8 +82,8 @@ impl Record {
             self.args["won"] != true || self.args["eligible"] == true,
             "inconsistent Multiplay victory"
         );
-        dtnext_rules_core::multiplay::Floor::deserialize(&self.args["floor"])?;
-        dtnext_rules_core::multiplay::BattleCounters::deserialize(&self.args["counters"])?;
+        Floor::deserialize(&self.args["floor"])?;
+        BattleCounters::deserialize(&self.args["counters"])?;
         Ok(())
     }
 }
@@ -162,7 +162,7 @@ impl Outbox {
                 bytes.len() <= 4 * 1024 * 1024,
                 "Multiplay outcome row exceeds size limit"
             );
-            let record: Record = dtnext_json::from_slice(&bytes)?;
+            let record: Record = serde_json::from_slice(&bytes)?;
             record.validate()?;
             ensure!(
                 record.key() == key,
@@ -209,7 +209,7 @@ impl Outbox {
         };
         store
             .aux_get(PRESENCE)?
-            .map(|bytes| dtnext_json::from_slice::<Presence>(&bytes).map(|stamp| stamp.0))
+            .map(|bytes| serde_json::from_slice::<Presence>(&bytes).map(|stamp| stamp.0))
             .transpose()
             .map_err(Into::into)
     }

@@ -52,7 +52,7 @@ impl CustomContent {
             "自定义内容超过 8 MiB"
         );
         let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-        let mut manifest: Manifest = dtnext_json::from_slice(json).context("解析自定义内容 JSON")?;
+        let mut manifest: Manifest = serde_json::from_slice(json).context("解析自定义内容 JSON")?;
         ensure!(
             manifest.version == 1,
             "不支持的自定义内容版本 {}",

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use content::{catalog, Catalog, Stage, FAMILY};
 
-pub use dtnext_rules_core::multiplay::{BattleCounters, Floor, ID, Squad, SquadItem};
+pub use dtnext_multiplay_types::{BattleCounters, Floor, ID, Squad, SquadItem};
 pub(crate) use missions::{claim_progress, mission_reward_activity};
 
 const UNLOCKED: i64 = 0;

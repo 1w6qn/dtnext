@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use clap::{Args, ValueEnum};
 use corpus::Corpus;
 use dtnext_data::resources::{current_id_if_present, OpenedRelease};
-pub(super) use dtnext_rules_core::drop_catalog::stage_scope;
+pub(super) use dtnext_rules_drops::stage_scope;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -263,8 +263,8 @@ impl Options {
                 );
             }
             if d == Domain::Tokens {
-                dtnext_rules_core::drop_catalog::DropPatterns::from_json(&serde_json::to_vec(&v)?)
-                    .map_err(|e| anyhow::anyhow!("掉落业务校验不通过: {e:?}"))?;
+                dtnext_rules_drops::DropPatterns::from_json(&serde_json::to_vec(&v)?)
+                    .context("掉落业务校验不通过")?;
             }
             if d == Domain::Activity {
                 dtnext_data::resources::validate_config("shop/templateShop.json", &v)?;

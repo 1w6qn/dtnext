@@ -173,7 +173,7 @@ pub(super) fn run(args: Args) -> Result<()> {
     let text = std::fs::read_to_string(&args.service_codes)
         .with_context(|| format!("read service codes {}", args.service_codes.display()))?;
     let manifest: ServiceCodeManifest =
-        dtnext_json::from_str(&text).context("parse service codes json")?;
+        serde_json::from_str(&text).context("parse service codes json")?;
     if manifest.codes.is_empty() {
         bail!("service-code manifest has no paths");
     }
@@ -224,7 +224,7 @@ fn load_overrides(path: &Path) -> Result<OverrideFile> {
             overrides: Vec::new(),
         });
     }
-    let parsed: OverrideFile = dtnext_json::from_str(&text).context("parse type overrides json")?;
+    let parsed: OverrideFile = serde_json::from_str(&text).context("parse type overrides json")?;
     Ok(parsed)
 }
 

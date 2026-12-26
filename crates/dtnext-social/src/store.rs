@@ -41,7 +41,7 @@ impl Relations {
             if key == LAYOUT_ROW && bytes == LAYOUT {
                 has_layout = true;
             } else if let Some(uid) = key.strip_prefix(PLAYER_PREFIX) {
-                let player = dtnext_json::from_slice(&bytes)
+                let player = serde_json::from_slice(&bytes)
                     .map_err(|error| invalid(format!("parse social player {uid}: {error}")))?;
                 snapshot.graph.players.insert(uid.to_owned(), player);
             } else if let Some(uid) = key.strip_prefix(FLAG_PREFIX) {

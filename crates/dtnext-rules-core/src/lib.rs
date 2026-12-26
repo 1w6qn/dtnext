@@ -4,7 +4,6 @@ pub mod gallery;
 pub mod calendar;
 pub mod reset;
 pub mod character;
-pub mod drop_catalog;
 pub mod equipment;
 pub mod ext;
 pub mod favor;
@@ -13,9 +12,9 @@ pub mod tables;
 pub mod item;
 pub mod medal;
 pub mod mission;
-pub mod multiplay;
 pub mod prelude;
 pub mod random;
+#[cfg(feature = "battle-report")]
 pub mod report;
 pub mod reward;
 pub mod special_operator;

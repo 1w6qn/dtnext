@@ -6,9 +6,8 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-dtnext-rules-core = { path = "../dtnext-rules-core" }
+dtnext-multiplay-types = { path = "../dtnext-multiplay-types" }
 dtnext-store = { path = "../dtnext-store" }
-dtnext-json = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rand = { workspace = true }

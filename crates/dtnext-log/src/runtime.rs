@@ -172,7 +172,7 @@ pub fn init(config: Config, component: &str) -> io::Result<Guard> {
 
 /// Diagnostics never go to stdout, preserving JSON and pipe protocols.
 pub fn report_error(component: &str, error: &dyn fmt::Display) {
-    eprintln!("ERROR {}: {}", crate::sanitize(component), crate::sanitize(&error.to_string()));
+    let _ = writeln!(io::stderr().lock(), "ERROR {}: {}", crate::sanitize(component), crate::sanitize(&error.to_string()));
 }
 
 pub fn cli<E: fmt::Display>(component: &str, run: impl FnOnce() -> Result<(), E>) -> std::process::ExitCode {

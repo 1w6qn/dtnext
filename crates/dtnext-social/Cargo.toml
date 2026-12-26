@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 bytes.workspace = true
-dtnext-json.workspace = true
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-shard = { path = "../dtnext-shard" }
 dtnext-store = { path = "../dtnext-store" }
