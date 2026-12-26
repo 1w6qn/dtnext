@@ -105,9 +105,7 @@ pub mod policy {
     }
 
     pub(in super::super) fn practice_cost(stage: Record<'_>) -> RuleResult<i64> {
-        // A correctly typed, omitted FlatBuffers scalar is zero; an unknown
-        // schema or malformed row does not authorize a free practice attempt.
-        stage.native_enum_i32("PracticeTicketCost")
+        stage.native_i64("PracticeTicketCost")
             .filter(|&amount| amount >= 0)
             .or_bad_request("当前原包缺少有效的关卡演习券费用（PracticeTicketCost）")
     }
@@ -250,7 +248,7 @@ pub mod compatibility {
         if !eligible_row(selected_row) || !eligible_row(row)
             || selected_row.str("StageId") != Some(selected.stage_id.as_str())
             || selected_row.str("ZoneId") != Some(selected.zone_id.as_str())
-            || selected_row.native_enum_i32("ApCost") != Some(selected.ap_cost)
+            || selected_row.native_i64("ApCost") != Some(selected.ap_cost)
             || row.str("StageId") != Some(link.lower.as_str())
             || row.str("ZoneId") != Some(selected.zone_id.as_str())
             || package.enum_name(DIFFICULTY_ENUM, row.native_enum_i32("DiffGroup")?) != Some(link.lower_rank)
@@ -259,8 +257,8 @@ pub mod compatibility {
         }
         let lower = resolve_stage_at(package, &link.lower, now)?;
         (lower.stage_id == link.lower && lower.zone_id == selected.zone_id
-            && row.native_enum_i32("ApCost") == Some(lower.ap_cost)
-            && row.native_enum_i32("ApFailReturn") == Some(lower.ap_fail_return))
+            && row.native_i64("ApCost") == Some(lower.ap_cost)
+            && row.native_i64("ApFailReturn") == Some(lower.ap_fail_return))
             .then_some(lower)
     }
 

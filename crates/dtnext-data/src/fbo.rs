@@ -59,7 +59,7 @@ pub fn read_vec(buf: &[u8], offset: usize) -> Option<(usize, usize)> {
     Some((u32le(buf, pos)? as usize, pos.checked_add(4)?))
 }
 
-/// 返回原始字符串。运行时要求合法 UTF-8，离线索引沿用替换无效字节的键编码。
+/// 返回原始字符串字节，调用方按 UTF-8 解码。
 pub fn string_bytes(buf: &[u8], offset: usize) -> Option<&[u8]> {
     let (len, start) = read_vec(buf, offset)?;
     buf.get(start..)?.get(..len)

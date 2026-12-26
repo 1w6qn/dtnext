@@ -1,5 +1,7 @@
+mod layout;
+
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use dtnext_data::schema::FieldSpec;
+use dtnext_data::schema::{ClassSpecs, FieldSpec};
 use il2cpp_metadata::{Metadata, PeFile, RuntimeView, TypeDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -231,7 +233,17 @@ impl<'m, 'p> Compiler<'m, 'p> {
                     .collect::<Result<BTreeMap<_, _>>>()?;
                 self.enums.insert(key, rows);
             }
-            return Ok("enum".into());
+            let storage = self
+                .md
+                .fields_of(def)
+                .iter()
+                .find(|f| self.md.field_name(f) == "value__")
+                .context("missing enum storage")?;
+            let underlying = self.type_ref(storage.type_index)?;
+            return match underlying.0.as_str() {
+                "int" => Ok("enum".into()),
+                _ => self.convert(&underlying, false, depth + 1),
+            };
         }
         let vars = self.vars(def, &ty.1)?;
         let parent = self.type_ref(def.parent_type_index)?.bind(&vars);
@@ -322,10 +334,11 @@ fn enum_int(kind: u8, b: &[u8]) -> Result<i64> {
     };
     Ok(v)
 }
-pub(super) fn resolve(
-    classes: &mut BTreeMap<String, Vec<FieldSpec>>,
+fn resolve(
+    classes: &mut ClassSpecs,
     enums: &mut BTreeMap<String, BTreeMap<String, i64>>,
     game: &Path,
+    client: Option<&str>,
 ) -> Result<()> {
     let md = Metadata::open(game.join("Arknights_Data/il2cpp_data/Metadata/global-metadata.dat"))?;
     let pe = PeFile::open(game.join("GameAssembly.dll"))?;
@@ -342,26 +355,48 @@ pub(super) fn resolve(
             .with_context(|| format!("missing resource schema {owner}.{name}"))?;
         field.ty = compiler.convert(&ty, false, 0)?;
     }
-    classes.extend(compiler.fields);
+    classes.extend(std::mem::take(&mut compiler.fields));
+    if client == Some("2.8.01") {
+        layout::align_v080(classes)?;
+    }
+    compiler.refine_integers(classes)?;
     enums.extend(compiler.enums);
     Ok(())
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct SchemaFile {
-    classes: BTreeMap<String, Vec<FieldSpec>>,
+    classes: ClassSpecs,
     #[serde(default)]
     enums: BTreeMap<String, BTreeMap<String, i64>>,
     version: u32,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
-fn package_replacements(from: &Path, game: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-    let mut desc = dtnext_data::manifest::PackageManifest::load(from)?;
+fn rebuild_package(
+    package: &Path,
+    game: &Path,
+    client: Option<&str>,
+    rebuild_indexes: bool,
+) -> Result<()> {
+    let mut desc = dtnext_data::manifest::PackageManifest::load(package)?;
     let sf = desc.schema_file().to_owned();
-    let mut schema: SchemaFile = dtnext_json::from_slice(&std::fs::read(from.join(&sf))?)?;
+    let mut schema: SchemaFile = dtnext_json::from_slice(&std::fs::read(package.join(&sf))?)?;
     ensure!(schema.version == 1, "unsupported schema version");
-    resolve(&mut schema.classes, &mut schema.enums, game)?;
+    if rebuild_indexes {
+        // 旧包可能仍用上一版本的槽。先还原表根，才能按同名客户端字段校正类型。
+        use dtnext_data::tables::{GAME_DATA_TABLE, MEDAL_TABLE};
+        for table in &desc.tables {
+            if matches!(table.name.as_str(), GAME_DATA_TABLE | MEDAL_TABLE) {
+                let bytes = std::fs::read(package.join(&table.file))?;
+                dtnext_data::schema::resolve_table_layout(&table.name, &bytes, &mut schema.classes);
+            }
+        }
+    }
+    resolve(&mut schema.classes, &mut schema.enums, game, client)?;
+    if rebuild_indexes {
+        crate::package::rebuild_indexes(package, &mut desc, &mut schema.classes)?;
+    }
     schema
         .enums
         .retain(|name, rows| dtnext_data::enums::retain_enum(name, rows));
@@ -373,10 +408,11 @@ fn package_replacements(from: &Path, game: &Path) -> Result<BTreeMap<String, Vec
     info.enums = Some(schema.enums.len());
     let mut indexed = serde_json::to_value(desc)?;
     indexed.sort_all_objects();
-    Ok(BTreeMap::from([
-        (sf, serde_json::to_vec(&schema)?),
-        ("manifest.json".into(), serde_json::to_vec_pretty(&indexed)?),
-    ]))
+    super::write_atomic(&package.join(&sf), &serde_json::to_vec(&schema)?)?;
+    super::write_atomic(
+        &package.join("manifest.json"),
+        &serde_json::to_vec_pretty(&indexed)?,
+    )
 }
 
 // An installed build must not publish an edition with native Stronghold data
@@ -391,28 +427,24 @@ pub(super) fn ensure_installed_catalog(
         if dtnext_rules::autochess::AutoChessData::load(&pkg).is_some() {
             return Ok(false);
         }
-        let has_catalog = pkg
-            .root("activity_table")
-            .is_some_and(|root| {
-                root.has("AutoChessData")
-                    && root
-                        .table("Activity")
-                        .is_some_and(|activity| activity.has("DefaultAutoChessData"))
-            });
+        let has_catalog = pkg.root("activity_table").is_some_and(|root| {
+            root.has("AutoChessData")
+                && root
+                    .table("Activity")
+                    .is_some_and(|activity| activity.has("DefaultAutoChessData"))
+        });
         if !has_catalog {
             return Ok(false);
         }
     }
     verify_client(game, client)?;
-    for (file, bytes) in package_replacements(package, game)? {
-        super::write_atomic(&package.join(file), &bytes)?;
-    }
+    rebuild_package(package, game, client, false)?;
     verify_catalog(package)?;
     Ok(true)
 }
 
 fn verify_catalog(package: &Path) -> Result<()> {
-    let pkg = dtnext_data::Package::open_tables(package, &["activity_table"])?;
+    let pkg = dtnext_data::Package::open(package)?;
     dtnext_rules::autochess::AutoChessData::load(&pkg)
         .context("native Stronghold catalogue cannot be decoded with the reconstructed schema")?;
     Ok(())
@@ -463,46 +495,51 @@ pub(crate) fn reindex(root: &Path, id: &str, game: &Path) -> Result<()> {
         .as_deref()
         .context("源发布没有内容包")?
         .to_owned();
-    let from = source.root.join(&pkg);
-    let sf = PackageManifest::load(&from)?.schema_file().to_owned();
-    let mut replacements = package_replacements(&from, &game)?
-        .into_iter()
-        .map(|(name, bytes)| (format!("{pkg}/{name}"), bytes))
-        .collect::<BTreeMap<_, _>>();
-    if manifest.files.contains_key("excel-input.json") {
-        let mut inputs: serde_json::Value =
-            dtnext_json::from_slice(&fs::read(source.root.join("excel-input.json"))?)?;
-        inputs
-            .as_object_mut()
-            .context("invalid excel inputs")?
-            .insert(
-                "native_rules_schema".into(),
-                serde_json::Value::from(resources::sha256(&replacements[&format!("{pkg}/{sf}")])),
-            );
-        replacements.insert("excel-input.json".into(), serde_json::to_vec(&inputs)?);
-    }
+    let package_manifest = PackageManifest::load(&source.root.join(&pkg))?;
     let staging = tempfile::Builder::new()
-        .prefix(".staging-schema-")
+        .prefix(".staging-index-")
         .tempdir_in(&root)?;
-    for (name, hash) in &mut manifest.files {
+    // 旧索引可有共享硬链接。暂存目录只继承原表和其余资源，索引全集从 FBO 生成。
+    for index in package_manifest
+        .tables
+        .iter()
+        .flat_map(|t| t.indexes.iter().flatten())
+    {
+        manifest.files.remove(&format!("{pkg}/{}", index.file));
+    }
+    for name in manifest.files.keys() {
         let dest = staging.path().join(name);
         fs::create_dir_all(dest.parent().context("invalid artifact path")?)?;
-        if let Some(bytes) = replacements.remove(name) {
-            *hash = resources::sha256(&bytes);
-            fs::write(dest, bytes)?;
-        } else {
-            let src = source.root.join(name);
-            if fs::hard_link(&src, &dest).is_err() {
-                fs::copy(src, dest)?;
-            }
+        let src = source.root.join(name);
+        if fs::hard_link(&src, &dest).is_err() {
+            fs::copy(src, dest)?;
         }
     }
-    ensure!(
-        replacements.is_empty(),
-        "source manifest is missing schema files"
-    );
     let package = staging.path().join(&pkg);
+    rebuild_package(&package, &game, manifest.client_version.as_deref(), true)?;
     verify_catalog(&package)?;
+    let artifacts = crate::package::verify(&package)?;
+    if manifest.files.contains_key("excel-input.json") {
+        let path = staging.path().join("excel-input.json");
+        let mut inputs: serde_json::Value = dtnext_json::from_slice(&fs::read(&path)?)?;
+        let object = inputs.as_object_mut().context("invalid excel inputs")?;
+        object.insert("schema_resolution".into(), super::SCHEMA_RESOLUTION.into());
+        let schema_hash = artifacts
+            .get(package_manifest.schema_file())
+            .context("missing verified schema")?;
+        object.insert("native_rules_schema".into(), schema_hash.clone().into());
+        let bytes = serde_json::to_vec(&inputs)?;
+        super::write_atomic(&path, &bytes)?;
+        manifest
+            .files
+            .insert("excel-input.json".into(), resources::sha256(&bytes));
+    }
+    manifest.files.extend(
+        artifacts
+            .into_iter()
+            .map(|(name, hash)| (format!("{pkg}/{name}"), hash)),
+    );
+
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     let replacement = resources::sha256(&bytes);
     fs::write(staging.path().join("release.json"), bytes)?;

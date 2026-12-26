@@ -6,7 +6,7 @@ mod containers {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use anyhow::{Context, Result, ensure};
+    use anyhow::{ensure, Context, Result};
 
     use crate::tables::TableSchema;
 
@@ -82,13 +82,66 @@ mod containers {
             enums,
             version: 1,
         };
-        std::fs::write(out_path, serde_json::to_vec(&doc)?)
+        crate::update::write_atomic(out_path, &serde_json::to_vec(&doc)?)
             .with_context(|| format!("write schema json {}", out_path.display()))?;
         Ok((doc.classes.len(), doc.enums.len()))
     }
 
-    fn index_string(buf: &[u8], offset: usize) -> Option<String> {
-        Some(String::from_utf8_lossy(string_bytes(buf, offset)?).into_owned())
+    // 普通数组没有字典的 Key 槽。每个容器固定一个字段，避免逐行落到其他标识或展示文本。
+    fn record_key(field: &str) -> Result<Option<&'static str>> {
+        let key = match field {
+            "MissionData" | "MissionGroup" | "ActThemes" | "Musics" | "CharmList"
+            | "LegacyItemList" | "Schedule" => "Id",
+            "HiddenStageData" => "StageId",
+            "BgmBanks" | "SoundFXBanks" | "SoundFXCtrlBanks" | "SnapshotBanks" => "Name",
+            "Duckings" => "Bank",
+            "FadeStyles" => "StyleName",
+            "WorkshopRarities" => "Order",
+            "CampaignRotateStageOpenTimes"
+            | "CampaignTrainingStageOpenTimes"
+            | "CampaignTrainingAllOpenTimes"
+            | "NewbieCheckInPackageList" => "GroupId",
+            "RewardInfoList" | "RewardInfoListHardMode" => "StageSort",
+            "Clues" => "ClueId",
+            "ClueTypes" => "ClueType",
+            "ReceiveTimeBonus" => "ReceiveTimes",
+            "FootballAheadGoalCntFactor" => "AheadCnt",
+            "FootballTeamWeights" => "TeamName",
+            "FootballStadiumWeights" => "StadiumType",
+            "SeasonInfo" => "SeasonId",
+            "ResolutionSettingList" => "SortId",
+            "LevelInfoList" => "ClassLevel",
+            "FavorFrames" => "Level",
+            "GachaPoolClient" | "NewbeeGachaPoolClient" | "LimitedShopSchedule" => "GachaPoolId",
+            "SpecialRecruitPool" => "RecruitId",
+            "GachaTags" => "TagId",
+            "Carousel" | "FreeGacha" => "PoolId",
+            "LimitTenGachaItem" | "LinkageGachaItem" | "NormalGachaItem" => "ItemId",
+            "CharAssistRefreshTime" => "Hour",
+            "HandbookStageTime" => "Timestamp",
+            "PicList" => "PicId",
+            "MedalList" => "MedalId",
+            "TipsMetaList" => "TipsId",
+            "FlashAlertAfterStageItemList" => "FlashAlertId",
+            "MapPreviewDisplayMetaItemList" => "MapPreviewPicId",
+            "BattleFinishDisplayMetaItemList" => "BattleFinishDisplayKey",
+            "BattleLoadingDisplayMetaItemList" => "BattleLoadingPicId",
+            "BattleAutoBattleMetaItemList" => "BattleAutoBattleDisplayKey",
+            "DailyMissionPeriodInfo" => "StartTime",
+            "MainlineMissionEndImageDataList" => "ImageId",
+            "RecommendList" => "TagId",
+            "ChooseShopRelations" => "GoodId",
+            "SpecialSkinInfoList" => "SkinId",
+            "ModeData" => "Type",
+            "Tips" => "Tip",
+            "WorldViewTips" => "BackgroundPicId",
+            "EquipTypeInfos" => "UniEquipTypeName",
+            "EquipTrackDict" => "TimeStamp",
+            // 商店轮播仅有 Items，叠加日程没有单一主键，保留从零开始的原始序号。
+            "Carousels" | "OverlaySchedule" => return Ok(None),
+            _ => anyhow::bail!("no record key declared for {field}"),
+        };
+        Ok(Some(key))
     }
 
     pub struct Container {
@@ -98,77 +151,100 @@ mod containers {
         pub entries: Vec<(Vec<u8>, u32)>,
     }
 
-    enum IndexSource<'a> {
-        Record(Vec<&'a Field>),
-        Pair {
-            key_slot: usize,
-            key_kind: KeyKind,
-            indirect_value_slot: Option<usize>,
-        },
+    enum Key {
+        String(usize),
+        Int(usize),
+        Timestamp(usize),
+        Position,
     }
 
-    impl<'a> IndexSource<'a> {
-        fn for_class(ty: &str, fields: &'a [Field]) -> Result<Option<Self>> {
-            if !is_key_value(ty) {
-                let mut candidates: Vec<_> = fields.iter().filter(|f| f.ty == "string").collect();
-                // 同优先级沿用 schema 声明顺序。
-                candidates.sort_by_key(|f| !f.name.to_ascii_lowercase().ends_with("id"));
-                return Ok(Some(Self::Record(candidates)));
-            }
-            Ok(Pair::from_fields(ty, fields)?.map(|pair| Self::Pair {
-                key_slot: pair.key_slot,
-                key_kind: pair.key_kind,
-                indirect_value_slot: (!parse_kind(&pair.value.ty).0.is_inline()).then_some(pair.value.slot),
-            }))
-        }
-
-        fn key_kind(&self) -> KeyKind {
+    impl Key {
+        fn kind(&self) -> KeyKind {
             match self {
-                Self::Record(_) => KeyKind::Utf8,
-                Self::Pair { key_kind, .. } => *key_kind,
+                // DPI1 数值键只有 32 位。long 时间戳用完整的十进制文本。
+                Self::String(_) | Self::Timestamp(_) => KeyKind::Utf8,
+                Self::Int(_) | Self::Position => KeyKind::U32,
             }
         }
 
-        fn entry(&self, buf: &[u8], pos: usize) -> Option<(String, usize)> {
-            match self {
-                Self::Record(candidates) => {
-                    let key = candidates.iter().find_map(|field| {
-                        let offset = field_pos(buf, pos, field.slot)?;
-                        index_string(buf, offset).filter(|key| !key.is_empty())
-                    })?;
-                    Some((key, pos))
+        fn read(&self, buf: &[u8], pos: usize, ordinal: usize) -> Option<Vec<u8>> {
+            let number = |slot, width| match field_pos(buf, pos, slot) {
+                Some(offset) => read_int(buf, offset, width),
+                None => Some(0),
+            };
+            Some(match *self {
+                Self::String(slot) => {
+                    let bytes = string_bytes(buf, field_pos(buf, pos, slot)?)?;
+                    std::str::from_utf8(bytes).ok()?.as_bytes().to_vec()
                 }
-                Self::Pair {
-                    key_slot,
-                    key_kind,
+                Self::Int(slot) => number(slot, 4)?.to_string().into_bytes(),
+                Self::Timestamp(slot) => number(slot, 8)?.to_string().into_bytes(),
+                Self::Position => ordinal.to_string().into_bytes(),
+            })
+        }
+    }
+
+    struct IndexSource {
+        key: Key,
+        indirect_value_slot: Option<usize>,
+    }
+
+    impl IndexSource {
+        fn for_class(field: &str, ty: &str, fields: &[Field]) -> Result<Self> {
+            if is_key_value(ty) {
+                let pair = Pair::from_fields(ty, fields)?.context("unsupported dictionary key")?;
+                let key = match pair.key_kind {
+                    KeyKind::Utf8 => Key::String(pair.key_slot),
+                    KeyKind::U32 => Key::Int(pair.key_slot),
+                };
+                // 内联零值可省略整个 Value 槽，索引统一指向键值对表。
+                let indirect_value_slot =
+                    (!parse_kind(&pair.value.ty).0.is_inline()).then_some(pair.value.slot);
+                return Ok(Self {
+                    key,
                     indirect_value_slot,
-                } => {
-                    let key_pos = field_pos(buf, pos, *key_slot);
-                    let key = match key_kind {
-                        KeyKind::Utf8 => index_string(buf, key_pos?)?,
-                        KeyKind::U32 => match key_pos {
-                            Some(offset) => read_int(buf, offset, 4)?,
-                            None => 0,
-                        }
-                        .to_string(),
-                    };
-                    // 内联零值可省略整个 Value 槽，索引统一指向键值对表。
-                    let target = match indirect_value_slot {
-                        Some(slot) => read_table(buf, field_pos(buf, pos, *slot)?)?,
-                        None => pos,
-                    };
-                    Some((key, target))
-                }
+                });
             }
+            let key = if let Some(name) = record_key(field)? {
+                let f = fields
+                    .iter()
+                    .find(|f| f.name == name)
+                    .with_context(|| format!("missing index field {ty}.{name}"))?;
+                match f.ty.as_str() {
+                    "string" => Key::String(f.slot),
+                    "int" | "enum" => Key::Int(f.slot),
+                    "long" => Key::Timestamp(f.slot),
+                    other => anyhow::bail!("unsupported index field {ty}.{name}: {other}"),
+                }
+            } else {
+                Key::Position
+            };
+            Ok(Self {
+                key,
+                indirect_value_slot: None,
+            })
+        }
+
+        fn entry(&self, buf: &[u8], base: usize, i: usize) -> Option<(Vec<u8>, u32)> {
+            let pos = read_table(buf, base + 4 * i)?;
+            let key = self.key.read(buf, pos, i)?;
+            let offset = match self.indirect_value_slot {
+                Some(slot) => read_table(buf, field_pos(buf, pos, slot)?)?,
+                None => pos,
+            };
+            Some((key, u32::try_from(offset).ok()?))
         }
     }
 
-    pub fn build_containers(fbo: &[u8], schema: &TableSchema) -> Result<Vec<Container>> {
+    pub fn build_containers(
+        fbo: &[u8],
+        root: &str,
+        classes: &dtnext_data::schema::ClassSpecs,
+    ) -> Result<Vec<Container>> {
         let root_pos = root_table(fbo).context("invalid FBO root table")?;
-        let root_fields = schema
-            .tables
-            .get(&schema.root)
-            .with_context(|| format!("schema root {} not found", schema.root))?;
+        let root_fields = classes
+            .get(root)
+            .with_context(|| format!("schema root {root} not found"))?;
 
         let mut out = Vec::new();
         for field in root_fields {
@@ -189,27 +265,34 @@ mod containers {
                 field.name
             );
 
-            let fields = schema
-                .tables
+            if len == 0 {
+                continue;
+            }
+            let fields = classes
                 .get(ty)
                 .with_context(|| format!("{} references missing schema class {ty}", field.name))?;
-            let Some(source) = IndexSource::for_class(ty, fields)? else {
-                continue;
-            };
+            let source = IndexSource::for_class(&field.name, ty, fields)?;
             let mut entries = Vec::with_capacity(len);
             for i in 0..len {
-                let Some(elem_pos) = read_table(fbo, base + 4 * i) else {
-                    continue;
-                };
-                if let Some((key, offset)) = source.entry(fbo, elem_pos) {
-                    let offset = u32::try_from(offset).context("DPI1 record offset exceeds u32")?;
-                    entries.push((key.into_bytes(), offset));
-                }
+                entries.push(
+                    source
+                        .entry(fbo, base, i)
+                        .with_context(|| format!("invalid key or value at {}[{i}]", field.name))?,
+                );
             }
             entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            if !ty.starts_with("kvp__") {
+                if let Some(pair) = entries.windows(2).find(|w| w[0].0 == w[1].0) {
+                    anyhow::bail!(
+                        "duplicate key in {}: {:?}",
+                        field.name,
+                        std::str::from_utf8(&pair[0].0)?
+                    );
+                }
+            }
             out.push(Container {
                 field: field.name.clone(),
-                key_kind: source.key_kind(),
+                key_kind: source.key.kind(),
                 value_type: ty.to_string(),
                 entries,
             });
@@ -219,97 +302,85 @@ mod containers {
 
     pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<()> {
         let bytes = encode_index(&container.entries, container.key_kind, fbo_len as u64)?;
-        std::fs::write(out_path, bytes)?;
-        Ok(())
+        crate::update::write_atomic(out_path, &bytes)
     }
 }
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{anyhow, ensure, Context, Result};
-use dtnext_data::manifest::{PackageIndex, PackageManifest};
+use anyhow::{ensure, Context, Result};
+use dtnext_data::manifest::{PackageIndex, PackageManifest, PackageTable};
+use dtnext_data::schema::{resolve_table_layout, ClassSpecs};
 
-use crate::update;
+use crate::{tables::TableSchema, update};
 
-#[derive(Default)]
-pub(crate) struct IndexReport {
-    built: usize,
-    indexed: usize,
-    first_error: Option<anyhow::Error>,
+enum Schemas<'a> {
+    PerTable(&'a mut BTreeMap<String, TableSchema>),
+    Release(&'a mut ClassSpecs),
 }
 
-impl IndexReport {
-    // 独立索引命令保留可用表，发布候选包时要求所有 FBO 成功。
-    pub(crate) fn require_complete(self) -> Result<()> {
-        if let Some(error) = self.first_error {
-            return Err(error);
-        }
-        ensure!(self.indexed > 0, "no package indexes generated");
-        Ok(())
+fn index_table(
+    package: &Path,
+    table: &mut PackageTable,
+    root: &str,
+    classes: &mut ClassSpecs,
+) -> Result<()> {
+    let name = &table.name;
+    let fbo = fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
+    resolve_table_layout(name, &fbo, classes);
+    let containers = containers::build_containers(&fbo, root, classes)?;
+    let fbo_len = fbo.len();
+    drop(fbo);
+    let mut indexes = Vec::with_capacity(containers.len());
+    for container in containers {
+        let file = format!("index/{}.{}.idx", name, container.field);
+        containers::write_index(&container, fbo_len, &package.join(&file))?;
+        let extra = table
+            .indexes
+            .iter_mut()
+            .flatten()
+            .find(|previous| previous.field == container.field)
+            .map(|previous| std::mem::take(&mut previous.extra))
+            .unwrap_or_default();
+        indexes.push(PackageIndex {
+            field: container.field,
+            key_kind: Some(container.key_kind.name().to_owned()),
+            value_type: container.value_type,
+            count: Some(container.entries.len()),
+            file,
+            extra,
+        });
     }
+    table.indexes = (!indexes.is_empty()).then_some(indexes);
+    Ok(())
 }
 
-pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexReport> {
-    let mut manifest = PackageManifest::load(package)?;
-    let mut schemas = containers::load_schemas(schemas_dir)?;
+fn write_indexes(
+    package: &Path,
+    manifest: &mut PackageManifest,
+    mut schemas: Schemas<'_>,
+) -> Result<()> {
     fs::create_dir_all(package.join("index"))?;
-
-    let mut report = IndexReport::default();
     for table in manifest.tables.iter_mut().filter(|t| t.encoding() == "fbo") {
         let name = &table.name;
-        let Some(schema) = schemas.get_mut(name) else {
-            dtnext_log::diagnostic!("{name}: no schema, skipped");
-            report
-                .first_error
-                .get_or_insert_with(|| anyhow!("missing schema for {name}"));
-            continue;
-        };
-        let fbo =
-            fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
-        dtnext_data::schema::resolve_table_layout(name, &fbo, &mut schema.tables);
-        let containers = match containers::build_containers(&fbo, schema) {
-            Ok(c) => c,
-            Err(err) => {
-                dtnext_log::diagnostic!("{name}: index build failed: {err:#}");
-                report
-                    .first_error
-                    .get_or_insert_with(|| err.context(format!("invalid indexes for {name}")));
-                continue;
+        let (root, classes) = match &mut schemas {
+            Schemas::PerTable(all) => {
+                let schema = all
+                    .get_mut(name)
+                    .with_context(|| format!("missing schema for {name}"))?;
+                (schema.root.as_str(), &mut schema.tables)
+            }
+            Schemas::Release(classes) => {
+                let root = dtnext_data::tables::root_class(name)
+                    .with_context(|| format!("unknown FBO root for {name}"))?;
+                (root, &mut **classes)
             }
         };
-        let fbo_len = fbo.len();
-        drop(fbo);
-        let mut indexes = Vec::with_capacity(containers.len());
-        for container in containers {
-            if container.entries.is_empty() {
-                continue;
-            }
-            let file = format!("index/{}.{}.idx", name, container.field);
-            containers::write_index(&container, fbo_len, &package.join(&file))?;
-            let extra = table
-                .indexes
-                .iter_mut()
-                .flatten()
-                .find(|previous| previous.field == container.field)
-                .map(|previous| std::mem::take(&mut previous.extra))
-                .unwrap_or_default();
-            indexes.push(PackageIndex {
-                field: container.field,
-                key_kind: Some(container.key_kind.name().to_owned()),
-                value_type: container.value_type,
-                count: Some(container.entries.len()),
-                file,
-                extra,
-            });
-        }
-        report.built += 1;
-        report.indexed += usize::from(!indexes.is_empty());
-        table.indexes = (!indexes.is_empty()).then_some(indexes);
+        index_table(package, table, root, classes)
+            .with_context(|| format!("rebuild indexes for {}", table.name))?;
     }
-
-    let schema_file = "schema.json";
-    let (classes, enums) = containers::write_schema_json(&schemas, &package.join(schema_file))?;
 
     let (containers_total, entries_total) = manifest
         .tables
@@ -318,8 +389,28 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         .fold((0, 0), |(containers, entries), index| {
             (containers + 1, entries + index.count.unwrap_or(0))
         });
+    ensure!(containers_total > 0, "no package indexes generated");
     manifest.index_container_count = Some(containers_total);
     manifest.index_entry_count = Some(entries_total);
+    dtnext_log::diagnostic!("indexed: containers={containers_total} entries={entries_total}");
+    Ok(())
+}
+
+pub(crate) fn rebuild_indexes(
+    package: &Path,
+    manifest: &mut PackageManifest,
+    classes: &mut ClassSpecs,
+) -> Result<()> {
+    write_indexes(package, manifest, Schemas::Release(classes))
+}
+
+pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
+    let mut manifest = PackageManifest::load(package)?;
+    let mut schemas = containers::load_schemas(schemas_dir)?;
+    write_indexes(package, &mut manifest, Schemas::PerTable(&mut schemas))?;
+
+    let schema_file = "schema.json";
+    let (classes, enums) = containers::write_schema_json(&schemas, &package.join(schema_file))?;
     let schema = manifest.schema.get_or_insert_with(Default::default);
     schema.file = Some(schema_file.to_owned());
     schema.classes = Some(classes);
@@ -331,15 +422,5 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         &package.join("manifest.json"),
         &serde_json::to_vec_pretty(&indexed)?,
     )?;
-    let skipped = manifest.tables.len() - report.built;
-    dtnext_log::diagnostic!(
-        "indexed: tables={} containers={} entries={} skipped={} schema_classes={} schema_enums={}",
-        report.indexed,
-        containers_total,
-        entries_total,
-        skipped,
-        classes,
-        enums
-    );
-    Ok(report)
+    Ok(())
 }

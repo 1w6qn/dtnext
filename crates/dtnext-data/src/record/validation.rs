@@ -106,7 +106,7 @@ impl JsonValidator<'_> {
             Kind::Bool => value_ref.bool().is_some(),
             Kind::F32 => value_ref.f32().is_some(),
             Kind::F64 => value_ref.f64().is_some(),
-            Kind::Int(width) => value_ref.i64(ty, width).is_some(),
+            Kind::Int(integer) => value_ref.i64(integer).is_some(),
             Kind::Table => {
                 let class = class
                     .and_then(|name| self.schema.class(name))

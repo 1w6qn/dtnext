@@ -65,8 +65,8 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     let levels = gamedata::player_levels(package);
     let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.ap(1)) else { return Ok(()) };
     let Some(data) = gamedata::root(package) else { return Ok(()) };
-    let Some((gold, shards)) = data.native_enum_i32("InitPlayerGold")
-        .zip(data.native_enum_i32("InitPlayerDiamondShard"))
+    let Some((gold, shards)) = data.native_i64("InitPlayerGold")
+        .zip(data.native_i64("InitPlayerDiamondShard"))
         .filter(|&(gold, shards)| gold >= 0 && shards >= 0)
     else { return Ok(()) };
     let Some(list) = data.list("InitCharIdList") else { return Ok(()) };

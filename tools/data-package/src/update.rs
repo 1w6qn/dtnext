@@ -22,6 +22,7 @@ use serde_json::Value;
 
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 256 * 1024 * 1024;
+const SCHEMA_RESOLUTION: &str = "fbo_index_v2";
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]

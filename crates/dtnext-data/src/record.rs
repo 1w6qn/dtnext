@@ -14,7 +14,7 @@ pub(crate) use validation::validate_json_record;
 use crate::fbo::{
     field_pos, read_int, read_table, string_bytes, u16le, vector_layout, vtable, word,
 };
-use crate::schema::{ClassDef, FieldType, Kind, Schema, SchemaField};
+use crate::schema::{ClassDef, FieldType, Integer, Kind, Schema, SchemaField};
 
 const JSON_MAX_DEPTH: usize = 40;
 const JSON_MAX_VALUES: usize = 1_000_000;
@@ -116,7 +116,7 @@ impl<'a> Record<'a> {
     pub fn i64(&self, name: &str) -> Option<i64> {
         let (value, field) = self.field_value(name)?;
         match field.kind {
-            FieldType::Scalar(Kind::Int(width)) => value.i64(&field.ty, width),
+            FieldType::Scalar(Kind::Int(integer)) => value.i64(integer),
             _ => None,
         }
     }
@@ -184,11 +184,11 @@ impl<'a> Record<'a> {
 
     pub fn native_i64(&self, name: &str) -> Option<i64> {
         let field = self.class.field(name)?;
-        let FieldType::Scalar(Kind::Int(width)) = field.kind else {
+        let FieldType::Scalar(Kind::Int(integer)) = field.kind else {
             return None;
         };
-        match self.native_scalar(field, usize::from(width))? {
-            Some(value) => value.i64(&field.ty, width),
+        match self.native_scalar(field, integer.width())? {
+            Some(value) => value.i64(integer),
             None => Some(0),
         }
     }
@@ -220,7 +220,7 @@ impl<'a> Record<'a> {
             Some(name) => Some(self.schema.class(name)?),
             None => None,
         };
-        value.list(kind, field.element_type(), class, self.schema)
+        value.list(kind, class, self.schema)
     }
 
     /// FBO 用单字段包装表保存每一行，自定义 JSON 直接使用二维数组。
@@ -233,8 +233,7 @@ impl<'a> Record<'a> {
             Some(name) => Some(self.schema.class(name)?),
             None => None,
         };
-        let ty = field.element_type();
-        let outer = value.list(Kind::Table, ty, None, self.schema)?;
+        let outer = value.list(Kind::Table, None, self.schema)?;
         (0..outer.len())
             .map(|i| {
                 let row = match outer.elem(i)? {
@@ -256,7 +255,7 @@ impl<'a> Record<'a> {
                         }
                     }
                 };
-                row.list(kind, ty, class, self.schema)
+                row.list(kind, class, self.schema)
             })
             .collect()
     }
@@ -313,10 +312,7 @@ enum ListSource<'a> {
         len: usize,
         stride: usize,
     },
-    Json {
-        values: &'a [Value],
-        ty: &'a str,
-    },
+    Json(&'a [Value]),
 }
 
 #[derive(Clone, Copy)]
@@ -367,7 +363,7 @@ impl<'a> List<'a> {
             Kind::Str | Kind::Table | Kind::F32 => 4,
             Kind::Bool => 1,
             Kind::F64 => 8,
-            Kind::Int(width) => usize::from(width),
+            Kind::Int(integer) => integer.width(),
             Kind::Unknown => return None,
         };
         let (len, start) = vector_layout(buf, pos, stride)?;
@@ -388,7 +384,7 @@ impl<'a> List<'a> {
         match self.source {
             ListSource::Empty => 0,
             ListSource::FlatBuffer { len, .. } => len,
-            ListSource::Json { values, .. } => values.len(),
+            ListSource::Json(values) => values.len(),
         }
     }
 
@@ -413,7 +409,7 @@ impl<'a> List<'a> {
                     pos: start + i * stride,
                 })
             }
-            ListSource::Json { values, .. } => Some(ValueRef::Json(values.get(i)?)),
+            ListSource::Json(values) => Some(ValueRef::Json(values.get(i)?)),
         }
     }
 
@@ -429,15 +425,10 @@ impl<'a> List<'a> {
     }
 
     pub fn i64(&self, i: usize) -> Option<i64> {
-        let Kind::Int(width) = self.kind else {
+        let Kind::Int(integer) = self.kind else {
             return None;
         };
-        let ty = match self.source {
-            ListSource::Empty => return None,
-            ListSource::FlatBuffer { .. } => "",
-            ListSource::Json { ty, .. } => ty,
-        };
-        self.elem(i)?.i64(ty, width)
+        self.elem(i)?.i64(integer)
     }
 
     pub fn f32(&self, i: usize) -> Option<f32> {
@@ -473,11 +464,29 @@ impl<'a> ValueRef<'a> {
         }
     }
 
-    fn i64(self, ty: &str, width: u8) -> Option<i64> {
-        match self {
-            Self::FlatBuffer { buf, pos } => read_int(buf, pos, width),
-            Self::Json(value) => json_int(value, ty, width),
-        }
+    fn i64(self, integer: Integer) -> Option<i64> {
+        use Integer::{Signed, Unsigned};
+        Some(match self {
+            Self::FlatBuffer { buf, pos } => match integer {
+                Signed(width) => read_int(buf, pos, width)?,
+                Unsigned(1) => i64::from(*buf.get(pos)?),
+                Unsigned(2) => i64::from(u16le(buf, pos)?),
+                Unsigned(4) => i64::from(u32::from_le_bytes(word(buf, pos)?)),
+                Unsigned(8) => i64::try_from(u64::from_le_bytes(word(buf, pos)?)).ok()?,
+                _ => return None,
+            },
+            Self::Json(value) => match integer {
+                Signed(1) => i8::try_from(value.as_i64()?).ok()?.into(),
+                Signed(2) => i16::try_from(value.as_i64()?).ok()?.into(),
+                Signed(4) => i32::try_from(value.as_i64()?).ok()?.into(),
+                Signed(8) => value.as_i64()?,
+                Unsigned(1) => u8::try_from(value.as_u64()?).ok()?.into(),
+                Unsigned(2) => u16::try_from(value.as_u64()?).ok()?.into(),
+                Unsigned(4) => u32::try_from(value.as_u64()?).ok()?.into(),
+                Unsigned(8) => i64::try_from(value.as_u64()?).ok()?,
+                _ => return None,
+            },
+        })
     }
 
     fn f32(self) -> Option<f32> {
@@ -504,46 +513,17 @@ impl<'a> ValueRef<'a> {
         }
     }
 
-    fn list(
-        self,
-        kind: Kind,
-        ty: &'a str,
-        class: Option<&'a ClassDef>,
-        schema: &'a Schema,
-    ) -> Option<List<'a>> {
+    fn list(self, kind: Kind, class: Option<&'a ClassDef>, schema: &'a Schema) -> Option<List<'a>> {
         match self {
             Self::FlatBuffer { buf, pos } => {
                 List::from_vector(buf, read_table(buf, pos)?, kind, class, schema)
             }
             Self::Json(value) => Some(List {
-                source: ListSource::Json {
-                    values: value.as_array()?,
-                    ty,
-                },
+                source: ListSource::Json(value.as_array()?),
                 kind,
                 class,
                 schema,
             }),
         }
     }
-}
-
-fn json_int(value: &Value, ty: &str, width: u8) -> Option<i64> {
-    // Match the signed i64 interpretation of the underlying FlatBuffers bits.
-    Some(match ty {
-        "ubyte" | "uint8" => u8::try_from(value.as_u64()?).ok()? as i8 as i64,
-        "ushort" | "uint16" => u16::try_from(value.as_u64()?).ok()? as i16 as i64,
-        "uint" | "uint32" => u32::try_from(value.as_u64()?).ok()? as i32 as i64,
-        "ulong" | "uint64" => value.as_u64()? as i64,
-        _ => {
-            let number = value.as_i64()?;
-            match width {
-                1 => i8::try_from(number).ok()? as i64,
-                2 => i16::try_from(number).ok()? as i64,
-                4 => i32::try_from(number).ok()? as i64,
-                8 => number,
-                _ => return None,
-            }
-        }
-    })
 }

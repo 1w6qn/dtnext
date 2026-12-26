@@ -9,13 +9,26 @@ mod layout;
 pub use layout::resolve_table_layout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integer {
+    Signed(u8),
+    Unsigned(u8),
+}
+
+impl Integer {
+    pub fn width(self) -> usize {
+        match self {
+            Self::Signed(width) | Self::Unsigned(width) => width.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Str,
     Bool,
     F32,
     F64,
-    /// 整数，参数为字节宽度（1/2/4/8）。
-    Int(u8),
+    Int(Integer),
     Table,
     Unknown,
 }
@@ -144,7 +157,7 @@ pub struct Schema {
     declared_enum_count: usize,
 }
 
-pub type ClassSpecs = HashMap<String, Vec<FieldSpec>>;
+pub type ClassSpecs = BTreeMap<String, Vec<FieldSpec>>;
 
 #[derive(Default, serde::Deserialize)]
 pub(crate) struct SchemaDoc {
@@ -254,10 +267,14 @@ pub fn parse_kind(ty: &str) -> (FieldType, Option<String>) {
         "bool" => Kind::Bool,
         "float" => Kind::F32,
         "double" => Kind::F64,
-        "byte" | "int8" | "ubyte" | "uint8" => Kind::Int(1),
-        "short" | "int16" | "ushort" | "uint16" => Kind::Int(2),
-        "int" | "enum" | "uint" | "int32" | "uint32" => Kind::Int(4),
-        "long" | "ulong" | "int64" | "uint64" => Kind::Int(8),
+        "byte" | "int8" => Kind::Int(Integer::Signed(1)),
+        "short" | "int16" => Kind::Int(Integer::Signed(2)),
+        "int" | "enum" | "int32" => Kind::Int(Integer::Signed(4)),
+        "long" | "int64" => Kind::Int(Integer::Signed(8)),
+        "ubyte" | "uint8" => Kind::Int(Integer::Unsigned(1)),
+        "ushort" | "uint16" => Kind::Int(Integer::Unsigned(2)),
+        "uint" | "uint32" => Kind::Int(Integer::Unsigned(4)),
+        "ulong" | "uint64" => Kind::Int(Integer::Unsigned(8)),
         _ if elem.starts_with("clz_") || elem.contains("__") => Kind::Table,
         _ => Kind::Unknown,
     };

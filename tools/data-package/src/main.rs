@@ -102,7 +102,7 @@ enum Cmd {
         #[arg(long)]
         game_dir: PathBuf,
     },
-    /// Rebuild rule type declarations in a verified, already decoded release. Never changes the original or current.
+    /// 从已校验的发行包和同版客户端重建字段声明与所有索引，生成独立发行包，保留原件和当前选择。
     ReindexRelease {
         #[arg(long)]
         root: PathBuf,
@@ -287,7 +287,7 @@ fn main_inner() -> Result<()> {
             json,
         })
         .map(|_| ()),
-        Cmd::Index { package, schemas } => package::index_package(&package, &schemas).map(|_| ()),
+        Cmd::Index { package, schemas } => package::index_package(&package, &schemas),
         Cmd::Extract {
             input,
             output,
