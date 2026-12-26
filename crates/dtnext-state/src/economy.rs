@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-use crate::{slots::Val, PlayerState};
+use crate::{slots::Val, PlayerState, Replacement};
 
 macro_rules! wallet_currencies {
     ($($currency:ident => $field:literal),+ $(,)?) => {
@@ -132,6 +132,6 @@ impl PlayerState {
     /// 仅供恢复、种子和导入使用。业务写入仍走钱包与库存接口。
     pub fn restore_partition(&mut self, key: &str, value: Value) -> Result<bool> {
         Self::validate_restored_partition(key, &value)?;
-        self.replace_partition(key, serde_json::to_vec(&value)?)
+        self.replace_partition(key, serde_json::to_vec(&value)?, Replacement::Restore)
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::slots::{Obj, Val};
-use crate::{DeletedValue, Partition, PlayerState, Raw, EXT_PARTITION};
+use crate::{DeletedValue, Partition, PendingModification, PlayerState, Raw, Replacement, EXT_PARTITION};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
@@ -136,8 +136,8 @@ impl PlayerState {
         let Some(removed) = part.tree_mut()?.remove_at(rest) else {
             return Ok(false);
         };
-        part.persist_dirty = true;
-        if record_delta && part.key.name != EXT_PARTITION {
+        let public = self.record_write(idx).is_some();
+        if record_delta && public {
             let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
             if !self.deleted.iter().any(|deleted| deleted.path == full) {
                 let object = match removed {
@@ -147,10 +147,6 @@ impl PlayerState {
                 self.deleted.push(DeletedValue { path: full, object });
             }
         }
-        if part.key.name != EXT_PARTITION {
-            self.invalidate_public();
-        }
-        self.version += 1;
         Ok(true)
     }
 
@@ -266,7 +262,7 @@ impl PlayerState {
         ensure_unowned_write(path)?;
         let value = value.borrow();
         if let [key] = path {
-            return self.replace_partition(key, serde_json::to_vec(value)?);
+            return self.replace_partition(key, serde_json::to_vec(value)?, Replacement::Online);
         }
         self.set_leaf(path, Val::from_json(value)?)
     }
@@ -283,7 +279,7 @@ impl PlayerState {
         let Some((&key, parents)) = rest.split_last() else {
             let mut bytes = Vec::new();
             next.encode(&mut bytes);
-            return self.replace_partition(head, bytes);
+            return self.replace_partition(head, bytes, Replacement::Online);
         };
         let idx = self.ensure_partition(head)?;
         let part = &mut self.parts[idx];
@@ -292,28 +288,33 @@ impl PlayerState {
             return Ok(false);
         }
         part.tree_mut()?.set_at(parents, key, next)?;
-        self.mark_dirty(idx, rest);
+        if let Some(modified) = self.record_write(idx) {
+            modified.extend(std::iter::once_with(|| rest.iter().map(|key| (*key).to_owned()).collect()));
+        }
         Ok(true)
     }
 
-    pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>) -> Result<bool> {
+    pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>, mode: Replacement) -> Result<bool> {
         let previous_len = self.parts.len();
         let idx = self.ensure_partition(key)?;
         let part = &mut self.parts[idx];
         // 新槽的空对象只是占位，不能把从缺席到 {} 的写入或 WAL 重放判为同值。
         let unchanged = idx < previous_len && match &part.raw {
-            Some(Raw::Shared(buffer, range)) => buffer[range.clone()] == bytes,
-            Some(Raw::Owned(old)) => old.as_slice() == bytes,
             Some(Raw::Packed { json_len, .. }) if *json_len != bytes.len() => false,
-            _ => part.encoded() == bytes,
+            _ => part.encoded_view().as_ref() == bytes,
         };
         if unchanged {
             return Ok(false);
         }
+        if idx < previous_len && key != EXT_PARTITION && matches!(mode, Replacement::Online) {
+            part.collect_deletions(&bytes, &mut self.deleted)?;
+        }
         part.tree = None;
         part.size_hint = bytes.len();
         part.raw = Some(Raw::Owned(Arc::new(bytes)));
-        self.mark_dirty(idx, &[]);
+        if let Some(modified) = self.record_write(idx) {
+            *modified = PendingModification::Whole;
+        }
         Ok(true)
     }
 
@@ -331,9 +332,6 @@ impl PlayerState {
         let mut part = Partition::new(key.to_string(), None);
         part.tree = Some(Arc::new(Obj::empty()));
         self.parts.push(part);
-        if key != EXT_PARTITION {
-            self.invalidate_public();
-        }
         Ok(idx)
     }
 }

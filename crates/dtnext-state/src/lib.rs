@@ -108,6 +108,28 @@ struct PartitionKey {
     json: Vec<u8>,
 }
 
+enum Replacement {
+    Online,
+    Restore,
+}
+
+#[derive(Clone)]
+enum PendingModification {
+    Clean,
+    Paths(Vec<Vec<String>>),
+    Whole,
+}
+
+impl PendingModification {
+    fn extend(&mut self, paths: impl IntoIterator<Item = Vec<String>>) {
+        match self {
+            Self::Clean => *self = Self::Paths(paths.into_iter().collect()),
+            Self::Paths(pending) => pending.extend(paths),
+            Self::Whole => {}
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Partition {
     key: Arc<PartitionKey>,
@@ -116,10 +138,7 @@ struct Partition {
     tree: Option<Arc<Obj>>,
     /// 最近一次原始表示的长度，仅用于编码缓冲区预分配。
     size_hint: usize,
-    dirty: bool,
-    /// 整个分区都变了（无法按路径投影），delta 里下发完整分区。
-    whole: bool,
-    paths: Vec<Vec<String>>,
+    modified: PendingModification,
     /// 自上次落库以来被修改（与 delta 脏位分离：delta 每次响应后清空）。
     persist_dirty: bool,
 }
@@ -131,9 +150,7 @@ impl Partition {
             size_hint: raw.as_ref().map_or(2, Raw::size_hint),
             raw,
             tree: None,
-            dirty: false,
-            whole: false,
-            paths: Vec::new(),
+            modified: PendingModification::Clean,
             persist_dirty: false,
         }
     }
@@ -152,6 +169,15 @@ impl Partition {
         let mut out = Vec::with_capacity(self.size_hint);
         self.write_into(&mut out);
         out
+    }
+
+    fn encoded_view(&self) -> std::borrow::Cow<'_, [u8]> {
+        use std::borrow::Cow;
+        match &self.raw {
+            Some(Raw::Shared(buffer, range)) => Cow::Borrowed(&buffer[range.clone()]),
+            Some(Raw::Owned(bytes)) => Cow::Borrowed(bytes),
+            _ => Cow::Owned(self.encoded()),
+        }
     }
 
     fn tree_ref(&mut self) -> Result<&Arc<Obj>> {
@@ -225,15 +251,18 @@ impl PlayerState {
                 .transpose()?.map(Arc::new);
             values.push(DeletedValue { path, object });
         }
+        let mut pending = Vec::with_capacity(modified.len());
         for (key, paths) in modified {
             anyhow::ensure!(key != EXT_PARTITION, "invalid pending delta partition");
             let &idx = self.index.get(&key).ok_or_else(|| anyhow!("missing pending delta partition {key}"))?;
-            // 快照已保存终态，恢复客户端投递标记不应再次触发落库。
-            let part = &mut self.parts[idx];
-            part.dirty = true;
+            pending.push((idx, paths));
+        }
+        // 快照已保存终态，全部解析成功后只恢复客户端投递标记。
+        for (idx, paths) in pending {
+            let modified = &mut self.parts[idx].modified;
             match paths {
-                Some(paths) => part.paths.extend(paths),
-                None => part.whole = true,
+                Some(paths) => modified.extend(paths),
+                None => *modified = PendingModification::Whole,
             }
         }
         self.deleted.extend(values);
@@ -242,8 +271,12 @@ impl PlayerState {
 
     pub fn encode_pending_delta(&self) -> Result<Option<Vec<u8>>> {
         let modified: Vec<_> = self.parts.iter()
-            .filter(|part| part.dirty && part.key.name != EXT_PARTITION)
-            .map(|part| (&part.key.name, (!part.whole).then_some(&part.paths)))
+            .filter(|part| part.key.name != EXT_PARTITION)
+            .filter_map(|part| match &part.modified {
+                PendingModification::Clean => None,
+                PendingModification::Paths(paths) => Some((&part.key.name, Some(paths))),
+                PendingModification::Whole => Some((&part.key.name, None)),
+            })
             .collect();
         if modified.is_empty() && self.deleted.is_empty() {
             return Ok(None);
@@ -328,11 +361,6 @@ impl PlayerState {
         self.client_stamp.get_or_insert_with(|| ClientStamp(Arc::new(()))).clone()
     }
 
-    fn invalidate_public(&mut self) {
-        self.client_stamp = None;
-        self.cached_user_bytes = None;
-    }
-
     /// 释放派生缓存和解析树，保留分区内容、版本及两类脏位。
     pub fn compact_memory(&mut self) {
         self.cached_user_bytes = None;
@@ -381,7 +409,7 @@ impl PlayerState {
         }
         if pending.is_empty() { return Ok(0); }
 
-        let whole = part.whole;
+        let whole = matches!(part.modified, PendingModification::Whole);
         let chars = part.tree_mut()?.child_mut("chars").expect("prepared building chars");
         let mut dirty = Vec::new();
         let mut advanced = 0;
@@ -397,11 +425,9 @@ impl PlayerState {
                 }
             }
         }
-        part.paths.extend(dirty);
-        part.dirty = true;
-        part.persist_dirty = true;
-        self.invalidate_public();
-        self.version += 1;
+        if let Some(modified) = self.record_write(idx) {
+            modified.extend(dirty);
+        }
         Ok(advanced)
     }
 
@@ -423,7 +449,7 @@ impl PlayerState {
         };
         if ch_value.is_none() && group_value.is_none() { return Ok(favor); }
 
-        let whole = part.whole;
+        let whole = matches!(part.modified, PendingModification::Whole);
         let tree = part.tree_mut()?;
         let mut dirty = Vec::new();
         for (section, id, value) in [("chars", inst, ch_value), ("charGroup", char_id, group_value)] {
@@ -435,47 +461,35 @@ impl PlayerState {
                 }
             }
         }
-        part.paths.extend(dirty);
-        part.dirty = true;
-        part.persist_dirty = true;
-        self.invalidate_public();
-        self.version += 1;
+        if let Some(modified) = self.record_write(idx) {
+            modified.extend(dirty);
+        }
         Ok(favor)
     }
 
-    /// 提升 delta 粒度，写入时已经更新过版本。
+    /// 仅提升客户端投递粒度，允许在批量写入前调用。
     pub fn mark_partition_whole(&mut self, key: &str) -> bool {
         let Some(&idx) = self.index.get(key) else {
             return false;
         };
-        let part = &mut self.parts[idx];
-        part.persist_dirty = true;
-        if part.key.name == EXT_PARTITION {
+        if key == EXT_PARTITION {
             return false;
         }
-        part.dirty = true;
-        part.whole = true;
-        self.invalidate_public();
+        self.parts[idx].modified = PendingModification::Whole;
         true
     }
 
-    // 空路径表示整个分区。
-    fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
+    /// 每次实际写入只记一次版本，只有公开分区参与客户端投递。
+    fn record_write(&mut self, idx: usize) -> Option<&mut PendingModification> {
+        self.version += 1;
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
         if part.key.name == EXT_PARTITION {
-            self.version += 1;
-            return;
+            return None;
         }
-        part.dirty = true;
-        if segments.is_empty() {
-            part.whole = true;
-        } else if !part.whole {
-            part.paths
-                .push(segments.iter().map(|seg| (*seg).to_string()).collect());
-        }
-        self.invalidate_public();
-        self.version += 1;
+        self.client_stamp = None;
+        self.cached_user_bytes = None;
+        Some(&mut part.modified)
     }
 }
 

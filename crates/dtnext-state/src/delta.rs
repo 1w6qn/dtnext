@@ -1,59 +1,76 @@
 use super::slots::{write_i64, DeltaNode, Obj, Val};
 use super::snapshot::{CHAR_ROTATION, CLIENT_PRESET_RANDOM, STORED_PRESET_RANDOM};
-use super::{DeletedValue, PlayerState, EXT_PARTITION};
+use super::{DeletedValue, Partition, PendingModification, PlayerState, Replacement, EXT_PARTITION};
 use std::sync::Arc;
 
 const BUILDING_FIELDS: &[&[&str]] = &[&["building"], &["event", "building"]];
 
+impl Partition {
+    // 客户端递归合并 modified，写入完整对象也需要显式删除旧对象独有的键。
+    pub(super) fn collect_deletions(&self, next: &[u8], deleted: &mut Vec<DeletedValue>) -> anyhow::Result<()> {
+        if !next.trim_ascii_start().starts_with(b"{") {
+            return Ok(());
+        }
+        let parsed;
+        let before = if let Some(tree) = &self.tree {
+            tree.as_ref()
+        } else {
+            let bytes = self.encoded_view();
+            if !bytes.trim_ascii_start().starts_with(b"{") {
+                return Ok(());
+            }
+            parsed = Obj::parse_object(&bytes)?;
+            &parsed
+        };
+        let mut missing = Vec::new();
+        missing_children(before, &Obj::parse_object(next)?, &mut vec![self.key.name.clone()], &mut missing);
+        deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        Ok(())
+    }
+}
+
 impl PlayerState {
     /// 整档替换后客户端仍持有旧档。只准备投递标记，不改变待提交的快照。
     pub fn prepare_replacement_delta(&mut self, previous: &Self) -> anyhow::Result<()> {
-        self.deleted.extend(previous.deleted.iter().cloned());
-        let mut missing = Vec::new();
+        let mut whole = Vec::new();
+        let mut deleted = previous.deleted.clone();
         for old in previous.parts.iter().filter(|p| p.key.name != EXT_PARTITION) {
             let key = &old.key.name;
-            let before = old.encoded();
-            let after = if let Some(&index) = self.index.get(key) {
-                let part = &mut self.parts[index];
-                let after = part.encoded();
-                let changed = before != after;
-                if changed || old.dirty {
-                    part.dirty = true;
-                    part.whole = true;
+            if let Some(&index) = self.index.get(key) {
+                let part = &self.parts[index];
+                if !old.shares_content(part) {
+                    let after = part.encoded_view();
+                    if old.encoded_view() != after {
+                        old.collect_deletions(&after, &mut deleted)?;
+                        whole.push(index);
+                        continue;
+                    }
                 }
-                if !changed { continue; }
-                after
+                if !matches!(old.modified, PendingModification::Clean) {
+                    whole.push(index);
+                }
             } else {
                 // deleted 在分区内列出键名，整区消失时清空旧对象。
-                b"{}".to_vec()
-            };
-            if before.trim_ascii_start().starts_with(b"{") && after.trim_ascii_start().starts_with(b"{") {
-                missing_children(&Obj::parse_object(&before)?, &Obj::parse_object(&after)?,
-                    &mut vec![key.clone()], &mut missing);
+                old.collect_deletions(b"{}", &mut deleted)?;
             }
         }
-        self.deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        self.deleted.extend(deleted);
+        for index in whole {
+            self.parts[index].modified = PendingModification::Whole;
+        }
         for part in &mut self.parts {
             if part.key.name != EXT_PARTITION && !previous.index.contains_key(&part.key.name) {
-                part.dirty = true;
-                part.whole = true;
+                part.modified = PendingModification::Whole;
             }
         }
         Ok(())
     }
 
-    /// 在线导入一整个分区时，客户端合并 modified 后还需删除旧对象里缺失的键。
     pub fn import_partition_with_delta(&mut self, key: &str, value: serde_json::Value) -> anyhow::Result<()> {
         anyhow::ensure!(key != EXT_PARTITION && value.is_object(), "invalid public partition");
-        let Some(&index) = self.index.get(key) else {
-            anyhow::bail!("missing partition {key}");
-        };
-        let before = Arc::clone(self.parts[index].tree_ref()?);
-        self.restore_partition(key, value)?;
-        let after = self.parts[index].tree_ref()?;
-        let mut missing = Vec::new();
-        missing_children(&before, after, &mut vec![key.to_owned()], &mut missing);
-        self.deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        anyhow::ensure!(self.index.contains_key(key), "missing partition {key}");
+        Self::validate_restored_partition(key, &value)?;
+        self.replace_partition(key, serde_json::to_vec(&value)?, Replacement::Online)?;
         Ok(())
     }
 
@@ -63,7 +80,8 @@ impl PlayerState {
     }
 
     pub fn take_delta_json_with_forced(&mut self, forced: &[&[&str]]) -> Option<String> {
-        if forced.is_empty() && self.deleted.is_empty() && !self.parts.iter().any(|part| part.dirty)
+        if forced.is_empty() && self.deleted.is_empty()
+            && self.parts.iter().all(|part| matches!(part.modified, PendingModification::Clean))
         {
             return None;
         }
@@ -96,7 +114,7 @@ impl PlayerState {
             };
             let part = &mut self.parts[index];
             // 整分区已覆盖该路径的所有子字段。
-            if part.whole {
+            if matches!(part.modified, PendingModification::Whole) {
                 continue;
             }
             let mut full: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
@@ -145,20 +163,15 @@ impl PlayerState {
             return None;
         }
         let mut reusable = true;
-        for part in self.parts.iter().filter(|part| part.dirty) {
-            match part.key.name.as_str() {
-                "building" | EXT_PARTITION => {}
-                "event" => {
-                    if part.whole
-                        || part
-                            .paths
-                            .iter()
-                            .any(|path| !matches!(path.as_slice(), [key] if key == "building"))
-                    {
+        for part in &self.parts {
+            match (part.key.name.as_str(), &part.modified) {
+                (_, PendingModification::Clean) | ("building" | EXT_PARTITION, _) => {}
+                (_, PendingModification::Whole) => return None,
+                ("event", PendingModification::Paths(paths)) => {
+                    if paths.iter().any(|path| !matches!(path.as_slice(), [key] if key == "building")) {
                         return None;
                     }
                 }
-                _ if part.whole => return None,
                 _ => reusable = false,
             }
         }
@@ -170,16 +183,19 @@ impl PlayerState {
     fn dirty_entries(&mut self, exclude: &[&str]) -> DeltaNode {
         let mut node = DeltaNode::default();
         for part in &mut self.parts {
-            if !part.dirty || part.key.name == EXT_PARTITION || exclude.contains(&part.key.name.as_str()) {
+            if part.key.name == EXT_PARTITION || exclude.contains(&part.key.name.as_str()) {
                 continue;
             }
-            if part.whole {
-                let bytes = part.client_encoded();
-                node.insert([part.key.name.clone()], bytes);
-                continue;
-            }
+            let paths = match &mut part.modified {
+                PendingModification::Clean => continue,
+                PendingModification::Whole => {
+                    let bytes = part.client_encoded();
+                    node.insert([part.key.name.clone()], bytes);
+                    continue;
+                }
+                PendingModification::Paths(paths) => std::mem::take(paths),
+            };
             let section = part.key.name.clone();
-            let paths = std::mem::take(&mut part.paths);
             let Ok(tree) = part.tree_ref() else { continue };
             let mut fields = paths.into_iter().filter_map(|segments| {
                 tree.value_bytes(&segments).map(|bytes| (segments, bytes))
@@ -279,9 +295,7 @@ impl PlayerState {
 
     fn clear_modified(&mut self) {
         for part in &mut self.parts {
-            part.dirty = false;
-            part.whole = false;
-            part.paths.clear();
+            part.modified = PendingModification::Clean;
         }
     }
 
