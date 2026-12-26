@@ -77,7 +77,7 @@ impl ShardWorker {
     pub(super) fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, now: i64) -> ShardResult {
         let ids = self.unconfirmed_ids(uid, now)?;
         let list = serde_json::to_vec(&ids)?;
-        let part = self.take_player_delta_part(uid);
+        let part = self.take_player_delta_part(uid)?;
         tracing::info!(uid, count = ids.len(), "pay getUnconfirmedOrderIdList");
         Ok(ShardReply::plain(response::pay_get_unconfirmed_order_id_list_body(
             &list,

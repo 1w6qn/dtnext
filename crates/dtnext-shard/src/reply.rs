@@ -37,11 +37,7 @@ impl ShardReply {
 }
 
 impl ShardWorker {
-    pub(super) fn take_player_delta_part(&mut self, uid: &str) -> String {
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.take_delta_part()
+    pub(super) fn take_player_delta_part(&mut self, uid: &str) -> ShardResult<String> {
+        Ok(self.player_mut(uid).map_err(anyhow_to_shard)?.take_delta_part())
     }
 }

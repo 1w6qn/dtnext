@@ -78,7 +78,7 @@ impl ShardWorker {
                 extra: None,
                 hunt: entry.act24_id.map(|_| std::array::from_fn(|_| b"[]".to_vec())),
             };
-            let delta = self.take_player_delta_part(uid);
+            let delta = self.take_player_delta_part(uid)?;
             Ok(ShardReply::plain(reply.body(None, &delta)))
         }
     }
@@ -127,9 +127,13 @@ impl ShardWorker {
         messages
     }
 
-    pub(super) fn quest_reply_delta<'a>(&mut self, uid: &str, cached: Option<&'a str>) -> std::borrow::Cow<'a, str> {
-        let player = self.players.get_mut(uid).expect("quest player was loaded");
-        cached
+    pub(super) fn quest_reply_delta<'a>(
+        &mut self,
+        uid: &str,
+        cached: Option<&'a str>,
+    ) -> ShardResult<std::borrow::Cow<'a, str>> {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let part = cached
             .filter(|delta| {
                 dtnext_json::from_str::<Value>(delta).is_ok_and(|body| {
                     receipt::cached_delta_current(&mut player.player, &body["playerDataDelta"])
@@ -137,7 +141,8 @@ impl ShardWorker {
             })
             .and_then(player::delta_fields_from_envelope)
             .map(std::borrow::Cow::Borrowed)
-            .unwrap_or_else(|| std::borrow::Cow::Owned(player.take_delta_part()))
+            .unwrap_or_else(|| std::borrow::Cow::Owned(player.take_delta_part()));
+        Ok(part)
     }
 
     pub(super) fn quest_continue_reply(
@@ -148,7 +153,7 @@ impl ShardWorker {
         cached_delta: Option<&str>,
     ) -> ShardResult {
         let reply = FinishReply::continuation(battle_id, ap_fail_return)?;
-        let part = self.quest_reply_delta(uid, cached_delta);
+        let part = self.quest_reply_delta(uid, cached_delta)?;
         Ok(ShardReply::plain(reply.body(None, &part)))
     }
 }

@@ -156,7 +156,7 @@ impl ShardWorker {
                 "quest battleFinish"
             );
         }
-        let part = self.take_player_delta_part(uid);
+        let part = self.take_player_delta_part(uid)?;
         Ok(ShardReply::plain(reply.body(push.as_deref(), &part)))
     }
 }

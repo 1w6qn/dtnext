@@ -123,7 +123,7 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            let delta = self.take_player_delta_part(uid);
+            let delta = self.take_player_delta_part(uid)?;
             return Ok(ShardReply::plain(FinishFields::rejected().campaign_body(
                 b"[]", 0, 0, None, delta.as_bytes(),
             )));
@@ -214,7 +214,7 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            let delta = self.take_player_delta_part(uid);
+            let delta = self.take_player_delta_part(uid)?;
             return Ok(ShardReply::plain(FinishFields::rejected().paradox_body(
                 None, delta.as_bytes(),
             )));

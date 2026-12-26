@@ -73,7 +73,7 @@ impl ShardWorker {
             ),
             Submission::RetryFinish(outcome, delta) => {
                 let reply = reply::FinishReply::prepare(entry, None, &outcome)?;
-                let part = self.quest_reply_delta(uid, delta.as_deref());
+                let part = self.quest_reply_delta(uid, delta.as_deref())?;
                 Ok(ShardReply::plain(reply.body(None, &part)))
             }
             Submission::Rejected => self.reject_quest_finish(uid, entry),

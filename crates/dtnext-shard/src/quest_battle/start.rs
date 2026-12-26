@@ -236,7 +236,7 @@ impl ShardWorker {
             player.publish_state(prepared);
             reply
         } else {
-            Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &self.take_player_delta_part(uid))
+            Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &self.take_player_delta_part(uid)?)
         };
         tracing::info!(
             stage_id = stage,
@@ -254,7 +254,7 @@ impl ShardWorker {
         cached_delta: Option<&str>,
     ) -> ShardResult {
         let battle_id = serde_json::to_vec(&outcome.battle_id)?;
-        let part = self.quest_reply_delta(uid, cached_delta);
+        let part = self.quest_reply_delta(uid, cached_delta)?;
         Ok(Self::start_reply(outcome, &battle_id, act24, &part))
     }
 
