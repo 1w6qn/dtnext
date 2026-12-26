@@ -1,21 +1,21 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use clap::Parser;
-use hdrhistogram::Histogram;
 use http_body_util::Full;
 use hyper::header::HeaderValue;
 use hyper::Request;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::oneshot;
 
+mod metrics;
+mod pacing;
+mod phase;
 mod reply;
-use reply::{Assertion, Failure, Failures, Received};
+use phase::run_phase;
+use reply::Assertion;
 
 type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
@@ -157,58 +157,6 @@ fn request_template(
     builder.body(Full::new(body)).ok()
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PhaseStats {
-    ok: u64,
-    failed: u64,
-    scheduled: Option<u64>,
-    missed: u64,
-    elapsed_seconds: f64,
-    rps: f64,
-    operations: Vec<OperationStats>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct OperationStats {
-    name: String,
-    ok: u64,
-    failed: u64,
-    failures: Failures,
-    json_assertions: usize,
-    missed: u64,
-    rps: f64,
-    #[serde(flatten)]
-    latency: Option<Latency>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dispatch_delay: Option<Latency>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    request_latency: Option<Latency>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Latency {
-    p50_us: u64,
-    p90_us: u64,
-    p95_us: u64,
-    p99_us: u64,
-    max_us: u64,
-}
-
-impl Latency {
-    fn from_histogram(hist: &Histogram<u64>) -> Option<Self> {
-        (!hist.is_empty()).then(|| Self {
-            p50_us: hist.value_at_quantile(0.50),
-            p90_us: hist.value_at_quantile(0.90),
-            p95_us: hist.value_at_quantile(0.95),
-            p99_us: hist.value_at_quantile(0.99),
-            max_us: hist.max(),
-        })
-    }
-}
-
 #[tokio::main]
 async fn main_inner() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -227,41 +175,14 @@ async fn main_inner() -> anyhow::Result<()> {
             args.warmup,
         )
         .await?;
-        println!(
-            "warmup: ok={} failed={} elapsed={:.2}s",
-            warm.ok, warm.failed, warm.elapsed_seconds
-        );
+        warm.print_warmup();
         Some(warm)
     } else {
         None
     };
     let stats = run_phase(&args, &client, ops, schedule, true, args.duration).await?;
 
-    println!(
-        "ok={} failed={} missed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
-        stats.ok,
-        stats.failed,
-        stats.missed,
-        stats.elapsed_seconds,
-        stats.rps,
-        stats.operations.len(),
-        args.uid_count
-    );
-    for op in &stats.operations {
-        if let Some(latency) = &op.latency {
-            println!(
-                "{:<18} ok={:<8} failed={} missed={} rps={:<9.0} p50={:>6}us p90={:>6}us p95={:>6}us p99={:>6}us max={:>7}us",
-                op.name, op.ok, op.failed, op.missed, op.rps, latency.p50_us, latency.p90_us,
-                latency.p95_us, latency.p99_us, latency.max_us
-            );
-            if let (Some(delay), Some(request)) = (&op.dispatch_delay, &op.request_latency) {
-                println!("  dispatch p50={}us p99={}us request p50={}us p99={}us",
-                    delay.p50_us, delay.p99_us, request.p50_us, request.p99_us);
-            }
-        } else {
-            println!("{:<18} ok={} failed={} missed={} (no latency samples)", op.name, op.ok, op.failed, op.missed);
-        }
-    }
+    stats.print(args.uid_count);
     if let Some(path) = &args.json_out {
         let report = json!({"warmup": warmup, "measurement": stats});
         std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
@@ -314,258 +235,6 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
         schedule.extend(std::iter::repeat_n(idx, req.weight as usize));
     }
     Ok((ops, schedule))
-}
-
-type SlotRequest = oneshot::Sender<(u64, Instant)>;
-
-// 每个空闲连接只申请一个时间槽。用独立线程等待绝对时刻，避免异步定时器
-// 把多个短间隔合并唤醒。连接全部忙碌时保留原计划时刻，积压仍计入延迟。
-fn start_pacer(
-    start: Instant,
-    deadline: Instant,
-    rate: u64,
-    scheduled: u64,
-    limit: u64,
-    spin: Duration,
-) -> mpsc::Sender<SlotRequest> {
-    let (tx, rx) = mpsc::channel::<SlotRequest>();
-    std::thread::spawn(move || {
-        for seq in 0..scheduled {
-            let Ok(reply) = rx.recv() else { return };
-            let nanos = (seq % rate) as u128 * 1_000_000_000 / rate as u128;
-            let slot = start + Duration::new(seq / rate, nanos as u32);
-            if let Some(wait) = slot.checked_duration_since(Instant::now()) {
-                let sleep = wait.saturating_sub(spin);
-                if !sleep.is_zero() {
-                    std::thread::sleep(sleep);
-                }
-                while !spin.is_zero() && Instant::now() < slot {
-                    std::hint::spin_loop();
-                }
-            }
-            if Instant::now() >= deadline {
-                return;
-            }
-            let _ = reply.send((seq, slot));
-        }
-        // 测量窗口也要覆盖最后一槽至截止的空档。
-        if limit == 0 || scheduled < limit {
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-        }
-    });
-    tx
-}
-
-struct PhaseRequests {
-    deadline: Instant,
-    limit: u64,
-    next_sequence: AtomicU64,
-    pacer: Option<mpsc::Sender<SlotRequest>>,
-}
-
-impl PhaseRequests {
-    async fn next(&self) -> Option<(u64, Instant)> {
-        if let Some(pacer) = &self.pacer {
-            let (reply, slot) = oneshot::channel();
-            pacer.send(reply).ok()?;
-            return slot.await.ok().filter(|_| self.start_time().is_some());
-        }
-        let now = self.start_time()?;
-        let seq = self.next_sequence.fetch_add(1, Ordering::Relaxed);
-        (self.limit == 0 || seq < self.limit).then_some((seq, now))
-    }
-
-    fn start_time(&self) -> Option<Instant> {
-        let now = Instant::now();
-        (now < self.deadline).then_some(now)
-    }
-}
-
-const LATENCY_BATCH_SIZE: usize = 64;
-
-#[derive(Clone, Copy, Default)]
-struct RequestCounts {
-    ok: u64,
-    failures: Failures,
-}
-
-struct OperationMetrics {
-    counts: RequestCounts,
-    total: Histogram<u64>,
-    paced: Option<(Histogram<u64>, Histogram<u64>)>,
-}
-
-// 每个连接仅暂存固定数量的原始样本，避免按连接复制整组直方图。
-struct ConnectionMetrics<'a> {
-    shared: &'a Mutex<Vec<OperationMetrics>>,
-    counts: Vec<RequestCounts>,
-    samples: Vec<(usize, u64, u64)>,
-}
-
-impl ConnectionMetrics<'_> {
-    fn record(&mut self, op: usize, slot: Instant, started: Instant, end: Instant) {
-        let total = end.duration_since(slot).as_nanos() as u64;
-        let delay = started.duration_since(slot).as_nanos() as u64;
-        self.samples.push((op, total, delay));
-        if self.samples.len() == LATENCY_BATCH_SIZE {
-            self.flush(&[]);
-        }
-    }
-
-    fn flush(&mut self, counts: &[RequestCounts]) {
-        let samples = self.samples.drain(..);
-        if let Ok(mut shared) = self.shared.lock() {
-            for (op, local) in shared.iter_mut().zip(counts) {
-                op.counts.ok += local.ok;
-                op.counts.failures.merge(local.failures);
-            }
-            for (op, total, delay) in samples {
-                let hist = &mut shared[op];
-                let _ = hist.total.record((total / 1000).max(1));
-                if let Some((dispatch, request)) = &mut hist.paced {
-                    let _ = dispatch.record(delay / 1000);
-                    let _ = request.record(((total - delay) / 1000).max(1));
-                }
-            }
-        }
-    }
-}
-
-impl Drop for ConnectionMetrics<'_> {
-    fn drop(&mut self) {
-        let counts = std::mem::take(&mut self.counts);
-        self.flush(&counts);
-    }
-}
-
-async fn run_phase(
-    args: &Args,
-    client: &BenchClient,
-    ops: Arc<Vec<Op>>,
-    schedule: Arc<Vec<usize>>,
-    record: bool,
-    seconds: u64,
-) -> anyhow::Result<PhaseStats> {
-    let metrics = Arc::new(Mutex::new(
-        (0..ops.len())
-            .map(|_| {
-                let histogram = || Histogram::<u64>::new(3).expect("histogram");
-                OperationMetrics {
-                    counts: RequestCounts::default(),
-                    total: histogram(),
-                    paced: (args.rate > 0 && record).then(|| (histogram(), histogram())),
-                }
-            })
-            .collect::<Vec<_>>(),
-    ));
-    let uid_seq = Arc::new(AtomicU64::new(0));
-    let uid_count = (args.uid_count > 0).then_some(args.uid_count);
-    let secret = HeaderValue::try_from(args.secret.as_str()).ok();
-    let start = Instant::now();
-    let scheduled = (args.rate > 0).then(|| {
-        let count = seconds.saturating_mul(args.rate);
-        if args.requests == 0 { count } else { count.min(args.requests) }
-    });
-    let deadline = start + Duration::from_secs(seconds);
-    let timeout = Duration::from_millis(args.timeout_ms);
-    let requests = Arc::new(PhaseRequests {
-        deadline,
-        limit: args.requests,
-        next_sequence: AtomicU64::new(0),
-        pacer: scheduled.map(|count| {
-            start_pacer(start, deadline, args.rate, count, args.requests, Duration::from_micros(args.pace_spin_us))
-        }),
-    });
-
-    let mut tasks = Vec::with_capacity(args.connections);
-    for _ in 0..args.connections {
-        let client = client.clone();
-        let ops = Arc::clone(&ops);
-        let schedule = Arc::clone(&schedule);
-        let metrics = Arc::clone(&metrics);
-        let requests = Arc::clone(&requests);
-        let uid_seq = Arc::clone(&uid_seq);
-        let uid_prefix = args.uid_prefix.clone();
-        let secret = secret.clone();
-        tasks.push(tokio::spawn(async move {
-            let mut local = ConnectionMetrics {
-                shared: &metrics,
-                counts: vec![RequestCounts::default(); ops.len()],
-                samples: Vec::with_capacity(if record { LATENCY_BATCH_SIZE } else { 0 }),
-            };
-            while let Some((seq, slot)) = requests.next().await {
-                let op_idx = schedule[(seq as usize) % schedule.len()];
-                let op = &ops[op_idx];
-                let uid_no = uid_count
-                    .filter(|_| op.auth)
-                    .map(|count| uid_seq.fetch_add(1, Ordering::Relaxed) % count);
-                let Some(req) = op.request(&uid_prefix, uid_no, secret.as_ref()) else {
-                    local.counts[op_idx].failures.add(Failure::InvalidRequest);
-                    break;
-                };
-                let Some(started) = requests.start_time() else {
-                    break;
-                };
-                let received = tokio::time::timeout(timeout, async {
-                    let resp = client.request(req).await.map_err(|_| Failure::Transport)?;
-                    Received::read(resp, !op.assertions.is_empty()).await
-                }).await.unwrap_or(Err(Failure::Timeout));
-                match received.and_then(|reply| reply.verify(&op.assertions)) {
-                    Ok(end) => {
-                        local.counts[op_idx].ok += 1;
-                        if record {
-                            let begin = if requests.pacer.is_some() { slot } else { started };
-                            local.record(op_idx, begin, started, end);
-                        }
-                    }
-                    Err(kind) => local.counts[op_idx].failures.add(kind),
-                }
-            }
-        }));
-    }
-    for task in tasks {
-        task.await?;
-    }
-    let elapsed_seconds = start.elapsed().as_secs_f64().max(0.001);
-    let mut per_op = vec![0; ops.len()];
-    if let Some(scheduled) = scheduled {
-        let cycles = scheduled / schedule.len() as u64;
-        let remainder = (scheduled % schedule.len() as u64) as usize;
-        for (index, &op) in schedule.iter().enumerate() {
-            per_op[op] += cycles + u64::from(index < remainder);
-        }
-    }
-    let operations: Vec<_> = ops
-        .iter()
-        .zip(metrics.lock().expect("operation metrics").iter())
-        .enumerate()
-        .map(|(index, (op, hist))| {
-            let RequestCounts { ok, failures } = hist.counts;
-            let failed = failures.total();
-            OperationStats {
-                name: op.name.clone(),
-                ok,
-                failed,
-                failures,
-                json_assertions: op.assertions.len(),
-                missed: per_op[index].saturating_sub(ok + failed),
-                rps: ok as f64 / elapsed_seconds,
-                latency: Latency::from_histogram(&hist.total),
-                dispatch_delay: hist.paced.as_ref().and_then(|(h, _)| Latency::from_histogram(h)),
-                request_latency: hist.paced.as_ref().and_then(|(_, h)| Latency::from_histogram(h)),
-            }
-        })
-        .collect();
-    let ok = operations.iter().map(|op| op.ok).sum::<u64>();
-    Ok(PhaseStats {
-        ok,
-        failed: operations.iter().map(|op| op.failed).sum(),
-        scheduled,
-        missed: operations.iter().map(|op| op.missed).sum(),
-        elapsed_seconds,
-        rps: ok as f64 / elapsed_seconds,
-        operations,
-    })
 }
 
 fn main() -> std::process::ExitCode {
