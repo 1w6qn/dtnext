@@ -2,7 +2,7 @@ use crate::{cargo, contract, execute, gui, tool};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     path::{Path, PathBuf},
     process::Command,
@@ -30,7 +30,7 @@ const GUI: &str = "dtnext-gpui";
 const XTASK_MANIFEST: &str = "tools/xtask/Cargo.toml";
 
 #[derive(Default)]
-struct WorkspacePackages {
+pub(crate) struct WorkspacePackages {
     members: HashMap<PathBuf, String>,
     dependents: HashMap<String, BTreeSet<String>>,
 }
@@ -158,14 +158,40 @@ fn workspace_packages(cache: &mut Option<WorkspacePackages>) -> Result<&mut Work
     Ok(cache.insert(packages))
 }
 
-pub(crate) fn dependency_graph() -> Result<HashMap<String, BTreeSet<String>>> {
-    let mut graph = WorkspacePackages::default();
-    graph.read("Cargo.toml")?;
-    graph.include_tools()?;
-    for member in graph.members.into_values() {
-        graph.dependents.entry(member).or_default();
+impl WorkspacePackages {
+    pub(crate) fn all() -> Result<Self> {
+        let mut workspace = Self::default();
+        workspace.read("Cargo.toml")?;
+        workspace.include_tools()?;
+        Ok(workspace)
     }
-    Ok(graph.dependents)
+
+    pub(crate) fn owner(&self, file: &str) -> Option<&str> {
+        if file.starts_with("contracts/") {
+            return Some("dtnext-contract");
+        }
+        Path::new(file).ancestors().skip(1).find_map(|dir| {
+            self.members
+                .get(&dir.join("Cargo.toml"))
+                .map(String::as_str)
+        })
+    }
+
+    pub(crate) fn dependency_counts(&self) -> BTreeMap<&str, (usize, usize)> {
+        let mut counts = BTreeMap::new();
+        for package in self.members.values() {
+            let mut seen = BTreeSet::from([package]);
+            let mut pending = vec![package];
+            while let Some(name) = pending.pop() {
+                if let Some(callers) = self.dependents.get(name) {
+                    pending.extend(callers.iter().filter(|caller| seen.insert(caller)));
+                }
+            }
+            let direct = self.dependents.get(package).map_or(0, BTreeSet::len);
+            counts.insert(package.as_str(), (seen.len() - 1, direct));
+        }
+        counts
+    }
 }
 
 fn target_path(target: &str) -> Result<String> {

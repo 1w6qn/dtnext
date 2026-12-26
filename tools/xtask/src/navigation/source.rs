@@ -144,42 +144,32 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
     Ok(paths)
 }
 
-fn partition_methods(partition: &str) -> &'static [(&'static str, &'static str)] {
-    match partition {
-        "status" => &[("wallet_balance", "read"), ("wallet_set", "write")],
-        "inventory" => &[
-            ("inventory_count", "read"),
-            ("inventory_set", "write"),
-            ("inventory_remove", "write"),
-            ("inventory_remove_with_delta", "write"),
-        ],
-        "dungeon" => &[
-            ("dungeon_stage", "read"),
-            ("dungeon_stage_entry", "read"),
-            ("set_dungeon_stage", "write"),
-            ("set_dungeon_stage_id", "write"),
-            ("put_dungeon_stage_entry", "write"),
-            ("seed_dungeon_stage", "write"),
-        ],
-        "troop" => &[
-            ("has_character_or_template", "read"),
-            ("add_favor_point", "write"),
-        ],
-        "building" => &[("update_building_char_ap", "write")],
-        "dnExt" => &[
-            ("ext_read", "read"),
-            ("ext_get", "read"),
-            ("ext_get_str", "read"),
-            ("ext_get_i64", "read"),
-            ("ext_object_keys", "read"),
-            ("ext_set", "write"),
-            ("ext_set_i64", "write"),
-            ("ext_write", "write"),
-            ("ext_remove", "write"),
-        ],
-        _ => &[],
-    }
-}
+const METHODS: &[(&str, &str, &str)] = &[
+    ("status", "wallet_balance", "read"),
+    ("status", "wallet_set", "write"),
+    ("inventory", "inventory_count", "read"),
+    ("inventory", "inventory_set", "write"),
+    ("inventory", "inventory_remove", "write"),
+    ("inventory", "inventory_remove_with_delta", "write"),
+    ("dungeon", "dungeon_stage", "read"),
+    ("dungeon", "dungeon_stage_entry", "read"),
+    ("dungeon", "set_dungeon_stage", "write"),
+    ("dungeon", "set_dungeon_stage_id", "write"),
+    ("dungeon", "put_dungeon_stage_entry", "write"),
+    ("dungeon", "seed_dungeon_stage", "write"),
+    ("troop", "has_character_or_template", "read"),
+    ("troop", "add_favor_point", "write"),
+    ("building", "update_building_char_ap", "write"),
+    ("dnExt", "ext_read", "read"),
+    ("dnExt", "ext_get", "read"),
+    ("dnExt", "ext_get_str", "read"),
+    ("dnExt", "ext_get_i64", "read"),
+    ("dnExt", "ext_object_keys", "read"),
+    ("dnExt", "ext_set", "write"),
+    ("dnExt", "ext_set_i64", "write"),
+    ("dnExt", "ext_write", "write"),
+    ("dnExt", "ext_remove", "write"),
+];
 
 fn path_access(method: &str) -> Option<&'static str> {
     match method {
@@ -226,6 +216,67 @@ fn first_key(args: &[Token]) -> &str {
     }
 }
 
+pub(super) fn binding(ts: &[Token], i: usize) -> Option<(&str, &[Token])> {
+    if !matches!(word(ts, i), "let" | "const" | "static") {
+        return None;
+    }
+    let index = i + 1 + usize::from(word(ts, i + 1) == "mut");
+    let declaration = ts.get(index + 1..)?;
+    let end = declaration.iter().position(|t| t.word == ";")?;
+    let eq = declaration[..end].iter().position(|t| t.word == "=")?;
+    let value = &declaration[eq + 1..end];
+    Some((
+        word(ts, index),
+        &value[usize::from(word(value, 0) == "&")..],
+    ))
+}
+
+pub(super) enum StatePath<'a> {
+    Partition(&'static str),
+    Argument(&'a [Token]),
+}
+
+pub(super) fn access(ts: &[Token], i: usize) -> Option<(&'static str, StatePath<'_>)> {
+    let previous = word(ts, i.wrapping_sub(1));
+    if previous == "fn" {
+        return None;
+    }
+    let mut next = i + 1;
+    if word(ts, next) == ":" && word(ts, next + 2) == "<" {
+        while next < ts.len() && word(ts, next) != ">" {
+            next += 1;
+        }
+        next += 1;
+    }
+    if word(ts, next) != "(" {
+        return None;
+    }
+    let method = word(ts, i);
+    if let Some(&(partition, _, kind)) = METHODS.iter().find(|(_, name, _)| *name == method) {
+        return (partition == "dnExt"
+            || previous == "."
+            || word(ts, i.wrapping_sub(3)) == "PlayerState")
+            .then_some((kind, StatePath::Partition(partition)));
+    }
+    let kind = path_access(method)?;
+    let mut args = ts[next].inner.split(|t| t.word == ",");
+    let arg = args.nth(usize::from(method == "shares_partition"))?;
+    if word(arg, 0).starts_with('"')
+        && !matches!(
+            method,
+            "partition_stamp"
+                | "append_partition_json"
+                | "mark_partition_whole"
+                | "restore_partition"
+                | "replace_partition"
+                | "shares_partition"
+        )
+    {
+        return None;
+    }
+    Some((kind, StatePath::Argument(arg)))
+}
+
 pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<()> {
     ensure!(!partition.is_empty(), "请指定分区名");
     let root = path.replace('\\', "/");
@@ -234,94 +285,41 @@ pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<
         "路径不存在「{path}」。"
     );
     let literal = format!("{partition:?}");
-    let methods = partition_methods(partition);
     let mut needles = vec![literal.as_str()];
-    needles.extend(methods.iter().map(|(method, _)| method));
+    needles.extend(
+        METHODS
+            .iter()
+            .filter(|(p, _, _)| *p == partition)
+            .map(|(_, method, _)| method),
+    );
     for file in files(&[&root], &needles)? {
         let tokens = file.tokens()?;
         let mut aliases = BTreeMap::new();
         walk(&tokens, "", &mut |ts, i, scope| {
-            if i + 2 < ts.len() && matches!(word(ts, i), "let" | "const" | "static") {
-                let index = i + 1 + usize::from(word(ts, i + 1) == "mut");
-                let name = word(ts, index);
-                let declaration = &ts[index + 1..];
-                let mut value = declaration.iter().take_while(|t| t.word != ";");
-                if value.any(|t| t.word == "=") {
-                    let path = value
-                        .next()
-                        .filter(|t| t.word != "&")
-                        .or_else(|| value.next());
-                    if let Some(t) = path {
-                        if t.word == "[" {
-                            aliases.insert((scope, name), word(&t.inner, 0));
-                        } else if t.word.starts_with('"') {
-                            aliases.insert((scope, name), t.word.as_str());
-                        }
-                    }
-                }
+            if let Some((name, value)) = binding(ts, i)
+                && (word(value, 0) == "[" || word(value, 0).starts_with('"'))
+            {
+                aliases.insert((scope, name), first_key(value));
             }
-            let t = &ts[i];
-            let previous = word(ts, i.wrapping_sub(1));
-            if previous == "fn" {
-                return;
-            }
-            let typed = methods.iter().find(|(name, _)| *name == t.word);
-            let Some(kind) = typed
-                .map(|(_, kind)| *kind)
-                .or_else(|| path_access(&t.word))
-            else {
+            let Some((kind, path)) = access(ts, i) else {
                 return;
             };
-            let mut next = i + 1;
-            if word(ts, next) == ":" && word(ts, next + 2) == "<" {
-                while next < ts.len() && word(ts, next) != ">" {
-                    next += 1;
+            match path {
+                StatePath::Partition(name) if name != partition => return,
+                StatePath::Argument(arg) => {
+                    let key = first_key(arg);
+                    let root = aliases
+                        .get(&(scope, key))
+                        .or_else(|| aliases.get(&("", key)))
+                        .copied()
+                        .unwrap_or(key);
+                    if root != literal {
+                        return;
+                    }
                 }
-                next += 1;
+                _ => {}
             }
-            if word(ts, next) != "(" {
-                return;
-            }
-            if typed.is_some() {
-                if partition != "dnExt"
-                    && previous != "."
-                    && word(ts, i.wrapping_sub(3)) != "PlayerState"
-                {
-                    return;
-                }
-            } else {
-                let args = &ts[next].inner;
-                if !matches!(
-                    t.word.as_str(),
-                    "partition_stamp"
-                        | "append_partition_json"
-                        | "mark_partition_whole"
-                        | "restore_partition"
-                        | "replace_partition"
-                ) && word(args, 0).starts_with('"')
-                {
-                    return;
-                }
-                let key = if t.word == "shares_partition" {
-                    word(
-                        args,
-                        args.iter()
-                            .position(|a| a.word == ",")
-                            .unwrap_or(args.len())
-                            + 1,
-                    )
-                } else {
-                    first_key(args)
-                };
-                let root = aliases
-                    .get(&(scope, key))
-                    .or_else(|| aliases.get(&("", key)))
-                    .copied()
-                    .unwrap_or(key);
-                if root != literal {
-                    return;
-                }
-            }
+            let t = &ts[i];
             let label = if scope.is_empty() {
                 t.word.clone()
             } else {

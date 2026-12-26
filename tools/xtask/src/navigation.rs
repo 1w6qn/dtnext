@@ -26,6 +26,8 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Query {
+    /// 在同一份报告中汇总端点处理链、规则调用、状态线索、相似端点和检查建议
+    Context { endpoint: String },
     /// 从端点路径、服务名或 domain::action 查找契约、转发、分片、规则与提交位置
     Locate { endpoint: String },
     /// 按符号、文件或包查询影响范围，默认使用工作区改动。引用按 Rust 标识符匹配，可能同名
@@ -45,20 +47,25 @@ enum Query {
     /// 按路径、服务名、处理器或请求类型查找已实现的相似端点
     Examples { keyword: String },
     /// 从本地非合并提交中统计经常一起改动的源文件
-    Coupling {
-        /// 最近的非合并提交数
-        #[arg(long, default_value_t = 100)]
-        commits: usize,
-        /// 至少共同变更几次
-        #[arg(long, default_value_t = 2)]
-        min: usize,
-        /// 超过此源文件数的批量提交不计入统计
-        #[arg(long, default_value_t = 40)]
-        max_files: usize,
-        /// 只看至少一侧符合该仓库相对路径前缀的文件对，沿 Git 重命名追踪到 HEAD
-        #[arg(long)]
-        path: Option<String>,
-    },
+    Coupling(History),
+    /// 合并 Git 变更频率、跨包共同变更和 Cargo 依赖方统计，按跨包共改次数排序
+    Hotspots(History),
+}
+
+#[derive(clap::Args)]
+struct History {
+    /// 最近的非合并提交数
+    #[arg(long, default_value_t = 100)]
+    commits: usize,
+    /// 至少共同变更几次才显示文件对或包对
+    #[arg(long, default_value_t = 2)]
+    min: usize,
+    /// 超过此源文件数的批量提交不计入统计
+    #[arg(long, default_value_t = 40)]
+    max_files: usize,
+    /// 相对路径前缀。coupling 筛选文件对任意一侧，hotspots 筛选涉及该路径的提交
+    #[arg(long)]
+    path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -68,6 +75,8 @@ struct Finding {
     file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metrics: Option<serde_json::Value>,
 }
 
 #[derive(Default, Serialize)]
@@ -82,15 +91,35 @@ struct Report {
 
 impl Report {
     fn add(&mut self, kind: &'static str, detail: impl Into<String>, file: &str, line: usize) {
+        self.push(
+            kind,
+            Finding {
+                detail: detail.into(),
+                file: (!file.is_empty()).then(|| file.to_owned()),
+                line: (line > 0).then_some(line),
+                metrics: None,
+            },
+        );
+    }
+
+    fn metric(&mut self, kind: &'static str, detail: String, metrics: serde_json::Value) {
+        self.push(
+            kind,
+            Finding {
+                detail,
+                file: None,
+                line: None,
+                metrics: Some(metrics),
+            },
+        );
+    }
+
+    fn push(&mut self, kind: &'static str, finding: Finding) {
         let items = self.findings.entry(kind).or_default();
         if self.limit != 0 && items.len() == self.limit {
             *self.omitted.entry(kind).or_default() += 1;
         } else {
-            items.push(Finding {
-                detail: detail.into(),
-                file: (!file.is_empty()).then(|| file.to_owned()),
-                line: (line > 0).then_some(line),
-            });
+            items.push(finding);
         }
     }
 
@@ -106,6 +135,7 @@ impl Report {
             "handler",
             "command",
             "shard",
+            "policy",
             "rule",
             "branch",
             "operation",
@@ -114,11 +144,21 @@ impl Report {
             "shared",
             "definition",
             "call",
+            "read",
+            "write",
+            "example",
             "reference",
+            "sample",
             "package",
             "dependent",
+            "pair",
         ];
-        groups.sort_by_key(|(kind, _)| order.iter().position(|key| key == kind));
+        groups.sort_by_key(|(kind, _)| {
+            order
+                .iter()
+                .position(|key| key == kind)
+                .unwrap_or(order.len())
+        });
         for (kind, items) in groups {
             for item in items {
                 let mut location = item
@@ -150,34 +190,26 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         ..Report::default()
     };
     match options.query {
+        Query::Context { endpoint } => routes::context(&endpoint, &mut report)?,
         Query::Locate { endpoint } => routes::locate(&endpoint, &mut report)?,
         Query::Examples { keyword } => routes::examples(&keyword, &mut report)?,
         Query::Impact { all: true, .. } => overview(&mut report)?,
         Query::Impact { target, .. } => impact(target.as_deref(), &mut report)?,
         Query::State { partition, path } => source::state(&partition, &path, &mut report)?,
-        Query::Coupling {
-            commits,
-            min,
-            max_files,
-            path,
-        } => coupling::analyze(commits, min, max_files, path.as_deref(), &mut report)?,
+        Query::Coupling(history) => coupling::analyze(history, false, &mut report)?,
+        Query::Hotspots(history) => coupling::analyze(history, true, &mut report)?,
     }
     report.print(options.json)
 }
 
 fn overview(report: &mut Report) -> Result<()> {
-    let graph = crate::check::dependency_graph()?;
-    let mut ranked = Vec::new();
-    for (package, direct) in &graph {
-        let mut seen = BTreeSet::from([package]);
-        let mut pending: Vec<_> = direct.iter().collect();
-        while let Some(name) = pending.pop() {
-            if seen.insert(name) {
-                pending.extend(&graph[name]);
-            }
-        }
-        ranked.push((std::cmp::Reverse((seen.len() - 1, direct.len())), package));
-    }
+    let graph = crate::check::WorkspacePackages::all()?;
+    let mut ranked: Vec<_> = graph
+        .dependency_counts()
+        .into_iter()
+        .map(|(package, counts)| (std::cmp::Reverse(counts), package))
+        .collect();
+    let count = ranked.len();
     ranked.sort();
     for (std::cmp::Reverse((total, direct)), name) in ranked {
         report.add(
@@ -189,7 +221,7 @@ fn overview(report: &mut Report) -> Result<()> {
     }
     report.notes.push(format!(
         "共 {} 个包。按仓库内 Cargo 路径依赖去重，包含构建和可选依赖。用 impact <包名> 查看直接依赖方。",
-        graph.len()
+        count
     ));
     Ok(())
 }

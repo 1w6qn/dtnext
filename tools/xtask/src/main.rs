@@ -188,6 +188,7 @@ mod gui;
 mod maintenance;
 mod navigation;
 mod release;
+mod scaffold;
 #[path = "shared/catalog.rs"]
 pub mod tool_catalog;
 #[path = "shared/toolchain.rs"]
@@ -204,12 +205,15 @@ use toolchain::Workspace;
 fn help() {
     println!(
         "DoctorateNext · cargo xtask
+  context <端点>                          汇总处理链、规则调用、状态读写、同类端点及检查建议
   locate <路径或处理器>                    从契约定位处理分支、规则和提交策略
   examples <关键词>                       查找同类端点及其契约位置
   impact [符号、文件或包 | --all]         默认分析当前改动，--all 按依赖方总数排列仓库内的包
   state <分区> [--path 路径]              查找分区读写位置，可限定目录或文件
   coupling [--commits N] [--path 路径]     统计经常共同变更的文件
+  hotspots [--commits N] [--path 路径]     按包汇总变更频率、依赖方与跨包共改
   以上查询支持 --json、--limit N 和 --help，不构建服务端。
+  scaffold <endpoint|activity> <目标>      预览接入骨架，--out 新目录 分文件输出
   check [--plan] [--offline] [--dependents] [目标 ...]  按改动或指定目标检查，可追加一层直接依赖方
   build [工具... | --server-only] [--release]  构建主工作区，另支持 --production
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
@@ -576,7 +580,8 @@ fn dispatch() -> Result<()> {
             Ok(())
         }
         "build" => build(rest),
-        "locate" | "examples" | "impact" | "state" | "coupling" => navigation::run(&args),
+        "context" | "locate" | "examples" | "impact" | "state" | "coupling" | "hotspots" => navigation::run(&args),
+        "scaffold" => scaffold::run(rest),
         "check" => check::run(rest),
         "client-bridge" => client_bridge::run(rest),
         "client-restore" => client_restore::run(rest),

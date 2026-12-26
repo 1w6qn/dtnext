@@ -1,3 +1,5 @@
+mod context;
+
 use super::source::{self, File, Token, walk, word};
 use super::{BTreeMap, BTreeSet, Path, Report, Result, ensure};
 use anyhow::Context;
@@ -5,6 +7,7 @@ use contract_gen::{Contracts, Route};
 use std::fs;
 
 fn contract(
+    kind: &'static str,
     route: &Route<'_>,
     report: &mut Report,
     sources: &mut BTreeMap<String, String>,
@@ -26,7 +29,7 @@ fn contract(
         route.response,
         route.envelope
     );
-    report.add("contract", detail, &path, line.map_or(0, |n| n + 1));
+    report.add(kind, detail, &path, line.map_or(0, |n| n + 1));
     Ok(())
 }
 
@@ -49,26 +52,40 @@ pub(super) fn examples(keyword: &str, report: &mut Report) -> Result<()> {
     hits.sort_by_key(|(rank, _)| *rank);
     ensure!(!hits.is_empty(), "未找到匹配 {keyword} 的已实现端点");
     for (_, route) in hits {
-        contract(&route, report, &mut sources)?;
+        contract("contract", &route, report, &mut sources)?;
     }
     Ok(())
 }
 
-pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
-    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+fn find<'a>(contracts: &'a Contracts, key: &str) -> Result<Option<Route<'a>>> {
     let (method, name) = key.trim().split_once(' ').unwrap_or(("", key.trim()));
     let mut matches = contracts.routes().filter(|r| {
         (method.is_empty() || r.method.eq_ignore_ascii_case(method))
-            && (r.path == name || r.service == name || r.handler == Some(name))
+            && (r.path == name
+                || r.service.trim_start_matches('/') == name.trim_start_matches('/')
+                || r.handler == Some(name))
     });
-    let route = matches
-        .next()
-        .with_context(|| format!("未找到端点 {key}，可用 examples 搜索关键词"))?;
+    let route = matches.next();
     ensure!(
         matches.next().is_none(),
         "多个端点匹配 {key}，请用带方法的路径，如 \"POST /...\""
     );
-    contract(&route, report, &mut BTreeMap::new())?;
+    Ok(route)
+}
+
+pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
+    let contracts = Contracts::from_directory(Path::new("contracts"))?;
+    let route = find(&contracts, key)?
+        .with_context(|| format!("未找到端点 {key}，可用 examples 搜索关键词"))?;
+    trace(&route, report, false)
+}
+
+pub(super) fn context(key: &str, report: &mut Report) -> Result<()> {
+    context::collect(key, report)
+}
+
+fn trace(route: &Route<'_>, report: &mut Report, with_state: bool) -> Result<()> {
+    contract("contract", route, report, &mut BTreeMap::new())?;
     let Some((domain, action)) = route.handler.and_then(|h| h.split_once("::")) else {
         report.notes.push("契约尚无处理器。".into());
         return Ok(());
@@ -85,15 +102,25 @@ pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
         f.path.ends_with(&format!("/{domain}.rs"))
             || (f.text.contains(domain) && f.text.contains(action) && f.text.contains("commands!"))
     }) {
-        trace.handler(file, &route, domain, action, report)?;
+        trace.handler(file, route, domain, action, report)?;
     }
+    trace.update_policies(&net, report)?;
     if !report.findings.contains_key("handler") {
         report
             .notes
             .push("处理器由间接绑定生成或未定位到，请按契约处理器名核对。".into());
     }
     trace.shard(report, route.variant)?;
-    trace.rules(report, route.variant)?;
+    let bound_action = trace
+        .variants
+        .get("Action")
+        .filter(|actions| !trace.updates.is_empty() && actions.len() == 1)
+        .and_then(|actions| actions.first());
+    trace.rules(
+        report,
+        bound_action.map(String::as_str).or(route.variant),
+        with_state,
+    )?;
     if !report.findings.contains_key("rule") {
         report
             .notes
@@ -125,6 +152,7 @@ struct Trace {
     rules: Vec<String>,
     operations: BTreeSet<String>,
     policies: BTreeSet<String>,
+    updates: BTreeSet<String>,
 }
 
 fn statement(ts: &[Token]) -> &[Token] {
@@ -138,19 +166,23 @@ fn function(ts: &[Token]) -> Option<&[Token]> {
         .map(|body| body.inner.as_slice())
 }
 
-// 只跟进与契约动作同名的 match 分支。其余情况保留函数入口。
+// 动作来自绑定表达式或契约。找不到对应分支时保留函数入口。
 fn action_arm<'a>(body: &'a [Token], variant: &str) -> Option<(usize, &'a [Token])> {
     let mut found = None;
     walk(body, "", &mut |ts, i, _| {
-        if word(ts, i) != "match" || word(ts, i + 1) != "action" || word(ts, i + 2) != "{" {
+        if word(ts, i) != "match" {
             return;
         }
-        let arms = &ts[i + 2].inner;
+        let action = if word(ts, i + 2) == "." { i + 3 } else { i + 1 };
+        if word(ts, action) != "action" || word(ts, action + 1) != "{" {
+            return;
+        }
+        let arms = &ts[action + 1].inner;
         for (j, t) in arms.iter().enumerate() {
             if t.word != variant || j < 3 || word(arms, j - 3) != "Action" {
                 continue;
             }
-            let mut n = j + 1;
+            let mut n = j + 1 + usize::from(matches!(word(arms, j + 1), "{" | "("));
             while word(arms, n) == "|" && word(arms, n + 1) == "Action" {
                 n += 5;
             }
@@ -165,7 +197,12 @@ fn action_arm<'a>(body: &'a [Token], variant: &str) -> Option<(usize, &'a [Token
                     .position(|t| t.word == ",")
                     .unwrap_or(expr.len())
             };
-            found = Some((t.line, &expr[..len]));
+            let scope = if len == 1 && word(expr, 0) != "{" {
+                body
+            } else {
+                &expr[..len]
+            };
+            found = Some((t.line, scope));
         }
     });
     found
@@ -234,7 +271,7 @@ impl Trace {
             if own && token.word == "fn" && word(&tokens, i + 1) == action {
                 line = Some(token.line);
                 if let Some(body) = function(&tokens[i + 2..]) {
-                    self.find_constructors(body);
+                    self.find_constructors(body, &tokens, file, report);
                 }
                 break;
             }
@@ -268,7 +305,7 @@ impl Trace {
                     for row in args.split(|t| t.word == ";") {
                         if word(row, 0) == action {
                             line = Some(row[0].line);
-                            self.find_constructors(row);
+                            self.find_constructors(row, &tokens, file, report);
                         }
                     }
                 }
@@ -303,8 +340,39 @@ impl Trace {
         Ok(())
     }
 
-    fn find_constructors(&mut self, tokens: &[Token]) {
+    fn find_constructors(
+        &mut self,
+        tokens: &[Token],
+        declarations: &[Token],
+        file: &File,
+        report: &mut Report,
+    ) {
         walk(tokens, "", &mut |ts, i, _| {
+            if word(ts, i) == "PlayerUpdate" && word(ts, i + 3) == "new" && word(ts, i + 4) == "(" {
+                let mut args = ts[i + 4].inner.split(|t| t.word == ",");
+                if let (Some([.., policy]), Some(rule @ [.., _])) = (args.next(), args.next()) {
+                    let rule = path(rule, rule.len() - 1);
+                    self.updates.insert(policy.word.clone());
+                    report.add(
+                        "command",
+                        format!("PlayerUpdate::new({}, {rule}, …)", policy.word),
+                        &file.path,
+                        ts[i].line,
+                    );
+                    self.rules.push(rule);
+                }
+                return;
+            }
+            if word(ts, i + 1) == "."
+                && word(ts, i + 2) == "bind"
+                && let Some(index) = declarations
+                    .windows(2)
+                    .position(|pair| pair[0].word == "const" && pair[1].word == ts[i].word)
+                && let Some((_, value)) = source::binding(declarations, index)
+            {
+                self.find_constructors(value, &[], file, report);
+                return;
+            }
             if !ts[i].word.starts_with(char::is_uppercase) {
                 return;
             }
@@ -317,6 +385,32 @@ impl Trace {
                 self.constructor(parent, &ts[i].word);
             }
         });
+    }
+
+    fn update_policies(&mut self, files: &[File], report: &mut Report) -> Result<()> {
+        if self.updates.is_empty() {
+            return Ok(());
+        }
+        for file in files.iter().filter(|f| f.text.contains("UpdatePolicy")) {
+            let tokens = file.tokens()?;
+            walk(&tokens, "", &mut |ts, i, _| {
+                if word(ts, i) != "const" || !self.updates.contains(word(ts, i + 1)) {
+                    return;
+                }
+                let decl = statement(&ts[i..]);
+                if let Some(index) = decl.iter().position(|t| t.word == "(") {
+                    let factory = path(decl, index - 1);
+                    report.add(
+                        "policy",
+                        format!("{} → {factory}", decl[1].word),
+                        &file.path,
+                        decl[0].line,
+                    );
+                    self.inspect(&decl[index].inner, file);
+                }
+            });
+        }
+        Ok(())
     }
 
     fn constructor(&mut self, parent: &str, name: &str) {
@@ -390,11 +484,33 @@ impl Trace {
     }
 
     fn shard(&mut self, report: &mut Report, variant: Option<&str>) -> Result<()> {
-        if self.requests.is_empty() && self.commands.is_empty() && self.variants.is_empty() {
+        if self.requests.is_empty()
+            && self.commands.is_empty()
+            && self.variants.is_empty()
+            && self.updates.is_empty()
+        {
             return Ok(());
         }
         let files = source::files(&["crates/dtnext-shard/src"], &[])?;
-        for file in files.iter().filter(|f| f.path.contains("/player_ops/")) {
+        let via_player_ops = self.updates.is_empty();
+        if !via_player_ops {
+            self.update_policies(&files, report)?;
+            if !report.findings.contains_key("policy") {
+                report
+                    .notes
+                    .push(format!("未定位 PlayerUpdate 的策略声明 {:?}", self.updates));
+            }
+            for file in files
+                .iter()
+                .filter(|f| f.text.contains("Operation for BoundUpdate"))
+            {
+                self.methods.insert(("run".into(), Some(file.path.clone())));
+            }
+        }
+        for file in files
+            .iter()
+            .filter(|f| via_player_ops && f.path.contains("/player_ops/"))
+        {
             if !self
                 .commands
                 .iter()
@@ -465,7 +581,13 @@ impl Trace {
                         && word(ts, i + 1) == method
                         && let Some(body) = function(&ts[i + 2..])
                     {
-                        report.add("shard", &method, &file.path, ts[i].line);
+                        let label =
+                            if method == "run" && file.text.contains("Operation for BoundUpdate") {
+                                "BoundUpdate::run"
+                            } else {
+                                &method
+                            };
+                        report.add("shard", label, &file.path, ts[i].line);
                         if let Some(variant) = variant
                             && let Some((line, arm)) = action_arm(body, variant)
                         {
@@ -541,7 +663,7 @@ impl Trace {
         });
     }
 
-    fn rules(&self, report: &mut Report, variant: Option<&str>) -> Result<()> {
+    fn rules(&self, report: &mut Report, variant: Option<&str>, with_state: bool) -> Result<()> {
         if self.rules.is_empty() {
             return Ok(());
         }
@@ -572,6 +694,7 @@ impl Trace {
                     continue;
                 }
                 let tokens = file.tokens()?;
+                let mut bodies = Vec::new();
                 walk(&tokens, "", &mut |ts, i, _| {
                     if i > 0
                         && word(ts, i - 1) == "pub"
@@ -586,12 +709,12 @@ impl Trace {
                         {
                             matched_action = true;
                             report.add("branch", format!("Action::{variant}"), &file.path, line);
-                            related(arm, file, report);
+                            bodies.push(arm);
                         } else if matched_action {
                             report.add("shared", rule, &file.path, ts[i].line);
                             return;
                         } else {
-                            related(body, file, report);
+                            bodies.push(body);
                         }
                         let label = resolved
                             .map_or_else(|| rule.clone(), |target| format!("{rule} → {target}"));
@@ -599,6 +722,12 @@ impl Trace {
                         packages.insert(file.path.split('/').nth(1).unwrap());
                     }
                 });
+                for body in bodies {
+                    related(body, file, report);
+                    if with_state {
+                        context::rule_state(name, body, file, &tokens, &files, report)?;
+                    }
+                }
             }
         }
         if !packages.is_empty() {
