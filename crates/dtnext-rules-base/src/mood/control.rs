@@ -1,93 +1,23 @@
-use dtnext_rules_core::some_or;
+mod coefficient;
+mod production;
+mod recovery;
+mod room_products;
+
+use std::collections::{BTreeMap, HashMap};
+
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::prelude::*;
+
+use super::{points_to_scale, room_has_name};
+use crate::building_skills::ActiveBuff;
 use crate::building_timeline::ActivationFlag;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
-use super::*;
-
-pub(super) fn control_aegir_personal_rate(
-    state: &mut PlayerState,
-    package: &Package,
-    rooms: &[RoomSlot],
-    char_ids: &HashMap<i64, String>,
-    inst: i64,
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-) -> Option<f64> {
-    let buffs = active.get(&inst)?;
-    let aegir = buffs
-        .iter()
-        .find(|buff| buff.buff_id.starts_with("control_mp_aegir1"))?;
-    let outside_dorm = rooms
-        .iter()
-        .filter(|info| !matches!(info.room_type.as_str(), "DORMITORY" | "PRIVATE"))
-        .flat_map(|info| info.members.iter())
-        .filter(|other| {
-            char_ids
-                .get(other)
-                .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
-        })
-        .count();
-    let values = parse_vup_values(&aegir.description);
-    if outside_dorm > 0 {
-        let drain = parse_mood_cost_points(&aegir.description)
-            .unwrap_or_else(|| values.first().copied().unwrap_or(0.0));
-        Some(-drain * outside_dorm as f64)
-    } else {
-        let dorm_full = rooms
-            .iter()
-            .filter(|info| info.room_type == "DORMITORY")
-            .flat_map(|info| info.members.iter())
-            .any(|other| {
-                char_ids
-                    .get(other)
-                    .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
-                    && read_building_ap(state, &other.to_string()).unwrap_or(MAX_AP as f64)
-                        >= MAX_AP as f64
-            });
-        Some(
-            values.first().copied().unwrap_or(0.0)
-                + if dorm_full {
-                    values.get(1).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                },
-        )
-    }
-}
-
-pub(super) fn control_room_mood_penalty(
-    members: &[(i64, String)],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-    target: i64,
-) -> i64 {
-    let mut rates: BTreeMap<&str, f64> = BTreeMap::new();
-    for (holder, _) in members {
-        let buffs = some_or!(active.get(holder), continue);
-        for buff in buffs {
-            let id = buff_group_key(&buff.buff_id);
-            let global = id == "control_clue_cost";
-            let others = id == "control_clue_cost&faction";
-            if !global && !others {
-                continue;
-            }
-            if others && *holder == target {
-                continue;
-            }
-            if global && !buff.description.contains("控制中枢内所有干员") {
-                continue;
-            }
-            if let Some(cost) = parse_mood_cost_points(&buff.description) {
-                let rate = rates.entry(id).or_insert(f64::MIN);
-                *rate = rate.max(cost);
-            }
-        }
-    }
-    points_to_scale(
-        rates
-            .values()
-            .copied()
-            .filter(|value| *value > f64::MIN)
-            .sum(),
-    )
-}
+use crate::skill_text::{character_name, term_member_names};
+pub(super) use coefficient::{
+    control_coefficient_value, control_target_room, resource_scaled_control_value,
+};
+pub(super) use recovery::{control_aegir_personal_rate, control_room_mood_penalty};
+pub(super) use room_products::{control_room_products, room_product_family};
+pub(crate) use room_products::{control_trade_limit, ControlRoomProducts};
 
 /// 控制中枢线格式投影值（心情类已换算为 ×100 的整数；生产系数为小数比例）。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -111,136 +41,9 @@ pub struct ControlProjection {
     pub training_speed: f64,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct ControlRoomProducts {
-    pub speed: f64,
-    pub gold_speed: f64,
-    pub experience_speed: f64,
-    pub order_limit: i64,
-}
-
-pub(super) fn room_product_family(buff: &ActiveBuff, local_trade_threshold: bool) -> Option<&'static str> {
-    match buff_group_key(&buff.buff_id) {
-        "control_mp_psk" | "control_prod_fraction" | "control_bd_spd" => Some("MANUFACTURE"),
-        "control_tra_limit&spd" | "control_tra_limit&spd2" => Some("TRADING"),
-        "control_tra_limit&spd3" if local_trade_threshold => Some("TRADING"),
-        _ => None,
-    }
-}
-
-fn member_order_limit(description: &str) -> i64 {
-    description
-        .split_once("订单上限")
-        .and_then(|(_, tail)| parse_next_stat_tag(tail))
-        .map_or(0, |(_, value)| value as i64)
-}
-
-/// 仅逐人累加的中枢技能影响订单数。三人门槛技能只加速。
-pub(crate) fn control_trade_limit(buff: &ActiveBuff) -> i64 {
-    if room_product_family(buff, false) == Some("TRADING") {
-        member_order_limit(&buff.description)
-    } else {
-        0
-    }
-}
-
-pub(super) fn control_room_products(
-    slots: &[RoomSlot],
-    control_members: &[(i64, String)],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-    char_ids: &HashMap<i64, String>,
-    package: &Package,
-    local_trade_threshold: bool,
-    select_highest_per_family: bool,
-) -> HashMap<String, ControlRoomProducts> {
-    let source: Vec<&ActiveBuff> = if select_highest_per_family {
-        let mut selected = BTreeMap::<(i64, String), &ActiveBuff>::new();
-        for (inst, _) in control_members {
-            for buff in active.get(inst).into_iter().flatten() {
-                if room_product_family(buff, local_trade_threshold).is_none() {
-                    continue;
-                }
-                let key = (*inst, buff.family().as_str().to_owned());
-                selected
-                    .entry(key)
-                    .and_modify(|previous| {
-                        if (buff.cond_phase, buff.cond_level, buff.buff_id.as_str())
-                            > (previous.cond_phase, previous.cond_level, previous.buff_id.as_str())
-                        {
-                            *previous = buff;
-                        }
-                    })
-                    .or_insert(buff);
-            }
-        }
-        selected.into_values().collect()
-    } else {
-        control_members
-            .iter()
-            .filter_map(|(inst, _)| active.get(inst))
-            .flatten()
-            .collect()
-    };
-    let modifiers: Vec<_> = source
-        .into_iter()
-        .filter_map(|buff| {
-            let target = room_product_family(buff, local_trade_threshold)?;
-            let desc = buff.description.as_str();
-            let (kind, term) = parse_faction_term(desc)?;
-            Some((target, faction_matcher(package, kind, term), buff))
-        })
-        .collect();
-    if modifiers.is_empty() {
-        return HashMap::new();
-    }
-    let mut result = HashMap::new();
-    for slot in slots {
-        let mut products = ControlRoomProducts::default();
-        for (target, matches, buff) in &modifiers {
-            if slot.room_type != *target {
-                continue;
-            }
-            let count = slot.members
-                .iter()
-                .filter_map(|inst| char_ids.get(inst))
-                .filter(|id| matches(id))
-                .count();
-            if count == 0 {
-                continue;
-            }
-            let desc = &buff.description;
-            let percents = parse_percent_values(desc);
-            let speed = some_or!(percents.first(), continue);
-            if buff_group_key(&buff.buff_id) == "control_tra_limit&spd3" {
-                let need = parse_vup_values(desc).first().copied().unwrap_or(0.0);
-                if need > 0.0 && count as f64 >= need {
-                    products.speed += speed;
-                }
-                continue;
-            }
-            if buff.buff_id.starts_with("control_mp_psk") {
-                products.experience_speed += speed * count as f64;
-                products.gold_speed += percents.get(1).copied().unwrap_or(0.0) * count as f64;
-            } else {
-                products.speed += speed * count as f64;
-            }
-            products.order_limit = products
-                .order_limit
-                .saturating_add(member_order_limit(desc).saturating_mul(count as i64));
-        }
-        if products != ControlRoomProducts::default() {
-            result.insert(slot.slot_id.clone(), products);
-        }
-    }
-    result
-}
-
-const OTHER_FACILITY_ROOMS: [&str; 5] = ["power", "manufacture", "trading", "hire", "meeting"];
-const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
-/// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
-const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
-pub const CONTROL_EXPANSION: ActivationFlag = ActivationFlag(&["building", "controlMoodExpansionSince"]);
+pub const CONTROL_EXPANSION: ActivationFlag =
+    ActivationFlag(&["building", "controlMoodExpansionSince"]);
 pub const CONTROL_FACTION_MOOD: ActivationFlag =
     ActivationFlag(&["building", "controlFactionMoodSince"]);
 pub const CONTROL_TRADE_THRESHOLD: ActivationFlag =
@@ -250,7 +53,11 @@ const CONTROL_STATIC_SKILL_SCOPE: &[&str] = &["building", "controlStaticSkillSco
 pub const CONTROL_FACTION_ROSTER: ActivationFlag =
     ActivationFlag(&["building", "controlFactionRosterSince"]);
 
-activation_switch!(CONTROL_TRAINING_SCOPE, control_training_scope_enabled, enable_control_training_scope);
+activation_switch!(
+    CONTROL_TRAINING_SCOPE,
+    control_training_scope_enabled,
+    enable_control_training_scope
+);
 
 pub fn control_static_skill_scope_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_STATIC_SKILL_SCOPE).is_some()
@@ -264,67 +71,53 @@ pub fn enable_control_static_skill_scope(state: &mut PlayerState, now: i64) -> R
     Ok(())
 }
 
-pub(super) fn control_target_room(buff_id: &str) -> Option<&'static str> {
-    const TABLE: &[(&str, &'static str)] = &[
-        ("control_prod_", "MANUFACTURE"),
-        ("control_token_prod_", "MANUFACTURE"),
-        ("control_bd_spd", "MANUFACTURE"),
-        ("control_tra_", "TRADING"),
-        ("control_token_tra_", "TRADING"),
-        ("control_dorm_", "DORMITORY"),
-        ("control_upMeeting", "MEETING"),
-        ("control_meeting", "MEETING"),
-        ("control_train_spd", "TRAINING"),
-        ("control_hire_", "HIRE"),
-        ("control_mp_bd&trade", "TRADING"),
-        ("control_mp&meet_spd", "MEETING"),
-    ];
-    TABLE
-        .iter()
-        .find(|(prefix, _)| buff_id.starts_with(prefix))
-        .map(|(_, room)| *room)
-}
-
-fn room_name_to_type(text: &str) -> Option<&'static str> {
-    const TABLE: &[(&str, &'static str)] = &[
-        ("制造站", "MANUFACTURE"),
-        ("贸易站", "TRADING"),
-        ("会客室", "MEETING"),
-        ("发电站", "POWER"),
-        ("宿舍", "DORMITORY"),
-        ("办公室", "HIRE"),
-        ("训练室", "TRAINING"),
-        ("加工站", "WORKSHOP"),
-        ("控制中枢", "CONTROL"),
-    ];
-    TABLE
-        .iter()
-        .find(|(name, _)| text.contains(name))
-        .map(|(_, room)| *room)
-}
-
 #[derive(Debug, Clone, Default)]
 pub(super) struct RoomOccupancy {
     pub(super) slots: Vec<(String, Vec<String>)>,
     pub(super) training_specialization: bool,
     pub(super) faction_roster: bool,
 }
-pub(super) fn training_specialization_active(state: &mut PlayerState, slot: &str, members: &[i64]) -> bool {
+
+pub(super) fn training_specialization_active(
+    state: &mut PlayerState,
+    slot: &str,
+    members: &[i64],
+) -> bool {
     if state.get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "state"]) != Some(1) {
         return false;
     }
     state
-        .get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "charInstId"])
+        .get_i64(&[
+            "building",
+            "rooms",
+            "TRAINING",
+            slot,
+            "trainee",
+            "charInstId",
+        ])
         .filter(|inst| members.contains(inst))
         .is_some_and(|_| {
             state
-                .get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "targetSkill"])
+                .get_i64(&[
+                    "building",
+                    "rooms",
+                    "TRAINING",
+                    slot,
+                    "trainee",
+                    "targetSkill",
+                ])
                 .is_some_and(|skill| (0..=2).contains(&skill))
         })
 }
 
 impl RoomOccupancy {
-    pub(super) fn matches_faction(&self, package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
+    pub(super) fn matches_faction(
+        &self,
+        package: &Package,
+        char_id: &str,
+        kind: FactionKind,
+        term: &str,
+    ) -> bool {
         // “异格”按档案标记，其他技能名单有定义时不扩大到整国或整队。
         if self.faction_roster && !(kind == FactionKind::Group && term.eq_ignore_ascii_case("sp")) {
             faction_matcher(package, kind, term)(char_id)
@@ -405,166 +198,6 @@ pub fn parse_percent_values(description: &str) -> Vec<f64> {
     crate::skill_text::percentages(description).collect()
 }
 
-/// 资源标签保留 bd_ 前缀，与资源池键一致。
-pub(super) fn resource_scaled_control_value(
-    description: &str,
-    pool: &HashMap<String, i64>,
-) -> Option<(String, f64)> {
-    let every = description.find("每有")?;
-    let step = parse_vup_values(&description[every..]).first().copied()?;
-    let (tag, value) = crate::resource_points::scaled_bonus(description, pool, step, false)?;
-    Some((tag.to_string(), value))
-}
-
-pub(super) fn control_coefficient_value(
-    buff: &ActiveBuff,
-    self_inst: i64,
-    members: &[(i64, String)],
-    occupancy: &RoomOccupancy,
-    package: &Package,
-    pool: &HashMap<String, i64>,
-    elapsed: bool,
-    control_training_scope: bool,
-    activity_room_exclusion: bool,
-    control_static_skill_scope: bool,
-) -> Option<(&'static str, f64)> {
-    let target = control_target_room(&buff.buff_id)?;
-    let description = buff.description.as_str();
-    let percentages = parse_percent_values(description);
-    let current_control_scope = elapsed || control_static_skill_scope;
-    if buff.buff_id.starts_with("control_train_spd") && control_training_scope {
-        let value = if occupancy.training_specialization {
-            percentages.first().copied()?
-        } else {
-            0.0
-        };
-        return Some((target, value));
-    }
-    if current_control_scope && buff.buff_id.starts_with("control_meeting&ord") {
-        let name = keyword_text(description.split_once("时，当")?.1)?;
-        let present = occupancy
-            .slots
-            .iter()
-            .filter(|(room, _)| room == "MEETING")
-            .any(|(_, chars)| room_has_name(package, chars, name));
-        return Some((target, if present { *percentages.first()? } else { 0.0 }));
-    }
-    if current_control_scope && buff.buff_id.starts_with("control_meeting&mp_cost") {
-        let term = description
-            .split_once('；')
-            .map(|(first, _)| first)
-            .unwrap_or(description);
-        let (kind, faction) = parse_faction_term(term)?;
-        let count = if activity_room_exclusion {
-            occupancy.members_matching_except_room(package, kind, faction, "PRIVATE")
-        } else {
-            occupancy.members_matching(package, kind, faction)
-        } as f64;
-        let rate = *percentages.first()?;
-        return Some((
-            target,
-            (count * rate).min(*percentages.get(1).unwrap_or(&f64::INFINITY)),
-        ));
-    }
-    if current_control_scope && buff.buff_id.starts_with("control_mp&meet_spd") {
-        let partner = keyword_text(description)?;
-        let matched = members
-            .iter()
-            .filter(|(inst, _)| *inst != self_inst)
-            .any(|(_, id)| character_name(package, id) == Some(partner));
-        return Some((target, if matched { *percentages.first()? } else { 0.0 }));
-    }
-    if buff.buff_id.starts_with("control_prod_bd_spd") {
-        let every = description.find("每有")?;
-        let base = parse_percent_values(&description[..every])
-            .first()
-            .copied()
-            .unwrap_or(0.0);
-        let (_, scaled) = resource_scaled_control_value(description, pool)?;
-        return Some(("MANUFACTURE_GOLD", base + scaled));
-    }
-    if buff.buff_id.starts_with("control_mp_bd&trade") {
-        let (_, scaled) = resource_scaled_control_value(description, pool)?;
-        return Some((target, scaled));
-    }
-    if buff.buff_id.starts_with("control_prod_tra_spd") {
-        let trading = percentages.first().copied().unwrap_or(0.0);
-        let manufacture = percentages.get(1).copied().unwrap_or(0.0);
-        let external = pool.get("bd_wang_1").copied().unwrap_or(0);
-        let field = pool.get("bd_wang_2").copied().unwrap_or(0);
-        return Some(if external >= field {
-            ("TRADING", trading)
-        } else {
-            ("MANUFACTURE", manufacture)
-        });
-    }
-    let base = percentages.first().copied()?;
-    if description.contains("当与") && description.contains("一起工作") {
-        let (kind, term) = parse_faction_term(description)?;
-        // 「一起工作」指的是另一名干员（持有者自身属该派系时不算）。
-        let matched = members.iter().any(|(inst, char_id)| {
-            *inst != self_inst && occupancy.matches_faction(package, char_id, kind, term)
-        });
-        return Some((target, if matched { base } else { 0.0 }));
-    }
-    if description.contains("台以上") {
-        let met = if current_control_scope {
-            let (prefix, _) = description.split_once("台以上")?;
-            let need = keyword_text(prefix)?.parse::<usize>().ok()?;
-            let count = occupancy
-                .slots
-                .iter()
-                .filter(|(room, _)| room == "POWER")
-                .flat_map(|(_, ids)| ids)
-                .filter(|id| matches_described_faction(package, id, description))
-                .count();
-            count >= need
-        } else {
-            let need = parse_vup_values(description)
-                .first()
-                .copied()
-                .unwrap_or(0.0);
-            let (kind, term) = parse_faction_term(description)?;
-            occupancy.room_members_matching("POWER", package, kind, term) as f64 >= need
-        };
-        return Some((target, if met { base } else { 0.0 }));
-    }
-    if description.contains("每个存在") {
-        let need = parse_vup_values(description)
-            .first()
-            .copied()
-            .unwrap_or(0.0);
-        let (kind, term) = parse_faction_term(description)?;
-        let room = room_name_to_type(description).unwrap_or(target);
-        let rooms = occupancy.rooms_with_at_least(room, package, kind, term, need as usize);
-        return Some((target, base * rooms as f64));
-    }
-    if description.contains("每个进驻在") {
-        let (kind, term) = parse_faction_term(description)?;
-        let room = room_name_to_type(description).unwrap_or(target);
-        let count = occupancy.room_members_matching(room, package, kind, term);
-        return Some((target, base * count as f64));
-    }
-    if description.contains("每有")
-        && description.contains("干员")
-        && !description.contains("热情值")
-    {
-        let (kind, term) = parse_faction_term(description)?;
-        let count = occupancy.members_matching(package, kind, term);
-        let mut value = base * count as f64;
-        if let Some(cap) = percentages.get(1).copied() {
-            value = value.min(cap);
-        }
-        return Some((target, value));
-    }
-    // 不把未识别条件中的百分比当作固定加成。
-    if description.contains("当") || description.contains("若") || description.contains("小于")
-    {
-        return Some((target, 0.0));
-    }
-    Some((target, base))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FactionKind {
     Group,
@@ -580,7 +213,9 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
     ];
     let mut best: Option<(usize, FactionKind, &str)> = None;
     for (prefix, kind) in candidates {
-        let start = some_or!(description.find(prefix), continue);
+        let Some(start) = description.find(prefix) else {
+            continue;
+        };
         let rest = &description[start + prefix.len()..];
         let Some(end) = rest.find('>') else { continue };
         if best.map(|(pos, _, _)| start < pos).unwrap_or(true) {
@@ -590,19 +225,29 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
     best.map(|(_, kind, term)| (kind, term))
 }
 
-pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
-    let rec = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return false);
+pub(super) fn char_in_faction(
+    package: &Package,
+    char_id: &str,
+    kind: FactionKind,
+    term: &str,
+) -> bool {
+    let Some(rec) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+        return false;
+    };
     match kind {
         FactionKind::Group => {
             if term.eq_ignore_ascii_case("sp") {
                 return rec.bool("IsSpChar") == Some(true);
             }
-            rec.str("GroupId").is_some_and(|group| group.eq_ignore_ascii_case(term))
+            rec.str("GroupId")
+                .is_some_and(|group| group.eq_ignore_ascii_case(term))
         }
         FactionKind::Tag => rec
-            .str("TeamId").is_some_and(|team| team.eq_ignore_ascii_case(term)),
+            .str("TeamId")
+            .is_some_and(|team| team.eq_ignore_ascii_case(term)),
         FactionKind::Nation => rec
-            .str("NationId").is_some_and(|nation| nation.eq_ignore_ascii_case(term)),
+            .str("NationId")
+            .is_some_and(|nation| nation.eq_ignore_ascii_case(term)),
     }
 }
 
@@ -632,6 +277,51 @@ fn faction_matcher<'a>(
     }
 }
 
+struct ControlSkills<'a> {
+    members: &'a [(i64, String)],
+    occupancy: &'a RoomOccupancy,
+    package: &'a Package,
+    pool: &'a HashMap<String, i64>,
+    current_scope: bool,
+    training_scope: bool,
+    activity_room_exclusion: bool,
+}
+
+impl ControlSkills<'_> {
+    fn has_partner(&self, holder: i64, name: &str) -> bool {
+        self.members
+            .iter()
+            .any(|(inst, id)| *inst != holder && character_name(self.package, id) == Some(name))
+    }
+
+    fn room_has_operator(&self, room_type: &str, name: &str) -> bool {
+        self.occupancy
+            .slots
+            .iter()
+            .any(|(room, chars)| room == room_type && room_has_name(self.package, chars, name))
+    }
+}
+
+#[derive(Default)]
+struct GroupMaxima<'a>(BTreeMap<&'a str, f64>);
+
+impl<'a> GroupMaxima<'a> {
+    fn record(&mut self, group: &'a str, value: f64) {
+        let best = self.0.entry(group).or_insert(f64::MIN);
+        if value > *best {
+            *best = value;
+        }
+    }
+
+    fn total(&self) -> f64 {
+        self.0
+            .values()
+            .copied()
+            .filter(|value| *value > f64::MIN)
+            .sum()
+    }
+}
+
 /// 官服三名 &faction[900] 持有者的 global.apCost 取最大值 25，逐人 apCost 取总和 75。
 /// 贵金属生产加成单列，避免作用于作战记录和基建材料。
 pub(super) fn control_projection_from_active(
@@ -649,241 +339,39 @@ pub(super) fn control_projection_from_active(
     faction_recovery: bool,
     local_trade_threshold: bool,
 ) -> ControlProjection {
-    let current_control_scope = elapsed || control_static_skill_scope;
-    let has_mowang = members
-        .iter()
-        .any(|(_, char_id)| MOWANG_CHARS.contains(&char_id.as_str()));
-    let mut holder_totals: Vec<f64> = Vec::new();
-    let mut faction_bonus: HashMap<i64, f64> = HashMap::new();
-    let mut other_facility = 0.0_f64;
-    let mut partial_facility = 0.0_f64;
-    let mut lonely = false;
-    let mut expanded = 0.0_f64;
-    let expandable = if expand_control_skills {
-        term_member_names(package, "cc.c.skill")
-    } else {
-        Vec::new()
+    let skills = ControlSkills {
+        members,
+        occupancy,
+        package,
+        pool,
+        current_scope: elapsed || control_static_skill_scope,
+        training_scope: control_training_scope,
+        activity_room_exclusion,
     };
-    for (inst, _char_id) in members {
-        let buffs = some_or!(active.get(inst), continue);
-        let mut best: BTreeMap<String, f64> = BTreeMap::new();
-        let mut expandable_best: BTreeMap<&str, f64> = BTreeMap::new();
-        for buff in buffs {
-            let id = buff.buff_id.as_str();
-            let desc = buff.description.as_str();
-            let values = parse_vup_values(desc);
-            let base = some_or!(values.first().copied(), continue);
-            let global_recovery = id.starts_with(CONTROL_MOOD_COST_PREFIX)
-                || (current_control_scope
-                    && (id.starts_with("control_mp_aegir2")
-                        || id.starts_with("control_allCost_condChar")));
-            if global_recovery
-                && !id.starts_with("control_mp_cost_double")
-                && !id.starts_with("control_mp_cost_reset")
-            {
-                if !desc.contains("控制中枢内") || desc.contains("每有") {
-                    continue;
-                }
-                if id.starts_with("control_allCost_condChar") {
-                    let partner = desc
-                        .split_once("当与")
-                        .and_then(|(_, tail)| tail.split_once("<@cc.kw>"))
-                        .and_then(|(_, tail)| tail.split_once("</>"))
-                        .map(|(name, _)| name);
-                    let Some(partner) = partner else { continue };
-                    let paired = members.iter().any(|(other_inst, other_id)| {
-                        other_inst != inst
-                            && character_name(package, other_id) == Some(partner)
-                    });
-                    if !paired {
-                        continue;
-                    }
-                }
-                let mut value = base;
-                if faction_recovery && buff_group_key(id) == "control_mp_cost&faction2" {
-                    let eligible: Vec<_> = members
-                        .iter()
-                        .filter(|(_, char_id)| matches_described_faction(package, char_id, desc))
-                        .map(|(inst, _)| *inst)
-                        .collect();
-                    let count = eligible.len() as f64;
-                    // 2.7.91 文案的 0.2 实为同派系追加量；全员量经 PRTS《吽》r446454 校注为 0.05。
-                    value = 0.05 * count;
-                    for member in eligible {
-                        *faction_bonus.entry(member).or_default() += base * count;
-                    }
-                } else if desc.contains("每个") {
-                    if let Some((kind, term)) = parse_faction_term(desc) {
-                        let count = members
-                            .iter()
-                            .filter(|(_, other)| occupancy.matches_faction(package, other, kind, term))
-                            .count();
-                        value = base * count as f64;
-                    }
-                }
-                let group = buff_group_key(id).to_string();
-                if !expandable.is_empty()
-                    && package
-                        .record(BUILDING_TABLE, BUFFS_CONTAINER, id)
-                        .and_then(|row| row.str("BuffName"))
-                        .is_some_and(|name| expandable.iter().any(|eligible| eligible == name))
-                {
-                    let entry = expandable_best.entry(buff_group_key(id)).or_default();
-                    *entry = entry.max(value);
-                }
-                let entry = best.entry(group).or_insert(f64::MIN);
-                if value > *entry {
-                    *entry = value;
-                }
-                continue;
-            }
-            if desc.contains("其他设施") {
-                let mut value = base;
-                if current_control_scope && id.starts_with("control_mp_bd_cost_expand") {
-                    if let Some([step, extra, ..]) = desc
-                        .split_once("每有")
-                        .map(|(_, clause)| parse_vup_values(clause))
-                        .as_deref()
-                    {
-                        if *step > 0.0 {
-                            value += (pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64 / step)
-                                .floor()
-                                * extra;
-                        }
-                    }
-                }
-                if desc.contains("魔王") && has_mowang {
-                    if let Some(extra) = values.get(1).copied() {
-                        value += extra;
-                    }
-                }
-                other_facility = other_facility.max(value);
-            } else if desc.contains("部分设施") {
-                partial_facility = partial_facility.max(base);
-                lonely |= expand_control_skills && buff_group_key(id) == "control_mp_lonely";
-            }
-        }
-        expanded += expandable_best.values().sum::<f64>();
-        let total: f64 = best.values().copied().filter(|v| *v > f64::MIN).sum();
-        holder_totals.push(total);
-    }
-    let global_points = holder_totals
-        .iter()
-        .copied()
-        .fold(0.0_f64, |acc, value| acc.max(value));
-    let stacked_points: f64 = holder_totals.iter().sum();
-    let mut room_ap_costs = Vec::with_capacity(OTHER_FACILITY_ROOMS.len());
-    for room in OTHER_FACILITY_ROOMS {
-        let partial = if PARTIAL_FACILITY_ROOMS.contains(&room) { partial_facility } else { 0.0 };
-        let points = other_facility.max(partial + if lonely { expanded } else { 0.0 });
-        room_ap_costs.push((room, points_to_scale(points)));
-    }
-    let mut prod_best: BTreeMap<&'static str, BTreeMap<String, f64>> = BTreeMap::new();
-    let mut hire_threshold_bonus: Option<(f64, f64)> = None;
-    let mut extra_power_facilities = 0_i64;
-    let mut abyssal_manufacture: Option<(f64, f64)> = None;
-    for (inst, _char_id) in members {
-        let buffs = some_or!(active.get(inst), continue);
-        for buff in buffs {
-            if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
-                continue;
-            }
-            if current_control_scope && room_product_family(buff, local_trade_threshold).is_some() {
-                continue;
-            }
-            let desc = buff.description.as_str();
-            if current_control_scope && buff.buff_id.starts_with("control_mp_aegir2") {
-                if let Some(term) = desc
-                    .split_once("<$cc.c.abyssal2_")
-                    .and_then(|(_, tail)| tail.split_once('>'))
-                    .map(|(code, _)| format!("cc.c.abyssal2_{code}"))
-                    .and_then(|term| package.record(GAME_DATA_TABLE, "TermDescriptionDict", &term))
-                    .and_then(|record| record.str("Description"))
-                {
-                    if let [per, cap, ..] = parse_percent_values(term).as_slice() {
-                        if abyssal_manufacture.is_none_or(|(previous, _)| *per > previous) {
-                            abyssal_manufacture = Some((*per, *cap));
-                        }
-                    }
-                }
-                continue;
-            }
-            if current_control_scope && buff_group_key(&buff.buff_id) == "control_hire_spd" {
-                if let [threshold, bonus, ..] = parse_percent_values(desc).as_slice() {
-                    if hire_threshold_bonus.is_none_or(|(_, previous)| *bonus > previous) {
-                        hire_threshold_bonus = Some((*threshold, *bonus));
-                    }
-                }
-                continue;
-            }
-            if current_control_scope && buff.buff_id.starts_with("control_pow_bot") {
-                if let Some(name) = keyword_text(desc) {
-                    if occupancy.slots.iter().any(|(room, chars)| {
-                        room == "POWER" && room_has_name(package, chars, name)
-                    }) {
-                        if let Some(count) = parse_vup_values(desc).first() {
-                            extra_power_facilities = extra_power_facilities.max(*count as i64);
-                        }
-                    }
-                }
-                continue;
-            }
-            let Some((target, value)) = control_coefficient_value(
-                buff,
-                *inst,
-                members,
-                occupancy,
-                package,
-                pool,
-                elapsed,
-                control_training_scope,
-                activity_room_exclusion,
-                control_static_skill_scope,
-            )
-            else {
-                continue;
-            };
-            let group = buff_group_key(&buff.buff_id).to_string();
-            let entry = prod_best
-                .entry(target)
-                .or_default()
-                .entry(group)
-                .or_insert(f64::MIN);
-            if value > *entry {
-                *entry = value;
-            }
-        }
-    }
-    let mut prod_totals: HashMap<&'static str, f64> = HashMap::new();
-    for (target, groups) in prod_best {
-        let total: f64 = groups
-            .values()
-            .copied()
-            .filter(|value| *value > f64::MIN)
-            .sum();
-        prod_totals.insert(target, total);
-    }
+    let recovery = skills.recovery(active, expand_control_skills, faction_recovery);
+    let production = skills.production(active, local_trade_threshold);
+
     ControlProjection {
-        global_ap_cost: points_to_scale(global_points),
+        global_ap_cost: points_to_scale(recovery.global_points),
         per_inst_ap_cost: members
             .iter()
             .map(|(inst, _)| {
-                let personal = faction_bonus.get(inst).copied().unwrap_or(0.0);
-                (*inst, points_to_scale(stacked_points + personal))
+                let personal = recovery.faction_bonus.get(inst).copied().unwrap_or(0.0);
+                (*inst, points_to_scale(recovery.stacked_points + personal))
             })
             .collect(),
-        room_ap_costs,
+        room_ap_costs: recovery.room_ap_costs,
         dorm_recover: points_to_scale(dorm_global),
-        manufacture_speed: prod_totals.get("MANUFACTURE").copied().unwrap_or(0.0),
-        manufacture_gold_speed: prod_totals.get("MANUFACTURE_GOLD").copied().unwrap_or(0.0),
-        trading_speed: prod_totals.get("TRADING").copied().unwrap_or(0.0),
-        hire_speed: prod_totals.get("HIRE").copied().unwrap_or(0.0),
-        hire_threshold_bonus,
-        extra_power_facilities,
-        abyssal_manufacture,
+        manufacture_speed: production.speed("MANUFACTURE"),
+        manufacture_gold_speed: production.speed("MANUFACTURE_GOLD"),
+        trading_speed: production.speed("TRADING"),
+        hire_speed: production.speed("HIRE"),
+        hire_threshold_bonus: production.hire_threshold_bonus,
+        extra_power_facilities: production.extra_power_facilities,
+        abyssal_manufacture: production.abyssal_manufacture,
         room_products: HashMap::new(),
-        meeting_speed_up: prod_totals.get("MEETING").copied().unwrap_or(0.0),
-        training_speed: prod_totals.get("TRAINING").copied().unwrap_or(0.0),
+        meeting_speed_up: production.speed("MEETING"),
+        training_speed: production.speed("TRAINING"),
     }
 }
 
@@ -895,7 +383,11 @@ pub(super) fn write_control_projection(
 ) -> RuleResult<usize> {
     let mut written = 0;
     let mut write_cost = |room: &str, field: &str, value: i64| {
-        write_i64_count(state, &["building", "rooms", "CONTROL", slot_id, "buff", room, field], value)
+        write_i64_count(
+            state,
+            &["building", "rooms", "CONTROL", slot_id, "buff", room, field],
+            value,
+        )
     };
     written += write_cost("global", "apCost", projection.global_ap_cost)?;
     for (inst, value) in &projection.per_inst_ap_cost {
@@ -934,7 +426,11 @@ fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> RuleRe
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-pub(super) fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> RuleResult<usize> {
+pub(super) fn write_i64_count(
+    state: &mut PlayerState,
+    path: &[&str],
+    value: i64,
+) -> RuleResult<usize> {
     if state.get_i64(path) == Some(value) {
         return Ok(0);
     }
