@@ -207,7 +207,7 @@ fn roll_rank(
     non_hit: i64,
     guaranteed_five: bool,
 ) -> RuleResult<i64> {
-    if rng.next_f64() < draw.six_star.rate(non_hit) {
+    if rng.next_f64() < draw.rules.six_star.rate(non_hit) {
         return Ok(SIX_STAR);
     }
     match rng.weighted(&draw.non_six_weights) {
@@ -356,7 +356,7 @@ struct DrawPool<'a> {
     up: Option<Value>,
     linkage: Option<LinkageWell>,
     non_six_weights: Vec<(i64, f64)>,
-    six_star: SixStarRule,
+    rules: &'a PoolRules,
 }
 
 fn validate_draw<'a>(
@@ -367,9 +367,7 @@ fn validate_draw<'a>(
     now: i64,
 ) -> RuleResult<DrawPool<'a>> {
     validate_pool_window(state, pool, now)?;
-    let detail = tables
-        .detail_at(&pool.pool_id, now)
-        .ok_or_else(|| incomplete_pool_detail(&pool.pool_id))?;
+    let (rules, detail) = tables.rules_at(pool, now)?;
     let up = selected_up(tables, state, pool);
     RuleError::reject_if(
         selection_container(&pool.rule_type).is_some() && up.is_none(),
@@ -382,10 +380,7 @@ fn validate_draw<'a>(
         up,
         linkage: LinkageWell::for_pool(package, pool, detail),
         non_six_weights: non_six_weights(detail),
-        six_star: *tables
-            .six_star_rules
-            .get(&pool.pool_id)
-            .or_internal("当期寻访缺少六星概率")?,
+        rules,
     })
 }
 
@@ -436,7 +431,7 @@ fn pull_one_v3(
     // 共享值只用于本次稀有度判定。历史未知时沿用本池计数，首次实际六星后立即建立共享基线。
     let DrawProgress { shared, pity, target } = progress;
     let ordinal = pity.cnt.checked_add(1).or_internal("寻访累计次数溢出")?;
-    let kernel_draw = kernel_target::before(state, tables, pool, pity.cnt)?;
+    let kernel_draw = kernel_target::before(state, draw.rules.kernel_target.as_ref(), pool, pity.cnt)?;
     let mut linkage = draw
         .linkage
         .as_ref()

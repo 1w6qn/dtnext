@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, ensure};
 use dtnext_data::{Package, resources::Release};
 use dtnext_manage::CatalogEntry;
-use dtnext_rules::GachaTables;
+use dtnext_rules::{GachaTables, GACHA_TABLE};
 use serde_json::{Value, json};
 
 use super::{entry, positive_time};
@@ -68,7 +68,7 @@ fn pool_shaped(stem: &str) -> bool {
 
 fn native_images(package: &Package) -> BTreeMap<String, Vec<Value>> {
     let mut images = BTreeMap::<String, Vec<Value>>::new();
-    if let Some(root) = package.root("gacha_table") {
+    if let Some(root) = package.root(GACHA_TABLE) {
         for row in root.records("Carousel") {
             let (Some(pool), Some(sprite)) =
                 (row.nonempty_str("PoolId"), row.nonempty_str("SpriteId"))
@@ -82,26 +82,6 @@ fn native_images(package: &Package) -> BTreeMap<String, Vec<Value>> {
         }
     }
     images
-}
-
-// Missing evidence is reported independently of native fields we do have. In particular, a
-// selectable list, a guaranteed target or a pity name is not a full weighted draw population.
-fn unresolved(rule: &str) -> Vec<&'static str> {
-    let mut fields = vec!["datedFullRosters", "tierRatesAndPityApplicability"];
-    match rule {
-        "CLASSIC" | "CLASSIC_DOUBLE" => fields.push("datedFeaturedRatesAndGuarantees"),
-        "ATTAIN" | "CLASSIC_ATTAIN" => fields.push("nonGuaranteedDrawWeights"),
-        "FESCLASSIC" | "SPECIAL" | "BACKFLOW" => fields.push("nonSelectedRostersAndWeights"),
-        "LIMITED" => fields.extend([
-            "featuredRateSplit",
-            "additionalLimitedWeights",
-            "datedGuarantees",
-        ]),
-        "LINKAGE" => fields.extend(["featuredMembersAndRates", "datedTargetAndGuarantees"]),
-        "GACHAWITHSPECIFIED6" => fields.push("remainingTierAndTicketRules"),
-        _ => fields.extend(["featuredMembersAndRates", "datedGuarantees"]),
-    }
-    fields
 }
 
 pub(super) fn build(
@@ -121,53 +101,34 @@ pub(super) fn build(
     let mut rows = Vec::new();
     let mut ids = BTreeMap::new();
     let mut resolution_counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
-    for (container, newbee) in [("GachaPoolClient", false), ("NewbeeGachaPoolClient", true)] {
-        for id in package.keys("gacha_table", container).unwrap_or_default() {
-            let Some(row) = package.record("gacha_table", container, &id) else {
-                continue;
-            };
+    for container in GachaTables::POOL_TABLES {
+        for (id, row) in package.records(GACHA_TABLE, container) {
             let Some(pool_id) = row.nonempty_str("GachaPoolId") else {
                 continue;
             };
             ensure!(pool_id == id, "卡池表索引与卡池 ID 不一致：{id}");
-            let rule = if newbee {
-                "NEWBEE".to_owned()
-            } else {
-                row.enum_name("GachaRuleType", dtnext_data::enums::GACHA_RULE_TYPE)
-                    .with_context(|| format!("卡池 {id} 的规则类型无效"))?
-                    .to_owned()
-            };
-            let valid = rules.detail(&id).is_some();
-            let published = rules.uses_published_rules(&id);
-            let text = row.nonempty_str("GachaPoolDetail").map(str::trim);
-            let resolution = match (valid, published, text) {
-                (true, true, _) => "prts-derived",
-                (true, false, _) => "native-text",
-                (false, _, None | Some("")) => "absent-text",
-                (false, _, Some("-")) => "placeholder-text",
-                (false, _, _) => "unvalidated-text",
-            };
+            let pool = rules.pool(id).with_context(|| format!("卡池 {id} 的规则类型无效"))?;
+            let diagnostics = rules.pool_diagnostics(pool, &row);
             *resolution_counts
-                .entry(rule.clone())
+                .entry(pool.rule_type.clone())
                 .or_default()
-                .entry(resolution.to_owned())
+                .entry(diagnostics.resolution.to_owned())
                 .or_default() += 1;
-            let evidence = rules.native_evidence(package, &id);
-            let missing = if valid { Vec::new() } else { unresolved(&rule) };
-            let mut item = entry(id.clone(), row.str("GachaPoolName"), rule);
+            let mut item = entry(id.to_owned(), row.str("GachaPoolName"), pool.rule_type.clone());
             item.starts_at = positive_time(&row, "OpenTime");
             item.ends_at = positive_time(&row, "EndTime");
-            let carousels = images.remove(&id).unwrap_or_default();
+            let carousels = images.remove(id).unwrap_or_default();
             item.pool_data = Some(json!({
                 "table":container, "summary":row.nonempty_str("GachaPoolSummary"),
                 "nativeIndex":row.i64("GachaIndex"), "guaranteeName":row.nonempty_str("GuaranteeName"),
                 "guarantee5Count":row.i64("Guarantee5Count"), "guarantee5Avail":row.i64("Guarantee5Avail"),
                 "newbeeDraws":row.i64("GachaTimes"), "newbeePrice":row.i64("GachaPrice"),
-                "knownMain6":rules.pool(&id).and_then(|p| (!p.main_6_rarity_char_id.is_empty()).then_some(&p.main_6_rarity_char_id)),
-                "knownSecondary6":rules.pool(&id).and_then(|p| (!p.sub_6_rarity_char_id.is_empty()).then_some(&p.sub_6_rarity_char_id)),
+                "knownMain6":(!pool.main_6_rarity_char_id.is_empty()).then_some(&pool.main_6_rarity_char_id),
+                "knownSecondary6":(!pool.sub_6_rarity_char_id.is_empty()).then_some(&pool.sub_6_rarity_char_id),
                 "carousels":carousels, "bundles":[],
-                "nativeDetailStatus": if valid {"validated"} else {"incomplete"},
-                "resolution":resolution, "missing":missing, "nativeFields":evidence,
+                "nativeDetailStatus": if diagnostics.validated {"validated"} else {"incomplete"},
+                "resolution":diagnostics.resolution, "missing":diagnostics.missing,
+                "nativeFields":diagnostics.native_fields,
             }));
             ensure!(
                 ids.insert(id.to_ascii_lowercase(), rows.len()).is_none(),

@@ -5,7 +5,55 @@ use super::{
 use dtnext_rules_core::{character::GAME_DATA_TABLE, prelude::*, tables::SHOP_CLIENT_TABLE};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod diagnostics;
 mod projection;
+
+pub use diagnostics::PoolDiagnostics;
+
+const STANDARD_POOLS: &str = "GachaPoolClient";
+const NEWBEE_POOLS: &str = "NewbeeGachaPoolClient";
+const LIMIT_TEN: &str = "LimitTenGachaItem";
+const LINKAGE: &str = "LinkageGachaItem";
+const EXCLUSIVE: &str = "NormalGachaItem";
+
+#[derive(Clone, Copy)]
+pub enum TicketSource {
+    LimitedTen,
+    Bound { container: &'static str, ten: bool },
+}
+
+impl TicketSource {
+    pub fn for_kind(kind: &str) -> Option<Self> {
+        let (container, ten) = match kind {
+            "LIMITED_TKT_GACHA_10" => return Some(Self::LimitedTen),
+            "LINKAGE_TKT_GACHA" => (LINKAGE, false),
+            "LINKAGE_TKT_GACHA_10" => (LINKAGE, true),
+            "EXCLUSIVE_TKT_GACHA" => (EXCLUSIVE, false),
+            "EXCLUSIVE_TKT_GACHA_10" => (EXCLUSIVE, true),
+            _ => return None,
+        };
+        Some(Self::Bound { container, ten })
+    }
+
+    pub fn expiry(self, package: &Package, id: &str) -> Option<i64> {
+        let container = match self {
+            Self::LimitedTen => LIMIT_TEN,
+            Self::Bound { container, .. } => container,
+        };
+        let row = package.record(GACHA_TABLE, container, id)?;
+        if row.str("ItemId") != Some(id) {
+            return None;
+        }
+        if let Self::Bound { ten, .. } = self {
+            if row.bool("IsTen")? != ten {
+                return None;
+            }
+            let pool = row.nonempty_str("GachaPoolId")?;
+            package.record(GACHA_TABLE, STANDARD_POOLS, pool)?;
+        }
+        row.i64("EndTime").filter(|expiry| *expiry > 0)
+    }
+}
 
 struct Pools {
     entries: BTreeMap<String, PoolInfo>,
@@ -24,11 +72,7 @@ impl GachaTables {
             limit_ten: limited_tickets(&root)?,
             bound_tickets: bound_tickets(package)?,
             limited_coin_end: coin_schedule(package)?,
-            published: HashMap::new(),
-            timed_details: HashMap::new(),
-            details: Map::new(),
-            six_star_rules: HashMap::new(),
-            kernel_target_rules: HashMap::new(),
+            rules: HashMap::new(),
         };
         tables.project_details(package, detail);
         Ok(tables)
@@ -65,7 +109,7 @@ impl Pools {
         let mut pools = BTreeMap::new();
         let mut selections = HashMap::new();
 
-        for (pool_id, rec) in records(package, "GachaPoolClient")? {
+        for (pool_id, rec) in records(package, STANDARD_POOLS)? {
             let rec = rec.or_internal("寻访池记录无效")?;
             let pool = read_pool(
                 package,
@@ -77,7 +121,7 @@ impl Pools {
             )?;
             pools.insert(pool_id.to_owned(), pool);
         }
-        for (pool_id, rec) in records(package, "NewbeeGachaPoolClient")? {
+        for (pool_id, rec) in records(package, NEWBEE_POOLS)? {
             let rec = rec.or_internal("新手寻访池记录无效")?;
             pools.insert(
                 pool_id.to_owned(),
@@ -210,7 +254,7 @@ fn free_entries(package: &Package) -> RuleResult<HashMap<String, FreeEntry>> {
 
 fn limited_tickets(root: &Record<'_>) -> RuleResult<Vec<(String, i64)>> {
     let tickets = root
-        .list("LimitTenGachaItem")
+        .list(LIMIT_TEN)
         .or_internal("缺少限定十连券列表")?;
     let mut limit_ten = Vec::with_capacity(tickets.len());
     for i in 0..tickets.len() {
@@ -231,7 +275,7 @@ fn limited_tickets(root: &Record<'_>) -> RuleResult<Vec<(String, i64)>> {
 
 fn bound_tickets(package: &Package) -> RuleResult<HashMap<String, BoundTicket>> {
     let mut bound_tickets = HashMap::new();
-    for field in ["LinkageGachaItem", "NormalGachaItem"] {
+    for field in [LINKAGE, EXCLUSIVE] {
         for (id, rec) in records(package, field)? {
             let rec = rec.or_internal("专用寻访券记录无效")?;
             let pool = rec

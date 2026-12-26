@@ -49,7 +49,7 @@ pub(super) mod kernel_target {
     use dtnext_rules_core::prelude::*;
     use serde::{Deserialize, Serialize};
     use super::super::{
-        avail_chars, char_rarity, fresh_origin_v3, per_char_entry, string_list, GachaTables, PoolInfo,
+        avail_chars, char_rarity, fresh_origin_v3, per_char_entry, string_list, PoolInfo,
         Rng, SIX_STAR,
     };
 
@@ -171,11 +171,11 @@ pub(super) mod kernel_target {
 
     pub(in super::super) fn before<'a>(
         state: &mut PlayerState,
-        tables: &'a GachaTables,
+        rule: Option<&'a Rule>,
         pool: &PoolInfo,
         count: i64,
     ) -> RuleResult<Option<Draw<'a>>> {
-        let rule = some_or!(tables.kernel_target_rules.get(&pool.pool_id), return Ok(None));
+        let rule = some_or!(rule, return Ok(None));
         let id = pool.pool_id.as_str();
         if let Some(raw) = state.get(&["dnExt", "gacha", PRIVATE, id]) {
             return Ok(serde_json::from_value::<Ledger>(raw)

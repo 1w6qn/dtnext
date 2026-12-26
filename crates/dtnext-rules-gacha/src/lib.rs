@@ -16,6 +16,7 @@ mod native_text;
 mod pity;
 mod published;
 
+pub use catalog::{PoolDiagnostics, TicketSource};
 use details::kernel_target;
 pub use draw::{draw, Draw};
 use draw::{incomplete_pool_detail, validate_pool_window, Rng};
@@ -115,11 +116,16 @@ pub struct GachaTables {
     /// 精确限定商店档期：(卡池, 契约币) → EndTime；0 表示配置冲突。
     limited_coin_end: HashMap<(String, String), i64>,
     selections: HashMap<String, Vec<SelectionRank>>,
-    details: Map<String, Value>,
-    published: HashMap<String, published::Published>,
-    timed_details: HashMap<String, BTreeMap<i64, Value>>,
-    six_star_rules: HashMap<String, SixStarRule>,
-    kernel_target_rules: HashMap<String, kernel_target::Rule>,
+    rules: HashMap<String, PoolRules>,
+}
+
+struct PoolRules {
+    detail: Value,
+    periods: BTreeMap<i64, Value>,
+    published_kind: Option<published::Kind>,
+    scope: published::Scope,
+    six_star: SixStarRule,
+    kernel_target: Option<kernel_target::Rule>,
 }
 
 impl fmt::Debug for GachaTables {
@@ -128,7 +134,7 @@ impl fmt::Debug for GachaTables {
             .field("pools", &self.pools.len())
             .field("free", &self.free.len())
             .field("limit_ten", &self.limit_ten.len())
-            .field("details", &self.details.len())
+            .field("details", &self.rules.len())
             .finish()
     }
 }
@@ -268,60 +274,36 @@ impl GachaTables {
             .map(|(id, _)| id.as_str())
     }
 
-    /// Cross-checked derivations are not a literal detail supplied by the client package.
-    pub fn uses_published_rules(&self, id: &str) -> bool {
-        self.published.contains_key(id)
-    }
-
-    /// Partial native facts remain useful to the catalog even when they cannot authorize a draw.
-    pub fn native_evidence(&self, package: &Package, id: &str) -> Value {
-        let Some(row) = package.record(GACHA_TABLE, "GachaPoolClient", id) else {
-            return Value::Null;
-        };
-        let mut facts = Map::new();
-        for field in ["DynMeta", "LimitParam", "LinkageParam"] {
-            if let Some(v) =
-                dynamic_value(&row, field).filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
-            {
-                facts.insert(field.to_string(), v);
-            }
-        }
-        if let Some(ranks) = self.selections.get(id) {
-            facts.insert(
-                "selectedRankRates".to_string(),
-                json!(ranks
-                    .iter()
-                    .map(|r| json!({"rank":r.rank,
-                "selectCount":r.count,"groupShare":r.percent}))
-                    .collect::<Vec<_>>()),
-            );
-        }
-        Value::Object(facts)
+    fn published_kind(&self, id: &str) -> Option<published::Kind> {
+        self.rules.get(id)?.published_kind
     }
 
     pub fn detail_count(&self) -> usize {
-        self.details.len()
+        self.rules.len()
     }
 
-    pub fn detail_at(&self, pool_id: &str, now: i64) -> Option<&Value> {
-        // The evergreen return pool still needs a dated ordinary roster. Unknown future
-        // releases of that roster cannot be inferred from a long native availability window.
-        if self.published.contains_key(pool_id)
-            && self
-                .pool(pool_id)
-                .is_some_and(|p| p.rule_type == "BACKFLOW")
+    pub fn detail(&self, pool_id: &str) -> Option<&Value> {
+        Some(&self.rules.get(pool_id)?.detail)
+    }
+
+    fn rules_at(&self, pool: &PoolInfo, now: i64) -> RuleResult<(&PoolRules, &Value)> {
+        let rules = self
+            .rules
+            .get(&pool.pool_id)
+            .ok_or_else(|| incomplete_pool_detail(&pool.pool_id))?;
+        // 回归池长期开放，常驻名单只能推导到最后一期已知排期。
+        if rules.published_kind.is_some()
+            && pool.rule_type == "BACKFLOW"
             && now > published::known_ordinary_end()
         {
-            return None;
+            return Err(incomplete_pool_detail(&pool.pool_id));
         }
-        self.timed_details
-            .get(pool_id)
-            .and_then(|v| v.range(..=now).next_back())
-            .map(|(_, v)| v)
-            .or_else(|| self.detail(pool_id))
-    }
-    pub fn detail(&self, pool_id: &str) -> Option<&Value> {
-        self.details.get(pool_id)
+        let detail = rules
+            .periods
+            .range(..=now)
+            .next_back()
+            .map_or(&rules.detail, |(_, detail)| detail);
+        Ok((rules, detail))
     }
 }
 
@@ -700,9 +682,7 @@ pub fn pool_detail(
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
-    let detail = tables
-        .detail_at(pool_id, now)
-        .ok_or_else(|| incomplete_pool_detail(pool_id))?;
+    let (rules, detail) = tables.rules_at(pool, now)?;
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let mut out = detail.clone();
     ensure_pool_rule_detail(pool, &mut out);
@@ -791,10 +771,7 @@ pub fn pool_detail(
     let non_hit = read_pity_record_v3(state, scope, pool_id)?
         .and_then(|record| record.non_hit_before)
         .unwrap_or_else(|| read_pity(state, pool).non_hit);
-    let six_star = tables
-        .six_star_rules
-        .get(pool_id)
-        .or_internal("当期寻访缺少六星概率")?;
+    let six_star = rules.six_star;
     Ok(PoolDetail {
         detail: out,
         has_rate_up: six_star.rate(non_hit) > six_star.base,

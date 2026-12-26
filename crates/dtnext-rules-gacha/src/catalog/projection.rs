@@ -1,10 +1,10 @@
 use crate::{
     avail_chars,
     details::{generated_detail, kernel_target},
-    native_text,
+    native_text, pity,
     published::{self, HistoricalRules, Published},
-    selection_container, validate_detail, GachaTables, PoolInfo, SixStarRule, FIVE_STAR, SIX_STAR,
-    SPECIFIED_SIX,
+    selection_container, validate_detail, GachaTables, PoolInfo, PoolRules, SixStarRule,
+    FIVE_STAR, SIX_STAR, SPECIFIED_SIX,
 };
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
@@ -14,49 +14,52 @@ impl GachaTables {
         let history = HistoricalRules::read();
         let sources = detail.and_then(|root| root.field_object("details"));
         for pool in self.pools.values() {
-            let id = &pool.pool_id;
-
-            let authored = sources.and_then(|rows| rows.get(id));
-            let Some((detail, audited)) = source(package, pool, authored, history.as_ref()) else {
-                continue;
-            };
-            let Some(rate) = six_star_rule(package, pool, &detail, audited.is_some()) else {
-                continue;
-            };
-            let target = match audited {
-                Some(facts) if matches!(facts.kind, published::Kind::Double) => {
-                    kernel_target::with_thresholds(package, pool, &detail, 150, 300)
-                }
-                Some(_) => None,
-                None => kernel_target::from_capture(package, pool, &detail),
-            };
-            if matches!(pool.guarantee_name.as_str(), "标准选调" | "中坚选调")
-                && matches!(pool.rule_type.as_str(), "DOUBLE" | "CLASSIC_DOUBLE")
-                && target.is_none()
-            {
-                continue;
+            let authored = sources.and_then(|rows| rows.get(&pool.pool_id));
+            if let Some(rules) = self.project_pool(package, pool, authored, history.as_ref()) {
+                self.rules.insert(pool.pool_id.clone(), rules);
             }
-            if let Some(rule) = target {
-                self.kernel_target_rules.insert(id.clone(), rule);
-            }
-
-            if let Some(facts) = audited {
-                if !self.accepts_history(pool, &detail) {
-                    continue;
-                }
-                if let Some(history) = history.as_ref() {
-                    let Some(periods) = periods(history, package, pool) else {
-                        continue;
-                    };
-                    if !periods.is_empty() {
-                        self.timed_details.insert(id.clone(), periods);
-                    }
-                }
-                self.published.insert(id.clone(), facts);
-            }
-            self.details.insert(id.clone(), detail);
-            self.six_star_rules.insert(id.clone(), rate);
         }
+    }
+
+    fn project_pool(
+        &self,
+        package: &Package,
+        pool: &PoolInfo,
+        authored: Option<&Value>,
+        history: Option<&HistoricalRules>,
+    ) -> Option<PoolRules> {
+        let (detail, audited) = source(package, pool, authored, history)?;
+        let six_star = six_star_rule(package, pool, &detail, audited.is_some())?;
+        let published_kind = audited.map(|facts| facts.kind);
+        let kernel_target = match published_kind {
+            Some(published::Kind::Double) => {
+                kernel_target::with_thresholds(package, pool, &detail, 150, 300)
+            }
+            Some(_) => None,
+            None => kernel_target::from_capture(package, pool, &detail),
+        };
+        if matches!(pool.guarantee_name.as_str(), "标准选调" | "中坚选调")
+            && matches!(pool.rule_type.as_str(), "DOUBLE" | "CLASSIC_DOUBLE")
+            && kernel_target.is_none()
+        {
+            return None;
+        }
+        let (scope, periods) = if let Some(facts) = audited {
+            if !self.accepts_history(pool, &detail) {
+                return None;
+            }
+            (facts.scope, periods(history?, package, pool)?)
+        } else {
+            (pity::shared::captured_scope(pool, &detail), BTreeMap::new())
+        };
+        Some(PoolRules {
+            detail,
+            periods,
+            published_kind,
+            scope,
+            six_star,
+            kernel_target,
+        })
     }
 
     fn accepts_history(&self, pool: &PoolInfo, detail: &Value) -> bool {

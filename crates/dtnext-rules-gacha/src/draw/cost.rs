@@ -1,17 +1,25 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Draw, DrawPool};
-use crate::{gacha_type, PoolInfo, DIAMOND_SHARD_ID, ITEMS_CONTAINER, ITEM_TABLE, ITEM_TYPE_ENUM};
+use crate::{
+    gacha_type, PoolInfo, TicketSource, DIAMOND_SHARD_ID, ITEMS_CONTAINER, ITEM_TABLE, ITEM_TYPE_ENUM,
+};
 
 pub(super) struct Cost<'a> {
     pub(super) id: &'a str,
     pub(super) ty: &'a str,
     pub(super) count: i64,
+    source: Option<TicketSource>,
 }
 
 impl<'a> Cost<'a> {
     fn ticket(ty: &'a str, count: i64) -> Self {
-        Self { id: ty, ty, count }
+        Self {
+            id: ty,
+            ty,
+            count,
+            source: None,
+        }
     }
 
     fn item(package: &'a Package, id: &'a str, count: i64) -> RuleResult<Self> {
@@ -19,7 +27,12 @@ impl<'a> Cost<'a> {
             .record(ITEM_TABLE, ITEMS_CONTAINER, id)
             .and_then(|record| record.enum_name("ItemType", ITEM_TYPE_ENUM))
             .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
-        Ok(Self { id, ty, count })
+        Ok(Self {
+            id,
+            ty,
+            count,
+            source: TicketSource::for_kind(ty),
+        })
     }
 }
 
@@ -58,6 +71,7 @@ impl DrawPool<'_> {
             (_, gacha_type::DIAMOND) => Cost {
                 id: DIAMOND_SHARD_ID,
                 ty: "DIAMOND_SHD",
+                source: None,
                 count: self
                     .pool
                     .unit_price()?
@@ -105,17 +119,15 @@ impl DrawPool<'_> {
         let mut costs = Vec::with_capacity(merged.len());
         for (id, count) in merged {
             let cost = Cost::item(package, id, count)?;
-            match cost.ty {
-                "DIAMOND_SHD" => shards = shards.saturating_add(count),
-                "TKT_GACHA" | "CLASSIC_TKT_GACHA" | "LINKAGE_TKT_GACHA" | "EXCLUSIVE_TKT_GACHA" => {
+            match (cost.ty, cost.source) {
+                ("DIAMOND_SHD", _) => shards = shards.saturating_add(count),
+                ("TKT_GACHA" | "CLASSIC_TKT_GACHA", _)
+                | (_, Some(TicketSource::Bound { ten: false, .. })) => {
                     tickets = tickets.saturating_add(count);
                 }
-                "TKT_GACHA_10"
-                | "CLASSIC_TKT_GACHA_10"
-                | "LINKAGE_TKT_GACHA_10"
-                | "EXCLUSIVE_TKT_GACHA_10"
-                | "LIMITED_TKT_GACHA_10" => {
-                    if cost.ty == "LIMITED_TKT_GACHA_10" {
+                ("TKT_GACHA_10" | "CLASSIC_TKT_GACHA_10", _)
+                | (_, Some(TicketSource::Bound { ten: true, .. } | TicketSource::LimitedTen)) => {
+                    if matches!(cost.source, Some(TicketSource::LimitedTen)) {
                         self.tables.check_limited_ticket(self.pool, id, now)?;
                     }
                     tickets = tickets.saturating_add(count.saturating_mul(10));
@@ -137,14 +149,14 @@ impl DrawPool<'_> {
 
     fn check_cost(&self, cost: &Cost<'_>, now: i64, use_tkt: i64, ten: bool) -> RuleResult {
         let pool = self.pool;
-        match cost.ty {
-            "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => Ok(()),
+        match (cost.ty, cost.source) {
+            ("DIAMOND_SHD", _) if ten || use_tkt == gacha_type::DIAMOND => Ok(()),
             // 中坚池也可使用普通券，组合支付中的限定十连券已按卡池和时间校验。
-            "TKT_GACHA" => Ok(()),
-            "TKT_GACHA_10" | "LIMITED_TKT_GACHA_10" if ten => Ok(()),
-            "CLASSIC_TKT_GACHA" if pool.is_classic() => Ok(()),
-            "CLASSIC_TKT_GACHA_10" if ten && pool.is_classic() => Ok(()),
-            "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
+            ("TKT_GACHA", _) => Ok(()),
+            ("TKT_GACHA_10", _) | (_, Some(TicketSource::LimitedTen)) if ten => Ok(()),
+            ("CLASSIC_TKT_GACHA", _) if pool.is_classic() => Ok(()),
+            ("CLASSIC_TKT_GACHA_10", _) if ten && pool.is_classic() => Ok(()),
+            ("LIMITED_FREE_GACHA", _) if !ten && pool.rule_type == "LIMITED" => {
                 let available = self
                     .tables
                     .free
@@ -152,10 +164,7 @@ impl DrawPool<'_> {
                     .is_some_and(|entry| entry.available(now));
                 RuleError::reject_if(!available, "当前卡池没有可用免费寻访")
             }
-            "LINKAGE_TKT_GACHA"
-            | "LINKAGE_TKT_GACHA_10"
-            | "EXCLUSIVE_TKT_GACHA"
-            | "EXCLUSIVE_TKT_GACHA_10" => {
+            (_, Some(TicketSource::Bound { .. })) => {
                 let ticket = self
                     .tables
                     .bound_tickets

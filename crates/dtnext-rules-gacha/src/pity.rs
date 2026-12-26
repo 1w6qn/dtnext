@@ -21,53 +21,34 @@ pub(super) mod shared {
     }
 
     // 同一规则枚举可能同时包含标准和限定池。只有明确的跨池延续文案才能证明共享关系。
+    pub(crate) fn captured_scope(pool: &PoolInfo, detail: &Value) -> published::Scope {
+        use published::Scope;
+
+        if pool.rule_type == "BACKFLOW" {
+            return Scope::Pool;
+        }
+        let mut text = String::new();
+        if let Some(list) = detail.get("gachaObjList") {
+            guarantee::plain_text(list, &mut text);
+        }
+        match (
+            text.contains("该次数不会因为【标准寻访】的结束而清零"),
+            text.contains("该次数不会因为【中坚寻访】的结束而清零"),
+        ) {
+            (true, false) => Scope::Standard,
+            (false, true) => Scope::Classic,
+            _ => Scope::Pool,
+        }
+    }
+
     pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> RuleResult<String> {
-        let pool = tables
+        tables
             .pool(pool_id)
             .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
-        if let Some(facts) = tables.published.get(pool_id) {
-            return Ok(match facts.scope {
-                super::super::published::Scope::Classic => "classic".to_owned(),
-                super::super::published::Scope::Standard => "standard".to_owned(),
-                super::super::published::Scope::Pool => format!("pool:{pool_id}"),
-            });
-        }
-        if pool.rule_type == "BACKFLOW" {
-            return Ok(format!("pool:{pool_id}"));
-        }
-        fn collect(value: &Value, scopes: &mut (bool, bool)) {
-            match value {
-                Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
-                Value::Object(object) if object.field_str("gachaObject") == Some("TEXT") => {
-                    let text = some_or!(object.field_str("param"), return);
-                    let mut plain = String::with_capacity(text.len());
-                    let mut in_tag = false;
-                    for ch in text.chars() {
-                        match ch {
-                            '<' => in_tag = true,
-                            '>' => in_tag = false,
-                            _ if !in_tag && !ch.is_whitespace() => plain.push(ch),
-                            _ => {}
-                        }
-                    }
-                    scopes.0 |= plain.contains("该次数不会因为【标准寻访】的结束而清零");
-                    scopes.1 |= plain.contains("该次数不会因为【中坚寻访】的结束而清零");
-                }
-                _ => {}
-            }
-        }
-        let mut scopes = (false, false);
-        if let Some(list) = tables
-            .details
-            .get(pool_id)
-            .and_then(|detail| detail.get("gachaObjList"))
-        {
-            collect(list, &mut scopes);
-        }
-        Ok(match scopes {
-            (true, false) => "standard".to_string(),
-            (false, true) => "classic".to_string(),
-            _ => format!("pool:{pool_id}"),
+        Ok(match tables.rules.get(pool_id).map(|rules| rules.scope) {
+            Some(published::Scope::Classic) => "classic".to_owned(),
+            Some(published::Scope::Standard) => "standard".to_owned(),
+            Some(published::Scope::Pool) | None => format!("pool:{pool_id}"),
         })
     }
 
@@ -77,7 +58,7 @@ pub(super) mod shared {
         state: &mut PlayerState,
         pool_id: &str,
     ) -> RuleResult<String> {
-        if tables.published.contains_key(pool_id)
+        if tables.published_kind(pool_id).is_some()
             || tables
                 .pool(pool_id)
                 .is_some_and(|pool| matches!(pool.rule_type.as_str(), "SINGLE" | "CLASSIC_DOUBLE"))
@@ -459,11 +440,7 @@ pub(super) mod guarantee {
     }
 
     fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<i64> {
-        if tables
-            .published
-            .get(&pool.pool_id)
-            .is_some_and(|facts| matches!(facts.kind, super::super::published::Kind::Single))
-        {
+        if matches!(tables.published_kind(&pool.pool_id), Some(crate::published::Kind::Single)) {
             return Ok(150);
         }
         let text = rule_text(tables, pool)?;
