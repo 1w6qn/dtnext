@@ -1,17 +1,22 @@
-use base64::{Engine, engine::general_purpose::STANDARD};
-use bytes::Bytes;
-use dtnext_contract::query::ArkhubDownloadQuery;
-use dtnext_contract::encode::{self, EMPTY_DELTA, Part};
-use dtnext_contract::{request as contract, response};
-use dtnext_shard::player_ops::arkhub::ArkhubCommand;
-use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ShardResult, arkhub_pixel_shard};
-use hyper::{Response, StatusCode};
-use serde_json::{Map, Value, json};
+mod images;
+mod invites;
+mod review;
 
-use super::{request, send};
-use crate::ServerState;
+pub(super) use images::pixel;
+pub(crate) use images::{download, get_pixel_art, save_pixel_art};
+pub(crate) use invites::{process_invite, refresh_invites, send_invite};
+pub(crate) use review::review_pixel_art;
+
+use super::request;
 use crate::bindings::PlayerResponse;
-use crate::server::{GetContext, PostContext, bad_request, json_status, service_unavailable, shard_reply};
+use crate::server::{bad_request, json_status, service_unavailable, shard_reply, PostContext};
+use crate::ServerState;
+use bytes::Bytes;
+use dtnext_contract::encode::EMPTY_DELTA;
+use dtnext_contract::{request as contract, response};
+use dtnext_shard::{player_ops::arkhub::ArkhubCommand, ARKHUB_ACTIVITY_ID};
+use hyper::{Response, StatusCode};
+use serde_json::{json, Value};
 
 pub(crate) const BODY_LIMIT: usize = 32 * 1024;
 const PIXEL_LIMIT: usize = 100;
@@ -30,8 +35,11 @@ pub(crate) async fn sync_info(
     hall_request(ctx, &args.activity_id, "syncInfo").await
 }
 
-async fn hall_request(ctx: PostContext<'_>, activity_id: &str, action: &'static str) -> PlayerResponse {
-    let now = ctx.now;
+async fn hall_request(
+    ctx: PostContext<'_>,
+    activity_id: &str,
+    action: &'static str,
+) -> PlayerResponse {
     if activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
@@ -39,384 +47,64 @@ async fn hall_request(ctx: PostContext<'_>, activity_id: &str, action: &'static 
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});
-    http(&ctx, now, action, args).await
+    http(&ctx, action, args).await
 }
 
 pub(crate) async fn get_friend_uid_list(
     ctx: PostContext<'_>,
     args: contract::ActArkhubGetFriendUidListRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
     let args = json!({"friendUidList": ctx.state.social.read(|social| social.friend_ids(ctx.uid.as_str()))});
-    http(&ctx, now, "getFriendUidList", args).await
+    http(&ctx, "getFriendUidList", args).await
 }
 
 pub(crate) async fn set_secretary(
     ctx: PostContext<'_>,
     args: contract::ActArkhubSetSecretaryRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
     let args = json!({"secretary": args.secretary, "secretarySkinId": args.secretary_skin_id, "secretarySkinSp": args.secretary_skin_sp.unwrap_or_default()});
-    http(&ctx, now, "setSecretary", args).await
+    http(&ctx, "setSecretary", args).await
 }
 
 pub(crate) async fn set_squad(
     ctx: PostContext<'_>,
     args: contract::ActArkhubSetSquadRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
     let args = json!({"index": args.index.unwrap_or(0), "slots": args.slots});
-    http(&ctx, now, "setSquad", args).await
-}
-
-pub(crate) async fn review_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
-    if !ctx.state.arkhub_pixel_reviewer(ctx.headers) {
-        return review_reply(StatusCode::FORBIDDEN, "没有画像审核权限");
-    }
-    review(ctx.state, ctx.now, &body).await
+    http(&ctx, "setSquad", args).await
 }
 
 pub(crate) async fn report(
     ctx: PostContext<'_>,
     args: contract::ActivityReportPlayerRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID || args.uid == ctx.uid.as_str() {
         return bad_request();
     }
     let args = json!({"uid": args.uid, "reasons": args.reasons});
-    http(&ctx, now, "report", args).await
+    http(&ctx, "report", args).await
 }
 
-pub(crate) async fn get_pixel_art(
-    ctx: PostContext<'_>,
-    args: contract::ActArkhubGetPixelArtRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    let state = ctx.state;
-    if args.activity_id != ARKHUB_ACTIVITY_ID {
-        return bad_request();
-    }
-    let Ok(ids) = serde_json::from_value::<Vec<u64>>(args.pixel_art_ids) else {
-        return bad_request();
-    };
-    if ids.len() > PIXEL_LIMIT || ids.contains(&0) {
-        return bad_request();
-    }
-    let Ok(base) = state
-        .arkhub_pixel_public_origin
-        .clone()
-        .map_or_else(|| url::Url::parse(&ctx.origin().unwrap_or_default()), Ok)
-    else {
-        return bad_request();
-    };
-    if !matches!(base.scheme(), "http" | "https")
-        || !base.username().is_empty()
-        || base.password().is_some()
-        || base.host().is_none()
-    {
-        return bad_request();
-    }
-    let mut images = Map::new();
-    for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
-        let row = match read_pixel(state, id, now, false, true).await {
-            Ok(row) => row,
-            Err(status) => return status_response(status),
-        };
-        let Some(row) = row else { continue };
-        let owner = row["uid"] == ctx.uid.as_str();
-        let status = dtnext_rules::arkhub::pixel_status(&row);
-        if status == 2 {
-            if owner || row["wasPublic"] == true {
-                images.insert(id.to_string(), json!({"url": "", "isBanned": true}));
-            }
-            continue;
-        }
-        if owner || dtnext_rules::arkhub::pixel_public(&row) {
-            let Some(token) = row["downloadKey"].as_str().filter(|key| ArkhubDownloadQuery::valid_key(key))
-            else {
-                return status_response(StatusCode::INTERNAL_SERVER_ERROR);
-            };
-            let Ok(mut link) = base.join("/activity/arkhub/pixel") else {
-                return bad_request();
-            };
-            link.query_pairs_mut()
-                .append_pair("id", &id.to_string())
-                .append_pair("key", token);
-            images.insert(
-                id.to_string(),
-                json!({"url": link.as_str(), "isBanned": false}),
-            );
-        }
-    }
-    let args = json!({"pixelArts": images});
-    http(&ctx, now, "getPixelArt", args).await
-}
-
-pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
-    let now = ctx.now;
-    let Some((json, data)) = upload_parts(ctx.content_type(), &body) else {
-        return upload_failure();
-    };
-    let Ok(args) = contract::ActArkhubSavePixelArtRequest::parse(json) else {
-        return upload_failure();
-    };
-    if args.brief["activityId"] != ARKHUB_ACTIVITY_ID {
-        return upload_failure();
-    }
-    let Some(token) = args.brief["token"].as_str().filter(|text| text.len() == 32) else {
-        return upload_failure();
-    };
-    let result = request(
-        ctx.state,
-        ctx.uid.as_str(),
-        now,
-        ArkhubCommand::SavePixel {
-            token: token.to_owned(),
-            data: data.to_vec(),
-        },
-    )
-    .await;
-    match result {
-        Some(Err(error)) if error.status == 400 => upload_failure(),
-        result => shard_reply(result, 200),
-    }
-}
-
-async fn http(
-    ctx: &PostContext<'_>,
-    now: i64,
-    action: &'static str,
-    args: Value,
-) -> PlayerResponse {
+async fn http(ctx: &PostContext<'_>, action: &'static str, args: Value) -> PlayerResponse {
     shard_reply(
         request(
             ctx.state,
             &ctx.uid,
-            now,
+            ctx.now,
             ArkhubCommand::Http { action, args },
         )
         .await,
         200,
     )
-}
-
-pub(crate) async fn refresh_invites(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-) -> PlayerResponse {
-    let command = ArkhubCommand::Http {
-        action: "refreshHallInvites",
-        args: json!({}),
-    };
-    shard_reply(
-        request(state, uid, now, command).await,
-        200,
-    )
-}
-
-pub(crate) async fn send_invite(
-    state: &ServerState,
-    uid: &str,
-    target: Option<&str>,
-    now: i64,
-) -> PlayerResponse {
-    let Some(target) = target.filter(|target| !target.is_empty() && *target != uid) else {
-        return bad_request();
-    };
-    let denied = || json_status(StatusCode::OK, response::invite_send_body(3, EMPTY_DELTA));
-    let Some(room) = state.arkhub.hall_room(uid) else {
-        return denied();
-    };
-    if !state.social.read(|social| social.has_friend(uid, target)) {
-        return denied();
-    }
-    let command = ArkhubCommand::Gateway {
-        action: "receiveHallInvite",
-        args: json!({"fromUid": uid, "roomId": room.id}),
-    };
-    let result = request(state, target, now, command).await;
-    match result {
-        Some(Ok(reply)) => {
-            let Some(result) = dtnext_json::from_slice::<Value>(&reply.bytes)
-                .ok()
-                .and_then(|value| value["result"].as_i64())
-            else {
-                return status_response(StatusCode::INTERNAL_SERVER_ERROR);
-            };
-            json_status(
-                StatusCode::OK,
-                response::invite_send_body(result, EMPTY_DELTA),
-            )
-        }
-        failure => shard_reply(failure, 200),
-    }
-}
-
-pub(crate) async fn process_invite(
-    state: &ServerState,
-    uid: &str,
-    args: contract::ProcessInviteRequest,
-    now: i64,
-) -> PlayerResponse {
-    let (Some(from), Some(index)) = (args.from_uid, args.from_idx) else {
-        return bad_request();
-    };
-    let accept = args.operate == Some(1);
-    let room = if accept && state.social.read(|social| social.has_friend(uid, &from)) {
-        state.arkhub.hall_room(&from).map(|room| room.id)
-    } else {
-        None
-    };
-    let command = ArkhubCommand::Http {
-        action: "processHallInvite",
-        args: json!({"fromUid": from, "index": index, "accept": accept, "roomId": room}),
-    };
-    shard_reply(
-        request(state, uid, now, command).await,
-        200,
-    )
-}
-
-fn upload_parts<'a>(content_type: &str, body: &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
-    let fields = crate::multipart::parts(content_type, body)?;
-    let (json, data) = match fields.as_slice() {
-        [("json", json), ("pixelData", data)] | [("pixelData", data), ("json", json)] => (*json, *data),
-        _ => return None,
-    };
-    (data.len() == ARKHUB_PIXEL_BYTES).then_some((json, data))
-}
-
-fn upload_failure() -> PlayerResponse {
-    json_status(
-        StatusCode::OK,
-        encode::body(&[
-            ("statusCode", Part::I64(400)),
-            ("playerDataDelta", Part::Delta(EMPTY_DELTA)),
-        ]),
-    )
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReviewItem {
-    uid: String,
-    pixel_art_id: u64,
-    status: u64,
-}
-
-async fn review(state: &ServerState, now: i64, body: &[u8]) -> PlayerResponse {
-    let items = contract::ActArkhubReviewPixelArtRequest::parse(body).ok()
-        .and_then(|args| serde_json::from_value::<Vec<ReviewItem>>(args.items).ok());
-    let Some(items) = items.filter(|items| !items.is_empty() && items.len() <= PIXEL_LIMIT) else {
-        return review_reply(StatusCode::BAD_REQUEST, "无效的画像审核批次");
-    };
-    let mut seen = std::collections::BTreeSet::new();
-    for item in &items {
-        if !matches!(item.status, 2 | 3) || item.pixel_art_id == 0
-            || item.uid.is_empty() || item.uid.len() > 64 || item.uid.chars().any(char::is_control)
-            || state.router.handle_for(&item.uid).id != arkhub_pixel_shard(item.pixel_art_id)
-            || !seen.insert(item.pixel_art_id)
-        {
-            return review_reply(StatusCode::BAD_REQUEST, "无效或重复的画像审核条目");
-        }
-    }
-    // 先核对全批所有者和状态；独立分片提交若遇故障，重复整个批次不会反复派发。
-    for check_only in [true, false] {
-        for item in &items {
-            let out = request(state, &item.uid, now, ArkhubCommand::ReviewPixel {
-                id: item.pixel_art_id, status: item.status, check_only,
-            }).await;
-            match out {
-                Some(Ok(reply)) => {
-                    if !check_only {
-                        if let Ok(row) = dtnext_json::from_slice::<Value>(&reply.bytes) {
-                            if row["changed"] == true {
-                                super::pixel::notify_review(state, &item.uid, item.pixel_art_id, &row["image"]);
-                            }
-                        }
-                    }
-                }
-                Some(Err(e)) if e.status == 400 => {
-                    return review_reply(StatusCode::BAD_REQUEST, "找不到对应作者已提交的画像");
-                }
-                _ => return review_reply(StatusCode::SERVICE_UNAVAILABLE, "画像审核未全部提交，请重试"),
-            }
-        }
-    }
-    review_reply(StatusCode::OK, "")
-}
-
-fn review_reply(status: StatusCode, message: &str) -> PlayerResponse {
-    let message = serde_json::to_vec(message).expect("review message");
-    json_status(status, response::arkhub_review_pixel_art_body(
-        if status == StatusCode::OK { 0 } else { i64::from(status.as_u16()) },
-        &message, EMPTY_DELTA,
-    ))
-}
-
-pub(super) async fn pixel(
-    state: &ServerState,
-    id: u64,
-    now: i64,
-    public_only: bool,
-) -> Result<Option<Value>, StatusCode> {
-    read_pixel(state, id, now, public_only, false).await
-}
-
-async fn read_pixel(
-    state: &ServerState, id: u64, now: i64, public_only: bool, metadata_only: bool,
-) -> Result<Option<Value>, StatusCode> {
-    let Some(shard) = state.router.handle_at(arkhub_pixel_shard(id)) else {
-        return Ok(None);
-    };
-    let result: ShardResult = send(shard, "", now, ArkhubCommand::Pixel { id, public_only, metadata_only })
-        .await
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    match result {
-        Ok(reply) => dtnext_json::from_slice(&reply.bytes)
-            .map(Some)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR),
-        Err(error) if error.status == 404 => Ok(None),
-        Err(error) => {
-            Err(StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
-        }
-    }
-}
-
-pub(crate) async fn download(ctx: GetContext<'_>, query: ArkhubDownloadQuery) -> PlayerResponse {
-    match pixel(ctx.state, query.id.get(), ctx.now, false).await {
-        Ok(Some(row))
-            if row["downloadKey"] == query.key.as_str() && dtnext_rules::arkhub::pixel_status(&row) != 2 =>
-        {
-            let Some(data) = row["data"]
-                .as_str()
-                .and_then(|text| STANDARD.decode(text).ok())
-                .filter(|data| data.len() == ARKHUB_PIXEL_BYTES)
-            else {
-                return status_response(StatusCode::INTERNAL_SERVER_ERROR);
-            };
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(hyper::header::CONTENT_TYPE, "application/octet-stream")
-                .header(hyper::header::CACHE_CONTROL, "private, no-store")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(Bytes::from(data))
-                .expect("valid pixel response")
-        }
-        Ok(_) => status_response(StatusCode::NOT_FOUND),
-        Err(status) => status_response(status),
-    }
 }
 
 fn status_response(status: StatusCode) -> PlayerResponse {
