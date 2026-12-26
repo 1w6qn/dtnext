@@ -1,12 +1,14 @@
 use super::*;
+use dtnext_ops::save_edit::RunPreview;
 
 impl SavePartition<'_> {
     pub(super) fn stage_run(
         &self,
         player: &mut PlayerState,
         edit: Edit,
+        value_changed: bool,
         result: &mut Value,
-    ) -> Result<(Value, PlayerState), EditError> {
+    ) -> Result<Option<(String, SaveWrite)>, EditError> {
         let Self {
             uid,
             key,
@@ -29,7 +31,7 @@ impl SavePartition<'_> {
             _ => return Err(Invalid("请先重新预览局内修改".into())),
         };
         let mut staged = player.fork();
-        if self.current != value {
+        if value_changed {
             dtnext_rules::rlv2::edit::normalize(
                 &mut staged,
                 pkg,
@@ -51,20 +53,19 @@ impl SavePartition<'_> {
             return Err(Invalid("本次操作未产生局内变化".into()));
         }
         // 用相同业务时间重算，并核对节点真值等不会下发给控制台的关联变更。
+        let after = guard(uid, key, &value)?;
         let hidden = staged.get(&[EXT_PARTITION, "rlv2"]).unwrap_or_default();
-        let proof = guard(
-            uid,
-            key,
-            &json!([at, guard(uid, key, &value)?, guard(uid, key, &hidden)?]),
-        )?;
+        let proof = guard(uid, key, &json!([at, after, guard(uid, key, &hidden)?]))?;
         if let Some(preview) = run_preview {
             if preview.result != proof {
                 return Err(Conflict);
             }
-        } else if !apply {
-            result["value"] = value.clone();
-            result["runPreview"] = json!({"at":at, "result":proof});
         }
-        Ok((value, staged))
+        if !apply {
+            result["value"] = value;
+            result["runPreview"] = json!(RunPreview { at, result: proof });
+            return Ok(None);
+        }
+        Ok(Some((after, SaveWrite::Run(staged))))
     }
 }

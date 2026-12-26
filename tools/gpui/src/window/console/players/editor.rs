@@ -1,4 +1,5 @@
 use super::*;
+use dtnext_ops::save_edit::Edit;
 
 mod fields {
     use super::*;
@@ -911,16 +912,19 @@ impl Console {
         let uid = e.uid.clone();
         let key = e.key.clone();
         let route = self.players.route(&format!("save/{}", encode(&key)));
-        let mut body = json!({"expected":e.guard,"apply":false});
-        let title = action.map(|(title, action)| {
-            body["runAction"] = action;
-            title
-        });
-        body["value"] = value;
+        let (title, run_action) = action.unzip();
+        let mut edit = Edit {
+            value,
+            expected: e.guard.clone(),
+            apply: false,
+            run_action,
+            run_preview: None,
+            repair: None,
+        };
         self.run(
             "正在校验存档修改",
             move |s| {
-                let mut data = s.post(&route, &body)?;
+                let mut data = s.post(&route, &edit)?;
                 ensure!(
                     data["uid"] == uid
                         && data["key"] == key
@@ -930,25 +934,28 @@ impl Console {
                 );
                 if data["runPreview"].is_object() {
                     ensure!(data["value"].is_object(), "缺少局内修改预览");
-                    body["runPreview"] = data["runPreview"].take();
+                    edit.run_preview = Some(
+                        serde_json::from_value(data["runPreview"].take())
+                            .context("局内修改预览凭据无效")?,
+                    );
                 } else {
-                    ensure!(body.get("runAction").is_none(), "服务端未返回局内修改预览");
+                    ensure!(edit.run_action.is_none(), "服务端未返回局内修改预览");
                 }
-                body["apply"] = Value::Bool(true);
+                edit.apply = true;
                 Ok((
                     uid,
                     key,
                     route,
-                    body,
+                    edit,
                     data.get_mut("value").map(Value::take),
                 ))
             },
-            move |app, (uid, key, route, body, output), _, _| {
+            move |app, (uid, key, route, edit, output), _, _| {
                 let Some(editor) = &app.players.editor else {
                     return;
                 };
-                let result = output.as_ref().unwrap_or(&body["value"]);
-                let mut detail = if body["runAction"]["kind"] == "route" {
+                let result = output.as_ref().unwrap_or(&edit.value);
+                let mut detail = if edit.run_action.as_ref().is_some_and(|a| a["kind"] == "route") {
                     rogue::route_summary(&uid, &editor.original, result)
                 } else {
                     preview::describe(&uid, &key, &editor.original, result)
@@ -966,15 +973,15 @@ impl Console {
                         };
                         if editor.uid != uid
                             || editor.key != key
-                            || body["expected"] != editor.guard
-                            || !editor.candidate(c).is_ok_and(|v| v == body["value"])
+                            || edit.expected != editor.guard
+                            || !editor.candidate(c).is_ok_and(|v| v == edit.value)
                         {
                             return app.notice("内容已变化，请重新预览", true, c);
                         }
                         app.run(
                             "正在保存修改",
                             move |s| {
-                                let data = s.post(&route, &body)?;
+                                let data = s.post(&route, &edit)?;
                                 ensure!(
                                     data["uid"] == uid
                                         && data["key"] == key

@@ -36,6 +36,11 @@ struct SavePartition<'a> {
     before: String,
 }
 
+enum SaveWrite {
+    Partition(Value),
+    Run(PlayerState),
+}
+
 impl ShardWorker {
     pub(super) fn control_edit_save(
         &mut self,
@@ -170,7 +175,8 @@ impl SavePartition<'_> {
             return Err(Invalid("局内编辑仅适用于进行中的集成战略".into()));
         }
         let player = &mut worker.players.get_mut(uid).expect("loaded player").player;
-        if self.current != edit.value {
+        let value_changed = self.current != edit.value;
+        if value_changed {
             if !dtnext_json::fits_depth(&edit.value, partition_wal::PARTITION_DEPTH) {
                 return Err(Invalid("分区内容嵌套过深".into()));
             }
@@ -178,25 +184,23 @@ impl SavePartition<'_> {
         }
         let apply = edit.apply;
         let mut result = json!({"uid":uid, "key":key, "applied":apply});
-        let (value, candidate) = if run {
-            let (value, staged) = self.stage_run(player, edit, &mut result)?;
-            (value, Some(staged))
+        let pending = if run {
+            self.stage_run(player, edit, value_changed, &mut result)?
+        } else if apply && value_changed {
+            Some((guard(uid, key, &edit.value)?, SaveWrite::Partition(edit.value)))
         } else {
-            (edit.value, None)
+            None
         };
-        let changed = self.current != value;
         let before = self.before;
-        let revision = if changed && apply {
-            let after = guard(uid, key, &value)?;
+        let revision = if let Some((after, write)) = pending {
             worker
-                .commit_save_edit(uid, now, |staged| {
-                    if let Some(candidate) = candidate {
+                .commit_save_edit(uid, now, |staged| match write {
+                    SaveWrite::Partition(value) => staged
+                        .import_partition_with_delta(key, value)
+                        .map_err(crate::anyhow_to_shard),
+                    SaveWrite::Run(candidate) => {
                         *staged = candidate;
                         Ok(())
-                    } else {
-                        staged
-                            .import_partition_with_delta(key, value)
-                            .map_err(crate::anyhow_to_shard)
                     }
                 })
                 .map_err(|err| {
@@ -215,8 +219,8 @@ impl SavePartition<'_> {
         } else {
             before
         };
-        result["changed"] = json!(changed);
-        result["guard"] = json!(revision);
+        result["changed"] = Value::Bool(run || value_changed);
+        result["guard"] = Value::String(revision);
         Ok(result)
     }
 }

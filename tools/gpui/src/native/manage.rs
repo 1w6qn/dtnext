@@ -533,7 +533,7 @@ impl Session {
         self.request(route, None)
     }
 
-    pub(crate) fn post(&self, route: &str, data: &Value) -> Result<Value> {
+    pub(crate) fn post(&self, route: &str, data: &impl serde::Serialize) -> Result<Value> {
         self.request(route, Some(serde_json::to_vec(data)?))
     }
 
