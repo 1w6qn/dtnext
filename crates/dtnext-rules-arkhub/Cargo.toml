@@ -1,0 +1,13 @@
+[package]
+name = "dtnext-rules-arkhub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtnext-data = { path = "../dtnext-data" }
+dtnext-rules-core = { path = "../dtnext-rules-core" }
+dtnext-rules-drops = { path = "../dtnext-rules-drops" }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true

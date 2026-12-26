@@ -1,6 +1,6 @@
 use super::{seeded_stage_drop, StageDropEntry, StandardBattleStage};
 use dtnext_rules_core::prelude::*;
-pub(crate) use dtnext_rules_drops::{fixed, mode_pool, Window};
+pub(crate) use dtnext_rules_drops::{draw_mode, fixed, mode_pool, Window};
 pub use dtnext_rules_drops::{DropCoverage, DropPatterns};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
@@ -322,20 +322,6 @@ pub(crate) fn covers(pkg: &Package, stage_id: &str, now: i64, rank: i64, item: &
         .into_iter()
         .flatten()
         .any(|e| e.item_id == item)
-}
-
-pub(crate) fn draw_mode<'a>(
-    choices: &'a [(u64, Option<String>, i64)],
-    rng: &mut impl Rng,
-) -> Option<(&'a str, i64)> {
-    let mut draw = rng.gen_range(0..choices.iter().map(|(n, _, _)| n).sum::<u64>());
-    for (weight, item, qty) in choices {
-        if draw < *weight {
-            return item.as_deref().map(|id| (id, *qty));
-        }
-        draw -= *weight;
-    }
-    None
 }
 
 pub(crate) fn mode_bundle<'a>(

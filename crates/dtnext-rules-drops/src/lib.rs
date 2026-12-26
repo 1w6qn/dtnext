@@ -148,6 +148,20 @@ pub fn fixed(
     p.fixed_count(pkg, edition, stage, rank, first, item)
 }
 
+pub fn draw_mode<'a>(
+    choices: &'a [(u64, Option<String>, i64)],
+    rng: &mut impl rand::Rng,
+) -> Option<(&'a str, i64)> {
+    let mut draw = rng.gen_range(0..choices.iter().map(|(n, _, _)| n).sum::<u64>());
+    for (weight, item, qty) in choices {
+        if draw < *weight {
+            return item.as_deref().map(|id| (id, *qty));
+        }
+        draw -= *weight;
+    }
+    None
+}
+
 pub fn mode_pool<'a>(
     pkg: &'a Package,
     mode: &str,

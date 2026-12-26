@@ -1,4 +1,4 @@
-pub mod arkhub;
+pub use dtnext_rules_arkhub as arkhub;
 pub mod autochess;
 pub mod autochess_verify1;
 pub mod enemy_duel;

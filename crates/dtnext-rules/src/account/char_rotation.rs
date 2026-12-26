@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_TABLE};
-use dtnext_state::ObjectRow;
+use dtnext_rules_core::character::{require_skin_inventory, resolve_owned_skin, GAME_DATA_TABLE};
 use crate::home::{appearance_package, validate_background, validate_theme};
 
 pub const DEFAULT_PRESET_NAME: &str = "未命名界面配置";
@@ -134,21 +133,9 @@ pub(crate) fn secretary_profile(
     Ok(profile.char_id)
 }
 
-pub(crate) fn validate_owned_appearance(
-    state: &mut PlayerState,
-    package: &Package,
-    char_id: &str,
-    skin_id: &str,
-) -> RuleResult {
-    OwnedAppearance::read(state, package)?.profile(skin_id, None, Some(char_id), false)?;
-    Ok(())
-}
-
 impl<'a> OwnedAppearance<'a> {
     fn read(state: &'a mut PlayerState, package: &'a Package) -> RuleResult<Self> {
-        if state.object_row(&["skin", "characterSkins"]).is_some_and(|row| !row.is_object()) {
-            return Err(RuleError::internal("皮肤拥有记录必须是对象"));
-        }
+        require_skin_inventory(state)?;
         Ok(Self { package, state })
     }
 
@@ -159,38 +146,10 @@ impl<'a> OwnedAppearance<'a> {
         expected_char: Option<&str>,
         special: bool,
     ) -> RuleResult<ValidatedProfile> {
-        let skin = self.package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id)
-            .ok_or_else(|| RuleError::bad_request(format!("未知皮肤：{skin_id}")))?;
-        let char_id = skin.nonempty_str("CharId").or_internal("皮肤缺少干员归属")?;
-        RuleError::reject_if(expected_char.is_some_and(|expected| expected != char_id), "皮肤与干员不匹配")?;
-        let unlocked = skin_id == format!("{char_id}#1")
-            || self.state.get_i64(&["skin", "characterSkins", skin_id]).is_some_and(|ts| ts > 0);
-        let elite = skin_id == format!("{char_id}#2");
-        let allowed = |row: ObjectRow<'_>| {
-            // 异格模板仍归属于基础干员实例，精英阶段取对应模板。
-            let phase = if row.get_str("charId").as_deref() == Some(char_id) {
-                row.get_i64("evolvePhase")
-            } else {
-                row.member("tmpl")?.member(char_id)?.get_i64("evolvePhase")
-            };
-            Some(unlocked || (elite && phase.is_some_and(|phase| phase >= 2)))
-        };
-        let inst_id = if let Some(inst_id) = inst_hint {
-            let accessible = self.state
-                .object_row(&["troop", "chars", &inst_id.to_string()])
-                .and_then(allowed).or_bad_request("助理干员实例不存在或与皮肤不匹配")?;
-            RuleError::reject_if(!accessible, "助理皮肤尚未解锁")?;
-            inst_id
-        } else {
-            self.state.object_rows(&["troop", "chars"]).or_bad_request("缺少玩家干员记录")?
-                .filter_map(|(id, row)| {
-                    let inst_id = id.parse::<i64>().ok().filter(|id| *id > 0)?;
-                    allowed(row)?.then_some(inst_id)
-                }).min().or_bad_request("未拥有该干员或皮肤尚未解锁")?
-        };
+        let (char_id, inst_id) = resolve_owned_skin(self.state, self.package, skin_id, inst_hint, expected_char)?;
         Ok(ValidatedProfile {
             skin_id: skin_id.to_string(),
-            char_id: char_id.to_string(),
+            char_id,
             inst_id,
             special,
         })

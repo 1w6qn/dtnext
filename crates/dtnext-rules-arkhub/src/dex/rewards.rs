@@ -1,6 +1,6 @@
 use super::super::ACTIVITY_ID;
 use super::*;
-use crate::reset::{game_day_key, latest_game_day_start};
+use dtnext_rules_core::reset::{game_day_key, latest_game_day_start};
 
 pub(super) fn daily_supply(dex: &mut Dex, content: &Content<'_>, now: i64) -> RuleResult<Value> {
     if dex.supply_day.is_some_and(|day| day >= game_day_key(now)) {
@@ -89,10 +89,10 @@ impl Content<'_> {
 
     fn roll_settlement_item(&self, dex: &Dex, mode: &str, seed: u64) -> Option<(i64, i64, i64)> {
         use rand::{rngs::StdRng, SeedableRng};
-        let choices = crate::battle::drop_patterns::mode_pool(self.package, mode, ACTIVITY_ID)?;
+        let choices = dtnext_rules_drops::mode_pool(self.package, mode, ACTIVITY_ID)?;
         // 堆叠已满时本次掉落作废，不把概率转移给其他物品。
         let (item, qty) =
-            crate::battle::drop_patterns::draw_mode(choices, &mut StdRng::seed_from_u64(seed))?;
+            dtnext_rules_drops::draw_mode(choices, &mut StdRng::seed_from_u64(seed))?;
         let id = item.parse::<i64>().ok()?;
         let spec = self.item(id).filter(|r| r.i64("ItemType") == Some(3))?;
         let old = dex.items.get(&id).copied().unwrap_or_default();

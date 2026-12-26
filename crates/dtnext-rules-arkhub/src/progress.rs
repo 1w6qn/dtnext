@@ -98,7 +98,7 @@ fn local_timestamp(value: &str) -> Option<i64> {
     let mut parts = value.split(['-', '/', ' ', ':']).map(str::parse::<i64>);
     let [year, month, day, hour, minute, second] =
         [(); 6].map(|_| parts.next().and_then(Result::ok));
-    let days = crate::calendar::days_from_civil(year?, month?, day?);
+    let days = dtnext_rules_core::calendar::days_from_civil(year?, month?, day?);
     Some(days * 86_400 + (hour? - 8) * 3600 + minute? * 60 + second?)
 }
 

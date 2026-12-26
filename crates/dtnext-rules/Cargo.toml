@@ -21,6 +21,7 @@ zip = { workspace = true }
 dtnext-multiplay-types = { path = "../dtnext-multiplay-types" }
 dtnext-rules-core = { path = "../dtnext-rules-core", features = ["battle-report"] }
 dtnext-rules-drops = { path = "../dtnext-rules-drops" }
+dtnext-rules-arkhub = { path = "../dtnext-rules-arkhub" }
 dtnext-rules-base = { path = "../dtnext-rules-base" }
 dtnext-rules-gacha = { path = "../dtnext-rules-gacha" }
 dtnext-rules-rlv2 = { path = "../dtnext-rules-rlv2" }

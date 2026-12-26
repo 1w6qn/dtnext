@@ -1,6 +1,6 @@
 use super::encounter::{self, Effect};
 use super::*;
-use crate::reset::{game_day_key, game_day_start_from_key};
+use dtnext_rules_core::reset::{game_day_key, game_day_start_from_key};
 
 pub(super) fn shop_info(dex: &Dex, content: &Content<'_>, now: i64) -> RuleResult<Value> {
     let stock = shelf(content, now)?;

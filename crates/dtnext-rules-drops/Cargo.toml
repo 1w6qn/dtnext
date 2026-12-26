@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rand.workspace = true
 anyhow = { workspace = true }
 dtnext-data = { path = "../dtnext-data" }
 serde = { workspace = true }

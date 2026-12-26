@@ -77,7 +77,8 @@ pub(super) fn set_secretary(
     let skin = text(args, "secretarySkinId")?;
     let special = args["secretarySkinSp"].as_bool().ok_or_else(invalid)?;
     let package = package.or_internal("内容包未加载，无法校验参展形象")?;
-    crate::char_rotation::validate_owned_appearance(state, package, secretary, skin)?;
+    dtnext_rules_core::character::require_skin_inventory(state)?;
+    dtnext_rules_core::character::resolve_owned_skin(state, package, skin, None, Some(secretary))?;
     write(state, &hub("secretary"), json!(secretary))?;
     write(state, &hub("secretarySkinId"), json!(skin))?;
     write(state, &hub("secretarySkinSp"), json!(special))?;

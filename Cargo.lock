@@ -795,6 +795,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-json",
  "dtnext-multiplay-types",
+ "dtnext-rules-arkhub",
  "dtnext-rules-base",
  "dtnext-rules-core",
  "dtnext-rules-drops",
@@ -806,6 +807,18 @@ dependencies = [
  "serde_json",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "dtnext-rules-arkhub"
+version = "0.1.0"
+dependencies = [
+ "dtnext-data",
+ "dtnext-rules-core",
+ "dtnext-rules-drops",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -844,6 +857,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dtnext-data",
+ "rand 0.8.8",
  "serde",
  "serde_json",
 ]

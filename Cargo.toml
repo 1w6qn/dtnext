@@ -22,6 +22,7 @@ members = [
     "crates/dtnext-social",
     "crates/dtnext-rules-core",
     "crates/dtnext-rules-drops",
+    "crates/dtnext-rules-arkhub",
     "crates/dtnext-rules-base",
     "crates/dtnext-rules-gacha",
     "crates/dtnext-rules-rlv2",

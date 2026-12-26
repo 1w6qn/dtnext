@@ -5,6 +5,8 @@ use crate::activity::stage_state;
 use crate::stage::required_state;
 use crate::favor::FAVOR_TABLE;
 
+mod appearance;
+pub use appearance::{require_skin_inventory, resolve_owned_skin};
 mod profile;
 pub use profile::{char_row, clear_skill_training, ProfileRef, ProfileRow, ProfileSlot, SkillEdit};
 
