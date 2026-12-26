@@ -1087,1079 +1087,220 @@ fn select_choice_inner(
     }
     let player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
-    let plan = ChoicePlan::read(&theme, &current, &player, &detail, choice)?;
-    apply_choice_plan(plan, state, pkg, now, choice, theme, detail, current, player, pool_config)
+    let ChoicePlan {
+        event,
+        position,
+        row,
+        projected,
+    } = ChoicePlan::read(&theme, &current, &player, &detail, choice)?;
+    let selected = SceneChoice {
+        pkg,
+        now,
+        theme: &theme,
+        detail: &detail,
+        pool: pool_config.as_ref(),
+        id: choice,
+        rules: selection::for_theme(&theme),
+        event: &event,
+        event_type: event.field_str("type").unwrap_or_default(),
+        event_index: event.field_str("index").unwrap_or_default(),
+        scene: scene_content(&event).or_bad_request("当前场景事件内容缺失")?,
+        row,
+    };
+    let draft = ChoiceDraft {
+        state,
+        current,
+        player,
+        outcome: SelectChoiceOutcome::default(),
+    };
+    selected.apply(draft, position, projected)
 }
 
-fn replace_choice_at(player: &mut Value, position: usize, event: Value) {
-    let mut pending = PendingQueue::from_player(player);
-    let replaced = pending.replace_at(position, event);
-    debug_assert!(replaced);
-    pending.install(player);
-}
-
-fn apply_choice_plan(
-    plan: ChoicePlan,
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
+struct SceneChoice<'a> {
+    pkg: &'a crate::Context<'a>,
     now: i64,
-    choice: &str,
-    theme: String,
-    detail: Record<'_>,
+    theme: &'a str,
+    detail: &'a Record<'a>,
+    pool: Option<&'a RunPoolConfig>,
+    id: &'a str,
+    rules: selection::ChoiceRules,
+    event: &'a Value,
+    event_type: &'a str,
+    event_index: &'a str,
+    scene: &'a Value,
+    row: ChoiceRow,
+}
+
+struct ChoiceDraft<'a> {
+    state: &'a mut PlayerState,
     current: Value,
     player: Value,
-    pool_config: Option<RunPoolConfig>,
-) -> RuleResult<SelectChoiceOutcome> {
-    let ChoicePlan { event, position: pos, row: mut data, projected } = plan;
-    let rules = selection::for_theme(&theme);
-    let event_type = event.field_str("type").unwrap_or_default().to_owned();
-    let event_index = event.field_str("index").unwrap_or_default().to_owned();
-    let scene = scene_content(&event).or_bad_request("当前场景事件内容缺失")?;
-    let safe_house = if theme == Topic::Rogue2.id() {
-        super::rogue_2_events::safe_house_selection(&detail, &current,
-            scene["id"].as_str().unwrap_or_default(), choice)?
-    } else { None };
-    let trial_failed = choice == "choice_leave"
-        && scene["id"].as_str().is_some_and(coin::failed_trial);
-    let rogue_1_route = theme == "rogue_1"
-        && scene["id"].as_str().is_some_and(menu::is_route_scene);
-    let is_incident = event_type == "SCENE"
-        && (rogue_1_route
-            || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
-    routes::project_destination(&theme, now, &event_index, &mut data);
-    let authored_chance = routes::authored_chance_destination(crate::rlv2::catalog::loaded(pkg)?.menus(),
-        &detail, &theme, scene, &data, now, &event_index,
-    )?;
-    if let Some(next) = &authored_chance {
-        data.next_scene.clone_from(next);
-    }
-    let quiet_room = if let Some(grid) = rules.grid {
-        grid.prepare_quiet_room(pkg, scene, &mut data, now, &event_index)?
-    } else {
-        false
-    };
-    RuleError::reject_if(
-        theme == Topic::Rogue5.id() && scene::garden_hp_copper_exchange(&data),
-        "筹谋缺少原包通宝交换候选及续幕，未扣除目标生命值",
-    )?;
-    let grid_quest = theme == Topic::Rogue6.id() && event_type == "SCENE"
-        && matches!(choice, "choice_ro6_task1_3" | "choice_ro6_task1_4" | "choice_ro6_task2_3" | "choice_ro6_task2_4");
-    if !rules.show_choice(state, pkg, &detail, &current, choice, now, true)
-        || (!grid_quest && !scene::scene_choice_available_id_native(pkg, &current, &player, &detail, choice))
-    {
-        return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
-    }
-    let agent_box = if let Some(coin) = rules.coin {
-        match coin.before_choice(
-            state, pkg, &detail, &current, &player, scene, &event, &mut data, pos, &event_index, now,
-        )? {
-            coin::CoinPrompt::Completed => return Ok(SelectChoiceOutcome::default()),
-            coin::CoinPrompt::Continue(continuation) => continuation,
-            coin::CoinPrompt::Draw(draw) => {
-                let mut current = current;
-                let mut player = player;
-                let mut push_messages = Vec::new();
-                let cost = DescribedCost::read(&theme, &data.description);
-                apply_choice_cost(
-                    cost, state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages,
-                    &mut ChoiceCostReceipt::default(),
-                )?;
-                replace_choice_at(&mut player, pos, draw);
-                state.save_part("player", player)?;
-                return Ok(SelectChoiceOutcome { push_messages, ..Default::default() });
-            }
-            coin::CoinPrompt::Gild { event, all } => {
-                let mut player = player;
-                replace_choice_at(&mut player, pos, event);
-                state.save_part("player", player)?;
-                coin.after_gild_prompt(state, pkg, now, all)?;
-                return Ok(SelectChoiceOutcome::default());
-            }
-        }
-    } else {
-        None
-    };
-    // This is an accepted scene, not a preview/coin sub-menu. Record against the
-    // original cursor before a continuation can advance it. Later errors roll this
-    // private receipt back with the rest of the selection.
-    if event_type == "SCENE" {
-        if let Some(scene_id) = scene["id"].as_str() {
-            super::ending_details::note_scene_choice(state, pkg, &current, scene_id, choice, now)?;
-        }
-    }
-    if grid_quest {
-        let mut current = current;
-        let mut player = player;
-        let mut pushes = super::portal::grid_quest_choice(pkg, &mut current, &player, choice)?
-            .or_bad_request("原包没有该剧情的前往或标记规则")?;
-        let mut pending = PendingQueue::from_player(&player);
-        let consumed = pending.consume_kind(&event_index, "SCENE");
-        RuleError::internal_if(consumed.is_none(), "黑流树海剧情事件缺失")?;
-        player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-        pending.install(&mut player);
-        if let Some(grid) = rules.grid {
-            // After the last AP has already been spent on entering this tile,
-            // removing the scene can unlock the ordinary chase/return tail.
-            grid.after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
-        }
-        state.save_part("player", player)?;
-        state.save_present(&current, &["map", "inventory", "module"])?;
-        return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: pushes });
-    }
-    if let Some(grid) = rules.grid.filter(|grid| grid.resolves_story(choice)) {
-        let mut current = current;
-        let mut player = player;
-        let mut change = grid.resolve_story(
-            state, pkg, &detail, &mut current, &mut player, now, &data, projected.first_reward_id(),
-            scene, &event_index,
-        )?;
-        let mut pending = PendingQueue::from_player(&player);
-        pending.position(&event_index).or_internal("黑流树海场景事件缺失")?;
-        grid.project_followup(state, pkg, &detail, &current, &mut change.events, now, true);
-        let spliced = pending.splice(&event_index, change.events);
-        debug_assert!(spliced);
-        player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-        pending.install(&mut player);
-        let after = grid.after_action(state, pkg, now, &mut current, &mut player, &mut change.pushes)?;
-        state.save_part("player", player)?;
-        state.save_part("inventory", current["inventory"].take())?;
-        state.save_part("module", current["module"].take())?;
-        if after || change.map_changed {
-            state.save_part("map", current["map"].take())?;
-        }
-        return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: change.pushes });
-    }
-    let described_cost = DescribedCost::read(&theme, &data.description);
-    let vision_choice_fee = routes::vision_choice_allows(pkg, &theme, &current, choice).is_some()
-        && incident_has_cost(&data.description);
-    let portal_target = if data.ty == CHOICE_TELEPORT && theme == "rogue_3" {
-        portal_scene_destination(&detail, &current, choice)
-    } else {
-        None
-    };
-    let hidden_target = if data.ty == CHOICE_TELEPORT {
-        super::portal::hidden_destination(&theme, choice)
-    } else {
-        None
-    };
-    let grid_target = if theme == "rogue_6" {
-        super::portal::grid_entry_target(&detail, choice)
-    } else {
-        None
-    };
-    let grid_entry = grid_target.is_some() && choice.ends_with("_4");
-    let grid_payment = grid_target.is_some() && !grid_entry;
-    if grid_payment {
-        let source_zone = player["cursor"].field_i64("zone").or_bad_request("黑潭入口缺少来源区域")?;
-        super::portal::require_new_portal_layout(state, pkg, source_zone)?;
-    }
-    if grid_entry {
-        let paid_scene = choice.strip_suffix("_4")
-            .and_then(|id| id.strip_prefix("choice_"))
-            .map(|stem| format!("scene_{stem}_1"));
-        RuleError::reject_if(paid_scene.as_deref() != scene["id"].as_str(), "请先消耗加工品再进入黑潭")?;
-    }
-    let rogue_2_teleport =
-        data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
-    if theme == "rogue_2" && choice == "choice_ro2_teleport_1" {
-        super::portal::require_rogue_2_layout(state, pkg, &current, &player)?;
-    }
-    RuleError::reject_if(rogue_2_teleport && scene["id"].as_str() != Some("scene_ro2_teleport_1"), "请先消耗钥匙再进入绀碧摇篮")?;
-    let sky_entry = data.ty == CHOICE_TELEPORT
-        && theme == "rogue_5"
-        && super::portal::sky_entry_supported(choice);
-    let is_portal = portal_target.is_some()
-        || hidden_target.is_some()
-        || sky_entry
-        || rogue_2_teleport
-        || grid_target.is_some();
-    if matches!(data.ty, CHOICE_TELEPORT | CHOICE_JUMP | CHOICE_JUMP_PROB) && !is_portal {
-        return Err(RuleError::bad_request(
-            "该选项需要特殊区域地图，目前无法进入",
-        ));
-    }
-    let portal_generated = if let Some((zone_id, zone_index)) = &portal_target {
-        let zone_key = zone_index.to_string();
-        let existing = current["map"]["zones"].get(&zone_key);
-        if let Some(zone) = existing {
-            RuleError::reject_if(zone.field_str("id") != Some(zone_id.as_str())
-                || !zone.field_object("nodes").is_some_and(|nodes| !nodes.is_empty()),
-                "已存传送区域与目标不符，未重建")?;
-            None
-        } else {
-            let source = player["cursor"].field_i64("zone").or_bad_request("传送缺少来源层")?;
-            super::map::custom_floor_config(state, pkg, &theme, source, "萨米传送地图")?;
-            let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
-            Some(
-                crate::rlv2::map::generate_rogue_3_portal_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
-                    &detail,
-                    zone_id,
-                    *zone_index,
-                    portal_seed,
-                    pool_config.as_ref(),
-                )
-                .or_bad_request("该传送入口对应的特殊区域布局尚未取证")?,
-            )
-        }
-    } else {
-        None
-    };
-    let rogue_4_wish_all = theme == Topic::Rogue4.id() && routes::unconditional_wish(choice);
-    let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL) && !rogue_4_wish_all;
-    let dequantization = routes::choice_dequantization(pkg, &theme, &current, &event_type, &event_index, choice);
-    let mut cost_receipt = ChoiceCostReceipt::default();
-    let mut current = current;
-    let mut player = player;
-    let mission_before = if theme == "rogue_2" {
-        routes::accept_commission(&detail, &mut player, scene, choice)?;
-        routes::commission_resource(&player, &current)
-    } else { None };
-    let inventory_before = current.get("inventory").cloned();
-    let map_before = current.get("map").cloned();
-    let module_before = current.get("module").cloned();
-    let rogue_6_duel_stage = if theme == "rogue_6"
-        && data.func_icon == "duel"
-        && data.next_scene.is_empty()
-    {
-        match choice {
-            "choice_ro6_sala1_3" => Some("ro6_duel_1"),
-            "choice_ro6_sala2_3" => Some("ro6_duel_2"),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let grid_scene = theme == "rogue_6" && event_type == "SCENE";
-    let duel_scene = grid_scene
-        && cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == 262_144);
-    if grid_scene && !duel_scene {
-        super::portal::resolve_scene_node(&mut current);
-    }
-    let troop_before = current.get("troop").cloned();
-    let buff_before = current.get("buff").cloned();
-    let late_troop_before = rules.finish.old_troop_for_tail(&current);
-    let mut items: Vec<Value> = Vec::new();
-    let mut push_messages = Vec::new();
-    let mut dice_rewards: Vec<Value> = Vec::new();
-    let mut additional_rewards = projected.into_rewards();
-    if safe_house.is_some() {
-        // All six reward amounts are fixed; do not award a legacy preview on
-        // top of the actual native choice.
-        additional_rewards.clear();
-    }
-    if rewards::dual_recruit_choice(&theme, &data) {
-        RuleError::reject_if(!rewards::valid_dual_recruit_offer(&detail, &theme, &additional_rewards),
-            "原包未给出本次双职业招募候选，未扣除资源")?;
-    }
-    let royal_choice = theme == Topic::Rogue2.id() && rolls::royal_choice(choice);
-    let story_dice = theme == Topic::Rogue2.id() && rolls::is_story_dice_choice(choice);
-    if story_dice {
-        // These proposals were not authenticated against an outcome-specific pool.
-        additional_rewards.clear();
-    }
-    let royal_preview = if royal_choice { std::mem::take(&mut additional_rewards) } else { Vec::new() };
-    if theme == Topic::Rogue4.id() && rewards::grants_story_reward(choice) {
-        additional_rewards.clear();
-    }
-    let rogue_1_node = if theme == "rogue_1" {
-        cursor_node(&current).and_then(|cursor| cursor.node["type"].as_i64()).unwrap_or(0)
-    } else {
-        0
-    };
-    let carnival = (rogue_1_node == 128 && routes::carnival_active(state, &current))
-        .then(|| player["property"].clone());
-    let divine_applied = theme == "rogue_5" && coin::resolve_trial(
-        state, pkg, &detail, &mut current, &mut player, choice, now, &event_index, &mut push_messages,
-    )?;
-    if divine_applied {
-        additional_rewards.clear();
-    }
-    if is_wish {
-        if theme == Topic::Rogue2.id() {
-            // The native menu's branches each promise the one item already
-            // shown. A missing preview does not authorize a replacement pool.
-            let has_item = matches!(additional_rewards.as_slice(), [item]
-                if item["count"].as_i64() == Some(1) && item["id"].as_str()
-                    .and_then(|id| content::roguelike_item_type(&detail, id)) == Some("RELIC"));
-            RuleError::reject_if(!has_item, "得偿所愿选项缺少已展示的收藏品")?;
-        }
-        dice_rewards = std::mem::take(&mut additional_rewards);
-    } else {
-        if let Some(relic) = routes::story_relic_cost(choice) {
-            routes::consume_story_relic(state, &mut current, relic)?;
-            if theme == Topic::Rogue3.id() {
-                routes::sync_vision_cap(&mut current, pkg);
-            }
-        } else if let Some(cost) = scene::authored_idea_cost(&data).filter(|_| theme == Topic::Rogue4.id()) {
-            let item = scene::authored_idea_id(&detail).or_bad_request("原包未确认该选项所需构想")?;
-            super::rogue_4_mechanics::consume_item(&mut current, item, cost)?;
-        } else if theme == "rogue_5" && choice == "choice_ro5_market_32" {
-            let cost = scene::garden_instrument_cost(&data).or_bad_request("原包未确认追忆仪的生命上限费用")?;
-            pay_choice_resource(&mut player, &mut current, SpendKind::HpMax { clamp: true }, cost, "目标生命上限不足")?;
-        } else if theme == "rogue_5" && routes::garden_pacify_fee(&data).is_some() {
-            routes::apply_garden_pacification(state, pkg, &mut current, &mut player,
-                scene["id"].as_str().unwrap_or_default(), &data)?;
-        } else if !divine_applied && !(theme == "rogue_5" && choice == "choice_ro5_market_39")
-            && (authored_chance.is_some() || event_type == "GAME_INIT_SUPPORT" || rogue_1_node == 128
-            || (is_incident && (theme == "rogue_1" || incident_has_cost(&data.description)))
-            || vision_choice_fee
-            || (choice.starts_with("choice_ro4_ent3_") && incident_has_cost(&data.description))
-            || (theme == "rogue_2" && event_type == "SCENE" &&
-                (tagged_loss(&data.description).is_some() || choice == "choice_ro2_5_1"))
-            || (theme == "rogue_2"
-                && (choice == "choice_ro2_teleport_1"
-                    || scene["id"].as_str().is_some_and(routes::is_archive_story)))
-            || is_portal
-            || (theme == Topic::Rogue3.id()
-                && (choice.starts_with("choice_ro3_ex2_") || data.description.contains("坍缩值")))
-            || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
-            || (theme == "rogue_6" && (data.description.contains("零件箱容量")
-                || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10"))))
-        {
-            if grid_payment {
-                push_messages.extend(scrap::consume_by_kind(
-                    pkg, &mut current, scrap::Kind::Move, 1, now, None,
-                )?);
-            } else if !grid_entry
-                && !routes::archive_choice_cost(state, pkg, &mut current, &mut player, choice)?
-                && !routes::uses_idea_instead(choice) && !(rogue_1_node == 128 && routes::theater_act(&current) == 13) {
-                apply_choice_cost(
-                    described_cost, state, pkg, &theme, &mut current, &mut player, &data, now,
-                    &mut push_messages, &mut cost_receipt,
-                )?;
-            }
-            if theme == "rogue_2" {
-                let before = current["player"]["property"]["hp"]["current"].i64_or_zero();
-                let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
-                routes::record_archive_hp_loss(state, before.saturating_sub(after));
-                if scene["id"].as_str().is_some_and(|id| id.starts_with("scene_ro2_ent1_")) {
-                    if let Some(next) = routes::printer_followup(state, choice, &event_index, now)? {
-                        data.next_scene = next.to_owned();
-                    }
-                }
-            }
-        }
-        if let Some(before) = carnival {
-            routes::carnival_record_payment(state, &current, &before, &player["property"])?;
-        }
-        if theme == Topic::Rogue1.id() && event_type == "SCENE" && cost_receipt.paid_gold > 0 {
-            if let Some(scene_id) = scene["id"].as_str() {
-                super::ending_details::note_paid_choice(
-                    state, pkg, &current, scene_id, choice, cost_receipt.paid_gold,
-                )?;
-            }
-        }
-        let redeemed = theme == Topic::Rogue1.id()
-            && routes::carnival_redeem(state, pkg, &detail, &current, &mut player, choice)?;
-        if theme == Topic::Rogue5.id() && cost_receipt.paid_hp > 0 {
-            routes::record_copper_hp_cost(pkg, &mut current, cost_receipt.paid_hp);
-        }
-        let trade_failed = trade_failed(choice, &data.description, now, &event_index)?;
-        if trade_failed || redeemed {
-            additional_rewards.clear();
-        }
-        let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if divine_applied || trade_failed || redeemed || royal_choice || story_dice {
-            Vec::new()
-        } else if let Some(rewards) = safe_house
-            .or_else(|| rewards::encounter_fixed_rewards(choice))
-            .or_else(|| rewards::exchange_reward(state, &detail, &current, choice, now))
-        {
-            rewards
-        } else if let Some(rewards) = coin::story_rewards(choice) {
-            additional_rewards.clear();
-            rewards
-        } else if previewed_rewards && data.item_id.is_empty() {
-            Vec::new()
-        } else {
-            choice_deterministic_items(
-                state, pkg, &current, &player, &theme, &detail, &data, choice, previewed_rewards, now, pool_config.as_ref(),
-            )?
-        };
-        if theme == "rogue_2" {
-            rewards::add_commission_rewards(state, pkg, &detail, &current, choice, now, &mut deterministic_items);
-            if !previewed_rewards {
-                if let Some(relic) = rewards::encounter_relic(choice, now, &event_index) {
-                    deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
-                    add_choice_reward(&mut deterministic_items, relic.into(), 1);
-                }
-            }
-        }
-        if theme == "rogue_5" {
-            if data.item_id == "rogue_5_feature_rest_levelcharlimit" {
-                deterministic_items.clear();
-                add_inventory_relic(&mut current, &data.item_id, now);
-            }
-            if let Some((item, count)) = coin::sky_entry_ap(&detail, &data.item_id) {
-                // 基础烛火同时出现在描述与一次性入口效果中，以内容包效果的数量为准。
-                deterministic_items.retain(|(id, _)| id != &data.item_id && id != &item);
-                add_choice_reward(&mut deterministic_items, item, count);
-            }
-            if choice == "choice_ro5_heaven3_1" {
-                add_choice_reward(&mut deterministic_items, "rogue_5_relic_final_3".into(), 1);
-            }
-        }
-        if theme == "rogue_6" {
-            if matches!(choice, "choice_ro6_normal3_1" | "choice_ro6_normal3_2")
-                && !deterministic_items.iter().any(|(id, _)| id == "rogue_6_next_weather_1")
-            {
-                add_choice_reward(&mut deterministic_items, "rogue_6_next_weather_1".into(), 1);
-            }
-            let no_exit_scrap = grid::exit_scrap_disabled(pkg, &current);
-            for (count, effect) in description_get_effects(&data.description) {
-                if no_exit_scrap
-                    && choice.starts_with("choice_ro6_final")
-                    && effect.contains("加工品")
-                {
-                    continue;
-                }
-                let kind = if effect.contains("加工品") || effect.contains("珍贵的加工品")
-                {
-                    Some(scrap::Kind::Move)
-                } else if effect.contains("自然物") {
-                    Some(scrap::Kind::Goods)
-                } else {
-                    None
-                };
-                if quiet_room && effect.contains("珍贵的加工品") {
-                    if let Some(item) = grid::rare_room_vehicle(pkg, &detail, now, &event_index) {
-                        add_choice_reward(&mut deterministic_items, item, 1);
-                    }
-                } else if let Some(kind) = kind {
-                    let count = count
-                        .trim_end_matches('件')
-                        .parse::<i64>()
-                        .unwrap_or(1)
-                        .clamp(1, 8);
-                    for n in 0..count {
-                        if let Some(item) = scrap::random_id(
-                            pkg,
-                            |ty| ty == kind,
-                            now,
-                            &format!("{choice}|{event_index}|{n}"),
-                        ) {
-                            add_choice_reward(&mut deterministic_items, item, 1);
-                        }
-                    }
-                }
-            }
-        }
-        if theme == "rogue_1" && !redeemed {
-            rewards::theater_rewards(
-                &detail, &mut current, rogue_1_node, &mut deterministic_items, &mut additional_rewards, now, &event_index,
-            );
-        }
-        if theme == Topic::Rogue5.id() && choice == "choice_ro5_spband_43"
-            && data.ty == 4 && data.item_id == "rogue_5_relic_spband_1"
-        {
-            let ap = pkg.rogue_module(Topic::Rogue5.id()).and_then(|module| module.table("Sky"))
-                .and_then(|sky| sky.table("ModuleConsts")).and_then(|row| row.nonempty_str("SkyApItemId"))
-                .or_bad_request("原包缺少岁兽残识烛火资源")?;
-            // The feature owns its one-time entry bonuses. Its descriptive
-            // 6 refers to candles on entry, not six copies/a direct payment.
-            deterministic_items.retain(|(id, _)| id != ap && id != &data.item_id);
-            additional_rewards.retain(|item| item.field_str("id").is_none_or(|id| id != ap && id != data.item_id));
-            deterministic_items.push((data.item_id.clone(), 1));
-        }
-        let random_support = deterministic_items.is_empty()
-            && event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown");
-        if random_support {
-            // 内容包未提供开局支援的随机收藏品池。
-            let pool = rules.relics.pool(
-                state, pkg, &detail, &current, &theme, "relic", now, rewards::PoolPhase::Support,
-            )?;
-            if !pool.is_empty() {
-                let mut rng = SeededRng::new(seed(now, &theme, &format!("support|{choice}")));
-                let pick = rng_below(&mut rng, pool.len());
-                deterministic_items.push((pool[pick.min(pool.len() - 1)].clone(), 1));
-            }
-        }
-        push_messages.extend(ChoiceGrants {
-            fixed: deterministic_items,
-            previewed: additional_rewards,
-            random_support,
-        }.apply(state, pkg, &theme, &detail, &mut player, &mut current, now, &mut items)?);
-    }
-    if theme == Topic::Rogue5.id() && event_type == "SCENE" {
-        if let Some(scene_id) = scene["id"].as_str() {
-            super::rogue_5::combat::record_choice_layers(pkg, &mut current, scene_id, choice);
-        }
-    }
-    let mut map_changed = rules.story.apply(routes::AfterSelection {
-        state, pkg, detail: &detail, current: &mut current, player: &mut player,
-        choice: &data, now, finale_scene: rogue_1_route, pushes: &mut push_messages,
-    })?;
-    if let Some(dequantization) = dequantization {
-        dequantization.finish(
-            state, pkg, &mut current, &mut player, cost_receipt.paid_gold_or_hope,
-            cost_receipt.collapse_growth_already_rewarded,
-        )?;
-    }
-    let mut next_state = "WAIT_MOVE";
-    let mut events: Vec<Value> = Vec::new();
-    let mut relic_exchange = None;
-    let choice_dice_group = group_for_choice(pkg, &theme, choice);
-    RuleError::reject_if((royal_choice || story_dice) && choice_dice_group.is_none(), "原包缺少本次场景骰规则")?;
-    let mut exchange = rules.exchange.plan(flow::ExchangeRequest {
-        state, pkg, detail: &detail, current: &current, player: &player, event: &event, row: &data,
-    })?;
-    match data.ty {
-        CHOICE_USE_STASHED_TICKET if rules.barriers.stash => {
-            if choice == "choice_ro6_rest_7" {
-                let unlocked = super::development::run_unlocked(state);
-                RuleError::reject_if(native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) == 0, "尚未解锁安全角落的留存券招募")?;
-            }
-            let count = recruit::stashed_ticket_count(&current);
-            RuleError::reject_if(count == 0, "没有可用的留存招募券")?;
-            let seq = next_event_index(state)?;
-            events.push(json!({
-                "index": format!("e_{seq}"),
-                "type": "USE_STASHED_TICKET",
-                "content": {"useStashedTicket": {
-                    "count": if rules.coin.is_some() { 1 } else { count },
-                    "recruitCostAdd": if rules.coin.is_some() { -2 } else { 0 }
-                }},
-            }));
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq + 1)?);
-            set_event_seq(state, seq + 2)?;
-            next_state = "PENDING";
-        }
-        _ if exchange.is_some() => {
-            match exchange.take().expect("planned exchange action") {
-                flow::ExchangeAction::Append(event) => {
-                    events.push(event);
-                    next_state = "PENDING";
-                }
-                flow::ExchangeAction::PrefixWhileKeepingScene(event) => {
-                    relic_exchange = Some(event);
-                    next_state = "PENDING";
-                }
-                flow::ExchangeAction::Finish => {
-                    if PendingQueue::view(&player).iter()
-                        .any(|event| event.field_str("index") != Some(event_index.as_str()))
-                    {
-                        next_state = "PENDING";
-                    }
-                }
-            }
-        }
-        _ if grid_entry => {
-            let seq = ["rlv2", "run", "gridPortalSeq"];
-            let zone_key = crate::ext::ext_get_i64(state, &seq).unwrap_or(3000);
-            super::portal::enter_grid(
-                state,
-                pkg,
-                &detail,
-                &mut current,
-                &mut player,
-                choice,
-                zone_key,
-                now,
-            )?;
-            crate::ext::ext_set_i64(state, &seq, zone_key + 1)?;
-            map_changed = true;
-            next_state = "WAIT_MOVE";
-        }
-        _ if grid_payment => {
-            let seq = next_event_index(state)?;
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
-            set_event_seq(state, seq + 1)?;
-            next_state = "PENDING";
-        }
-        CHOICE_TELEPORT if is_portal => {
-            if let Some((_, zone_index)) = portal_target.as_ref() {
-                let new_map = portal_generated.is_some();
-                if let Some((generated, truth)) = portal_generated {
-                    let mut map = current
-                        .get("map")
-                        .cloned()
-                        .unwrap_or_else(|| json!({ "zones": {} }));
-                    merge_generated_zones(&mut map, &generated);
-                    current["map"] = map;
-                    crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
-                    map_changed = true;
-                }
-                if player["cursor"]["zone"].as_i64() != Some(*zone_index) {
-                    push_messages.extend(routes::enter_omen_portal(
-                        state, pkg, &detail, &mut current, &mut player, &zone_index.to_string(), new_map, now,
-                    )?);
-                }
-                player["cursor"] = json!({ "zone": zone_index, "position": null });
-            } else if let Some(target) = hidden_target.as_deref() {
-                if let Some(CursorNode { index, zone, .. }) = cursor_node(&current) {
-                    push_messages.extend(routes::era_node_leave(
-                        state, pkg, &mut current, now, zone, &index, target != "zone_portal_travel_1",
-                    )?);
-                }
-                push_messages.extend(super::portal::enter_hidden(
-                    state,
-                    pkg,
-                    &detail,
-                    &mut current,
-                    &mut player,
-                    target,
-                    choice,
-                    now,
-                )?);
-                map_changed = true;
-            } else if sky_entry {
-                super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
-                map_changed = true;
-            } else if rogue_2_teleport {
-                let map_seed = seed(now, &theme, &format!("teleport|{choice}|{event_index}"));
-                super::portal::enter_rogue_2(state, pkg, &detail, &mut current, &mut player, map_seed)?;
-                let sanity = current["module"]["san"]["sanity"].as_i64()
-                    .unwrap_or(100);
-                let base = sancheck_group(pkg, &theme, sanity)
-                    .or_internal("灯火区间与骰子规则组不匹配")?;
-                let mode = current["game"]["mode"].str_or_empty();
-                let group = if mode == "CHALLENGE" {
-                    challenge_group(&current, &base).unwrap_or(base)
-                } else {
-                    base
-                };
-                let reroll_count = if free_reroll_available(
-                    pkg, routes::archive_development(state).as_ref(),
-                    &player,
-                ) {
-                    1
-                } else {
-                    0
-                };
-                let seq = next_event_index(state)?;
-                events.push(json!({
-                    "index": format!("e_{seq}"),
-                    "type": "DICE",
-                    "content": dice_event_content(pkg, &theme, now, seq, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref())?,
-                }));
-                set_event_seq(state, seq + 1)?;
-                next_state = "PENDING";
-                map_changed = true;
-            }
-            if !rogue_2_teleport {
-                next_state = "WAIT_MOVE";
-            }
-        }
-        CHOICE_LEAVE | CHOICE_ZONE_END if data.func_icon != "battle" => {
-            // 官方 89 份 selectChoice：层推进发生在当前节点位于本层最后一列时；
-            // leaveShop 复用同一 helper，避免两套层末判断漂移。
-            if quiet_room {
-                push_messages.extend(grid::grant_encounter_effect(
-                    state, pkg, &detail, &mut current, &mut player, "rogue_6_next_weather_2", 1, now, &event_index,
-                )?);
-            }
-            let left_trial = trial_failed || matches!(choice, "choice_ro5_bosslokk_5" | "choice_ro5_lokksp_2")
-                || (choice.starts_with("choice_ro5_lokk") && data.description.contains("不消耗烛火"));
-            if left_trial && super::portal::leave_sky_trial(state, &mut player)? {
-                next_state = "WAIT_MOVE";
-            } else if !super::portal::is_sky_zone(
-                &current, player["cursor"]["zone"].i64_or_zero(),
-            ) {
-                let advance = advance_after_exit(
-                state,
-                pkg,
-                now,
-                &theme,
-                &detail,
-                &mut current,
-                &mut player,
-                &event_index,
-                quiet_room,
-            )?;
-                map_changed = advance.map_changed;
-                next_state = advance.next_state;
-                events = advance.events;
-                push_messages.extend(advance.pushes);
-            }
-        }
-        CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
-            if theme == "rogue_5" && matches!(choice, "choice_ro5_end2_1" | "choice_ro5_end3_1") =>
-        {
-            coin::finalize_roster(state, pkg, &mut current, choice)?;
-            let seq = next_event_index(state)?;
-            events.push(chain_scene_event_native(pkg, &detail, &current, &player, &data.next_scene, seq)?);
-            set_event_seq(state, seq + 1)?;
-            next_state = "PENDING";
-        }
-        CHOICE_EXPEDITION | CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL => {
-            let (kind, cost) = if theme == "rogue_5" && data.ty == CHOICE_EXPEDITION {
-                coin::expedition_from_choice(choice).or_bad_request("未知的界园派遣选项")?
-            } else if choice == "choice_ro6_scout_3" {
-                ("ENDING_RELIC", 0)
-            } else {
-                ("NORMAL", 0)
-            };
-            let seq = next_event_index(state)?;
-            events.push(json!({
-                "index": format!("e_{seq}"),
-                "type": "EXPEDITION",
-                "content": {
-                    "expedition": {
-                        "type": kind,
-                        "priceId": if cost > 0 { "rogue_5_hp" } else { "" },
-                        "cost": cost,
-                        "_originEventIndex": event_index,
-                        "_choiceId": choice,
-                    }
-                },
-            }));
-            // 原场景内容原样保留、复用原事件 index（抓包 n=1800/2360）。
-            events.push(event.clone());
-            set_event_seq(state, seq + 1)?;
-            next_state = "PENDING";
-        }
-        CHOICE_WISH | CHOICE_WISH_ALL if !rogue_4_wish_all => {
-            let group = choice_dice_group.or_internal("祈愿选项缺少骰子规则组")?;
-            let seq = next_event_index(state)?;
-            let mut dice = dice_event_content(
-                    pkg,
-                    &theme,
-                    now,
-                    seq,
-                    &current,
-                    &detail,
-                    &group,
-                    false,
-                    0,
-                    dice_rewards.clone(),
-                    pool_config.as_ref(),
-            )?;
-            if theme == "rogue_2" {
-                let id = format!("e_{seq}");
-                let result = &mut dice["dice"]["result"];
-                let roll = result["diceRoll"].i64_or_zero();
-                let rewards = rolls::wish_rewards(state, pkg, &detail, &current, &dice_rewards, roll, now, &id);
-                result["reward"] = json!(rewards);
-                crate::ext::ext_set(state, &["rlv2", "run", "wish", &id], json!(dice_rewards))?;
-            }
-            if theme == "rogue_2" && dice["dice"]["result"]["diceRoll"].as_i64() == Some(1)
-                && native_growth::run(state, pkg, "rogue_2", Growth::WishReroll) > 0
-            {
-                let count = super::dice::projected_reroll_count(pkg, &theme, &dice["dice"]["result"], 1)?;
-                dice["dice"]["rerollCount"] = json!(count);
-            }
-            events.push(json!({
-                "index": format!("e_{seq}"),
-                "type": "DICE",
-                "content": dice,
-            }));
-            events.push(chain_scene_event_native(pkg,
-                &detail,
-                &current,
-                &player,
-                &data.next_scene,
-                seq + 1,
-            )?);
-            set_event_seq(state, seq + 2)?;
-            next_state = "PENDING";
-        }
-        _ => {
-            let terminal_battle = theme == Topic::Rogue4.id() && choice == "choice_ro4_end3_1";
-            let duel_stage = if theme == Topic::Rogue4.id() {
-                routes::badge_duel(choice)
-            } else {
-                rogue_6_duel_stage
-            };
-            let rogue_5_stage = if theme == "rogue_5" {
-                coin::trial_battle(choice, now, &event_index)
-                    .or(coin::trial_choice_stage(pkg, choice, &current, now, &event_index)?)
-            } else {
-                None
-            };
-            let rogue_3_stage = routes::omen_battle(choice)
-                .map(str::to_owned)
-                .or_else(|| routes::exchange_battle(&detail, choice, now));
-            let event_stage = match choice {
-                "choice_ro2_liar2_3" => Some("ro2_ev_1"),
-                "choice_ro2_san1_4" => Some("ro2_ev_2"),
-                "choice_ro4_ent3_7" => Some("ro4_e_t_2"),
-                _ => None,
-            };
-            if (data.func_icon == "battle" || duel_stage.is_some() || rogue_5_stage.is_some() || terminal_battle || event_stage.is_some() || rogue_3_stage.is_some())
-                && data.next_scene.is_empty()
-            {
-                if let Some(stage) = rogue_3_stage {
-                    RuleError::internal_if(!stage_exists(&detail, &stage), "萨米遭遇战关卡不在内容包中")?;
-                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .or_bad_request("萨米遭遇战缺少节点")?;
-                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                    map_changed = true;
-                }
-                if terminal_battle {
-                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .filter(|cursor| current["map"]["zones"][&cursor.zone_key]["id"] == routes::TERMINAL_RESCUE_ZONE)
-                        .or_bad_request("当前不在败北断章")?;
-                    let stage = routes::TERMINAL_RESCUE_STAGE;
-                    RuleError::internal_if(!stage_exists(&detail, stage), "败北断章关卡不在内容包中")?;
-                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                    map_changed = true;
-                }
-                if let Some(stage) = rogue_5_stage.as_deref().or(event_stage) {
-                    RuleError::internal_if(!stage_exists(&detail, stage), "遭遇战关卡不在内容包中")?;
-                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .or_bad_request("遭遇战节点位置缺失")?;
-                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                    map_changed = true;
-                }
-                if let Some(stage) = duel_stage {
-                    let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(&current)
-                        .filter(|cursor| cursor.node["type"].as_i64() == Some(262_144))
-                        .or_bad_request("当前不在狭路相逢节点")?;
-                    if map_node["stage"].as_str() != Some(stage) {
-                        current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                        map_changed = true;
-                    }
-                }
-                if let Some(stage) = (theme == "rogue_1")
-                    .then(|| routes::route_battle(pkg,&detail,choice,now,&event_index))
-                    .transpose()?.flatten()
-                {
-                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
-                        .filter(|cursor| cursor.node["type"].as_i64() == Some(32))
-                        .or_bad_request("当前不在傀影事件节点")?;
-                    RuleError::internal_if(!stage_exists(&detail, &stage), "傀影事件关卡不在内容包中")?;
-                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                    map_changed = true;
-                } else if (is_incident || theme == "rogue_6")
-                    && !coin::requires_battle(choice)
-                    && rogue_5_stage.is_none()
-                {
-                    // 黑流树海的场景使用 e_N 编号，是否位于不期而遇节点由游标确定。
-                    if let (Some(stage), Some(CursorNode { zone_key: zone, index: node, .. })) = (
-                        incident_battle_stage(&detail, &theme, choice, &data.description),
-                        cursor_node(&current)
-                            .filter(|cursor| is_incident || cursor.node["type"].as_i64() == Some(32)),
-                    ) {
-                        current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
-                        map_changed = true;
-                    }
-                }
-                let seq = next_event_index(state)?;
-                if theme == "rogue_6" && choice == "choice_ro6_normal2_2" {
-                    let stage=routes::route_battle(pkg,&detail,choice,now,&event_index)?
-                        .or_bad_request("当前狩猎事件没有可用关卡")?;
-                    let event = grid::queue_marked_hunt(state, &mut current, &detail, &stage, seq)?;
-                    events.push(event);
-                    map_changed = true;
-                } else {
-                    events.push(json!({
-                        "index": format!("e_{seq}"),
-                        "type": "BATTLE",
-                        "content": { "battle": { "state": 0 } },
-                    }));
-                    set_event_seq(state, seq + 1)?;
-                }
-                next_state = "PENDING";
-            } else if let Some(group) =
-                choice_dice_group.filter(|_| data.ty == 4 && theme == "rogue_2")
-            {
-                let seq = next_event_index(state)?;
-                let mut dice = dice_event_content(
-                    pkg, &theme, now, seq, &current, &detail, &group, false, 0,
-                    Vec::new(), pool_config.as_ref(),
-                )?;
-                let knight_dice = choice == "choice_ro2_bossa1_2";
-                let royal_scene = if royal_choice {
-                    Some(rolls::royal_roll(
-                        state, pkg, &detail, &current, choice, &format!("e_{seq}"),
-                        &mut dice["dice"]["result"], &royal_preview, &data.next_scene,
-                        now, pool_config.as_ref(),
-                    )?)
-                } else {
-                    None
-                };
-                let story_scene = rolls::story_dice_route(
-                    state, pkg, &detail, choice, &format!("e_{seq}"), &mut dice["dice"]["result"],
-                )?;
-                let next_scene = if let Some(scene) = royal_scene.as_deref().or(story_scene.as_deref()) {
-                    scene
-                } else if knight_dice {
-                    if dice["dice"]["result"]["diceEventId"].as_str()
-                        == Some("rogue_2_diceEve_23")
-                    {
-                        dice["dice"]["result"]["reward"] = json!([
-                            {"id":"rogue_2_relic_grace_83", "count":1}
-                        ]);
-                        "scene_ro2_bossa1_1"
-                    } else {
-                        "scene_ro2_bossa1_2"
-                    }
-                } else {
-                    data.next_scene.as_str()
-                };
-                events.push(json!({
-                    "index": format!("e_{seq}"),
-                    "type": "DICE",
-                    "content": dice,
-                }));
-                events.push(chain_scene_event_native(pkg,
-                    &detail,
-                    &current,
-                    &player,
-                    next_scene,
-                    seq + 1,
-                )?);
-                set_event_seq(state, seq + 2)?;
-                next_state = "PENDING";
-            } else if !data.next_scene.is_empty()
-                && !(theme == "rogue_6"
-                    && data.func_icon == "leave"
-                    && (choice.starts_with("choice_ro6_evacuate")
-                        || choice.starts_with("choice_ro6_sacrifice")))
-            {
-                let seq = next_event_index(state)?;
-                events.push(chain_scene_event_native(pkg,
-                    &detail,
-                    &current,
-                    &player,
-                    &data.next_scene,
-                    seq,
-                )?);
-                set_event_seq(state, seq + 1)?;
-                next_state = "PENDING";
-            }
-        }
-    }
-    if theme == "rogue_6" && !grid_entry && events.is_empty() && !map_changed {
-        let exit_selected = choice.starts_with("choice_ro6_final")
-            || (choice.starts_with("choice_ro6_evacuate") && data.func_icon != "leave");
-        let portal_has_ended = super::portal::in_grid_portal(
-            state,
-            player["cursor"]["zone"].i64_or_zero(),
-        ) && current["module"]["gridZone"]["stepRemain"].as_i64()
-            == Some(0);
-        if exit_selected && !portal_has_ended {
-            let advance = advance_after_node_leave(
-                state,
-                pkg,
-                now,
-                &theme,
-                &detail,
-                &mut current,
-                &mut player,
-                &event_index,
-            )?;
-            map_changed = advance.map_changed;
-            events = advance.events;
-            push_messages.extend(advance.pushes);
-            next_state = advance.next_state;
-        }
-    }
-    // 开局支援选项只是 INIT 序列中的一步：清掉 SUPPORT 事件后仍停在 INIT（官方 n=1654/2054）。
-    if event_type == "GAME_INIT_SUPPORT" {
-        if theme != "rogue_2" {
-            crate::ext::ext_set(state, &["rlv2", "run", "initial", "support"], json!(choice))?;
-        }
-        next_state = "INIT";
-    }
-    // 发奖可能在 pending 头部插入 RECRUIT（gain_recruit_ticket），按事件 index 精确移除旧场景。
-    let mut pending = PendingQueue::from_player(&player);
-    if let Some(exchange) = relic_exchange {
-        if pending.front().and_then(|event| event.field_str("index")) != Some(event_index.as_str()) {
-            return Err(RuleError::bad_request("请先处理当前事件"));
-        }
-        // PC 2.7.91 保留场景时才会处理队首的交换待办。
-        pending.prepend(exchange);
-    } else {
-        let _ = pending.consume(&event_index);
-    }
-    if let Some(grid) = rules.grid {
-        grid.project_followup(state, pkg, &detail, &current, &mut events, now, false);
-    }
-    if rules.scene == SceneStyle::Commission {
-        routes::project_commission_followups(state, pkg, &current, &mut player, mission_before, &mut events, now);
-    }
-    if let Some(coin) = rules.coin {
-        coin.project_followups(state, pkg, &detail, &current, &player, &data, &mut events, pool_config.as_ref(), agent_box)?;
-    }
-    if rules.scene == SceneStyle::BadgeRest {
-        routes::project_badge_followups(state, &current, &mut events);
-    }
-    if rules.finish.implicit_exit {
-        let explicit_leave = matches!(data.ty, CHOICE_LEAVE | CHOICE_ZONE_END) && data.func_icon != "battle";
-        if pending.is_empty() && events.is_empty() && next_state == "WAIT_MOVE"
-            && !map_changed && !explicit_leave
-        {
-            let advance = advance_after_node_leave(
-                state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
-            )?;
-            map_changed = advance.map_changed;
-            next_state = advance.next_state;
-            push_messages.extend(advance.pushes);
-            events = advance.events;
-        }
-    }
-    for event in &mut events {
-        if let Some(scene) = event.pointer_mut("/content/scene") {
-            super::scene::ensure_exit(scene);
-        }
-    }
-    // 客户端按当前格子的类型打开后续对话及擂台；结束事件时才可将其视为林间空地。
-    if duel_scene
-        && !events.iter().any(|event| matches!(event["type"].as_str(), Some("SCENE" | "BATTLE")))
-    {
-        super::portal::resolve_scene_node(&mut current);
-    }
-    pending.extend(events);
-    if theme == "rogue_5" && pending.is_empty() && next_state == "WAIT_MOVE" {
-        let zone = player["cursor"]["zone"].i64_or_zero();
-        if super::portal::is_sky_zone(&current, zone)
-            && !(data.ty == CHOICE_LEAVE
-                && (choice == "choice_ro5_bosslokk_5" || data.description.contains("不消耗烛火")))
-        {
-            let advance = if sky_entry {
-                Some(advance_after_sky_entry(state, pkg, now, &detail, &mut current, &mut player, &event_index)?)
-            } else if trial_failed {
-                sky_return_if_exhausted(state, pkg, now, &detail, &mut current, &mut player, &event_index)?
-            } else {
-                Some(advance_after_node_leave(state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index)?)
-            };
-            if let Some(advance) = advance {
-                map_changed |= advance.map_changed;
-                next_state = advance.next_state;
-                pending.extend(advance.events);
-                push_messages.extend(advance.pushes);
-            }
-        }
-    }
-    if rules.finish.tail_holds_move && next_state == "WAIT_MOVE" && !pending.is_empty() {
-        next_state = "PENDING";
-    }
-    player["state"] = json!(next_state);
-    pending.install(&mut player);
-    if let Some(grid) = rules.grid {
-        map_changed |= grid.after_action(state, pkg, now, &mut current, &mut player, &mut push_messages)?;
-    }
-    map_changed |= rules.finish.before_player_save(
-        state, pkg, &current, &mut player, map_before.as_ref(), troop_before.as_ref(),
-    )?;
-    state.save_part("player", player)?;
-    if map_changed {
-        state.save_present(&current, &["map"])?;
-    }
-    state.save_changed(&current, "inventory", &inventory_before)?;
-    if current.get("module") != module_before.as_ref() {
-        rules.finish.before_module_save(state, pkg, &current, now)?;
-        scrap::removal_delta(state, &current)?;
-        state.save_present(&current, &["module"])?;
-    }
-    // Read back the assembled candidate, so fog sees this option's paid vision,
-    // committed cursor and map. These updates are one RunTxn, not a later visit.
-    if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
-        refresh_cursor_fog(state, pkg, &mut refreshed)?;
-        state.save_present(&refreshed, &["map"])?;
-    }
-    state.save_changed(&current, "buff", &buff_before)?;
-    if let Some(before) = late_troop_before {
-        if current["troop"] != before {
-            state.save_part("troop", &current["troop"])?;
-        }
-    }
-    Ok(SelectChoiceOutcome {
-        items,
-        push_messages,
-    })
+    outcome: SelectChoiceOutcome,
 }
+
+struct SceneRoute {
+    trial_failed: bool,
+    finale_scene: bool,
+    incident: bool,
+    authored_chance: bool,
+    quiet_room: bool,
+    grid_quest: bool,
+}
+
+impl SceneChoice<'_> {
+    fn apply(
+        mut self,
+        mut draft: ChoiceDraft<'_>,
+        position: usize,
+        projected: encounter::ProjectedChoice,
+    ) -> RuleResult<SelectChoiceOutcome> {
+        let safe_house = if self.theme == Topic::Rogue2.id() {
+            crate::rlv2::rogue_2_events::safe_house_selection(
+                self.detail,
+                &draft.current,
+                self.scene["id"].as_str().unwrap_or_default(),
+                self.id,
+            )?
+        } else {
+            None
+        };
+        let route = self.prepare(&mut draft)?;
+        let agent_box = if let Some(coin) = self.rules.coin {
+            match coin.before_choice(
+                draft.state,
+                self.pkg,
+                self.detail,
+                &draft.current,
+                &draft.player,
+                self.scene,
+                self.event,
+                &mut self.row,
+                position,
+                self.event_index,
+                self.now,
+            )? {
+                coin::CoinPrompt::Completed => return Ok(draft.outcome),
+                coin::CoinPrompt::Continue(continuation) => continuation,
+                coin::CoinPrompt::Draw(draw) => return self.draw_coin(draft, position, draw),
+                coin::CoinPrompt::Gild { event, all } => {
+                    draft.save_prompt(position, event)?;
+                    coin.after_gild_prompt(draft.state, self.pkg, self.now, all)?;
+                    return Ok(draft.outcome);
+                }
+            }
+        } else {
+            None
+        };
+        // 选项记录归属原游标，铜钱子菜单不计入已选场景。
+        if self.event_type == "SCENE" {
+            if let Some(scene_id) = self.scene["id"].as_str() {
+                crate::rlv2::ending_details::note_scene_choice(
+                    draft.state,
+                    self.pkg,
+                    &draft.current,
+                    scene_id,
+                    self.id,
+                    self.now,
+                )?;
+            }
+        }
+        if route.grid_quest {
+            return self.grid_quest(draft);
+        }
+        if let Some(grid) = self.rules.grid.filter(|grid| grid.resolves_story(self.id)) {
+            return self.grid_story(draft, grid, projected.first_reward_id());
+        }
+
+        self.resolve(draft, route, projected, safe_house, agent_box)
+    }
+
+    fn resolve(
+        mut self,
+        mut draft: ChoiceDraft<'_>,
+        route: SceneRoute,
+        projected: encounter::ProjectedChoice,
+        safe_house: Option<Vec<(String, i64)>>,
+        agent_box: Option<crate::rlv2::rogue_5_copper::agent::BoxOutcome<'_>>,
+    ) -> RuleResult<SelectChoiceOutcome> {
+        let vision_choice_fee =
+            routes::vision_choice_allows(self.pkg, self.theme, &draft.current, self.id).is_some()
+                && incident_has_cost(&self.row.description);
+        let portal = self.plan_portal(&mut draft)?;
+        let dequantization = routes::choice_dequantization(
+            self.pkg,
+            self.theme,
+            &draft.current,
+            self.event_type,
+            self.event_index,
+            self.id,
+        );
+        let before = self.begin(&mut draft)?;
+        let (cost, dice) = self.settle(
+            &mut draft,
+            &route,
+            portal.as_ref(),
+            vision_choice_fee,
+            projected,
+            safe_house,
+        )?;
+        if self.theme == Topic::Rogue5.id() && self.event_type == "SCENE" {
+            if let Some(scene_id) = self.scene["id"].as_str() {
+                crate::rlv2::rogue_5::combat::record_choice_layers(
+                    self.pkg,
+                    &mut draft.current,
+                    scene_id,
+                    self.id,
+                );
+            }
+        }
+        let map_changed = self.rules.story.apply(routes::AfterSelection {
+            state: draft.state,
+            pkg: self.pkg,
+            detail: self.detail,
+            current: &mut draft.current,
+            player: &mut draft.player,
+            choice: &self.row,
+            now: self.now,
+            finale_scene: route.finale_scene,
+            pushes: &mut draft.outcome.push_messages,
+        })?;
+        if let Some(dequantization) = dequantization {
+            dequantization.finish(
+                draft.state,
+                self.pkg,
+                &mut draft.current,
+                &mut draft.player,
+                cost.paid_gold_or_hope,
+                cost.collapse_growth_already_rewarded,
+            )?;
+        }
+
+        let mut next = Continuation::new(map_changed);
+        let sky_entry = matches!(portal, Some(Portal::Sky));
+        self.queue(&mut draft, &route, portal, dice, &mut next)?;
+        self.finish(
+            draft,
+            before,
+            next,
+            agent_box,
+            sky_entry,
+            route.trial_failed,
+        )
+    }
+}
+
+mod battle;
+mod continuation;
+mod destination;
+mod finish;
+mod grants;
+mod prompt;
+mod roll;
+mod settlement;
+
+use continuation::Continuation;
+use destination::Portal;
+use settlement::DiceRewards;
 
 pub(in crate::rlv2) mod policy;
 pub(in crate::rlv2) mod coin;
