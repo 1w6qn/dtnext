@@ -1760,32 +1760,28 @@ fn apply_shop_action(
         if let Some(close)=merchant.close_visit {close(state,&mut current,&event_index)?;}
         pending.consume(&event_index).or_internal("离店事件不存在")?;
     }
-    player["state"]=json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+    let queue_empty = pending.is_empty();
+    player["state"] = json!(if queue_empty { "WAIT_MOVE" } else { "PENDING" });
     pending.install(&mut player);
 
     let mut map_changed = false;
-    if leave {
-        let still_pending = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
-        if !still_pending && merchant.portal_item.is_some() && !sky_shop
-            && crate::ext::ext_get(state, &["rlv2", "run", "whistleShop"]).as_ref().and_then(Value::as_str)
-                == Some(event_index.as_str())
-        {
-            super::portal::enter_sky(
-                state, pkg, &detail, &mut current, &mut player, merchant.portal_item.expect("portal item capability was checked"), now,
-            )?;
+    if leave && queue_empty {
+        let portal_item = merchant.portal_item.filter(|_| {
+            !sky_shop && crate::ext::ext_get(state, &["rlv2", "run", "whistleShop"])
+                .as_ref().and_then(Value::as_str) == Some(event_index.as_str())
+        });
+        let advance = if let Some(item) = portal_item {
+            super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, item, now)?;
             crate::ext::ext_remove(state, &["rlv2", "run", "whistleShop"])?;
-            let advance = super::choice::advance_after_sky_entry(
+            super::choice::advance_after_sky_entry(
                 state, pkg, now, &detail, &mut current, &mut player, &event_index,
-            )?;
-            player["pending"] = Value::Array(advance.events);
-            player["state"] = json!(advance.next_state);
-            pushes.extend(advance.pushes);
-            map_changed = advance.map_changed;
-        } else if !still_pending {
-            map_changed = advance_after_node_leave(
+            )?
+        } else {
+            advance_after_node_leave(
                 state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
-            )?.apply_transition(&mut player, &mut pushes);
-        }
+            )?
+        };
+        map_changed = advance.apply_transition(&mut player, &mut pushes);
     }
 
     if let Some(finish)=merchant.finish_venue {

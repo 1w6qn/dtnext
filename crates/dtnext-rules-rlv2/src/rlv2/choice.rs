@@ -940,7 +940,7 @@ fn advance_after_exit(
     quiet_room: bool,
 ) -> RuleResult<LeaveAdvance> {
     let pool_config = active_pool_config(state, theme)?;
-    let mut unchanged = LeaveAdvance {
+    let mut advance = LeaveAdvance {
         map_changed: false,
         next_state: "WAIT_MOVE",
         events: Vec::new(),
@@ -960,38 +960,39 @@ fn advance_after_exit(
             player["cursor"]["position"]["x"].as_i64(),
             player["cursor"]["position"]["y"].as_i64(),
         ) {
-            unchanged.pushes = super::portal::finish_sky(
+            advance.pushes = super::portal::finish_sky(
                 state, pkg, detail, current, player, zone, &(x * 100 + y).to_string(), now,
             )?;
         }
-        if let Some(mut advance) = sky_return_if_exhausted(
+        if let Some(returned) = sky_return_if_exhausted(
             state, pkg, now, detail, current, player, seed_event_index,
         )? {
-            unchanged.pushes.append(&mut advance.pushes);
-            advance.pushes = unchanged.pushes;
-            return Ok(advance);
+            advance.pushes.extend(returned.pushes);
+            return Ok(LeaveAdvance { pushes: advance.pushes, ..returned });
         }
-        return Ok(unchanged);
+        return Ok(advance);
     }
     let Some(CursorNode { index, zone, node, .. }) = cursor_node(current) else {
-        return Ok(unchanged);
+        return Ok(advance);
     };
     let node_type = node["type"].as_i64();
     let before = exploration::policy::before_zone_flow(state, pkg, theme, detail, current, player, zone, &index, now)?;
-    unchanged.pushes = before.pushes;
+    advance.pushes = before.pushes;
     if before.redirected {
-        unchanged.map_changed = true;
-        return Ok(unchanged);
+        advance.map_changed = true;
+        return Ok(advance);
     }
     let entry = match advance_zone_flow(state, pkg, theme, current, player, quiet_room)? {
-        ZoneFlow::Stay | ZoneFlow::Returned => return Ok(unchanged),
+        ZoneFlow::Stay | ZoneFlow::Returned => return Ok(advance),
         ZoneFlow::Resume(cursor) => {
             player["cursor"] = cursor;
-            player["state"] = json!("WAIT_MOVE");
-            return Ok(LeaveAdvance { map_changed: true, ..unchanged });
+            player["state"] = json!(advance.next_state);
+            advance.map_changed = true;
+            return Ok(advance);
         }
         ZoneFlow::Enter(entry) => entry,
     };
+    advance.map_changed = true;
     let zone = player["cursor"].field_i64("zone").or_internal("离开节点时玩家游标缺少区域编号")?;
     let next_zone = entry.next_zone;
     let returning_to_entrance = entry.replacing_source;
@@ -1001,8 +1002,8 @@ fn advance_after_exit(
         node_type, now, seed: map_seed, quiet_room, pool: pool_config.as_ref(),
     };
     if entry.is_grid() {
-        let pushes = floor.enter_grid()?;
-        return Ok(LeaveAdvance { map_changed: true, pushes, ..unchanged });
+        advance.pushes.extend(floor.enter_grid()?);
+        return Ok(advance);
     }
     let (mut generated, mut truth) = entry.generate_columns(floor.state, pkg, theme, map_seed)?;
     floor.prepare_columns(&mut generated, truth.as_mut())?;
@@ -1015,22 +1016,17 @@ fn advance_after_exit(
         super::collection::pass_zone(floor.state, pkg, now)?;
     }
     let continuation = floor.continuation()?;
-    let next_state = continuation.next_state();
-    let events = continuation.events;
-    let floor_pushes = continuation.pushes;
+    advance.next_state = continuation.next_state();
+    advance.events = continuation.events;
+    advance.pushes.extend(continuation.pushes);
     if let Some(truth) = truth {
         crate::ext::ext_set(state, &["rlv2", "truth", &next_zone.to_string()], truth)?;
     }
     if !returning_to_entrance {
         super::training::pass_zone(state, current, zone)?;
     }
-    player["state"] = json!(next_state);
-    Ok(LeaveAdvance {
-        map_changed: true,
-        next_state,
-        events,
-        pushes: floor_pushes,
-    })
+    player["state"] = json!(advance.next_state);
+    Ok(advance)
 }
 
 pub fn select_choice(
