@@ -1,5 +1,77 @@
 use super::*;
 
+enum ActionModes {
+    All,
+    NormalOrMonthTeam,
+}
+
+enum ActionSource {
+    RunCounter(&'static str),
+    RecordArrayLen(&'static str),
+}
+
+pub struct Rlv2ActionCounter {
+    theme: &'static str,
+    key: &'static str,
+    modes: ActionModes,
+    source: ActionSource,
+}
+
+macro_rules! rlv2_action_counters {
+    ($($theme:literal, $template:literal, $modes:ident, $source:ident($field:literal);)+) => {
+        pub const ALL: &[Self] = &[$(Self {
+            theme: $theme,
+            key: concat!($template, "|", $theme),
+            modes: ActionModes::$modes,
+            source: ActionSource::$source($field),
+        }),*];
+
+        pub fn supports(template: &str) -> bool {
+            matches!(template, $($template)|+)
+        }
+
+        fn key(template: &str, params: &[String]) -> Option<&'static str> {
+            match (template, params.first()?.as_str()) {
+                $(($template, $theme) => Some(concat!($template, "|", $theme)),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+impl Rlv2ActionCounter {
+    rlv2_action_counters! {
+        "rogue_5", "Rlv2CopperDraw", All, RunCounter("copperDraws");
+        "rogue_5", "Rlv2SpecialZoneEnter", NormalOrMonthTeam, RunCounter("skyEntries");
+        "rogue_6", "Rlv2MoveByScrap", NormalOrMonthTeam, RunCounter("scrapMoves");
+        "rogue_3", "Rlv2TotemResonance", All, RunCounter("totemResonance");
+        "rogue_1", "Rlv2GainCapsule", NormalOrMonthTeam, RecordArrayLen("capsuleList");
+    }
+
+    pub fn record(
+        &self, state: &mut PlayerState, theme: &str, mode: &str, record: &Value,
+    ) -> Option<&'static str> {
+        let allowed = match self.modes {
+            ActionModes::All => true,
+            ActionModes::NormalOrMonthTeam => matches!(mode, "NORMAL" | "MONTH_TEAM"),
+        };
+        if self.theme != theme || !allowed {
+            return None;
+        }
+        let delta = match self.source {
+            ActionSource::RunCounter(field) => {
+                crate::ext::ext_get_i64(state, &["rlv2", "run", field]).unwrap_or(0)
+            }
+            ActionSource::RecordArrayLen(field) => record[field].as_array().map_or(0, |a| a.len() as i64),
+        };
+        if delta <= 0 {
+            return None;
+        }
+        bump_counter(state, self.key, delta);
+        Some(self.key)
+    }
+}
+
 /// 同键勋章共享存档基线和后续事件计数。
 pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
     let required = |index: usize| {
@@ -42,20 +114,6 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
         {
             format!("{template}|rogue_4")
         }
-        "Rlv2CopperDraw"
-        | "Rlv2MoveByScrap"
-        | "Rlv2TotemResonance"
-        | "Rlv2GainCapsule"
-        | "Rlv2SpecialZoneEnter" => {
-            let theme = required(0)?;
-            match (template, theme) {
-                ("Rlv2CopperDraw" | "Rlv2SpecialZoneEnter", "rogue_5")
-                | ("Rlv2MoveByScrap", "rogue_6")
-                | ("Rlv2TotemResonance", "rogue_3")
-                | ("Rlv2GainCapsule", "rogue_1") => format!("{template}|{theme}"),
-                _ => return None,
-            }
-        }
         "BuildingWorkshopSynthesisGroupByID" => format!("{template}|{}", required(1)?),
         "ActivityCoinCost" => format!("{template}|{}", required(0)?),
         "ActivityKilledTotal" => {
@@ -90,7 +148,7 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 format!("{template}|{activity}")
             }
         }
-        _ => return None,
+        _ => Rlv2ActionCounter::key(template, param)?.to_owned(),
     };
     Some(key)
 }

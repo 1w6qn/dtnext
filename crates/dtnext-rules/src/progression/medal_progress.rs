@@ -19,7 +19,7 @@ pub use dtnext_rules_core::medal::{
     record_workshop_group, settle_collection_medals, workshop_group_progress,
 };
 use dtnext_rules_core::medal::{
-    Derived, MedalDef, MedalDefs, SavedMedal, StageList,
+    Derived, MedalDef, MedalDefs, Rlv2ActionCounter, SavedMedal, StageList,
     activity_consumption,
     apply_derived, bump_counter, counter_key, counter_progress, counter_value, entry_done,
     ensure_medal_entry, finish_refresh, freeze_baselines, medal_defs, param_num,
@@ -90,7 +90,7 @@ mod scope {
         Rl04Progress,
         Rl02Progress,
         Rl06Ending,
-        Rlv2ActionProgress { theme: &'a str, templates: &'a [&'static str] },
+        Rlv2ActionProgress(&'a [&'static str]),
         SandboxV2(&'a str),
     }
 
@@ -140,9 +140,7 @@ mod scope {
                 Self::Rl02Progress => first == Some("rogue_2"),
                 Self::Rl06Ending => first == Some("rogue_6")
                     && matches!(template, "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade"),
-                Self::Rlv2ActionProgress { theme, templates } => {
-                    def.counter_key.is_some() && first == Some(theme) && templates.contains(&template)
-                }
+                Self::Rlv2ActionProgress(keys) => def.counter_key.as_deref().is_some_and(|key| keys.contains(&key)),
                 Self::SandboxV2(topic) => template.starts_with("Sbv2") && first == Some(topic),
             }
         }
@@ -181,35 +179,16 @@ mod scope {
     pub(crate) fn settle_rlv2_action_medals(
         state: &mut PlayerState, pkg: &Package, now: i64, theme: &str, mode: &str, record: &Value,
     ) -> RuleResult {
-        let normal_or_month_team = matches!(mode, "NORMAL" | "MONTH_TEAM");
-        let count = |state: &mut PlayerState, key: &str| {
-            ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-        };
-        let counters = match theme {
-            "rogue_5" => [
-                Some(("Rlv2CopperDraw", count(state, "copperDraws"))),
-                normal_or_month_team.then(|| ("Rlv2SpecialZoneEnter", count(state, "skyEntries"))),
-            ],
-            "rogue_6" if normal_or_month_team => [
-                Some(("Rlv2MoveByScrap", count(state, "scrapMoves"))), None,
-            ],
-            "rogue_3" => [Some(("Rlv2TotemResonance", count(state, "totemResonance"))), None],
-            "rogue_1" if normal_or_month_team => [
-                Some(("Rlv2GainCapsule", record["capsuleList"].as_array().map_or(0, |capsules| capsules.len() as i64))),
-                None,
-            ],
-            _ => return Ok(()),
-        };
-        let mut templates = Vec::new();
-        for (template, delta) in counters.into_iter().flatten().filter(|&(_, delta)| delta > 0) {
-            bump_counter(state, &format!("{template}|{theme}"), delta);
-            templates.push(template);
+        let mut keys = [""; Rlv2ActionCounter::ALL.len()];
+        let mut count = 0;
+        for counter in Rlv2ActionCounter::ALL {
+            if let Some(key) = counter.record(state, theme, mode, record) {
+                keys[count] = key;
+                count += 1;
+            }
         }
-        if !templates.is_empty() {
-            refresh_medals_inner(state, pkg, now, MedalScope::Rlv2ActionProgress {
-                theme,
-                templates: &templates,
-            })?;
+        if count > 0 {
+            refresh_medals_inner(state, pkg, now, MedalScope::Rlv2ActionProgress(&keys[..count]))?;
         }
         Ok(())
     }

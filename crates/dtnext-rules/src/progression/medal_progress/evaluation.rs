@@ -130,11 +130,6 @@ pub(super) mod conditions {
             | "BuildingManufactureProductTimes"
             | "BuildingRecycleProductCount" => counter(state, 0),
             "Rlv2KillWeather"
-            | "Rlv2CopperDraw"
-            | "Rlv2MoveByScrap"
-            | "Rlv2TotemResonance"
-            | "Rlv2GainCapsule"
-            | "Rlv2SpecialZoneEnter"
             | "CrisisUseAssist"
             | "CrisisV2UseAssist"
             | "Sbv2PassRiftCount" => counter(state, 1),
@@ -168,6 +163,7 @@ pub(super) mod conditions {
                 let progress = ctx.completed_furniture_themes?;
                 Some(Derived::Progress { progress, target })
             }
+            _ if Rlv2ActionCounter::supports(template) => counter(state, 1),
             _ => evaluate_progress(pkg, ctx, state, template, param, now),
         }
     }

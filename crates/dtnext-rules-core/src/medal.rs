@@ -43,7 +43,7 @@ pub mod push {
 mod definitions;
 use counters::baseline_keys;
 pub use counters::{
-    bump_counter, counter_key, counter_progress, counter_value, freeze_baselines,
+    Rlv2ActionCounter, bump_counter, counter_key, counter_progress, counter_value, freeze_baselines,
     record_manufacture, record_recycle, record_workshop_group, workshop_group_progress,
 };
 pub use definitions::{
