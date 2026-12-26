@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dtnext_match::{battle::Finish, Battle, SCENE_TIME};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+
+use crate::multiplay_transport::{send_history, Packet};
 
 use super::{
     room::Seat,
@@ -24,7 +27,7 @@ struct SceneMember {
 }
 
 impl SceneMember {
-    fn send(&self, frame: Frame) -> io::Result<()> {
+    fn send(&self, frame: impl Into<Packet>) -> io::Result<()> {
         self.seat.as_ref().map_or(Ok(()), |seat| seat.send(frame))
     }
 }
@@ -36,7 +39,7 @@ pub(super) struct Scene {
     #[serde(skip, default = "Instant::now")]
     next_step: Instant,
     #[serde(with = "history_codec")]
-    history: Vec<Frame>,
+    history: Vec<Arc<Frame>>,
     history_bytes: usize,
     checks: BTreeMap<i32, (String, u32, i32)>,
     #[serde(with = "dtnext_match::time_codec::pause")]
@@ -143,9 +146,10 @@ impl Scene {
         }
     }
 
-    fn broadcast(&self, frame: Frame) {
+    fn broadcast(&self, frame: impl Into<Arc<Frame>>) {
+        let frame: Arc<Frame> = frame.into();
         for player in self.players.values() {
-            let _ = player.send(frame.clone());
+            let _ = player.send(Arc::clone(&frame));
         }
     }
 
@@ -211,7 +215,7 @@ impl Scene {
                 self.paused = false;
                 self.broadcast(wire::player_status(uid, 1)?);
             }
-            Message::History(index) => Frame::send_history(
+            Message::History(index) => send_history(
                 210, &self.history, index as usize, HISTORY_BATCH, |frame| self.players[uid].send(frame),
             )?,
             Message::Action(actions) if battle.started() && !self.paused && !battle.settling() => {
@@ -292,13 +296,13 @@ impl Scene {
         } else {
             -1
         };
-        let frame = wire::step(index, STEP_MS, check, 0, &actions)?;
+        let frame = Arc::new(wire::step(index, STEP_MS, check, 0, &actions)?);
         let next_bytes = self.history_bytes + frame.body.len();
         if next_bytes > MAX_HISTORY {
             return Err(wire::invalid());
         }
         self.history_bytes = next_bytes;
-        self.broadcast(frame.clone());
+        self.broadcast(Arc::clone(&frame));
         self.history.push(frame);
         Ok(())
     }
@@ -376,20 +380,16 @@ mod history_codec {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde::{Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(frames: &[Frame], s: S) -> Result<S::Ok, S::Error> {
-        frames
-            .iter()
-            .map(|frame| (frame.message_id, STANDARD.encode(&frame.body)))
-            .collect::<Vec<_>>()
-            .serialize(s)
+    pub fn serialize<S: Serializer>(frames: &[Arc<Frame>], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(frames.iter().map(|frame| (frame.message_id, STANDARD.encode(&frame.body))))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Arc<Frame>>, D::Error> {
         Vec::<(u32, String)>::deserialize(d)?
             .into_iter()
             .map(|(message_id, encoded)| {
                 let body = STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
-                Ok(Frame { message_id, body })
+                Ok(Arc::new(Frame { message_id, body }))
             })
             .collect()
     }

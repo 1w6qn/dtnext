@@ -2,9 +2,7 @@
 
 use std::io;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-pub const HEADER_LEN: usize = 8;
+pub use crate::frame::{read_frame, Frame, HEADER_LEN};
 
 pub mod message_id {
     pub const HEARTBEAT_UP: u32 = 1;
@@ -48,82 +46,6 @@ pub mod message_id {
     pub const BATTLE_PAUSE_UP: u32 = 372;
     pub const BATTLE_RESUME_UP: u32 = 374;
     pub const BATTLE_USE_PLAYER_SKILL_UP: u32 = 376;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
-    pub message_id: u32,
-    pub body: Vec<u8>,
-}
-
-/// The length field excludes the eight-byte header. The limit is caller policy.
-/// EOF between frames returns None, and a partial frame returns UnexpectedEof.
-/// Cancellation can consume a partial frame, so the caller must end the stream.
-pub async fn read_frame<R: AsyncRead + Unpin + ?Sized>(
-    reader: &mut R,
-    max_payload_len: usize,
-) -> io::Result<Option<Frame>> {
-    let Some(length) = crate::frame::read_length(reader).await? else {
-        return Ok(None);
-    };
-    if length > max_payload_len {
-        return Err(invalid_data("AutoChess frame payload exceeds limit"));
-    }
-
-    let message_id = reader.read_u32().await?;
-    let mut body = Vec::new();
-    body.try_reserve_exact(length)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-    body.resize(length, 0);
-    reader.read_exact(&mut body).await?;
-    Ok(Some(Frame { message_id, body }))
-}
-
-impl Frame {
-    pub(crate) fn empty(message_id: u32) -> Self {
-        Self { message_id, body: Vec::new() }
-    }
-
-    // 空历史也要发送长度为零的列表，客户端据此结束追帧。
-    pub(crate) fn send_history(
-        id: u32,
-        history: &[Frame],
-        start: usize,
-        limit: usize,
-        mut send: impl FnMut(Frame) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let mut emit = |batch: &[Frame]| {
-            let mut writer = Writer::new();
-            writer.write_list2(batch, |writer, frame| {
-                writer.write_bytes(&frame.body);
-                Ok(())
-            })?;
-            send(writer.into_frame(id))
-        };
-        let frames = history.get(start..).unwrap_or_default();
-        let mut bytes = 2;
-        let mut first = 0;
-        for (index, frame) in frames.iter().enumerate() {
-            if bytes + frame.body.len() > limit && index > first {
-                emit(&frames[first..index])?;
-                first = index;
-                bytes = 2;
-            }
-            bytes += frame.body.len();
-        }
-        emit(&frames[first..])
-    }
-
-    /// Flush remains the caller's responsibility. Cancellation requires closing the stream.
-    pub async fn write_to<W: AsyncWrite + Unpin + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
-        let length = u32::try_from(self.body.len())
-            .map_err(|_| invalid_input("AutoChess frame payload exceeds u32"))?;
-        let mut header = [0; HEADER_LEN];
-        header[..4].copy_from_slice(&length.to_be_bytes());
-        header[4..].copy_from_slice(&self.message_id.to_be_bytes());
-        writer.write_all(&header).await?;
-        writer.write_all(&self.body).await
-    }
 }
 
 pub struct Reader<'a> {
@@ -219,6 +141,10 @@ pub struct Writer {
 impl Writer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self { bytes: Vec::with_capacity(capacity) }
     }
 
     pub fn into_inner(self) -> Vec<u8> {

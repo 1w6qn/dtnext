@@ -2,6 +2,7 @@ mod battle;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
@@ -9,7 +10,9 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::autochess::codec::{Frame, Writer};
+use crate::autochess::codec::Writer;
+use crate::frame::Frame;
+use crate::multiplay_transport::Packet;
 use dtnext_rules::multiplay_verify2;
 
 use super::wire::{self, Choice, Message};
@@ -36,12 +39,12 @@ fn random_difficulty(profile: &Value, mode: &str) -> i8 {
 
 pub(super) struct Seat {
     pub id: u64,
-    pub send: mpsc::Sender<Frame>,
+    pub send: mpsc::Sender<Packet>,
 }
 
 impl Seat {
-    pub fn send(&self, frame: Frame) -> io::Result<()> {
-        self.send.try_send(frame).map_err(|_| wire::invalid())
+    pub fn send(&self, frame: impl Into<Packet>) -> io::Result<()> {
+        self.send.try_send(frame.into()).map_err(|_| wire::invalid())
     }
 }
 
@@ -122,7 +125,7 @@ impl Member {
         self.backup_overlap.clear();
     }
 
-    fn send(&self, frame: Frame) {
+    fn send(&self, frame: impl Into<Packet>) {
         if let Some(seat) = &self.seat {
             let _ = seat.send(frame);
         }
@@ -491,8 +494,9 @@ impl Room {
     }
 
     fn broadcast(&self, frame: Frame) {
+        let frame = Arc::new(frame);
         for member in self.members.values() {
-            member.send(frame.clone());
+            member.send(Arc::clone(&frame));
         }
     }
 

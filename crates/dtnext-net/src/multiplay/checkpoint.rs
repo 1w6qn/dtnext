@@ -2,7 +2,7 @@ use super::{
     room::{Room, Seat},
     Lobby,
 };
-use crate::autochess::codec::Frame;
+use crate::multiplay_transport::Packet;
 use dtnext_match::{lobby::Lobby as DomainLobby, Battle, Delivery};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -88,7 +88,7 @@ pub(super) fn save(lobby: &mut Lobby, completed: Option<&Delivery>) -> io::Resul
     Ok(())
 }
 thread_local! {
-    static DEFERRED: RefCell<Option<Vec<(Seat, Frame)>>> = const { RefCell::new(None) };
+    static DEFERRED: RefCell<Option<Vec<(Seat, Packet)>>> = const { RefCell::new(None) };
 }
 pub(super) struct Deferred(bool);
 impl Deferred {
@@ -119,7 +119,7 @@ impl Drop for Deferred {
         }
     }
 }
-pub(super) fn buffer(seat: &Seat, frame: Frame) -> Option<Frame> {
+pub(super) fn buffer(seat: &Seat, frame: Packet) -> Option<Packet> {
     DEFERRED.with(|pending| {
         let mut pending = pending.borrow_mut();
         if let Some(pending) = pending.as_mut() {

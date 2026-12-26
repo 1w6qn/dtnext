@@ -1,55 +1,21 @@
 //! 分片快照水位是下一条待应用的序号。玩家可单独提前落库，恢复时还须核对各自的基线。
 
+mod frame;
 mod record;
 mod recovery;
 
-use record::PendingPayload;
-pub use record::{pending_records, selected_records, PendingRecord, Record};
+use frame::Header;
+pub use frame::frame_prefix_len;
+pub use record::{visit_pending, PendingRecord, Record};
 pub use recovery::{validate_directory_format, validate_directory_records, Recovery, RecoveryPlan};
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
-
-const LOG_MAGIC: &[u8; 8] = b"DTL3HDR1";
-const WAL_HEADER_LEN: usize = 44;
-
-/// 编码正文时为 DTL3 的固定字段和变长 uid 留出空间。
-pub fn frame_prefix_len(uid: &str) -> Result<usize> {
-    ensure!(
-        u16::try_from(uid.len()).is_ok(),
-        "WAL uid exceeds frame length"
-    );
-    Ok(WAL_HEADER_LEN + uid.len())
-}
-
-/// 固定头包含 UID 和正文各自的 CRC；先校验固定头，才能用两个长度判断是否为半帧。
-fn fill_prefix(
-    prefix: &mut [u8],
-    seq: u64,
-    ts: i64,
-    uid: &str,
-    op: u16,
-    payload: &[u8],
-) -> Result<()> {
-    let len = u32::try_from(payload.len()).context("WAL payload exceeds frame length")?;
-    let (header, uid_bytes) = prefix.split_at_mut(WAL_HEADER_LEN);
-    header[..8].copy_from_slice(LOG_MAGIC);
-    header[8..16].copy_from_slice(&seq.to_le_bytes());
-    header[16..24].copy_from_slice(&ts.to_le_bytes());
-    header[24..26].copy_from_slice(&op.to_le_bytes());
-    header[26..28].copy_from_slice(&(uid.len() as u16).to_le_bytes());
-    header[28..32].copy_from_slice(&len.to_le_bytes());
-    header[32..36].copy_from_slice(&crc32fast::hash(uid.as_bytes()).to_le_bytes());
-    header[36..40].copy_from_slice(&crc32fast::hash(payload).to_le_bytes());
-    let header_crc = crc32fast::hash(&header[..40]);
-    header[40..].copy_from_slice(&header_crc.to_le_bytes());
-    uid_bytes.copy_from_slice(uid.as_bytes());
-    Ok(())
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppendDurability {
@@ -149,7 +115,7 @@ fn rollback_append(file: &File, valid_bytes: u64, attempted_end: u64) -> std::io
 }
 
 pub struct WalWriter {
-    path: PathBuf,
+    path: Arc<PathBuf>,
     file: Option<File>,
     seq: u64,
     synced_seq: u64,
@@ -176,7 +142,7 @@ impl WalWriter {
             path.display()
         );
         Ok(Self {
-            path,
+            path: Arc::new(path),
             file: Some(file),
             seq: start_seq,
             synced_seq: start_seq,
@@ -222,12 +188,12 @@ impl WalWriter {
     pub fn checkpoint(&mut self, covered: u64) -> Result<()> {
         ensure!(self.file.is_some(), "wal writer is closed");
         let path = self.path.with_file_name(format!("wal-{}.log", self.seq));
-        if path != self.path {
+        if path != *self.path {
             // 增量快照的 cutoff 可能早于段尾。轮换前必须确认尾部也已落盘。
             self.sync_pending()?;
             let mut next = Self::open(path, self.seq, false)?;
             next.previous = std::mem::take(&mut self.previous);
-            next.previous.push((self.seq, self.path.clone()));
+            next.previous.push((self.seq, self.path.as_ref().clone()));
             self.take_file();
             *self = next;
             #[cfg(unix)]
@@ -253,26 +219,22 @@ impl WalWriter {
         self.file.is_some()
     }
 
-    /// 调用方已在正文前预留 frame_prefix_len(uid) 字节。只在追加成功后返回正文。
-    pub fn append_frame<'a>(
+    /// 返回已提交的正文位置。未驻留的玩家按这个位置延迟物化，段回收受快照水位约束。
+    pub fn append_frame(
         &mut self,
         ts: i64,
         uid: &str,
         op: u16,
-        frame: &'a mut [u8],
+        frame: &mut [u8],
         durability: AppendDurability,
-    ) -> Result<&'a [u8]> {
+    ) -> Result<PendingRecord> {
         let frame_start = Instant::now();
         let next_seq = self.seq.checked_add(1).context("WAL sequence overflow")?;
         let attempted_end = self
             .valid_bytes
             .checked_add(frame.len() as u64)
             .context("WAL size overflow")?;
-        let offset = frame_prefix_len(uid)?;
-        let (prefix, payload) = frame
-            .split_at_mut_checked(offset)
-            .context("missing WAL frame prefix")?;
-        fill_prefix(prefix, self.seq, ts, uid, op, payload)?;
+        let header = Header::encode(frame, uid, self.seq, ts, op)?;
         let file = self.file.as_mut().context("wal writer is closed")?;
         let reserve_start = Instant::now();
         #[cfg(not(windows))]
@@ -304,7 +266,7 @@ impl WalWriter {
             let file = self.take_file().expect("WAL writer was open");
             if let Err(rollback_error) = rollback_append(&file, self.valid_bytes, attempted_end) {
                 let unknown = CommitOutcomeUnknown {
-                    path: self.path.clone(),
+                    path: self.path.as_ref().clone(),
                     seq: self.seq,
                     rollback_error,
                 };
@@ -333,12 +295,13 @@ impl WalWriter {
                 "slow WAL append"
             );
         }
+        let record = PendingRecord::new(&self.path, self.valid_bytes, self.seq, header);
         self.seq = next_seq;
         self.valid_bytes = attempted_end;
         if durability == AppendDurability::Sync {
             self.synced_seq = next_seq;
         }
-        Ok(&frame[offset..])
+        Ok(record)
     }
 
     /// 先确保持久化游标不会超过可恢复的日志尾；同一批玩家共享一次同步。

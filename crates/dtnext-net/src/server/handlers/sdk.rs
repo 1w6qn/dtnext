@@ -109,7 +109,7 @@ pub(crate) async fn user_guest_login(
             service_unavailable()
         };
     }
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     json_value(json!({
         "result": 0, "message": "仅本地开发会话", "uid": ctx.state.uid,
         "role": 1, "token": ctx.state.secret, "issueAt": now,

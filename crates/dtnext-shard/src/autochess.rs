@@ -391,8 +391,9 @@ impl ShardWorker {
         } else {
             self.resources.autochess_season.clone()
         };
+        let write = crate::commit::PlayerWrite::new(now, persist::OP_AUTOCHESS, durability);
         let result =
-            self.commit_staged_request(uid, |player, package| {
+            self.commit_with_receipt(uid, write, |player, package| {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let (room, in_room) = match (rooms.as_ref(), args["fromUid"].as_str()) {
@@ -414,7 +415,7 @@ impl ShardWorker {
                             _ => response::invite_switch_accept_body(result, delta.as_bytes()),
                         }
                     };
-                    return Ok(ShardReply::plain(bytes));
+                    return Ok((ShardReply::plain(bytes), Vec::new()));
                 }
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
@@ -447,7 +448,7 @@ impl ShardWorker {
                             )?;
                         }
                         snapshot["legacySeason"] = json!(legacy);
-                        return ShardReply::json(&snapshot);
+                        return Ok((ShardReply::json(&snapshot)?, Vec::new()));
                     }
                     reply
                 } else {
@@ -465,7 +466,7 @@ impl ShardWorker {
                                 args,
                             )?;
                             snapshot["legacySeason"] = json!(legacy);
-                            return ShardReply::json(&snapshot);
+                            return Ok((ShardReply::json(&snapshot)?, Vec::new()));
                         }
                         "createTeam" => {
                             autochess::simulation::create_team(
@@ -514,10 +515,10 @@ impl ShardWorker {
                     }
                 };
                 if action == "getGoodList" {
-                    return Ok(ShardReply::plain(response::auto_chess_get_good_list_body(
+                    return Ok((ShardReply::plain(response::auto_chess_get_good_list_body(
                         &encode(&value["data"])?,
                         required_i64(&value, action, "nextSyncTime")?,
-                    )));
+                    )), Vec::new()));
                 }
                 if action == "syncInfo" {
                     if let (Some(rooms), Some(activity)) = (rooms.as_ref(), args["actId"].as_str())
@@ -551,16 +552,16 @@ impl ShardWorker {
                     player.take_delta_part()
                 };
                 let bytes = command_body(action, legacy, &value, delta.as_bytes())?;
-                let mut reply = ShardReply::plain(bytes);
-                reply.attach_pushes(notices.take(&mut player.player)?, true)?;
-                Ok(reply)
-            }, |worker, staged, mut reply| {
-                if matches!(action, "buyGood" | "recvAccumulativePrize" | "settleGame"
+                Ok((ShardReply::plain(bytes), notices.take(&mut player.player)?))
+            }, |worker, staged, (mut reply, events)| {
+                let rewards = if matches!(action, "buyGood" | "recvAccumulativePrize" | "settleGame"
                     | "multiBattleFinish" | "finishGuideBattle")
                 {
-                    worker.attach_reward_notices(uid, staged, now, &mut reply)?;
-                }
-                worker.append_player_result_durable(uid, now, persist::OP_AUTOCHESS, staged, durability)?;
+                    worker.reward_notices(uid, staged, now)?
+                } else {
+                    Vec::new()
+                };
+                reply.attach_push_batches(events, rewards, true)?;
                 Ok(reply)
             });
         if let (Some(guard), Some(rooms)) = (held, rooms.as_ref()) {

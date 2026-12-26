@@ -1,9 +1,8 @@
 //! 契约路由的静态分发；各业务模块负责请求与响应。
 
 use super::*;
-use crate::bindings::{PlayerContext, PlayerResponse};
 
-pub(super) mod account;
+mod account;
 mod checkin;
 mod profile;
 pub(super) mod battle_support;
@@ -16,37 +15,6 @@ mod operators;
 mod progression;
 mod payments;
 mod sdk;
-
-pub(crate) struct GetContext<'a> {
-    pub(crate) endpoint: &'static dtnext_contract::Endpoint,
-    pub(crate) state: &'a ServerState,
-    pub(crate) now: i64,
-}
-
-pub(crate) struct PostContext<'a> {
-    pub(crate) endpoint: &'static dtnext_contract::Endpoint,
-    pub(crate) clock: Clock,
-    pub(crate) state: Arc<ServerState>,
-    pub(crate) uid: String,
-    pub(crate) accept_gzip: bool,
-    pub(crate) content_type: String,
-    pub(crate) origin: String,
-    pub(crate) host: &'a str,
-    pub(crate) external_headers: Option<hyper::HeaderMap>,
-    pub(crate) pixel_reviewer: bool,
-    pub(crate) loginout_secret: Option<hyper::header::HeaderValue>,
-}
-
-impl PostContext<'_> {
-    pub(crate) fn player(&self) -> PlayerContext<'_> {
-        PlayerContext {
-            shard: self.state.router.handle_for(&self.uid),
-            uid: &self.uid,
-            now: self.clock.server_time_seconds(),
-            status: self.endpoint.status,
-        }
-    }
-}
 
 mod bindings {
     pub(super) use super::{

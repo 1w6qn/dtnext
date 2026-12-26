@@ -6,127 +6,94 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 
-use super::{PendingPayload, PendingRecord, Record, WalWriter, LOG_MAGIC, WAL_HEADER_LEN};
+use super::frame::{Header, LOG_MAGIC};
+use super::{PendingRecord, Record, WalWriter};
 
 struct WalScan {
-    records: Vec<(String, PendingRecord)>,
     end_seq: u64,
     valid_bytes: u64,
     bytes: u64,
 }
 
 enum Scan<'a> {
-    Validate(&'a dyn Fn(&Record) -> Result<()>),
-    Index { base: u64 },
+    Validate(&'a dyn Fn(&Record<'_>) -> Result<()>),
+    Index {
+        base: u64,
+        first_expected: Option<u64>,
+        pending: &'a mut HashMap<String, Vec<PendingRecord>>,
+    },
 }
 
-/// 打开数据库前顺序预检整帧，取得数据库检查点后重新核对文件并仅索引未覆盖部分。
-fn scan_wal(path: &Path, start: u64, last_segment: bool, mode: Scan<'_>) -> Result<WalScan> {
+/// 数据库打开前预检全部收据，取得检查点后只索引未覆盖的帧。两次扫描都核对完整性。
+fn scan_wal(path: &Path, start: u64, last_segment: bool, mut mode: Scan<'_>) -> Result<WalScan> {
     let file = File::open(path).with_context(|| format!("open wal {}", path.display()))?;
     let bytes = file.metadata()?.len();
     let mut reader = BufReader::new(file);
     let path = Arc::new(path.to_owned());
-    let mut records = Vec::new();
-    let mut end_seq = start;
+    let mut seq = start;
     let mut offset = 0;
-    let mut uid_bytes = Vec::new();
-    let mut payload_chunk = [0; 64 * 1024];
-    let mut payload = Vec::new();
+    let mut uid_buffer = Vec::new();
+    let mut buffer = match mode {
+        Scan::Index { .. } => vec![0; 64 * 1024],
+        Scan::Validate(_) => Vec::new(),
+    };
     while offset < bytes {
-        let mut header = [0; WAL_HEADER_LEN];
-        let header_len = (bytes - offset).min(WAL_HEADER_LEN as u64) as usize;
-        reader.read_exact(&mut header[..header_len])?;
-        let magic_len = header_len.min(LOG_MAGIC.len());
-        ensure!(
-            header[..magic_len] == LOG_MAGIC[..magic_len],
-            "invalid WAL magic at byte {offset}"
-        );
-        if header_len > LOG_MAGIC.len() {
-            let seq_bytes = &header[8..header_len.min(16)];
-            ensure!(
-                seq_bytes == &end_seq.to_le_bytes()[..seq_bytes.len()],
-                "expected WAL sequence {end_seq} at byte {offset}"
-            );
-        }
-        if header_len < WAL_HEADER_LEN {
+        let Some(header) = Header::read(&mut reader, offset, bytes - offset, seq)? else {
+            break;
+        };
+        if header.prefix_len() > bytes - offset {
             break;
         }
-        let seq = end_seq;
-        let header_crc = u32::from_le_bytes(header[40..].try_into().unwrap());
-        ensure!(
-            crc32fast::hash(&header[..40]) == header_crc,
-            "invalid WAL header CRC at sequence {seq}"
-        );
-        let op = u16::from_le_bytes(header[24..26].try_into().unwrap());
-        let uid_len = u16::from_le_bytes(header[26..28].try_into().unwrap()) as usize;
-        let len = u32::from_le_bytes(header[28..32].try_into().unwrap());
-        let uid_crc = u32::from_le_bytes(header[32..36].try_into().unwrap());
-        let crc = u32::from_le_bytes(header[36..40].try_into().unwrap());
-        let metadata_bytes = (WAL_HEADER_LEN + uid_len) as u64;
-        if metadata_bytes > bytes - offset {
+        let uid = header.read_uid(&mut reader, &mut uid_buffer, seq)?;
+        let body = offset + header.prefix_len();
+        let len = u64::from(header.payload.len);
+        if len > bytes - body {
             break;
         }
-        uid_bytes.resize(uid_len, 0);
-        reader.read_exact(&mut uid_bytes)?;
-        ensure!(
-            crc32fast::hash(&uid_bytes) == uid_crc,
-            "invalid WAL uid CRC at sequence {seq}"
-        );
-        let uid = std::str::from_utf8(&uid_bytes).context("invalid WAL uid")?;
-        let payload_offset = offset + metadata_bytes;
-        if u64::from(len) > bytes - payload_offset {
-            break;
-        }
-        let mut hasher = crc32fast::Hasher::new();
-        payload.clear();
-        let mut remaining = len as usize;
-        while remaining > 0 {
-            let chunk_len = remaining.min(payload_chunk.len());
-            let chunk = &mut payload_chunk[..chunk_len];
-            reader.read_exact(chunk)?;
-            hasher.update(chunk);
-            if matches!(mode, Scan::Validate(_)) {
-                payload.try_reserve(chunk_len)?;
-                payload.extend_from_slice(chunk);
+
+        match &mut mode {
+            Scan::Validate(validate) => {
+                let payload = header.payload.read(&mut reader, &mut buffer, seq)?;
+                validate(&Record {
+                    seq,
+                    uid,
+                    op: header.op,
+                    payload,
+                })
+                .with_context(|| format!("validate WAL sequence {seq}"))?;
             }
-            remaining -= chunk_len;
+            Scan::Index {
+                base,
+                first_expected,
+                pending,
+            } => {
+                header.payload.scan(&mut reader, &mut buffer, seq)?;
+                if seq >= *base {
+                    if let Some(expected) = first_expected.take() {
+                        ensure!(
+                            seq == expected,
+                            "expected WAL sequence {expected}, found {seq} in {}",
+                            path.display()
+                        );
+                    }
+                    let record = PendingRecord::new(&path, offset, seq, header);
+                    if let Some(rows) = pending.get_mut(uid) {
+                        rows.push(record);
+                    } else {
+                        pending.insert(uid.to_owned(), vec![record]);
+                    }
+                }
+            }
         }
-        ensure!(
-            hasher.finalize() == crc,
-            "invalid WAL CRC at sequence {seq}"
-        );
-        end_seq = seq.checked_add(1).context("WAL sequence overflow")?;
-        if let Scan::Validate(validate) = mode {
-            let record = Record {
-                seq,
-                uid: uid.to_owned(),
-                op,
-                payload,
-            };
-            validate(&record).with_context(|| format!("validate WAL sequence {seq}"))?;
-            payload = record.payload;
-        } else if matches!(mode, Scan::Index { base } if seq >= base) {
-            let record = PendingRecord {
-                seq,
-                op,
-                payload: PendingPayload::Wal {
-                    path: Arc::clone(&path),
-                    offset: payload_offset,
-                    len,
-                    crc,
-                },
-            };
-            records.push((uid.to_owned(), record));
-        }
-        offset = payload_offset + u64::from(len);
+        seq = seq.checked_add(1).context("WAL sequence overflow")?;
+        offset = body + len;
     }
     ensure!(
         offset == bytes || last_segment,
         "incomplete frame in sealed WAL at byte {offset}"
     );
     Ok(WalScan {
-        records,
-        end_seq,
+        end_seq: seq,
         valid_bytes: offset,
         bytes,
     })
@@ -183,7 +150,7 @@ pub fn validate_directory_format(dir: &Path) -> Result<()> {
 /// 只读预检也校验已被快照覆盖的记录，不能修复尾帧。
 pub fn validate_directory_records(
     dir: &Path,
-    validate: impl Fn(&Record) -> Result<()>,
+    validate: impl Fn(&Record<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut files = list_wal_files(dir)?.into_iter().peekable();
     while let Some((first, path)) = files.next() {
@@ -241,22 +208,14 @@ impl RecoveryPlan {
                 &path,
                 start,
                 next_start.is_none(),
-                Scan::Index { base: checkpoint },
+                Scan::Index {
+                    base: checkpoint,
+                    first_expected: Some(plan.next_seq),
+                    pending: &mut plan.pending,
+                },
             )
             .with_context(|| format!("scan WAL {}", path.display()))?;
-            if let Some((_, first)) = scan.records.first() {
-                ensure!(
-                    first.seq == plan.next_seq,
-                    "expected WAL sequence {}, found {} in {}",
-                    plan.next_seq,
-                    first.seq,
-                    path.display()
-                );
-            }
             plan.next_seq = plan.next_seq.max(scan.end_seq);
-            for (uid, record) in scan.records {
-                plan.pending.entry(uid).or_default().push(record);
-            }
             if scan.valid_bytes < scan.bytes {
                 plan.incomplete_tail = Some((path.clone(), scan.valid_bytes));
             }
@@ -272,9 +231,9 @@ impl RecoveryPlan {
     }
 
     pub fn pending_uids(&self, include: fn(u16) -> bool) -> impl Iterator<Item = &String> {
-        self.pending
-            .iter()
-            .filter_map(move |(uid, rows)| rows.iter().any(|r| include(r.op)).then_some(uid))
+        self.pending.iter().filter_map(move |(uid, rows)| {
+            rows.iter().any(|r| include(r.operation())).then_some(uid)
+        })
     }
 
     pub fn activate(self) -> Result<Recovery> {
@@ -308,7 +267,7 @@ impl RecoveryPlan {
         wal.previous = self
             .segments
             .into_iter()
-            .filter(|(_, path)| path != &wal.path)
+            .filter(|(_, path)| path != wal.path.as_ref())
             .collect();
         wal.discard_covered(checkpoint);
         Ok(Recovery {

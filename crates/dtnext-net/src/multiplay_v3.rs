@@ -14,10 +14,10 @@ use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
 use tokio::time;
 
-use crate::autochess::codec::Frame;
+use crate::frame::Frame;
+use crate::multiplay_transport as transport;
 use crate::state::ServerState;
 use room::{Room, Seat};
 use wire::Message;
@@ -375,41 +375,27 @@ fn seat_token(verify2: bool) -> String {
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
-    let clients = Arc::new(Semaphore::new(512));
-    const MAX_COMMITS: usize = 64;
-    let mut commits = tokio::task::JoinSet::new();
-    let mut tick = time::interval(Duration::from_millis(100));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut tasks = tokio::task::JoinSet::new();
-    loop {
-        tokio::select! {
-            result = crate::accept(&listener) => {
-                let (stream, peer) = result?;
-                let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else { continue };
-                let state = Arc::clone(&state);
-                let clock = clock.clone();
-                tasks.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = connection(stream, &state.multiplay_v3, clock).await {
-                        tracing::debug!(%peer, %error, "Multiplay connection closed");
-                    }
-                });
-            }
-            _ = tick.tick() => {
-                let gateway = &state.multiplay_v3;
-                gateway.tick(clock.server_time_seconds());
-                while commits.try_join_next().is_some() {}
-                for outcome in gateway.outcomes(MAX_COMMITS - commits.len()) {
-                    let state = Arc::clone(&state);
-                    commits.spawn(async move {
-                        let recorded = persist_outcome(&state, &outcome).await;
-                        state.multiplay_v3.outcome_delivered(&outcome, recorded);
-                    });
-                }
-            },
-            _ = tasks.join_next(), if !tasks.is_empty() => {},
+    let ticks = transport::run_ticks(|commits| {
+        let gateway = &state.multiplay_v3;
+        gateway.tick(clock.server_time_seconds());
+        for outcome in gateway.outcomes(transport::available(commits, 64)) {
+            let state = Arc::clone(&state);
+            commits.spawn(async move {
+                let recorded = persist_outcome(&state, &outcome).await;
+                state.multiplay_v3.outcome_delivered(&outcome, recorded);
+            });
         }
-    }
+    });
+    transport::listen(
+        listener,
+        "Multiplay",
+        |stream, _| {
+            let state = Arc::clone(&state);
+            async move { connection(stream, &state.multiplay_v3, clock).await }
+        },
+        ticks,
+    )
+    .await
 }
 
 async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
@@ -462,24 +448,22 @@ impl Drop for Session<'_> {
 }
 
 async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::Result<()> {
-    crate::multiplay_transport::serve(stream, |mut reader, mut replies| async move {
+    transport::serve(stream, |mut reader, mut replies| async move {
         let id = OsRng.next_u64();
-        let connected_at = time::Instant::now();
         let mut session: Option<Session<'_>> = None;
         loop {
-            let deadline = crate::frame::room_read_deadline(connected_at, session.is_some())?;
             let verify2 = session.as_ref().is_some_and(|session| session.verify2);
-            let Some(message) = time::timeout_at(deadline, wire::read(&mut reader, verify2)).await?? else {
+            let Some(message) = reader
+                .next(session.is_some(), |frame| Message::decode(frame, verify2))
+                .await?
+            else {
                 return Ok(());
             };
             let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             match message {
                 Message::Heartbeat(body) => send
-                    .try_send(Frame {
-                        message_id: 2,
-                        body,
-                    })
+                    .try_send(Frame { message_id: 2, body }.into())
                     .map_err(|_| wire::invalid())?,
                 Message::Join {
                     uid,
@@ -493,12 +477,12 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                     };
                     let Some((room, verify2)) = gateway.connect(&uid, &target, &token, battle, seat, now)
                     else {
-                        send.try_send(if battle {
+                        let rejection = if battle {
                             wire::scene_reject(now, token.starts_with(VERIFY2_TOKEN_PREFIX))?
                         } else {
                             wire::team_join(601, now)?
-                        })
-                        .map_err(|_| wire::invalid())?;
+                        };
+                        send.try_send(rejection.into()).map_err(|_| wire::invalid())?;
                         return Ok(());
                     };
                     replies.joined();

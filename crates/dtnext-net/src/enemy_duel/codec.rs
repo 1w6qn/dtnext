@@ -3,12 +3,10 @@
 
 use std::io;
 
-use tokio::io::AsyncRead;
+use crate::autochess::codec::{wire_records, wire_requests, Reader, WriteField, Writer};
+use crate::frame::Frame;
 
-pub use crate::autochess::codec::Frame;
-use crate::autochess::codec::{self, wire_records, wire_requests, Reader, WriteField, Writer};
-
-const MAX_PAYLOAD: usize = 1 << 20;
+pub(super) const MAX_PAYLOAD: usize = 1 << 20;
 
 wire_requests! {
     #[derive(Debug)]
@@ -55,22 +53,11 @@ wire_requests! {
 }
 
 impl ClientMessage {
-    fn decode(frame: &Frame) -> io::Result<Self> {
+    pub(super) fn decode(frame: Frame) -> io::Result<Self> {
         // EnemyDuelServiceAction 只有客户端调试用的 Character/Cheat 指令，不解析其正文。
         let body = if frame.message_id == 207 { &[][..] } else { frame.body.as_slice() };
         Ok(Self::parse(frame.message_id, body, false)?.unwrap_or(Self::Unknown))
     }
-}
-
-/// 调用方应保持单一读取任务。读取中的取消会消耗部分帧，需随连接一起关闭。
-pub async fn read_message(
-    reader: &mut (impl AsyncRead + Unpin + ?Sized),
-) -> io::Result<Option<ClientMessage>> {
-    codec::read_frame(reader, MAX_PAYLOAD)
-        .await?
-        .as_ref()
-        .map(ClientMessage::decode)
-        .transpose()
 }
 
 wire_records! {

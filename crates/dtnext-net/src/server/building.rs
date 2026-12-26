@@ -8,7 +8,7 @@ use player_ops::building::{parse_recycle_cost_items, BuildingCommand, ClueOp};
 pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     ctx.player()
         .execute(BuildingCommand::Sync {
-            accept_gzip: ctx.accept_gzip,
+            accept_gzip: ctx.accepts_gzip(),
         })
         .await
 }
@@ -163,7 +163,7 @@ pub(crate) async fn get_others_message_board_content(
     let PostContext {
         state,
         uid,
-        clock,
+        now,
         endpoint,
         ..
     } = ctx;
@@ -185,9 +185,8 @@ pub(crate) async fn get_others_message_board_content(
     if !state.social.read(|graph| graph.has_friend(&uid, &target)) {
         return bad_request();
     }
-    let now = clock.server_time_seconds();
     let out = send_to_shard(
-        &state,
+        state,
         &target,
         now,
         player_ops::social::MessageBoardSnapshot {},

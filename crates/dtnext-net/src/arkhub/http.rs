@@ -1,12 +1,10 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
-use dtnext_config::clock::Clock;
 use dtnext_contract::query::ArkhubDownloadQuery;
 use dtnext_contract::encode::{self, EMPTY_DELTA, Part};
 use dtnext_contract::{request as contract, response};
 use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ShardResult, arkhub_pixel_shard};
-use http_body_util::Full;
 use hyper::{Response, StatusCode};
 use serde_json::{Map, Value, json};
 
@@ -33,11 +31,11 @@ pub(crate) async fn sync_info(
 }
 
 async fn hall_request(ctx: PostContext<'_>, activity_id: &str, action: &'static str) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
-    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host) else {
+    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host()) else {
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});
@@ -48,7 +46,7 @@ pub(crate) async fn get_friend_uid_list(
     ctx: PostContext<'_>,
     args: contract::ActArkhubGetFriendUidListRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
@@ -60,7 +58,7 @@ pub(crate) async fn set_secretary(
     ctx: PostContext<'_>,
     args: contract::ActArkhubSetSecretaryRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
@@ -72,7 +70,7 @@ pub(crate) async fn set_squad(
     ctx: PostContext<'_>,
     args: contract::ActArkhubSetSquadRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
@@ -81,17 +79,17 @@ pub(crate) async fn set_squad(
 }
 
 pub(crate) async fn review_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
-    if !ctx.pixel_reviewer {
+    if !ctx.state.arkhub_pixel_reviewer(ctx.headers) {
         return review_reply(StatusCode::FORBIDDEN, "没有画像审核权限");
     }
-    review(&ctx.state, ctx.clock.server_time_seconds(), &body).await
+    review(ctx.state, ctx.now, &body).await
 }
 
 pub(crate) async fn report(
     ctx: PostContext<'_>,
     args: contract::ActivityReportPlayerRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if args.activity_id != ARKHUB_ACTIVITY_ID || args.uid == ctx.uid.as_str() {
         return bad_request();
     }
@@ -103,8 +101,8 @@ pub(crate) async fn get_pixel_art(
     ctx: PostContext<'_>,
     args: contract::ActArkhubGetPixelArtRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let state = ctx.state.as_ref();
+    let now = ctx.now;
+    let state = ctx.state;
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
@@ -117,7 +115,7 @@ pub(crate) async fn get_pixel_art(
     let Ok(base) = state
         .arkhub_pixel_public_origin
         .clone()
-        .map_or_else(|| url::Url::parse(ctx.origin.as_str()), Ok)
+        .map_or_else(|| url::Url::parse(&ctx.origin().unwrap_or_default()), Ok)
     else {
         return bad_request();
     };
@@ -165,8 +163,8 @@ pub(crate) async fn get_pixel_art(
 }
 
 pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let Some((json, data)) = upload_parts(ctx.content_type.as_str(), &body) else {
+    let now = ctx.now;
+    let Some((json, data)) = upload_parts(ctx.content_type(), &body) else {
         return upload_failure();
     };
     let Ok(args) = contract::ActArkhubSavePixelArtRequest::parse(json) else {
@@ -179,7 +177,7 @@ pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerR
         return upload_failure();
     };
     let result = request(
-        ctx.state.as_ref(),
+        ctx.state,
         ctx.uid.as_str(),
         now,
         ArkhubCommand::SavePixel {
@@ -202,7 +200,7 @@ async fn http(
 ) -> PlayerResponse {
     shard_reply(
         request(
-            &ctx.state,
+            ctx.state,
             &ctx.uid,
             now,
             ArkhubCommand::Http { action, args },
@@ -215,14 +213,14 @@ async fn http(
 pub(crate) async fn refresh_invites(
     state: &ServerState,
     uid: &str,
-    clock: Clock,
+    now: i64,
 ) -> PlayerResponse {
     let command = ArkhubCommand::Http {
         action: "refreshHallInvites",
         args: json!({}),
     };
     shard_reply(
-        request(state, uid, clock.server_time_seconds(), command).await,
+        request(state, uid, now, command).await,
         200,
     )
 }
@@ -231,7 +229,7 @@ pub(crate) async fn send_invite(
     state: &ServerState,
     uid: &str,
     target: Option<&str>,
-    clock: Clock,
+    now: i64,
 ) -> PlayerResponse {
     let Some(target) = target.filter(|target| !target.is_empty() && *target != uid) else {
         return bad_request();
@@ -247,7 +245,7 @@ pub(crate) async fn send_invite(
         action: "receiveHallInvite",
         args: json!({"fromUid": uid, "roomId": room.id}),
     };
-    let result = request(state, target, clock.server_time_seconds(), command).await;
+    let result = request(state, target, now, command).await;
     match result {
         Some(Ok(reply)) => {
             let Some(result) = dtnext_json::from_slice::<Value>(&reply.bytes)
@@ -269,7 +267,7 @@ pub(crate) async fn process_invite(
     state: &ServerState,
     uid: &str,
     args: contract::ProcessInviteRequest,
-    clock: Clock,
+    now: i64,
 ) -> PlayerResponse {
     let (Some(from), Some(index)) = (args.from_uid, args.from_idx) else {
         return bad_request();
@@ -285,7 +283,7 @@ pub(crate) async fn process_invite(
         args: json!({"fromUid": from, "index": index, "accept": accept, "roomId": room}),
     };
     shard_reply(
-        request(state, uid, clock.server_time_seconds(), command).await,
+        request(state, uid, now, command).await,
         200,
     )
 }
@@ -413,7 +411,7 @@ pub(crate) async fn download(ctx: GetContext<'_>, query: ArkhubDownloadQuery) ->
                 .header(hyper::header::CONTENT_TYPE, "application/octet-stream")
                 .header(hyper::header::CACHE_CONTROL, "private, no-store")
                 .header("X-Content-Type-Options", "nosniff")
-                .body(Full::new(Bytes::from(data)))
+                .body(Bytes::from(data))
                 .expect("valid pixel response")
         }
         Ok(_) => status_response(StatusCode::NOT_FOUND),
@@ -424,6 +422,6 @@ pub(crate) async fn download(ctx: GetContext<'_>, query: ArkhubDownloadQuery) ->
 fn status_response(status: StatusCode) -> PlayerResponse {
     Response::builder()
         .status(status)
-        .body(Full::new(Bytes::new()))
+        .body(Bytes::new())
         .expect("valid pixel status")
 }

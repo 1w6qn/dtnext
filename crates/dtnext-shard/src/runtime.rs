@@ -15,11 +15,46 @@ pub(super) struct ShardInbox {
     pub(super) stopping: Arc<AtomicBool>,
 }
 
+#[derive(Clone)]
+pub(super) struct ShardStartup {
+    pub(super) shards: usize,
+    pub(super) seed: PlayerSeed,
+    pub(super) resources: Arc<ShardResources>,
+    pub(super) settings: ShardSettings,
+    pub(super) social_directory: Arc<SocialDirectory>,
+}
+
+enum Turn {
+    Player,
+    Control,
+    Idle,
+    Closed,
+}
+
 impl ShardInbox {
+    fn poll(&mut self, worker: &mut ShardWorker, context: &mut task::Context<'_>) -> Turn {
+        match self.players.poll_recv(context) {
+            Poll::Ready(Some(task)) => {
+                self.run_player(worker, task);
+                Turn::Player
+            }
+            Poll::Ready(None) => Turn::Closed,
+            Poll::Pending => match self.controls.poll_recv(context) {
+                Poll::Ready(Some(request)) => {
+                    worker.handle_control(request);
+                    Turn::Control
+                }
+                _ => Turn::Idle,
+            },
+        }
+    }
+
     fn run_player(&mut self, worker: &mut ShardWorker, task: PlayerTask) {
         task.run(worker);
         for _ in 0..CONTROL_REQUESTS_PER_PLAYER_TASK {
-            let Ok(request) = self.controls.try_recv() else { break };
+            let Ok(request) = self.controls.try_recv() else {
+                break;
+            };
             worker.handle_control(request);
         }
     }
@@ -37,57 +72,61 @@ impl ShardInbox {
     }
 }
 
-pub(super) fn run_shard(
-    id: usize,
-    shards: usize,
-    seed: PlayerSeed,
-    mut inbox: ShardInbox,
-    resources: Arc<ShardResources>,
-    settings: ShardSettings,
-    opened: Option<ShardStore>,
-    social_directory: Arc<SocialDirectory>,
-) -> anyhow::Result<()> {
-    let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
-    let waker = Waker::from(Arc::new(ShardThread(thread::current())));
-    let mut context = task::Context::from_waker(&waker);
-    let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
-    worker.recover_arkhub_exchanges(id, shards);
-    worker.recover_autochess_commits(shards);
-    let mut maintenance = Instant::now() + poll_interval;
-    let mut next_snapshot_turn = None;
-    while !inbox.stopping.load(Ordering::Acquire) {
-        match inbox.players.poll_recv(&mut context) {
-            Poll::Ready(Some(task)) => {
-                inbox.run_player(&mut worker, task);
-                // 有积压时给前台一个时间片，空闲时立即续写快照。
-                if next_snapshot_turn.is_some_and(|resume| Instant::now() < resume) {
-                    continue;
+impl ShardStartup {
+    pub(super) fn run(
+        self,
+        id: usize,
+        mut inbox: ShardInbox,
+        store: Option<ShardStore>,
+    ) -> anyhow::Result<()> {
+        let Self {
+            shards,
+            seed,
+            resources,
+            settings,
+            social_directory,
+        } = self;
+        let interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
+        let mut worker = ShardWorker::new(id, seed, resources, settings, store, social_directory);
+        let waker = Waker::from(Arc::new(ShardThread(thread::current())));
+        let mut context = task::Context::from_waker(&waker);
+        let mut maintenance = worker.recover_pending(shards, interval);
+        let mut next_snapshot_turn = None;
+
+        while !inbox.stopping.load(Ordering::Acquire) {
+            match inbox.poll(&mut worker, &mut context) {
+                Turn::Closed => return worker.close(),
+                // 玩家积压时让出前台时间片，空闲时立即续写快照。
+                Turn::Player if next_snapshot_turn.is_some_and(|at| Instant::now() < at) => {
+                    continue
                 }
-            }
-            Poll::Ready(None) => return worker.close(),
-            Poll::Pending => {
-                if let Poll::Ready(Some(request)) = inbox.controls.poll_recv(&mut context) {
-                    worker.handle_control(request);
-                } else if next_snapshot_turn.is_none() {
+                Turn::Idle if next_snapshot_turn.is_none() => {
                     if let Some(wait) = maintenance.checked_duration_since(Instant::now()) {
                         thread::park_timeout(wait);
                         continue;
                     }
                 }
+                _ => {}
             }
+            if Instant::now() >= maintenance {
+                maintenance = worker.recover_pending(shards, interval);
+            }
+            next_snapshot_turn = worker.maybe_snapshot();
         }
-        // 慢盘恢复结束后再计时，避免连续追赶错过的周期。
-        if Instant::now() >= maintenance {
-            worker.recover_arkhub_exchanges(id, shards);
-            worker.recover_autochess_commits(shards);
-            maintenance = Instant::now() + poll_interval;
-        }
-        next_snapshot_turn = worker.maybe_snapshot();
+        inbox.drain(&mut worker);
+        worker.shutdown()?;
+        tracing::info!(shard = id, "shard runtime stopped");
+        Ok(())
     }
-    inbox.drain(&mut worker);
-    worker.shutdown()?;
-    tracing::info!(shard = id, "shard runtime stopped");
-    Ok(())
+}
+
+impl ShardWorker {
+    fn recover_pending(&mut self, shards: usize, interval: Duration) -> Instant {
+        self.recover_arkhub_exchanges(self.shard_id, shards);
+        self.recover_autochess_commits(shards);
+        // 慢盘恢复结束后再计时，避免连续追赶错过的周期。
+        Instant::now() + interval
+    }
 }
 
 struct ShardThread(thread::Thread);

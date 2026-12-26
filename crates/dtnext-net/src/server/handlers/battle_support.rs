@@ -109,7 +109,7 @@ impl PostContext<'_> {
         C: dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
     {
         let player = self.player();
-        let assist = match resolve_battle_assist(&self.state, player.uid, player.now, friend).await {
+        let assist = match resolve_battle_assist(self.state, player.uid, player.now, friend).await {
             Ok(assist) => assist,
             Err(response) => return response,
         };
@@ -124,9 +124,9 @@ impl PostContext<'_> {
         mode: &'static str,
         command: impl dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
     ) -> PlayerResponse {
-        let now = self.clock.server_time_seconds();
-        let out = send_to_shard(&self.state, &self.uid, now, command).await;
-        if matches!(&out, Some(Ok(_))) && social::social_drain(&self.state, &self.uid, now).await.is_err() {
+        let now = self.now;
+        let out = send_to_shard(self.state, &self.uid, now, command).await;
+        if matches!(&out, Some(Ok(_))) && social::social_drain(self.state, &self.uid, now).await.is_err() {
             tracing::warn!(uid = %self.uid, mode, "battle assist credit delivery deferred");
         }
         shard_reply(out, self.endpoint.status)
@@ -148,7 +148,7 @@ impl PostContext<'_> {
                 Ok(identity) => identity,
                 Err(response) => return response,
             };
-            match load_assist_snapshot(&self.state, player.now, &identity).await {
+            match load_assist_snapshot(self.state, player.now, &identity).await {
                 Ok(snapshot) => snapshot,
                 Err(response) => return response,
             }

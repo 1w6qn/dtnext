@@ -14,7 +14,7 @@ super::lobby::lobby_commands! {
     multiplay_v3 => V3(MultiplayV3);
     via update_and_deliver [get_info];
     handle battle_finish(ctx, req) => {
-        let now = ctx.clock.server_time_seconds();
+        let now = ctx.now;
         let args = V3.finish_args(&ctx, &req.activity_id);
         update_and_deliver(&ctx, now, Action::BattleFinish, args).await
     };
@@ -24,7 +24,7 @@ super::lobby::lobby_commands! {
         player.execute(MultiplayV3 { action: Action::Report, args }).await
     };
     handle settle_like(ctx, req) => {
-        let now = ctx.clock.server_time_seconds();
+        let now = ctx.now;
         let args = partner_args(&ctx, req.activity_id, None);
         update_and_deliver(&ctx, now, Action::SettleLike, args).await
     };
@@ -49,9 +49,9 @@ async fn update_and_deliver(
     action: Action,
     args: Value,
 ) -> PlayerResponse {
-    let out = command(&ctx.state, &ctx.uid, now, action, args).await;
+    let out = command(ctx.state, &ctx.uid, now, action, args).await;
     if matches!(out, Some(Ok(_)))
-        && social::social_drain(&ctx.state, &ctx.uid, now)
+        && social::social_drain(ctx.state, &ctx.uid, now)
             .await
             .is_err()
     {

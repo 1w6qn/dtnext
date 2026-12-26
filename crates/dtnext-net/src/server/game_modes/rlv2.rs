@@ -106,9 +106,9 @@ pub(crate) async fn get_ticket_assist_list(
     req: request::RoguelikeGetTicketAssistListRequest,
 ) -> PlayerResponse {
     assist::ticket_list(
-        ctx.state.as_ref(),
+        ctx.state,
         ctx.uid.as_str(),
-        ctx.clock.server_time_seconds(),
+        ctx.now,
         ctx.endpoint.status,
         req.ticket_index,
         req.profession,

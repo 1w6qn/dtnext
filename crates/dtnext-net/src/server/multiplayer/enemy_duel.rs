@@ -47,7 +47,7 @@ enum Entry {
 
 async fn enter(ctx: PostContext<'_>, activity: &str, mode_id: &str, entry: Entry) -> PlayerResponse {
     let duel = &ctx.state.enemy_duel;
-    let Some(address) = duel.address(ctx.host) else {
+    let Some(address) = duel.address(ctx.host()) else {
         return service_unavailable();
     };
     let Admission { mode, player_brief } = match admission(&ctx, activity, mode_id).await {
@@ -134,7 +134,7 @@ pub(crate) async fn multi_battle_finish(
         .outcome(&r.scene_id, player.uid)
         .filter(|outcome| outcome["activityId"].as_str() == Some(&r.activity_id))
     {
-        match enemy_duel::record_outcome(&ctx.state, player.now, player.uid, outcome).await {
+        match enemy_duel::record_outcome(ctx.state, player.now, player.uid, outcome).await {
             Some(Ok(_)) => {}
             result => return shard_reply(result, 200),
         }
@@ -156,9 +156,9 @@ async fn admission(
     activity: &str,
     mode: &str,
 ) -> Result<Admission, PlayerResponse> {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let args = json!({"activityId": activity, "modeId": mode});
-    let result = send_to_shard(&ctx.state, &ctx.uid, now, EnemyDuelCommand {
+    let result = send_to_shard(ctx.state, &ctx.uid, now, EnemyDuelCommand {
         action: "mode".to_owned(),
         args,
     }).await;

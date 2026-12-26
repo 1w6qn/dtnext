@@ -4,15 +4,14 @@ use std::sync::Arc;
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use bytes::Bytes;
-use dtnext_config::clock::Clock;
 use dtnext_contract::{encode::EMPTY_DELTA, request, response};
 use dtnext_rules::social::SocialReject;
-use dtnext_shard::{player_ops, PlayerOperation};
+use dtnext_shard::player_ops;
 use dtnext_social::{EditError, EditOutcome, FriendEdit};
 use hyper::StatusCode;
 use serde_json::{Value, json};
 
-use super::{bad_request, json_status, send_to_shard, service_unavailable, shard_reply};
+use super::{bad_request, json_status, query_shard, send_to_shard, service_unavailable, shard_error};
 use crate::state::ServerState;
 
 macro_rules! social_handlers {
@@ -29,56 +28,53 @@ macro_rules! social_handlers {
 
 social_handlers! {
     send_clue(ctx, req: BuildingMeetingClueAutoSendClueRequest) -> ACCEPTED {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
+        let PostContext { state, uid, now, .. } = ctx;
         let target = req.friend_id.unwrap_or_default();
         if target == uid || !state.social.read(|s| s.has_friend(&uid, &target)) {
             return Err(social_bad_request("只能赠送给真实好友"));
         }
-        social_profile(&state, now, &target).await?;
+        social_profile(state, now, &target).await?;
         let args = json!({
             "target": target,
             "clueId": req.clue_id.or(req.id).unwrap_or_default(),
             "manual": true
         });
-        let value = social_command(&state, &uid, now, "gift", args, true).await?;
-        if social_drain(&state, &uid, now).await.is_err() {
+        let value = social_command(state, &uid, now, "gift", args, true).await?;
+        if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "clue committed to durable outbox; delivery deferred");
         }
         Ok(response::send_clue_body(&value.delta))
     }
 
     send_clue_auto(ctx, _: BuildingMeetingClueSendClueAutoRequest) -> ACCEPTED {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
-        let Some(target) = social_friend_ids(&state, &uid)
+        let PostContext { state, uid, now, .. } = ctx;
+        let Some(target) = social_friend_ids(state, &uid)
             .into_iter()
             .filter(|s| s != &uid)
             .min()
         else {
             return Err(social_bad_request("没有可接收线索的好友"));
         };
-        social_profile(&state, now, &target).await?;
+        social_profile(state, now, &target).await?;
         let args = json!({"target": target, "manual": false});
-        let value = social_command(&state, &uid, now, "gift", args, true).await?;
-        if social_drain(&state, &uid, now).await.is_err() {
+        let value = social_command(state, &uid, now, "gift", args, true).await?;
+        if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "automatic clue delivery deferred");
         }
         Ok(response::send_clue_auto_body(&value.delta))
     }
 
     start_info_share(ctx, _: BuildingMeetingClueStartInfoShareRequest) -> ACCEPTED {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
-        let value = social_command(&state, &uid, now, "startShare", Value::Null, true).await?;
+        let PostContext { state, uid, now, .. } = ctx;
+        let value = social_command(state, &uid, now, "startShare", Value::Null, true).await?;
         Ok(response::start_info_share_body(&value.delta))
     }
 
     get_clue_friend_list(ctx, _: BuildingGetClueFriendListRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let ids = social_friend_ids(&state, &uid);
+        let PostContext { state, uid, now, .. } = ctx;
+        let ids = social_friend_ids(state, &uid);
         let profiles = social_profiles(
-            &state, clock.server_time_seconds(), ids.iter().map(String::as_str),
+            state, now, ids.iter().map(String::as_str),
         ).await?;
         let mut result = Vec::with_capacity(profiles.len());
         for bytes in profiles {
@@ -92,11 +88,10 @@ social_handlers! {
     }
 
     get_info_share_reward(ctx, _: BuildingMeetingClueGetInfoShareRewardRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
-        let snapshot = building_visitor_snapshot(&state, &uid, now).await?;
+        let PostContext { state, uid, now, .. } = ctx;
+        let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         // 名片读取在提交奖励前完成，读取故障不会吞掉一次性领奖的访客展示。
-        let profiles = building_visitor_profiles(&state, now, &snapshot.sharing).await?;
+        let profiles = building_visitor_profiles(state, now, &snapshot.sharing).await?;
         // 好友备注属于领奖者的私有视角。准备好回包再提交领取，不在已入账后增加依赖。
         let list = state.social.read(|social| {
             let friends = social.friends(&uid);
@@ -113,7 +108,7 @@ social_handlers! {
         });
         let list = Value::Array(list).to_string();
         let args = json!({"share": snapshot.share});
-        let value = social_command(&state, &uid, now, "shareReward", args, true).await?;
+        let value = social_command(state, &uid, now, "shareReward", args, true).await?;
         let claimed = value.data["claimed"].as_bool().ok_or_else(service_unavailable)?;
         Ok(response::get_info_share_reward_body(
             if claimed { list.as_bytes() } else { b"[]" },
@@ -122,9 +117,8 @@ social_handlers! {
     }
 
     get_info_share_visitors_num(ctx, _: BuildingGetInfoShareVisitorsNumRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
-        let snapshot = building_visitor_snapshot(&state, &uid, now).await?;
+        let PostContext { state, uid, now, .. } = ctx;
+        let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         let num = snapshot.sharing.len() as i64;
         Ok(response::get_info_share_visitors_num_body(
             num,
@@ -133,10 +127,9 @@ social_handlers! {
     }
 
     get_recent_visitors(ctx, _: BuildingGetRecentVisitorsRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
-        let now = clock.server_time_seconds();
-        let snapshot = building_visitor_snapshot(&state, &uid, now).await?;
-        let recent = recent_visitors(&state, now, &snapshot.recent).await?;
+        let PostContext { state, uid, now, .. } = ctx;
+        let snapshot = building_visitor_snapshot(state, &uid, now).await?;
+        let recent = recent_visitors(state, now, &snapshot.recent).await?;
         Ok(response::get_recent_visitors_body(
             recent.as_bytes(),
             EMPTY_DELTA,
@@ -144,7 +137,7 @@ social_handlers! {
     }
 
     visit_building(ctx, req: BuildingVisitBuildingRequest) -> ACCEPTED {
-        let PostContext { state, uid, clock, .. } = ctx;
+        let PostContext { state, uid, now, .. } = ctx;
         // 仅真实好友的访问计次。
         let credited_friend = !req.friend_id.is_empty()
             && req.friend_id != uid
@@ -160,16 +153,16 @@ social_handlers! {
                 EMPTY_DELTA,
             ));
         }
-        let now = clock.server_time_seconds();
-        let snapshot = social_query(
-            &state, &req.friend_id, now, player_ops::building::BuildingVisitSnapshot {},
+
+        let snapshot = query_shard(
+            state, &req.friend_id, now, player_ops::building::BuildingVisitSnapshot {},
         ).await?;
         // 先完成依赖读取，避免入账或记录访客后再因读取失败返回错误。
-        let visitors = building_visitor_snapshot(&state, &req.friend_id, now).await?;
-        let recent = recent_visitors(&state, now, &visitors.recent).await?;
+        let visitors = building_visitor_snapshot(state, &req.friend_id, now).await?;
+        let recent = recent_visitors(state, now, &visitors.recent).await?;
         let previous_share_visit = visitors.sharing.get(&uid).copied().unwrap_or(0);
         let value = social_command(
-            &state,
+            state,
             &uid,
             now,
             "visit",
@@ -178,7 +171,7 @@ social_handlers! {
             }),
             true,
         ).await?;
-        if social_drain(&state, &uid, now).await.is_err() {
+        if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "visit receipt delivery deferred");
         }
         let awarded = value.data["awarded"].as_i64().ok_or_else(service_unavailable)?;
@@ -197,7 +190,7 @@ social_handlers! {
     }
 
     send_emoji(ctx, req: BuildingSendEmojiRequest) -> ACCEPTED {
-        let PostContext { state, uid, clock, .. } = ctx;
+        let PostContext { state, uid, now, .. } = ctx;
         if req.friend_id.is_empty()
             || req.friend_id == uid
             || !state
@@ -206,14 +199,14 @@ social_handlers! {
         {
             return Err(bad_request());
         }
-        let now = clock.server_time_seconds();
+
         let themes = state.building_emoji_catalog.get(&req.emoji);
         if !state.building_emoji_catalog.is_empty() && themes.is_none() {
             return Err(bad_request());
         }
         let args = json!({"target": req.friend_id, "emoji": req.emoji, "unlockItems": themes});
-        let value = social_command(&state, &uid, now, "boardEmoji", args, true).await?;
-        if social_drain(&state, &uid, now).await.is_err() {
+        let value = social_command(state, &uid, now, "boardEmoji", args, true).await?;
+        if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "board emoji delivery deferred");
         }
         let next = value.data["nextTs"].as_i64().ok_or_else(service_unavailable)?;
@@ -231,7 +224,7 @@ async fn profile_list<'a>(
     ctx: &PostContext<'_>,
     ids: &'a [String],
 ) -> Result<ProfileList<'a>, PlayerResponse> {
-    let rows = social_profiles_for(&ctx.state, &ctx.uid, ctx.clock, ids, Arc::default(), None).await?;
+    let rows = social_profiles_for(ctx, ids, Arc::default(), None).await?;
     let profiles = encode_json_array_from_fragments(&rows);
     let ids = rows.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>();
     let encoded_ids = serde_json::to_vec(&ids).map_err(|_| service_unavailable())?;
@@ -363,7 +356,9 @@ social_handlers! {
     }
 
     get_sort_list_info(ctx, req: GetSortListInfoRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
+        let state = ctx.state;
+        let uid = &ctx.uid;
+        let now = ctx.now;
         let sort_keys = req.sort_key_list.unwrap_or_default();
         let param = req.param;
         let result: Vec<Value> = match req.service_type {
@@ -381,9 +376,7 @@ social_handlers! {
                 } else {
                     let candidates = state.router.social_name_candidates(nick_name).ok_or_else(service_unavailable)?;
                     let profiles = social_profiles_for(
-                        &state,
-                        &uid,
-                        clock,
+                        &ctx,
                         &candidates,
                         sort_keys.into(),
                         Some(Arc::new((nick_name.to_owned(), nick_number.to_owned()))),
@@ -398,12 +391,9 @@ social_handlers! {
                 }
             }
             1 => {
-                let ids = social_friend_ids(&state, &uid);
-                let now = clock.server_time_seconds();
+                let ids = social_friend_ids(state, uid);
                 let sort_keys: Arc<[String]> = sort_keys.into();
-                let profiles = social_profiles_for(
-                    &state, &uid, clock, &ids, Arc::clone(&sort_keys), None,
-                ).await?;
+                let profiles = social_profiles_for(&ctx, &ids, Arc::clone(&sort_keys), None).await?;
                 let multiplay_activities: Vec<_> = sort_keys
                     .iter()
                     .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
@@ -413,7 +403,7 @@ social_handlers! {
                 let mut result = Vec::with_capacity(profiles.len());
                 for (id, bytes) in profiles {
                     let mut profile = dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
-                    project_multiplay_presence(&state, id, &mut profile, &multiplay_activities, now);
+                    project_multiplay_presence(state, id, &mut profile, &multiplay_activities, now);
                     if arkhub {
                         let presence = state.arkhub.battle_expire(id, now);
                         profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
@@ -424,17 +414,17 @@ social_handlers! {
                 result
             }
             2 => {
-                let ids = state.social.read(|social| social.requests(&uid));
+                let ids = state.social.read(|social| social.requests(uid));
                 let sort_keys: Vec<_> = sort_keys
                     .into_iter()
                     .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
                     .collect();
-                let profiles = social_profiles_for(&state, &uid, clock, &ids, sort_keys.into(), None).await?;
-                return Ok(sort_list_body(&state, &uid, &encode_json_array_from_fragments(&profiles)));
+                let profiles = social_profiles_for(&ctx, &ids, sort_keys.into(), None).await?;
+                return Ok(sort_list_body(state, uid, &encode_json_array_from_fragments(&profiles)));
             }
             _ => return Err(social_bad_request("未知社交排序类型")),
         };
-        Ok(sort_list_body(&state, &uid, Value::Array(result).to_string().as_bytes()))
+        Ok(sort_list_body(state, uid, Value::Array(result).to_string().as_bytes()))
     }
 }
 
@@ -468,12 +458,12 @@ pub(crate) async fn quest_get_assist_list(
     req: request::GetFriendAssistCharListRequest,
 ) -> PlayerResponse {
     let PostContext {
-        state, uid, clock, ..
+        state, uid, now, ..
     } = ctx;
     super::assist::quest_list(
-        state.as_ref(),
+        state,
         &uid,
-        clock.server_time_seconds(),
+        now,
         &req.profession,
         req.curr_squad_id,
         req.ask_refresh.unwrap_or(false),
@@ -490,26 +480,25 @@ crate::bindings::player_commands! {
 
 social_handlers! {
     get_name_card_with_status(ctx, req: GetNameCardWithStatusRequest) -> OK {
-        let PostContext { state, uid, clock, .. } = ctx;
+        let state = ctx.state;
+        let uid = &ctx.uid;
         if req.uid.is_empty() {
             return Err(social_bad_request("uid 不能为空"));
         }
         let profiles = social_profiles_for(
-            &state,
-            &uid,
-            clock,
+            &ctx,
             std::slice::from_ref(&req.uid),
             Arc::default(),
             None,
         ).await?;
         let (_, name_card) = profiles.first().ok_or_else(service_unavailable)?;
         const FRIEND_STATUS_NONE: i64 = -1;
-        let friend_status = if req.uid == uid {
+        let friend_status = if &req.uid == uid {
             FRIEND_STATUS_NONE
         } else {
             state
                 .social
-                .read(|social| social.friend_status(&uid, &req.uid))
+                .read(|social| social.friend_status(uid, &req.uid))
         };
         Ok(response::get_name_card_with_status_body(
             friend_status,
@@ -522,8 +511,8 @@ social_handlers! {
         if req.uid.is_empty() {
             return Err(social_bad_request("uid 不能为空"));
         }
-        let name_card = social_query(
-            &ctx.state, &req.uid, ctx.clock.server_time_seconds(), player_ops::social::SocialNameCard {},
+        let name_card = query_shard(
+            ctx.state, &req.uid, ctx.now, player_ops::social::SocialNameCard {},
         ).await?;
         Ok(response::business_card_get_other_player_name_card_body(
             &name_card.bytes,
@@ -534,10 +523,10 @@ social_handlers! {
 
 async fn edit_friend(ctx: &PostContext<'_>, edit: FriendEdit) -> Result<EditOutcome, PlayerResponse> {
     let take_delta = matches!(&edit, FriendEdit::Accept(_) | FriendEdit::Reject(_));
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     ctx.state.social.edit(&ctx.uid, edit, now, take_delta).await.map_err(|error| match error {
         EditError::Rejected(reason) => social_bad_request(&reason.message()),
-        EditError::Shard(err) => shard_reply(Some(Err(err)), 200),
+        EditError::Shard(err) => shard_error(err),
         EditError::Unavailable | EditError::WriteUnconfirmed => service_unavailable(),
     })
 }
@@ -547,7 +536,7 @@ pub(super) async fn social_profile(
     now: i64,
     uid: &str,
 ) -> Result<Bytes, PlayerResponse> {
-    let reply = social_query(state, uid, now, player_ops::social::SocialProfile {
+    let reply = query_shard(state, uid, now, player_ops::social::SocialProfile {
         context: None,
         sort_keys: Arc::default(),
         nickname: None,
@@ -567,16 +556,6 @@ pub(super) async fn social_profiles<'a>(
     Ok(profiles)
 }
 
-async fn social_query<C: PlayerOperation>(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    operation: C,
-) -> Result<C::Output, PlayerResponse> {
-    send_to_shard(state, uid, now, operation).await.ok_or_else(service_unavailable)?
-        .map_err(|err| shard_reply(Some(Err(err)), 200))
-}
-
 async fn social_command(
     state: &ServerState,
     uid: &str,
@@ -585,7 +564,7 @@ async fn social_command(
     args: Value,
     take_delta: bool,
 ) -> Result<player_ops::social::SocialCommandResult, PlayerResponse> {
-    social_query(state, uid, now, player_ops::social::SocialCommand {
+    query_shard(state, uid, now, player_ops::social::SocialCommand {
         action: action.to_string(),
         args,
         take_delta,
@@ -596,7 +575,7 @@ pub(super) async fn social_drain(
     uid: &str,
     now: i64,
 ) -> Result<(), PlayerResponse> {
-    let events = social_query(state, uid, now, player_ops::social::SocialOutbox {}).await?;
+    let events = query_shard(state, uid, now, player_ops::social::SocialOutbox {}).await?;
     for entry in events {
         let target = entry.event.get("target").and_then(Value::as_str)
             .ok_or_else(service_unavailable)?.to_owned();
@@ -686,16 +665,15 @@ async fn building_visitor_profiles(
 }
 
 async fn social_profiles_for<'a>(
-    state: &ServerState,
-    viewer: &str,
-    clock: Clock,
+    ctx: &PostContext<'_>,
     uids: &'a [String],
     sort_keys: Arc<[String]>,
     nickname: Option<Arc<(String, String)>>,
 ) -> Result<Vec<(&'a str, Bytes)>, PlayerResponse> {
-    let now = clock.server_time_seconds();
-    let phase_now = clock.phase_time_seconds();
-    let context = Arc::new(social_query(state, viewer, now, player_ops::social::SocialContext { phase_now }).await?);
+    let state = ctx.state;
+    let now = ctx.now;
+    let phase_now = ctx.clock.phase_time_seconds();
+    let context = Arc::new(query_shard(state, &ctx.uid, now, player_ops::social::SocialContext { phase_now }).await?);
     let mut profiles = Vec::with_capacity(if nickname.is_some() { 0 } else { uids.len() });
     let fetch = |uid: &'a String| send_to_shard(state, uid, now, player_ops::social::SocialProfile {
         context: Some(Arc::clone(&context)),
@@ -708,7 +686,7 @@ async fn social_profiles_for<'a>(
             Ok(reply) => profiles.push((uid.as_str(), reply.bytes)),
             // SocialProfile 的 400 表示账号不存在；实际分片/存储故障不能丢掉。
             Err(err) if err.status == 400 => {}
-            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+            Err(err) => return Err(shard_error(err)),
         }
         Ok(())
     };

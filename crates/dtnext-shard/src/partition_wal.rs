@@ -1,11 +1,11 @@
 //! DTL3 只记录已确定的结果，不接受业务命令。
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::collections::BTreeMap;
 use dtnext_state::{ChangedPartitions, PartitionEncodeCache, PlayerState};
-use dtnext_store::wal::Record;
+use dtnext_store::wal::{self, PendingRecord, Record};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -21,19 +21,7 @@ const LZ4_TAG: &[u8; 4] = b"LZ4\0";
 // 小收据直接写 JSON。限制单次解压分配，超大导入快照也走原文。
 const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Receipt<S = AppliedState> {
-    version: u8,
-    operation: u16,
-    state: S,
-    #[serde(default)]
-    aux: Vec<(String, Option<String>)>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-pub(super) enum AppliedState<P = Map<String, Value>, S = Value> {
+pub(super) enum AppliedState<P, S> {
     Auxiliary,
     Partitions { partitions: P },
     Snapshot { snapshot: S },
@@ -41,8 +29,19 @@ pub(super) enum AppliedState<P = Map<String, Value>, S = Value> {
 
 pub(super) type PendingState = AppliedState<ChangedPartitions, EncodedSnapshot>;
 
+impl<P, S> AppliedState<P, S> {
+    pub(super) fn frame_kind(&self, has_aux: bool) -> Result<u16> {
+        match (self, has_aux) {
+            (Self::Auxiliary, false) => anyhow::bail!("empty auxiliary WAL receipt"),
+            (Self::Auxiliary, true) => Ok(OP_AUX_ONLY),
+            (_, true) => Ok(OP_APPLIED_AUX),
+            (_, false) => Ok(OP_APPLIED),
+        }
+    }
+}
+
 impl PendingState {
-    // Only used while this specific player has a prepared cross-shard exchange.
+    // 只有存在跨分片交换预约时才需要展开分区。
     pub(super) fn guarded_values(&self) -> Result<(bool, Map<String, Value>)> {
         match self {
             Self::Partitions { partitions } => {
@@ -70,7 +69,10 @@ pub(super) struct SeedTemplate {
 }
 
 impl SeedTemplate {
-    pub(super) fn new(snapshot: &EncodedSnapshot, seed_uid: Option<String>) -> Result<Option<Self>> {
+    pub(super) fn new(
+        snapshot: &EncodedSnapshot,
+        seed_uid: Option<String>,
+    ) -> Result<Option<Self>> {
         const MAX_TEMPLATE_BYTES: usize = 16 * 1024 * 1024;
         let layout_bytes = snapshot
             .parts
@@ -144,23 +146,37 @@ impl SeedTemplate {
 
 impl EncodedSnapshot {
     pub(super) fn new(snapshot: Value) -> Result<Self> {
-        let object = snapshot
-            .as_object()
-            .context("applied WAL snapshot must be an object")?;
-        validate_partitions(object)?;
-        // Only Rust-serialized, validated Values can create this index. Raw imports and WAL
-        // records still pass through the same envelope, partition and depth checks.
+        let Value::Object(object) = snapshot else {
+            anyhow::bail!("applied WAL snapshot must be an object");
+        };
+        Self::encode(object.into_iter().map(Ok))
+    }
+
+    pub(super) fn from_player(player: &PlayerState) -> Result<Self> {
+        // 导档和回滚只展开一个分区，避免同时持有整档字节和解码后的两份存档。
+        let mut scratch = Vec::new();
+        Self::encode(player.partition_keys().map(|key| {
+            scratch.clear();
+            player.append_partition_json(key, &mut scratch);
+            Ok((key, dtnext_json::from_slice(&scratch)?))
+        }))
+    }
+
+    fn encode<K: AsRef<str>>(values: impl Iterator<Item = Result<(K, Value)>>) -> Result<Self> {
         let mut bytes = vec![b'{'];
-        let mut parts = Vec::with_capacity(object.len());
-        for (key, value) in object {
+        let mut parts = Vec::with_capacity(values.size_hint().0);
+        for entry in values {
+            let (key, value) = entry?;
+            let key = key.as_ref();
+            validate_partition(key, &value)?;
             if !parts.is_empty() {
                 bytes.push(b',');
             }
             serde_json::to_writer(&mut bytes, key)?;
             bytes.push(b':');
             let start = bytes.len();
-            serde_json::to_writer(&mut bytes, value)?;
-            parts.push((Arc::from(key.as_str()), start..bytes.len()));
+            serde_json::to_writer(&mut bytes, &value)?;
+            parts.push((Arc::from(key), start..bytes.len()));
         }
         bytes.push(b'}');
         Ok(Self {
@@ -179,13 +195,21 @@ impl EncodedSnapshot {
     }
 }
 
-fn validate_partitions(parts: &Map<String, Value>) -> Result<()> {
-    for (key, value) in parts {
-        PlayerState::validate_restored_partition(key, value)?;
-        ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
-            "partition {key} exceeds applied WAL JSON depth limit");
-    }
+fn validate_partition(key: &str, value: &Value) -> Result<()> {
+    PlayerState::validate_restored_partition(key, value)?;
+    ensure!(
+        dtnext_json::fits_depth(value, PARTITION_DEPTH),
+        "partition {key} exceeds applied WAL JSON depth limit"
+    );
     Ok(())
+}
+
+pub(super) fn player_from_partitions(parts: Map<String, Value>) -> Result<PlayerState> {
+    let parts = parts
+        .into_iter()
+        .map(|(key, value)| serde_json::to_vec(&value).map(|bytes| (key, bytes)))
+        .collect::<serde_json::Result<_>>()?;
+    PlayerState::from_parts(parts)
 }
 
 #[derive(Default)]
@@ -203,7 +227,10 @@ impl Encoder {
         state: PendingState,
         aux: &AuxRows,
     ) -> Result<&mut [u8]> {
-        ensure!(operation < OP_AUX_ONLY, "reserved applied-state WAL operation");
+        ensure!(
+            operation < OP_AUX_ONLY,
+            "reserved applied-state WAL operation"
+        );
         // 大快照使用过的缓冲不留给后续小收据。压缩区保留已初始化的空间。
         for buffer in [&mut self.json, &mut self.packed] {
             if buffer.capacity() > 1024 * 1024 {
@@ -213,20 +240,18 @@ impl Encoder {
         let json = &mut self.json;
         json.clear();
         json.resize(prefix, 0);
+        write!(
+            json,
+            r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"#
+        )?;
         match state {
-            AppliedState::Auxiliary => {
-                ensure!(!aux.is_empty(), "empty auxiliary WAL receipt");
-                write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"auxiliary""#)?;
-            }
+            AppliedState::Auxiliary => json.extend_from_slice(br#""auxiliary""#),
             AppliedState::Partitions { partitions } => {
-                write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"partitions","partitions":"#)?;
+                json.extend_from_slice(br#""partitions","partitions":"#);
                 partitions.append_json(json, &mut self.cache)?;
             }
             AppliedState::Snapshot { snapshot } => {
-                write!(
-                    json,
-                    r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"snapshot","snapshot":"#
-                )?;
+                json.extend_from_slice(br#""snapshot","snapshot":"#);
                 json.extend_from_slice(&snapshot.bytes);
             }
         }
@@ -234,9 +259,25 @@ impl Encoder {
         if !aux.is_empty() {
             json.extend_from_slice(br#","aux":["#);
             for (index, (key, value)) in aux.iter().enumerate() {
-                ensure!(key != AUX_NEXT && !key.is_empty(), "invalid joint WAL auxiliary key");
-                if index != 0 { json.push(b','); }
-                serde_json::to_writer(&mut *json, &(key, value.as_ref().map(|body| STANDARD.encode(body))))?;
+                ensure!(
+                    key != AUX_NEXT && !key.is_empty(),
+                    "invalid joint WAL auxiliary key"
+                );
+                if index != 0 {
+                    json.push(b',');
+                }
+                json.push(b'[');
+                serde_json::to_writer(&mut *json, key)?;
+                json.push(b',');
+                if let Some(bytes) = value {
+                    json.push(b'"');
+                    let mut writer = base64::write::EncoderWriter::new(&mut *json, &STANDARD);
+                    writer.write_all(bytes)?;
+                    writer.finish()?.push(b'"');
+                } else {
+                    json.extend_from_slice(b"null");
+                }
+                json.push(b']');
             }
             json.push(b']');
         }
@@ -260,92 +301,132 @@ impl Encoder {
     }
 }
 
-// DTL3's own snapshot producer writes this field order. A typed, tag-checked struct
-// reads its Value directly instead of buffering the entire tree in serde's internally
-// tagged enum and deserializing it again. Other layouts keep the general decoder.
+// 一次读取固定字段和内容，避免内部标签枚举缓存整棵 JSON 树。只取辅助行时可跳过玩家正文。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "P: Deserialize<'de>"))]
+struct Receipt<P> {
+    version: u8,
+    operation: u16,
+    state: StateFields<P>,
+    #[serde(default)]
+    aux: Vec<(String, Option<String>)>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum SnapshotTag {
+enum StateKind {
+    Auxiliary,
+    Partitions,
     Snapshot,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DirectSnapshot {
-    #[serde(rename = "kind")]
-    _kind: SnapshotTag,
-    snapshot: Value,
+#[serde(deny_unknown_fields, bound(deserialize = "P: Deserialize<'de>"))]
+struct StateFields<P> {
+    kind: StateKind,
+    #[serde(default, deserialize_with = "present")]
+    partitions: Option<P>,
+    #[serde(default, deserialize_with = "present")]
+    snapshot: Option<P>,
 }
 
-fn read_receipt(json: &[u8]) -> serde_json::Result<Receipt> {
-    let canonical_snapshot = json
-        .strip_prefix(br#"{"version":1,"operation":"#)
-        .and_then(|s| s.iter().take(6).position(|b| *b == b',').map(|i| &s[i..]))
-        .is_some_and(|s| s.starts_with(br#","state":{"kind":"snapshot","snapshot":"#));
-    if canonical_snapshot {
-        let Receipt {
-            version,
-            operation,
-            state,
-            aux,
-        }: Receipt<DirectSnapshot> = serde_json::from_slice(json)?;
-        return Ok(Receipt {
-            version,
-            operation,
-            state: AppliedState::Snapshot {
-                snapshot: state.snapshot,
-            },
-            aux,
-        });
+// 必须区分字段缺席和显式 null，显式值始终交给目标类型校验。
+fn present<'de, D: serde::Deserializer<'de>, P: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<P>, D::Error> {
+    P::deserialize(input).map(Some)
+}
+
+impl<P> StateFields<P> {
+    fn into_state(self) -> Result<AppliedState<P, P>> {
+        match (self.kind, self.partitions, self.snapshot) {
+            (StateKind::Auxiliary, None, None) => Ok(AppliedState::Auxiliary),
+            (StateKind::Partitions, Some(partitions), None) => {
+                Ok(AppliedState::Partitions { partitions })
+            }
+            (StateKind::Snapshot, None, Some(snapshot)) => Ok(AppliedState::Snapshot { snapshot }),
+            _ => anyhow::bail!("invalid applied-state WAL fields"),
+        }
     }
-    dtnext_json::from_slice(json)
 }
 
-fn decode(record: &Record) -> Result<(AppliedState, AuxRows)> {
-    ensure!(matches!(record.op, OP_APPLIED | OP_APPLIED_AUX | OP_AUX_ONLY), "unsupported WAL op {} at seq {}", record.op, record.seq);
+type Partitions = Map<String, Value>;
+
+fn decode<P: serde::de::DeserializeOwned>(
+    record: &Record<'_>,
+) -> Result<(AppliedState<P, P>, AuxRows)> {
+    ensure!(
+        matches!(record.op, OP_APPLIED | OP_APPLIED_AUX | OP_AUX_ONLY),
+        "unsupported WAL op {} at seq {}",
+        record.op,
+        record.seq
+    );
     let decoded;
     let json = if let Some(packed) = record.payload.strip_prefix(LZ4_TAG) {
-        let (size, block) = packed.split_at_checked(4).context("truncated LZ4 receipt header")?;
+        let (size, block) = packed
+            .split_at_checked(4)
+            .context("truncated LZ4 receipt header")?;
         let len = u32::from_le_bytes(size.try_into()?) as usize;
-        ensure!(COMPRESS_RANGE.contains(&len) && record.payload.len() < len,
-            "invalid LZ4 receipt length at seq {}", record.seq);
+        ensure!(
+            COMPRESS_RANGE.contains(&len) && record.payload.len() < len,
+            "invalid LZ4 receipt length at seq {}",
+            record.seq
+        );
         decoded = lz4_flex::decompress(block, len).context("invalid LZ4 receipt block")?;
-        ensure!(decoded.len() == len, "LZ4 receipt length mismatch at seq {}", record.seq);
+        ensure!(
+            decoded.len() == len,
+            "LZ4 receipt length mismatch at seq {}",
+            record.seq
+        );
         decoded.as_slice()
     } else {
-        &record.payload
+        record.payload
     };
-    let receipt = read_receipt(json).context("invalid applied-state WAL receipt")?;
+    let receipt: Receipt<P> =
+        serde_json::from_slice(json).context("invalid applied-state WAL receipt")?;
     ensure!(
         receipt.version == VERSION && receipt.operation < OP_AUX_ONLY,
         "unsupported applied-state WAL version or operation"
     );
+    let state = receipt.state.into_state()?;
     ensure!(
-        (record.op != OP_APPLIED) == !receipt.aux.is_empty()
-            && (record.op == OP_AUX_ONLY) == matches!(&receipt.state, AppliedState::Auxiliary),
+        state.frame_kind(!receipt.aux.is_empty())? == record.op,
         "invalid auxiliary WAL envelope at {}",
         record.seq
     );
     let mut rows = AuxRows::new();
     for (key, value) in receipt.aux {
-        ensure!(!key.is_empty() && key != AUX_NEXT, "invalid joint WAL auxiliary key at {}", record.seq);
-        let value = value.map(|encoded| STANDARD.decode(encoded)).transpose().context("invalid joint WAL auxiliary bytes")?;
-        ensure!(rows.insert(key, value).is_none(), "duplicate joint WAL auxiliary key at {}", record.seq);
+        ensure!(
+            !key.is_empty() && key != AUX_NEXT,
+            "invalid joint WAL auxiliary key at {}",
+            record.seq
+        );
+        let value = value
+            .map(|encoded| STANDARD.decode(encoded))
+            .transpose()
+            .context("invalid joint WAL auxiliary bytes")?;
+        ensure!(
+            rows.insert(key, value).is_none(),
+            "duplicate joint WAL auxiliary key at {}",
+            record.seq
+        );
     }
-    Ok((receipt.state, rows))
+    Ok((state, rows))
 }
 
-pub(super) fn auxiliary(record: &Record) -> Result<AuxRows> {
-    Ok(decode(record)?.1)
+pub(super) fn auxiliary(record: &Record<'_>) -> Result<AuxRows> {
+    Ok(decode::<serde::de::IgnoredAny>(record)?.1)
 }
 
-pub(super) fn validate_record(record: &Record) -> Result<()> {
-    match decode(record)?.0 {
+pub(super) fn validate_record(record: &Record<'_>) -> Result<()> {
+    match decode::<Partitions>(record)?.0 {
         AppliedState::Auxiliary => Ok(()),
-        AppliedState::Partitions { partitions } => validate_partitions(&partitions),
-        AppliedState::Snapshot { snapshot } => {
-            validate_partitions(snapshot.as_object().context("applied WAL snapshot must be an object")?)
-        }
+        AppliedState::Partitions { partitions }
+        | AppliedState::Snapshot {
+            snapshot: partitions,
+        } => partitions
+            .iter()
+            .try_for_each(|(key, value)| validate_partition(key, value)),
     }
 }
 
@@ -353,27 +434,48 @@ pub(super) fn validate_record(record: &Record) -> Result<()> {
 pub(super) fn restore(
     uid: &str,
     mut state: Option<PlayerState>,
-    records: impl Iterator<Item = Result<Record>>,
+    records: &[PendingRecord],
+    base: u64,
 ) -> Result<(PlayerState, bool)> {
     let mut full_save = false;
-    for record in records {
-        let record = record?;
-        match decode(&record).with_context(|| format!("decode WAL seq {} for uid {uid}", record.seq))?.0 {
-            AppliedState::Auxiliary => anyhow::bail!("auxiliary-only record in player restoration for {uid}"),
-            AppliedState::Partitions { partitions } => {
-                let player = state.as_mut().with_context(|| {
-                    format!("missing initial snapshot for uid {uid} at WAL seq {}", record.seq)
-                })?;
-                for (key, value) in partitions {
-                    player.restore_partition(&key, value)
-                        .with_context(|| format!("restore {key} for uid {uid} at WAL seq {}", record.seq))?;
+    wal::visit_pending(
+        uid,
+        records,
+        base,
+        |_| true,
+        |record| {
+            let (applied, _) = decode::<Partitions>(&record)
+                .with_context(|| format!("decode WAL seq {} for uid {uid}", record.seq))?;
+            match applied {
+                AppliedState::Auxiliary => {
+                    anyhow::bail!("auxiliary-only record in player restoration for {uid}")
+                }
+                AppliedState::Partitions { partitions } => {
+                    let player = state.as_mut().with_context(|| {
+                        format!(
+                            "missing initial snapshot for uid {uid} at WAL seq {}",
+                            record.seq
+                        )
+                    })?;
+                    for (key, value) in partitions {
+                        player.restore_partition(&key, value).with_context(|| {
+                            format!("restore {key} for uid {uid} at WAL seq {}", record.seq)
+                        })?;
+                    }
+                }
+                AppliedState::Snapshot { snapshot } => {
+                    snapshot
+                        .iter()
+                        .try_for_each(|(key, value)| validate_partition(key, value))?;
+                    state = Some(player_from_partitions(snapshot)?);
+                    full_save = true;
                 }
             }
-            AppliedState::Snapshot { snapshot } => {
-                state = Some(EncodedSnapshot::new(snapshot)?.player()?);
-                full_save = true;
-            }
-        }
-    }
-    Ok((state.with_context(|| format!("missing initial player snapshot for uid {uid}"))?, full_save))
+            Ok(())
+        },
+    )?;
+    Ok((
+        state.with_context(|| format!("missing initial player snapshot for uid {uid}"))?,
+        full_save,
+    ))
 }

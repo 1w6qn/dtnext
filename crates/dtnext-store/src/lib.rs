@@ -10,7 +10,7 @@ pub mod wal;
 pub use auxiliary::AuxStore;
 pub use config::{ConfigStore, ConfigWrite};
 pub use format::{
-    validate_player_store_directory, validate_player_store_owners, validate_player_store_root,
+    validate_player_store_directory, validate_player_store_root, Backend as PlayerBackend,
 };
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
 pub use redb::{

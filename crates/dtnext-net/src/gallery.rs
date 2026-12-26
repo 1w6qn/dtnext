@@ -6,7 +6,6 @@ use bytes::Bytes;
 use dtnext_contract::query::GalleryThumbnailQuery;
 use dtnext_contract::request;
 use dtnext_shard::player_ops::gallery::{GalleryThumbnail, GalleryThumbnailUrls, GalleryUpdate};
-use http_body_util::Full;
 use hyper::{Method, Response, StatusCode};
 use serde_json::{Map, Value};
 
@@ -15,12 +14,12 @@ const IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 
 fn is_multipart(content_type: &str) -> bool {
     content_type
-        .to_ascii_lowercase()
-        .starts_with("multipart/form-data")
+        .get(.."multipart/form-data".len())
+        .is_some_and(|value| value.eq_ignore_ascii_case("multipart/form-data"))
 }
 
 async fn json_update(ctx: PostContext<'_>, update: GalleryUpdate) -> PlayerResponse {
-    if is_multipart(&ctx.content_type) {
+    if is_multipart(ctx.content_type()) {
         return bad_request();
     }
     ctx.player().execute(update).await
@@ -55,12 +54,15 @@ pub(crate) async fn get_thumbnail_url(
     ctx: PostContext<'_>,
     req: request::ArtMagazineGetThumbnailUrlRequest,
 ) -> PlayerResponse {
-    if ctx.origin.is_empty() || is_multipart(&ctx.content_type) {
+    let Some(origin) = ctx.origin() else {
+        return bad_request();
+    };
+    if is_multipart(ctx.content_type()) {
         return bad_request();
     }
     let urls = GalleryThumbnailUrls {
         id_list: req.id_list,
-        origin: ctx.origin.clone(),
+        origin,
     };
     ctx.player().execute(urls).await
 }
@@ -79,7 +81,7 @@ pub(crate) async fn thumbnail(ctx: GetContext<'_>, query: GalleryThumbnailQuery)
         .header(hyper::header::CONTENT_TYPE, "image/jpeg")
         .header(hyper::header::CACHE_CONTROL, "public, max-age=31536000, immutable")
         .header("X-Content-Type-Options", "nosniff")
-        .body(Full::new(Bytes::from(bytes)))
+        .body(Bytes::from(bytes))
         .expect("valid gallery image")
 }
 
@@ -87,7 +89,7 @@ pub(crate) async fn save_diy_magazine_v1(
     ctx: PostContext<'_>,
     req: request::ArtMagazineSaveDiyMagazineV1Request,
 ) -> PlayerResponse {
-    if is_multipart(&ctx.content_type) {
+    if is_multipart(ctx.content_type()) {
         return bad_request();
     }
     let Some(thumbnail) = json_thumbnail(&req.thumbnail) else {
@@ -98,8 +100,9 @@ pub(crate) async fn save_diy_magazine_v1(
 }
 
 pub(crate) async fn save_diy_magazine_v2(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
-    let data = if is_multipart(&ctx.content_type) {
-        multipart_magazine(&ctx.content_type, &body)
+    let content_type = ctx.content_type();
+    let data = if is_multipart(content_type) {
+        multipart_magazine(content_type, &body)
     } else {
         MagazineForm::from_json(&body).map(|form| (form, None))
     };

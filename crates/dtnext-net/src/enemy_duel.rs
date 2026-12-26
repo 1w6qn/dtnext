@@ -12,10 +12,10 @@ use dtnext_shard::player_ops::enemy_duel::EnemyDuelCommand;
 use rand::{rngs::OsRng, Rng, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::mpsc;
 use tokio::time::{self, Instant};
 
-use crate::state::ServerState;
+use crate::{frame::RoomReader, multiplay_transport as transport, ServerState};
 use codec::{ClientMessage, ServerMessage};
 use room::{Outcome, Room};
 
@@ -256,44 +256,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "EnemyDuel TCP listening");
-    let clients = Arc::new(Semaphore::new(512));
-    const MAX_COMMITS: usize = 64;
-    let mut commits = tokio::task::JoinSet::new();
-    let mut tick = time::interval(Duration::from_millis(100));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut tasks = tokio::task::JoinSet::new();
-    loop {
-        tokio::select! {
-            result = crate::accept(&listener) => {
-                let (stream, peer) = result?;
-                let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else { continue };
-                let state = Arc::clone(&state);
-                tasks.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = connection(stream, &state).await {
-                        tracing::debug!(%peer, %error, "EnemyDuel connection closed");
-                    }
-                });
-            }
-            _ = tick.tick() => {
-                while commits.try_join_next().is_some() {}
-                let now = clock.server_time_seconds();
-                for outcome in state.enemy_duel.tick(now, MAX_COMMITS - commits.len()) {
-                    let state = Arc::clone(&state);
-                    commits.spawn(async move {
-                        let response = record_outcome(&state, now, &outcome.uid, outcome.data).await;
-                        state.enemy_duel.complete_outcome(
-                            &outcome.room_id,
-                            &outcome.scene_id,
-                            &outcome.uid,
-                            matches!(response, Some(Ok(_))),
-                        );
-                    });
-                }
-            }
-            _ = tasks.join_next(), if !tasks.is_empty() => {}
+    let ticks = transport::run_ticks(|commits| {
+        let limit = transport::available(commits, 64);
+        let now = clock.server_time_seconds();
+        for outcome in state.enemy_duel.tick(now, limit) {
+            let state = Arc::clone(&state);
+            commits.spawn(async move {
+                let response = record_outcome(&state, now, &outcome.uid, outcome.data).await;
+                state.enemy_duel.complete_outcome(
+                    &outcome.room_id,
+                    &outcome.scene_id,
+                    &outcome.uid,
+                    matches!(response, Some(Ok(_))),
+                );
+            });
         }
-    }
+    });
+    transport::listen(
+        listener,
+        "EnemyDuel",
+        |stream, _| {
+            let state = Arc::clone(&state);
+            async move { connection(stream, &state).await }
+        },
+        ticks,
+    )
+    .await
 }
 
 pub(crate) async fn record_outcome(
@@ -350,15 +338,14 @@ fn set_session(
 
 async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    let (mut reader, mut writer) = stream.into_split();
-    let (outgoing, mut messages) = mpsc::channel::<ServerMessage>(128);
+    let (reader, writer) = stream.into_split();
+    let (outgoing, messages) = mpsc::channel::<ServerMessage>(128);
     let receiver = async {
         let id = OsRng.next_u64();
-        let connected_at = time::Instant::now();
+        let mut reader = RoomReader::new(reader, codec::MAX_PAYLOAD);
         let mut session = None;
         loop {
-            let deadline = crate::frame::room_read_deadline(connected_at, session.is_some())?;
-            let Some(message) = time::timeout_at(deadline, codec::read_message(&mut reader)).await?? else {
+            let Some(message) = reader.next(session.is_some(), ClientMessage::decode).await? else {
                 return Ok(());
             };
             let response = match message {
@@ -415,15 +402,7 @@ async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
             }
         }
     };
-    let sender = async {
-        while let Some(message) = messages.recv().await {
-            let frame = message.encode()?;
-            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer))
-                .await
-                .map_err(io::Error::other)??;
-        }
-        Ok(())
-    };
+    let sender = transport::write_queue(writer, messages, |message| message.encode(), io::Error::other);
     tokio::select! {
         result = receiver => result,
         result = sender => result,

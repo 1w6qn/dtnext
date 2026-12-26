@@ -13,7 +13,8 @@ use super::{
     scene::Scene,
     wire::{self, Message},
 };
-use crate::autochess::codec::Frame;
+use crate::frame::Frame;
+use crate::multiplay_transport::Packet;
 
 const IDLE: u8 = 0;
 const READY: u8 = 1;
@@ -24,13 +25,13 @@ const OFFLINE: u8 = 4;
 #[derive(Clone)]
 pub(super) struct Seat {
     pub id: u64,
-    pub send: mpsc::Sender<Frame>,
+    pub send: mpsc::Sender<Packet>,
     pub close: Arc<Notify>,
 }
 
 impl Seat {
-    pub fn send(&self, frame: Frame) -> io::Result<()> {
-        let Some(frame) = super::checkpoint::buffer(self, frame) else {
+    pub fn send(&self, frame: impl Into<Packet>) -> io::Result<()> {
+        let Some(frame) = super::checkpoint::buffer(self, frame.into()) else {
             return Ok(());
         };
         self.send.try_send(frame).map_err(|_| {
@@ -48,15 +49,16 @@ pub(super) struct Room {
 }
 
 impl Room {
-    fn send(&self, uid: &str, frame: Frame) {
+    fn send(&self, uid: &str, frame: impl Into<Packet>) {
         if let Some(seat) = self.seats.get(uid) {
             let _ = seat.send(frame);
         }
     }
 
     fn broadcast(&self, state: &RoomState, frame: Frame) {
+        let frame = Arc::new(frame);
         for uid in state.members().keys() {
-            self.send(uid, frame.clone());
+            self.send(uid, Arc::clone(&frame));
         }
     }
 

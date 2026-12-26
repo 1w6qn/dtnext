@@ -1,12 +1,15 @@
 use std::path::Path;
 
 use anyhow::Result;
-use redb::{Database, Durability, ReadableDatabase};
+use redb::{Database, ReadableDatabase};
 
-use crate::redb::{open_database, scan_rows, AUX};
+use crate::{
+    player::WriteBatch,
+    redb::{commit, get, open_database, scan_rows, AUX},
+};
 
 pub struct AuxStore {
-    pub(super) db: Database,
+    db: Database,
 }
 
 impl AuxStore {
@@ -17,21 +20,16 @@ impl AuxStore {
     }
 
     pub fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(AUX)?;
-        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
+        get(&self.db, AUX, key)
     }
 
     /// 辅助数据没有玩家 WAL 兜底，需在返回前持久化。
     pub fn aux_set_durable(&self, key: &str, value: &[u8]) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            table.insert(key, value)?;
-        }
-        txn.commit()?;
-        Ok(())
+        self.write(&[(key, value)], &[])
+    }
+
+    pub fn aux_remove_durable(&self, key: &str) -> Result<()> {
+        self.write::<_, &[u8]>(&[], &[key])
     }
 
     /// 同一事务写入业务行与索引，先删除再插入。
@@ -40,30 +38,25 @@ impl AuxStore {
         upserts: &[(String, Vec<u8>)],
         removals: &[String],
     ) -> Result<()> {
+        self.write(upserts, removals)
+    }
+
+    fn write<K: AsRef<str>, V: AsRef<[u8]>>(
+        &self,
+        upserts: &[(K, V)],
+        removals: &[K],
+    ) -> Result<()> {
         if upserts.is_empty() && removals.is_empty() {
             return Ok(());
         }
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            for key in removals {
-                table.remove(key.as_str())?;
-            }
-            for (key, value) in upserts {
-                table.insert(key.as_str(), value.as_slice())?;
-            }
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    pub fn aux_remove_durable(&self, key: &str) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        txn.open_table(AUX)?.remove(key)?;
-        txn.commit()?;
-        Ok(())
+        commit(
+            &self.db,
+            WriteBatch::Durable {
+                snapshot: None,
+                upserts,
+                removals,
+            },
+        )
     }
 
     /// 索引和目标行必须来自同一个读事务。

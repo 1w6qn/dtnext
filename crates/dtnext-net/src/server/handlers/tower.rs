@@ -25,9 +25,9 @@ pub(crate) async fn init_card(
     req: request::ClimbTowerInitSquadRequest,
 ) -> PlayerResponse {
     let resolved_assists = match resolve_tower_assists(
-        &ctx.state,
+        ctx.state,
         &ctx.uid,
-        ctx.clock.server_time_seconds(),
+        ctx.now,
         &req.assist,
     )
     .await

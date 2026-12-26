@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -565,9 +564,7 @@ impl ShardResources {
 
 #[derive(Clone)]
 pub(super) struct ShardSettings {
-    pub(super) log_dir: Option<PathBuf>,
-    pub(super) cache_mib: usize,
-    pub(super) database: dtnext_config::ShardDatabase,
+    pub(super) memory_only: bool,
     pub(super) max_players: usize,
     pub(super) max_hot_players: usize,
     pub(super) snapshot_interval_ms: u64,
@@ -579,15 +576,7 @@ pub(super) struct ShardSettings {
 impl From<ShardOptions> for ShardSettings {
     fn from(options: ShardOptions) -> Self {
         Self {
-            log_dir: options.log_dir,
-            database: options.shard_database,
-            cache_mib: options
-                .cache_mib
-                .unwrap_or(if options.max_hot_players_per_shard == 0 {
-                    32
-                } else {
-                    8
-                }),
+            memory_only: options.log_dir.is_none(),
             max_players: options.max_players_per_shard.max(1),
             max_hot_players: options.max_hot_players_per_shard,
             snapshot_interval_ms: options.snapshot_interval_ms,

@@ -17,10 +17,10 @@ use dtnext_shard::player_ops::multiplay::Multiplay;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
-use tokio::time::{self};
+use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::time;
 
-use crate::ServerState;
+use crate::{multiplay_transport as transport, ServerState};
 use room::{Room, Seat};
 use wire::Message;
 
@@ -93,9 +93,8 @@ impl Lobby {
     }
 }
 
-const MAX_CLIENTS: usize = 512;
 // Each live client reserves one slot for disconnect, plus space for normal requests.
-const LOBBY_CAPACITY: usize = 2 * MAX_CLIENTS;
+const LOBBY_CAPACITY: usize = 2 * transport::MAX_CLIENTS;
 type Job = Box<dyn FnOnce(&mut Lobby) + Send>;
 
 #[derive(Default)]
@@ -400,27 +399,16 @@ impl Lobby {
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
-    let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
-    let mut tasks = tokio::task::JoinSet::new();
-    let ticks = run_ticks(&state, clock);
-    tokio::pin!(ticks);
-    loop {
-        tokio::select! {
-            accepted = crate::accept(&listener) => {
-                let (socket, peer) = accepted?;
-                let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else {continue};
-                let state = Arc::clone(&state);
-                tasks.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = connection(socket, &state.multiplay, clock).await {
-                        tracing::debug!(%error, %peer, "Multiplay connection closed");
-                    }
-                });
-            }
-            result = &mut ticks => return result,
-            _ = tasks.join_next(), if !tasks.is_empty() => {}
-        }
-    }
+    transport::listen(
+        listener,
+        "Multiplay",
+        |socket, _| {
+            let state = Arc::clone(&state);
+            async move { connection(socket, &state.multiplay, clock).await }
+        },
+        run_ticks(&state, clock),
+    )
+    .await
 }
 
 async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
@@ -430,8 +418,7 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
     let mut commits = tokio::task::JoinSet::new();
     loop {
         tick.tick().await;
-        while commits.try_join_next().is_some() {}
-        let limit = MAX_COMMITS.saturating_sub(commits.len());
+        let limit = transport::available(&mut commits, MAX_COMMITS);
         let now = clock.server_time_seconds();
         let work = state
             .multiplay
@@ -504,19 +491,17 @@ impl Drop for Binding {
 async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::Result<()> {
     let close = Arc::new(Notify::new());
     let overflow = Arc::clone(&close);
-    let session = crate::multiplay_transport::serve(socket, |mut reader, mut replies| async move {
-        let connected_at = time::Instant::now();
+    let session = transport::serve(socket, |mut reader, mut replies| async move {
         let mut attached: Option<Binding> = None;
         loop {
-            let deadline = crate::frame::room_read_deadline(connected_at, attached.is_some())?;
-            let Some(message) = time::timeout_at(deadline, wire::read(&mut reader)).await?? else {
+            let Some(message) = reader.next(attached.is_some(), Message::decode).await? else {
                 return Ok(());
             };
             let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             let (uid, target, token, battle) = match message {
                 Message::Heartbeat(body) => {
-                    send.try_send(wire::heartbeat(body))
+                    send.try_send(wire::heartbeat(body).into())
                         .map_err(|_| wire::invalid())?;
                     continue;
                 }
@@ -590,7 +575,7 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                 } else {
                     wire::team_join(602, "")?
                 };
-                send.try_send(frame).map_err(|_| wire::invalid())?;
+                send.try_send(frame.into()).map_err(|_| wire::invalid())?;
             }
         }
     });

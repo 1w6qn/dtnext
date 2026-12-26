@@ -8,7 +8,6 @@ use dtnext_rules::PayOrder;
 use dtnext_rules::pay::{ExternalPayOrder, STATUS_CREATED};
 use dtnext_shard::player_ops::pay::ExternalPayCommand;
 use http::{HeaderMap, StatusCode};
-use http_body_util::Full;
 use hyper::Response;
 use rand::{RngCore, rngs::OsRng};
 use ring::{rand::SystemRandom, signature};
@@ -29,7 +28,7 @@ use subtle::ConstantTimeEq;
 use url::Url;
 
 use crate::bindings::PlayerResponse;
-use super::{ServerState, bad_request, json_ok, service_unavailable, shard_reply, unauthorized};
+use super::{ServerState, bad_request, json_ok, service_unavailable, shard_error, unauthorized};
 
 const CHECKOUT_SECONDS: i64 = 900;
 pub(super) const BODY_LIMIT: usize = 64 * 1024;
@@ -334,7 +333,7 @@ async fn shard(
         .map_err(|_| service_unavailable())?;
     match result {
         Ok(out) => dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
-        Err(error) => Err(shard_reply(Some(Err(error)), 200)),
+        Err(error) => Err(shard_error(error)),
     }
 }
 
@@ -555,12 +554,12 @@ pub(super) async fn notification(
     if channel == "wechat" {
         Response::builder()
             .status(StatusCode::NO_CONTENT)
-            .body(Full::new(Bytes::new()))
+            .body(Bytes::new())
             .expect("204")
     } else {
         Response::builder()
             .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(Full::new(Bytes::from_static(b"success")))
+            .body(Bytes::from_static(b"success"))
             .expect("Alipay ack")
     }
 }
@@ -575,7 +574,7 @@ fn failure(channel: &str, status: StatusCode) -> PlayerResponse {
         Response::builder()
             .status(status)
             .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(Full::new(Bytes::from_static(b"failure")))
+            .body(Bytes::from_static(b"failure"))
             .expect("Alipay failure ack")
     }
 }

@@ -36,7 +36,7 @@ pub(crate) async fn create_team(
     ctx: PostContext<'_>,
     request: request::Act17D1CreateTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if !matches!(request.pos, 1 | 2) || !matches!(request.is_public, 0 | 1) {
         return bad_request();
     }
@@ -57,7 +57,7 @@ pub(crate) async fn join_team(
     ctx: PostContext<'_>,
     request: request::Act17D1JoinTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     admission(
         &ctx,
         now,
@@ -71,7 +71,7 @@ pub(crate) async fn get_friend_team_list(
     ctx: PostContext<'_>,
     request: request::Act17D1GetFriendTeamListRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     lobby_status(
         &ctx,
         now,
@@ -86,7 +86,7 @@ pub(crate) async fn start_match(
     ctx: PostContext<'_>,
     request: request::StartMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let Value::Array(pairs) = request.match_pair_list else {
         return bad_request();
     };
@@ -109,7 +109,7 @@ pub(crate) async fn query_match(
     ctx: PostContext<'_>,
     request: request::QueryMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     lobby_status(
         &ctx,
         now,
@@ -152,9 +152,9 @@ pub(crate) async fn upload_client_log(
     ctx: PostContext<'_>,
     request: request::UploadLogRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     if request.data.trim().is_empty() {
         return bad_request();
     }
@@ -205,7 +205,7 @@ async fn admission(
     activity: String,
     request: Admission,
 ) -> PlayerResponse {
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let uid = ctx.uid.as_str();
     let action = match request {
         Admission::Create { .. } => Action::CreateTeam,
@@ -226,7 +226,7 @@ async fn admission(
         return json_value(fields);
     }
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
-        let Some(address) = gateway.address(ctx.host) else {
+        let Some(address) = gateway.address(ctx.host()) else {
             return service_unavailable();
         };
         address
@@ -312,7 +312,7 @@ async fn lobby_status(
     action: Action,
     leave: bool,
 ) -> PlayerResponse {
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let uid = ctx.uid.as_str();
     let args = json!({"activityId": activity});
     let fields = match command_fields(state, uid, now, action, args).await {
@@ -363,7 +363,7 @@ async fn status(
     action: Action,
     args: Value,
 ) -> PlayerResponse {
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let uid = ctx.uid.as_str();
     let mut fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
@@ -383,7 +383,7 @@ async fn status(
             .and_then(Value::as_bool)
             .unwrap_or(true)
             || policy.close
-            || state.multiplay.address(ctx.host).is_none();
+            || state.multiplay.address(ctx.host()).is_none();
         return json_ok(
             dtnext_contract::response::multiplay_get_forbidden_status_body(
                 fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),

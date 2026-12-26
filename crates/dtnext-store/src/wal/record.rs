@@ -1,107 +1,98 @@
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{ensure, Context, Result};
+
+use super::frame::{Header, Payload};
 
 #[derive(Debug)]
-pub struct Record {
+pub struct Record<'a> {
     pub seq: u64,
-    pub uid: String,
+    pub uid: &'a str,
     pub op: u16,
-    pub payload: Vec<u8>,
+    pub payload: &'a [u8],
 }
 
 pub struct PendingRecord {
-    pub(super) seq: u64,
-    pub(super) op: u16,
-    pub(super) payload: PendingPayload,
-}
-
-pub(super) enum PendingPayload {
-    Wal {
-        path: Arc<PathBuf>,
-        offset: u64,
-        len: u32,
-        crc: u32,
-    },
-    Owned(Vec<u8>),
+    seq: u64,
+    op: u16,
+    path: Arc<PathBuf>,
+    offset: u64,
+    payload: Payload,
 }
 
 impl PendingRecord {
+    pub(super) fn new(path: &Arc<PathBuf>, start: u64, seq: u64, header: Header) -> Self {
+        Self {
+            seq,
+            op: header.op,
+            path: Arc::clone(path),
+            offset: start + header.prefix_len(),
+            payload: header.payload,
+        }
+    }
+
     pub fn operation(&self) -> u16 {
         self.op
     }
+}
 
-    pub fn owned(seq: u64, op: u16, payload: Vec<u8>) -> Self {
-        Self {
-            seq,
-            op,
-            payload: PendingPayload::Owned(payload),
-        }
+struct SegmentReader<'a> {
+    path: &'a Path,
+    file: File,
+    len: u64,
+}
+
+impl<'a> SegmentReader<'a> {
+    fn open(path: &'a Path) -> Result<Self> {
+        let file = File::open(path).with_context(|| format!("open wal {}", path.display()))?;
+        let len = file.metadata()?.len();
+        Ok(Self { path, file, len })
+    }
+
+    fn read<'b>(&mut self, row: &PendingRecord, buffer: &'b mut Vec<u8>) -> Result<&'b [u8]> {
+        ensure!(
+            row.offset <= self.len && u64::from(row.payload.len) <= self.len - row.offset,
+            "truncated wal {} at seq {}",
+            self.path.display(),
+            row.seq
+        );
+        self.file.seek(SeekFrom::Start(row.offset))?;
+        row.payload.read(&mut self.file, buffer, row.seq)
     }
 }
 
-/// 按玩家基线过滤，物化时只保有一条正文。
-pub fn pending_records<'a>(
-    uid: &'a str,
-    records: &'a [PendingRecord],
-    base: u64,
-) -> impl Iterator<Item = Result<Record>> + 'a {
-    selected_records(uid, records, base, |_| true)
-}
-
-/// Select a result category by its framing before reading or decompressing any player data.
-pub fn selected_records<'a>(
-    uid: &'a str,
-    records: &'a [PendingRecord],
+/// 先按水位和帧类型筛选，再借用同一缓冲逐帧解码。同一玩家的记录按日志顺序排列。
+pub fn visit_pending(
+    uid: &str,
+    records: &[PendingRecord],
     base: u64,
     include: fn(u16) -> bool,
-) -> impl Iterator<Item = Result<Record>> + 'a {
-    let mut current_file: Option<(&'a Path, File, u64)> = None;
-    records
-        .iter()
-        .filter(move |record| record.seq >= base && include(record.op))
-        .map(move |record| {
-            let payload = match &record.payload {
-                PendingPayload::Owned(payload) => payload.clone(),
-                PendingPayload::Wal {
-                    path,
-                    offset,
-                    len,
-                    crc,
-                } => {
-                    if current_file
-                        .as_ref()
-                        .is_none_or(|(open, _, _)| *open != path.as_path())
-                    {
-                        let file = File::open(path.as_path())
-                            .with_context(|| format!("open wal {}", path.display()))?;
-                        let file_len = file.metadata()?.len();
-                        current_file = Some((path.as_path(), file, file_len));
-                    }
-                    let (_, file, file_len) = current_file.as_mut().expect("WAL file opened");
-                    if *offset > *file_len || u64::from(*len) > *file_len - *offset {
-                        bail!("truncated wal {} at seq {}", path.display(), record.seq);
-                    }
-                    let mut payload = vec![0; *len as usize];
-                    file.seek(SeekFrom::Start(*offset))
-                        .and_then(|_| file.read_exact(&mut payload))
-                        .with_context(|| {
-                            format!("read wal {} seq {}", path.display(), record.seq)
-                        })?;
-                    if crc32fast::hash(&payload) != *crc {
-                        bail!("invalid CRC in wal {} seq {}", path.display(), record.seq);
-                    }
-                    payload
-                }
-            };
-            Ok(Record {
-                seq: record.seq,
-                uid: uid.to_owned(),
-                op: record.op,
-                payload,
-            })
-        })
+    mut visit: impl FnMut(Record<'_>) -> Result<()>,
+) -> Result<()> {
+    let mut segment: Option<SegmentReader<'_>> = None;
+    let mut buffer = Vec::new();
+    for row in &records[records.partition_point(|r| r.seq < base)..] {
+        if !include(row.op) {
+            continue;
+        }
+        let path = row.path.as_path();
+        if segment.as_ref().is_none_or(|reader| reader.path != path) {
+            segment = Some(SegmentReader::open(path)?);
+        }
+        let payload = segment
+            .as_mut()
+            .expect("segment is open")
+            .read(row, &mut buffer)
+            .with_context(|| format!("read wal {} seq {}", path.display(), row.seq))?;
+        visit(Record {
+            seq: row.seq,
+            uid,
+            op: row.op,
+            payload,
+        })?;
+    }
+    Ok(())
 }

@@ -20,7 +20,7 @@ pub(crate) async fn get_friend_char_assist_list(
         return bad_request();
     }
     let mut args = json!({"actId": request.act_id, "charId": request.char_id});
-    match assist_list(&ctx.state, player.uid, player.now, &args).await {
+    match assist_list(ctx.state, player.uid, player.now, &args).await {
         Ok(entries) => args["assistList"] = Value::Array(entries),
         Err(response) => return response,
     }
@@ -39,7 +39,7 @@ pub(crate) async fn set_chess_pool_assist(
     let player = ctx.player();
     let now = player.now;
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let lender = &request.assist_uid;
     if lender == uid
         || !state.autochess_uid_is_valid(lender)

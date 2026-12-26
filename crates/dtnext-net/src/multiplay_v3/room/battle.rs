@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rand::{RngCore, rngs::OsRng};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::autochess::codec::{Frame, Writer};
+use crate::autochess::codec::Writer;
+use crate::frame::Frame;
+use crate::multiplay_transport::{send_history, Packet};
 
 use super::super::wire::{self, Message, Settlement};
 use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, seat_token};
@@ -44,7 +47,7 @@ enum Delivery {
 }
 
 impl ScenePlayer {
-    fn send(&self, frame: Frame) -> io::Result<()> {
+    fn send(&self, frame: impl Into<Packet>) -> io::Result<()> {
         if let Some(seat) = &self.seat {
             seat.send(frame)?;
         }
@@ -69,7 +72,7 @@ pub(in crate::multiplay_v3) struct Scene {
     closed: Option<(Instant, i64, u8)>,
     withdrawn: Option<String>,
     next_step: Option<Instant>,
-    history: Vec<Frame>,
+    history: Vec<Arc<Frame>>,
     history_bytes: usize,
     checksums: BTreeMap<i32, (String, u32, i32)>,
     settle_after: Option<Instant>,
@@ -321,9 +324,10 @@ impl Scene {
         }
     }
 
-    fn broadcast(&self, frame: Frame) {
+    fn broadcast(&self, frame: impl Into<Arc<Frame>>) {
+        let frame: Arc<Frame> = frame.into();
         for player in self.players.values() {
-            let _ = player.send(frame.clone());
+            let _ = player.send(Arc::clone(&frame));
         }
     }
 
@@ -350,12 +354,12 @@ impl Scene {
             movements.append(&mut player.pending);
             player.pending_bytes = 0;
         }
-        let frame = wire::step(self.history.len() as u32, STEP_MS, &movements)?;
+        let frame = Arc::new(wire::step(self.history.len() as u32, STEP_MS, &movements)?);
         if self.history_bytes + frame.body.len() > HISTORY_BYTES {
             return Err(wire::invalid());
         }
         self.history_bytes += frame.body.len();
-        self.broadcast(frame.clone());
+        self.broadcast(Arc::clone(&frame));
         self.history.push(frame);
         Ok(())
     }
@@ -387,7 +391,7 @@ impl Scene {
             Message::Step if started => {
                 // Scene steps are produced once by the room clock and shared by both seats.
             }
-            Message::History(seq) if started => Frame::send_history(
+            Message::History(seq) if started => send_history(
                 118, &self.history, seq as usize, HISTORY_BATCH_BYTES, |frame| player.send(frame),
             )?,
             Message::Action(movements)

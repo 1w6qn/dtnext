@@ -37,15 +37,15 @@ async fn sync(ctx: PostContext<'_>, op: AccountSync) -> PlayerResponse {
     let player = ctx.player();
     match ctx.state.social.try_sync(player.uid, player.now, op).await {
         Ok(Some(result)) => return shard_reply(Some(result), player.status),
-        Err(_) => return shard_reply(None, player.status),
+        Err(_) => return service_unavailable(),
         Ok(None) => {}
     }
-    social::social_reconcile(&ctx.state, &ctx.uid, player.now).await;
+    social::social_reconcile(ctx.state, &ctx.uid, player.now).await;
     player.execute(op).await
 }
 
 pub(crate) async fn sync_data(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    let accept_gzip = ctx.accept_gzip;
+    let accept_gzip = ctx.accepts_gzip();
     let phase_now = ctx.clock.phase_time_seconds();
     sync(
         ctx,
@@ -83,7 +83,7 @@ pub(crate) async fn online_loginout(
         let Some(accounts) = &ctx.state.accounts else {
             return service_unavailable();
         };
-        let secret = ctx.loginout_secret.as_ref().and_then(|v| v.to_str().ok());
+        let secret = ctx.headers.get("secret").and_then(|v| v.to_str().ok());
         if !secret.is_some_and(|secret| {
             accounts.notify_game_session(&ctx.uid, secret, &req.token, logout)
         }) {
@@ -105,19 +105,4 @@ pub(crate) async fn admin_get_version(_ctx: PostContext<'_>, _: ()) -> PlayerRes
         env!("CARGO_PKG_VERSION"),
         r#""}"#
     ))
-}
-
-pub(crate) fn is_account_capture_path(path: &str) -> bool {
-    dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
-        .and_then(|endpoint| endpoint.post_route())
-        .is_some_and(is_account_handler)
-}
-
-pub(in crate::server) fn is_account_handler(post: PostRoute) -> bool {
-    use dtnext_contract::handler::Account::*;
-    matches!(
-        post,
-        PostRoute::Sdk(_)
-            | PostRoute::Account(CaptchaRegister | Login | OnlineLoginout | OnlinePing)
-    )
 }

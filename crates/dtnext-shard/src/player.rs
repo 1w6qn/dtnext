@@ -110,7 +110,7 @@ impl PlayerWorker {
     }
 
     pub(super) fn publish_request(&mut self, candidate: Self) {
-        self.publish_state(candidate.player);
+        self.player = candidate.player;
         self.sent_server_notice = candidate.sent_server_notice;
         self.account_squads = candidate.account_squads;
         self.sync_cache = candidate.sync_cache;

@@ -2,12 +2,11 @@ use std::io::{self, Cursor};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use tokio::io::AsyncRead;
 
 use super::room::{Card, Member, Room, Scene};
-use crate::autochess::codec::{self, wire_requests, Frame, Reader, SceneInfo, Writer};
+use crate::autochess::codec::{self, wire_requests, Reader, SceneInfo, Writer};
+use crate::frame::Frame;
 
-const MAX_FRAME: usize = 256 * 1024;
 const MAX_MOVES: usize = 64;
 
 pub(super) fn invalid() -> io::Error {
@@ -100,7 +99,7 @@ fn decode_stats(text: &str) -> Option<Value> {
 }
 
 impl Message {
-    fn decode(frame: Frame, verify2: bool) -> io::Result<Self> {
+    pub(super) fn decode(frame: Frame, verify2: bool) -> io::Result<Self> {
         let mut input = Reader::new(&frame.body);
         let string = |input: &mut Reader<'_>| input.read_string2().map(str::to_owned);
         let message = match frame.message_id {
@@ -182,13 +181,6 @@ fn read_mark(body: Vec<u8>) -> io::Result<Vec<u8>> {
     }
     bytes.finish()?;
     Ok(body)
-}
-
-pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin), verify2: bool) -> io::Result<Option<Message>> {
-    codec::read_frame(reader, MAX_FRAME)
-        .await?
-        .map(|frame| Message::decode(frame, verify2))
-        .transpose()
 }
 
 pub(super) fn number(message_id: u32, value: u8) -> Frame {

@@ -86,7 +86,7 @@ pub use save_import::{preview_new_import, SaveImportError};
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -273,15 +273,9 @@ struct ShardWorker {
     resources: Arc<resources::ShardResources>,
     shop_free_cash: bool,
     purchase_restrictions: Arc<PurchaseRestrictions>,
-    max_players: usize,
+    residency: resident::Residency,
     players: HashMap<String, PlayerWorker>,
     social_directory: Arc<SocialDirectory>,
-    max_hot_players: usize,
-    hot_players: HashSet<String>,
-    hot_order: std::collections::BTreeSet<u64>,
-    resident_order: std::collections::BTreeMap<u64, String>,
-    /// 单调递增的访问序号，用于 LRU 淘汰。
-    access_seq: u64,
     /// 无持久化的分片用这个计数器给合成随机种子提供"序号"（有 WAL 时用记录序号）。
     synthesis_seq: u64,
     /// 以启动配置为准，存储关闭或不可用时不能退回内存提交。
@@ -305,7 +299,7 @@ impl ShardWorker {
             if let Err(error) = resources.checkin_totals.load(shard_id, store) {
                 tracing::error!(shard_id, %error, "load check-in activity counters failed");
             }
-        } else if settings.log_dir.is_none() {
+        } else if settings.memory_only {
             resources.checkin_totals.init_memory(shard_id);
         }
         let snapshot_interval = if settings.snapshot_interval_ms > 0 {
@@ -317,16 +311,11 @@ impl ShardWorker {
             shard_id,
             seed,
             resources,
-            max_players: settings.max_players,
+            residency: resident::Residency::new(settings.max_players, settings.max_hot_players),
             players: HashMap::new(),
             social_directory,
-            max_hot_players: settings.max_hot_players,
-            hot_players: HashSet::new(),
-            hot_order: std::collections::BTreeSet::new(),
-            resident_order: std::collections::BTreeMap::new(),
-            access_seq: 0,
             synthesis_seq: 0,
-            memory_only: settings.log_dir.is_none(),
+            memory_only: settings.memory_only,
             store,
             snapshot_interval,
             shop_free_cash: settings.shop_free_cash,

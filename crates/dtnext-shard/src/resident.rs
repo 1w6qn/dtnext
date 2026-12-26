@@ -1,4 +1,49 @@
 use crate::*;
+use std::collections::BTreeMap;
+
+/// 热玩家是常驻玩家中最近访问的一段。两份顺序共用访问序号，UID 只索引一次。
+pub(super) struct Residency {
+    limit: usize,
+    hot_limit: usize,
+    clock: u64,
+    residents: BTreeMap<u64, String>,
+    hot: BTreeSet<u64>,
+}
+
+impl Residency {
+    pub(super) fn new(limit: usize, hot_limit: usize) -> Self {
+        Self {
+            limit,
+            hot_limit,
+            clock: 0,
+            residents: BTreeMap::new(),
+            hot: BTreeSet::new(),
+        }
+    }
+
+    fn touch(&mut self, uid: &str, last_used: &mut u64) -> Option<&str> {
+        if *last_used != 0 && *last_used == self.clock {
+            return None;
+        }
+        let indexed = self
+            .residents
+            .remove(last_used)
+            .unwrap_or_else(|| uid.to_owned());
+        self.clock += 1;
+        self.residents.insert(self.clock, indexed);
+        let previous = std::mem::replace(last_used, self.clock);
+        if self.hot_limit == 0 {
+            return None;
+        }
+        self.hot.remove(&previous);
+        self.hot.insert(self.clock);
+        if self.hot.len() <= self.hot_limit {
+            return None;
+        }
+        let cold = self.hot.pop_first().expect("over hot limit");
+        Some(&self.residents[&cold])
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct InMemoryShardFull {
@@ -8,8 +53,11 @@ pub(super) struct InMemoryShardFull {
 
 impl std::fmt::Display for InMemoryShardFull {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "内存分片 {} 已达 {} 名玩家上限，请调高 max_players_per_shard 或配置 log_dir",
-            self.shard, self.limit)
+        write!(
+            f,
+            "内存分片 {} 已达 {} 名玩家上限，请调高 max_players_per_shard 或配置 log_dir",
+            self.shard, self.limit
+        )
     }
 }
 
@@ -20,7 +68,11 @@ impl ShardWorker {
         self.known_player_timed(uid, None)
     }
 
-    pub(super) fn known_player_timed(&self, uid: &str, database: Option<&mut ReadPhase>) -> Result<bool> {
+    pub(super) fn known_player_timed(
+        &self,
+        uid: &str,
+        database: Option<&mut ReadPhase>,
+    ) -> Result<bool> {
         if self.players.contains_key(uid) {
             return Ok(true);
         }
@@ -30,12 +82,15 @@ impl ShardWorker {
         }
     }
 
-    /// 取玩家；不存在则从状态库或种子物化，并重放尾部 WAL。
     pub(super) fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.player_mut_timed(uid, None)
     }
 
-    pub(super) fn player_mut_timed(&mut self, uid: &str, database: Option<&mut ReadPhase>) -> Result<&mut PlayerWorker> {
+    pub(super) fn player_mut_timed(
+        &mut self,
+        uid: &str,
+        database: Option<&mut ReadPhase>,
+    ) -> Result<&mut PlayerWorker> {
         if self.players.contains_key(uid) {
             return Ok(self.touch_player(uid));
         }
@@ -47,7 +102,9 @@ impl ShardWorker {
             None => {
                 let mut state = self.seed.instantiate();
                 let repair = dtnext_rules::save_repair::prepare(
-                    &mut state, self.resources.package.as_deref(), uid,
+                    &mut state,
+                    self.resources.package.as_deref(),
+                    uid,
                 )?;
                 repair.apply(&mut state)?;
                 state.clear_dirty();
@@ -58,25 +115,33 @@ impl ShardWorker {
     }
 
     pub(super) fn reserve_player_room(&mut self) -> Result<()> {
-        if self.players.len() < self.max_players {
+        if self.players.len() < self.residency.limit {
             return Ok(());
         }
         let store = self.store.as_mut().ok_or(InMemoryShardFull {
             shard: self.shard_id,
-            limit: self.max_players,
+            limit: self.residency.limit,
         })?;
-        let (&seq, uid) = self.resident_order.first_key_value().expect("full shard has a resident");
-        store.save_evicted(uid, &self.players[uid].player)
+        let (&seq, uid) = self
+            .residency
+            .residents
+            .first_key_value()
+            .expect("full shard has a resident");
+        store
+            .save_evicted(uid, &self.players[uid].player)
             .with_context(|| format!("save evicted player {uid}"))?;
         self.players.remove(uid);
-        self.hot_order.remove(&seq);
-        self.hot_players.remove(uid);
+        self.residency.hot.remove(&seq);
         tracing::debug!(%uid, players = self.players.len(), "evict player state");
-        self.resident_order.remove(&seq);
+        self.residency.residents.remove(&seq);
         Ok(())
     }
 
-    pub(super) fn insert_resident(&mut self, uid: &str, mut state: PlayerState) -> &mut PlayerWorker {
+    pub(super) fn insert_resident(
+        &mut self,
+        uid: &str,
+        mut state: PlayerState,
+    ) -> &mut PlayerWorker {
         self.social_directory.observe_name(
             self.shard_id,
             uid,
@@ -89,43 +154,14 @@ impl ShardWorker {
         self.touch_player(uid)
     }
 
-    fn make_hot_player_room(&mut self, uid: &str) -> bool {
-        if self.max_hot_players == 0 || self.hot_players.contains(uid) {
-            return false;
-        }
-        if self.hot_players.len() >= self.max_hot_players {
-            let seq = self.hot_order.pop_first().expect("hot player limit requires a victim");
-            let victim = &self.resident_order[&seq];
-            self.hot_players.remove(victim);
+    fn touch_player(&mut self, uid: &str) -> &mut PlayerWorker {
+        let player = self.players.get_mut(uid).expect("resident player");
+        if let Some(cold) = self.residency.touch(uid, &mut player.last_used) {
             self.players
-                .get_mut(victim)
+                .get_mut(cold)
                 .expect("hot player must be resident")
                 .compact_memory();
         }
-        true
-    }
-
-    fn touch_player(&mut self, uid: &str) -> &mut PlayerWorker {
-        let promote = self.make_hot_player_room(uid);
-        if promote {
-            self.hot_players.insert(uid.to_owned());
-        }
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let old_seq = player.last_used;
-        if !promote && old_seq != 0 && old_seq == self.access_seq {
-            return player;
-        }
-        self.access_seq += 1;
-        let indexed_uid = self.resident_order.remove(&old_seq).unwrap_or_else(|| uid.to_owned());
-        self.resident_order.insert(self.access_seq, indexed_uid);
-        if self.hot_players.contains(uid) {
-            self.hot_order.remove(&old_seq);
-            self.hot_order.insert(self.access_seq);
-        }
-        player.last_used = self.access_seq;
-        player
+        self.players.get_mut(uid).expect("resident player")
     }
 }

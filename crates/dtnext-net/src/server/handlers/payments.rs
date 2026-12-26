@@ -40,10 +40,10 @@ async fn create(
     match (channel, request_id) {
         (Some(channel), Some(request_id)) => {
             return external_pay::create_native(
-                &ctx.state,
+                ctx.state,
                 now,
                 &ctx.uid,
-                ctx.external_headers.as_ref().expect("payment headers"),
+                ctx.headers,
                 version,
                 store_id,
                 good_id,
@@ -77,10 +77,10 @@ pub(crate) async fn appstore_unavailable(_ctx: PostContext<'_>, _: ()) -> Player
 
 pub(crate) async fn external_create(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     external_pay::authenticated(
-        &ctx.state,
-        ctx.clock.server_time_seconds(),
+        ctx.state,
+        ctx.now,
         &ctx.uid,
-        ctx.external_headers.as_ref().expect("payment headers"),
+        ctx.headers,
         &body,
         true,
     )
@@ -89,10 +89,10 @@ pub(crate) async fn external_create(ctx: PostContext<'_>, body: Bytes) -> Player
 
 pub(crate) async fn external_status(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     external_pay::authenticated(
-        &ctx.state,
-        ctx.clock.server_time_seconds(),
+        ctx.state,
+        ctx.now,
         &ctx.uid,
-        ctx.external_headers.as_ref().expect("payment headers"),
+        ctx.headers,
         &body,
         false,
     )
@@ -101,10 +101,10 @@ pub(crate) async fn external_status(ctx: PostContext<'_>, body: Bytes) -> Player
 
 pub(crate) async fn notify_wechat(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     external_pay::notification(
-        &ctx.state,
-        ctx.clock.server_time_seconds(),
+        ctx.state,
+        ctx.now,
         "wechat",
-        ctx.external_headers.as_ref().expect("payment headers"),
+        ctx.headers,
         &body,
     )
     .await
@@ -112,10 +112,10 @@ pub(crate) async fn notify_wechat(ctx: PostContext<'_>, body: Bytes) -> PlayerRe
 
 pub(crate) async fn notify_alipay(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     external_pay::notification(
-        &ctx.state,
-        ctx.clock.server_time_seconds(),
+        ctx.state,
+        ctx.now,
         "alipay",
-        ctx.external_headers.as_ref().expect("payment headers"),
+        ctx.headers,
         &body,
     )
     .await

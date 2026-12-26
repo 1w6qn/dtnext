@@ -9,13 +9,12 @@ use dtnext_rules::multiplay::Squad;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::io::AsyncRead;
 
 use crate::autochess::codec::{self, wire_requests, Reader, Writer};
 
-pub(super) use crate::autochess::codec::{Frame, SceneInfo};
+pub(super) use crate::autochess::codec::SceneInfo;
+pub(super) use crate::frame::Frame;
 
-const MAX_FRAME: usize = 256 * 1024;
 const MAX_ACTIONS: usize = 64;
 
 wire_requests! {
@@ -50,7 +49,7 @@ wire_requests! {
 pub(super) use dtnext_match::Settlement;
 
 impl Message {
-    fn decode(frame: Frame) -> io::Result<Self> {
+    pub(super) fn decode(frame: Frame) -> io::Result<Self> {
         let mut input = Reader::new(&frame.body);
         let message = match frame.message_id {
             1 => {
@@ -104,13 +103,6 @@ pub(super) fn bound_action(mut raw: Vec<u8>, position: i32) -> Option<Vec<u8>> {
 fn decode_stats(encoded: &str) -> Option<Value> {
     let compressed = STANDARD.decode(encoded).ok()?;
     codec::read_battle_stats(ZlibDecoder::new(compressed.as_slice()))
-}
-
-pub(super) async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<Message>> {
-    codec::read_frame(reader, MAX_FRAME)
-        .await?
-        .map(Message::decode)
-        .transpose()
 }
 
 pub(super) fn heartbeat(body: Vec<u8>) -> Frame {

@@ -49,8 +49,8 @@ pub(crate) async fn refresh(
     req: request::InvitedRefreshRequest,
 ) -> PlayerResponse {
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
-    let now = ctx.clock.server_time_seconds();
+    let state = ctx.state;
+    let now = ctx.now;
     match classify(state, req.invite_type.as_deref(), req.invite_id.as_deref())
         .unwrap_or(Mode::Other)
     {
@@ -69,7 +69,7 @@ pub(crate) async fn refresh(
             )
             .await
         }
-        Mode::ArkHub => arkhub::refresh_invites(state, uid, ctx.clock).await,
+        Mode::ArkHub => arkhub::refresh_invites(state, uid, now).await,
         Mode::MultiplayV3(id) => multiplay_v3::refresh_invites(state, uid, id, now).await,
         Mode::Other => json_ok(response::invite_refresh_list_body(EMPTY_DELTA)),
     }
@@ -77,7 +77,7 @@ pub(crate) async fn refresh(
 
 pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> PlayerResponse {
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let Some(target) = req
         .to_uid
         .as_deref()
@@ -92,7 +92,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
     ) else {
         return bad_request();
     };
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let is_friend = || state.social.read(|social| social.has_friend(uid, target));
     match mode {
         Mode::AutoChess(id) if is_friend() => {
@@ -113,7 +113,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
             };
             team_quest::send(state, uid, now, id, command, ctx.endpoint.status).await
         }
-        Mode::ArkHub => arkhub::send_invite(state, uid, Some(target), ctx.clock).await,
+        Mode::ArkHub => arkhub::send_invite(state, uid, Some(target), now).await,
         Mode::MultiplayV3(id) => multiplay_v3::send_invite(state, uid, id, Some(target), now).await,
         Mode::AutoChess(_) | Mode::Other => json_ok(response::invite_send_body(3, EMPTY_DELTA)),
     }
@@ -124,7 +124,7 @@ pub(crate) async fn process(
     req: request::ProcessInviteRequest,
 ) -> PlayerResponse {
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let (Some(from), Some(index), Some(operate)) =
         (req.from_uid.as_deref(), req.from_idx, req.operate)
     else {
@@ -144,7 +144,7 @@ pub(crate) async fn process(
     ) else {
         return bad_request();
     };
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let can_accept = || operate == 0 || state.social.read(|social| social.has_friend(uid, from));
     match mode {
         Mode::AutoChess(id) => {
@@ -170,7 +170,7 @@ pub(crate) async fn process(
             };
             team_quest::send(state, uid, now, id, command, ctx.endpoint.status).await
         }
-        Mode::ArkHub => arkhub::process_invite(state, uid, req, ctx.clock).await,
+        Mode::ArkHub => arkhub::process_invite(state, uid, req, now).await,
         Mode::MultiplayV3(id) => multiplay_v3::process_invite(state, uid, id, &req, now).await,
         Mode::Other => json_ok(response::invite_process_body(2, EMPTY_DELTA)),
     }
@@ -181,8 +181,8 @@ pub(crate) async fn switch_accept(
     req: request::InvitedSettingRequest,
 ) -> PlayerResponse {
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
-    let now = ctx.clock.server_time_seconds();
+    let state = ctx.state;
+    let now = ctx.now;
     let invite_type = match classify(state, req.invite_type.as_deref(), req.invite_id.as_deref())
         .unwrap_or(Mode::Other)
     {

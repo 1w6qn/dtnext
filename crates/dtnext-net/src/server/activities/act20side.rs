@@ -29,7 +29,7 @@ pub(crate) async fn judge(
     let player = ctx.player();
     let activity_id = req.activity_id;
     let candidates =
-        exhibition_candidates(&ctx.state, &ctx.uid, &activity_id, player.now).await;
+        exhibition_candidates(ctx.state, &ctx.uid, &activity_id, player.now).await;
     player
         .execute(Act20SideCommand::Judge {
             activity_id,
@@ -42,9 +42,9 @@ pub(crate) async fn pick(
     ctx: PostContext<'_>,
     req: request::CarExhibitionPickRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let out = send_to_shard(
-        &ctx.state,
+        ctx.state,
         &ctx.uid,
         now,
         Act20SideCommand::Pick {
@@ -54,7 +54,7 @@ pub(crate) async fn pick(
     )
     .await;
     if out.as_ref().is_some_and(Result::is_ok)
-        && social::social_drain(&ctx.state, &ctx.uid, now)
+        && social::social_drain(ctx.state, &ctx.uid, now)
             .await
             .is_err()
     {

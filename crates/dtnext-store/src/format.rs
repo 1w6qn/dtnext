@@ -5,8 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Backend {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
     Redb,
     Sqlite,
 }
@@ -18,7 +18,30 @@ impl Backend {
         }
     }
 
-    fn validate_schema(self, path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
+    pub fn validate_directory(self, dir: &Path, check: &dyn Fn(&str) -> Result<()>) -> Result<()> {
+        if let Some(found) = inspect_directory(dir, Some(check))? {
+            ensure!(
+                found == self,
+                "expected {self:?}, found {found:?} in {}",
+                dir.display()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn open_directory(self, dir: &Path, cache_bytes: usize) -> Result<crate::PlayerStore> {
+        let path = dir.join(self.filename());
+        match self {
+            Self::Redb => crate::PlayerStore::redb(&path, cache_bytes),
+            Self::Sqlite => crate::PlayerStore::sqlite(&path, cache_bytes),
+        }
+    }
+
+    fn validate_schema(
+        self,
+        path: &Path,
+        check: Option<&dyn Fn(&str) -> Result<()>>,
+    ) -> Result<()> {
         match self {
             Self::Redb => crate::redb::validate_schema(path, check),
             Self::Sqlite => crate::sqlite::validate_schema(path, check),
@@ -119,16 +142,18 @@ pub(crate) fn publish(path: &Path, backend: Backend) -> Result<()> {
 
 /// 新分片可以没有基线，但不接受孤立的日志。
 pub fn validate_player_store_directory(dir: &Path) -> Result<()> {
-    validate_player_store_owners(dir, None)
+    inspect_directory(dir, None).map(|_| ())
 }
 
-/// 在只读预检中同时核对可见玩家的分片归属；修复后的完整目录另由分片层校验。
-pub fn validate_player_store_owners(dir: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
-    inspect_directory(dir, check).map(|_| ())
-}
-
-fn inspect_directory(dir: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<Option<Backend>> {
-    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+fn inspect_directory(
+    dir: &Path,
+    check: Option<&dyn Fn(&str) -> Result<()>>,
+) -> Result<Option<Backend>> {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
     let backend = match (
         preflight(&dir.join(crate::PLAYER_DB_FILE), Backend::Redb)?,
         preflight(&dir.join(crate::SQLITE_SHARD_FILE), Backend::Sqlite)?,

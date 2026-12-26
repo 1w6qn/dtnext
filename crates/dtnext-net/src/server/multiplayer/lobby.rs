@@ -113,19 +113,19 @@ impl Lobby {
     pub(super) async fn handle(
         self, ctx: &PostContext<'_>, activity: &str, request: Request,
     ) -> PlayerResponse {
-        let state = ctx.state.as_ref();
+        let state = ctx.state;
         let uid = ctx.uid.as_str();
-        let now = ctx.clock.server_time_seconds();
+        let now = ctx.now;
         let gateway = &state.multiplay_v3;
         let mut args = json!({"activityId": activity});
         let (v3, verify2, destination) = match request {
             Request::Create => {
-                let Some(host) = gateway.address(ctx.host) else { return service_unavailable() };
+                let Some(host) = gateway.address(ctx.host()) else { return service_unavailable() };
                 (V3::CreateTeam, Verify2::CreateTeam, Destination::Create(host))
             }
             Request::Join(team) => (V3::JoinTeam, Verify2::JoinTeam, Destination::Join(team)),
             Request::Match(option) => {
-                let Some(host) = gateway.address(ctx.host) else { return service_unavailable() };
+                let Some(host) = gateway.address(ctx.host()) else { return service_unavailable() };
                 args["option"] = option;
                 (V3::StartMatch, Verify2::StartMatch, Destination::Match(host))
             }

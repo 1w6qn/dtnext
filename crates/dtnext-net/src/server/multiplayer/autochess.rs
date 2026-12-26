@@ -33,7 +33,7 @@ pub(crate) async fn get_friend_char_assist_list(
     ctx: PostContext<'_>,
     request: request::AutoChessGetFriendAssistListRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     if request.char_id.is_empty() {
         return bad_request();
     }
@@ -42,7 +42,7 @@ pub(crate) async fn get_friend_char_assist_list(
         "charId": request.char_id,
         "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
     });
-    let entries = match assist_list(ctx.state.as_ref(), ctx.uid.as_str(), now, &lookup).await {
+    let entries = match assist_list(ctx.state, ctx.uid.as_str(), now, &lookup).await {
         Ok(entries) => entries,
         Err(response) => return response,
     };
@@ -55,9 +55,9 @@ pub(crate) async fn set_chess_pool_assist(
     ctx: PostContext<'_>,
     request: request::AutoChessSetFriendAssistRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
+    let now = ctx.now;
     let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
+    let state = ctx.state;
     let lender = &request.assist_uid;
     let system_chess_id = system_assist_chess_id(lender);
     let system = system_chess_id.is_some();
@@ -104,11 +104,11 @@ async fn execute(
 ) -> PlayerResponse {
     match action {
         "syncInfo" | "queryMatch" => {
-            args["serverAddress"] = json!(ctx.state.autochess_address(ctx.host))
+            args["serverAddress"] = json!(ctx.state.autochess_address(ctx.host()))
         }
         // 组队和重连须下发本实例地址，不能沿用房主或重启前的地址。
         "createTeam" | "joinTeam" | "startMatch" | "getSceneInfo" => {
-            let Some(address) = ctx.state.autochess_address(ctx.host) else {
+            let Some(address) = ctx.state.autochess_address(ctx.host()) else {
                 return service_unavailable();
             };
             args["serverAddress"] = json!(address);
@@ -122,7 +122,7 @@ async fn execute(
         args["releaseHint"] = json!(ctx.state.observed_build(&ctx.uid));
     }
     args["phaseNow"] = json!(ctx.clock.phase_time_seconds());
-    let out = send_to_shard(&ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
+    let out = send_to_shard(ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
     shard_reply(out, 200)
 }
 

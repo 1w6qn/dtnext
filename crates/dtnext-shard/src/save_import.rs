@@ -2,6 +2,7 @@ use anyhow::ensure;
 use dtnext_ops::control::{SaveImport, SaveImportMode};
 use serde_json::Value;
 
+use crate::partition_wal::{player_from_partitions, EncodedSnapshot};
 use crate::{PlayerState, ShardWorker};
 
 pub enum SaveImportError {
@@ -51,15 +52,13 @@ impl ShardWorker {
         let mut state =
             dtnext_rules::save_template_with_shop_tables(template, package, shop, event_shop, now)?;
         let repaired = dtnext_rules::save_repair::initial_snapshot(&mut state, package, uid)?;
-        // Build the same validated receipt as an ordinary import. Only publish
-        // its exact materialized candidate after the synchronous WAL append succeeds.
-        let snapshot = super::partition_wal::EncodedSnapshot::new(repaired.snapshot)?;
+        let snapshot = EncodedSnapshot::new(repaired.snapshot)?;
         let candidate = snapshot.player()?;
         self.reserve_player_room()?;
         self.store
             .as_mut()
             .expect("persistent store")
-            .append_prepared_template(uid, snapshot)?;
+            .install_snapshot(uid, snapshot, true)?;
         self.insert_resident(uid, candidate);
         Ok(true)
     }
@@ -146,8 +145,7 @@ impl ShardWorker {
 
         let _replacement = self.resources.begin_save_replace(uid).map_err(Conflict)?;
         if let Some(player) = self.players.get_mut(uid) {
-            // This comparison and the WAL replacement happen inside the same shard
-            // turn. A version counter alone may repeat after reloading/eviction.
+            // 同一分片轮次内核对内容并替换，逐出重载后版本号可能重复。
             if matches!(mode, SaveImportMode::ReplaceGuarded(_)) || result.origin.is_some() {
                 let previous = snapshot(&mut player.player)?;
                 verify_origin(&result, Some(&previous))?;
@@ -156,18 +154,17 @@ impl ShardWorker {
                         return Err(Conflict("本地存档已发生变化，请重新预览后确认"));
                     }
                 }
-            }
-            if result.origin.is_some() {
-                let previous = snapshot(&mut player.player)?;
-                dtnext_rules::mail::preserve_local_archive(&mut state, &previous)
-                    .map_err(|_| Invalid("本地邮件夹记录无法安全合并"))?;
+                if result.origin.is_some() {
+                    dtnext_rules::mail::preserve_local_archive(&mut state, &previous)
+                        .map_err(|_| Invalid("本地邮件夹记录无法安全合并"))?;
+                }
             }
             state.prepare_replacement_delta(&player.player)?;
         }
         self.store
             .as_mut()
             .expect("persistent store")
-            .append_save_import(uid, state.storage_bytes(), existed)?;
+            .install_snapshot(uid, EncodedSnapshot::from_player(&state)?, existed)?;
         self.social_directory.observe_name(
             self.shard_id,
             uid,
@@ -270,8 +267,9 @@ fn prepare_candidate(
     let level = status.get("level").and_then(Value::as_i64);
     status.insert("uid".into(), Value::String(uid.to_owned()));
     save.remove(dtnext_state::EXT_PARTITION);
+    let parts = std::mem::take(save);
     let prepare = || -> anyhow::Result<PlayerState> {
-        let mut state = PlayerState::from_save_shared(serde_json::to_vec(&input)?.into())?;
+        let mut state = player_from_partitions(parts)?;
         let repair = dtnext_rules::save_repair::prepare(&mut state, package, uid)?;
         repair.apply(&mut state)?;
         Ok(state)

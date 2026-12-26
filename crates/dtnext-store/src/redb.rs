@@ -3,9 +3,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use redb::{Database, DatabaseError, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
-use crate::{AuxStore, player::SnapshotDurability};
-
-use super::{decode_seq, PlayerSnapshot, FORMAT_VALUE};
+use super::{
+    codec, decode_seq,
+    player::{EncodedSnapshot, SnapshotDurability, WriteBatch, WriteTransaction},
+    PlayerSnapshot, FORMAT_VALUE,
+};
 
 pub const PLAYER_DB_FILE: &str = "state.redb";
 
@@ -17,7 +19,8 @@ const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_met
 /// 非玩家数据（订单/社交/邮件…）。
 pub(super) const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
 
-const SEP: u8 = 0x1f;
+const MAX_LOCAL_BYTES: usize = 8 * 1024 * 1024;
+const SEP: char = '\x1f';
 const FORMAT_KEY: &str = "player_store_format";
 
 pub(crate) fn validate_schema(path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
@@ -60,7 +63,7 @@ fn player_seq(tx: &redb::ReadTransaction, uid: &str) -> Result<Option<u64>> {
 fn part_key(uid: &str, partition: &str) -> String {
     let mut key = String::with_capacity(uid.len() + 1 + partition.len());
     key.push_str(uid);
-    key.push(SEP as char);
+    key.push(SEP);
     key.push_str(partition);
     key
 }
@@ -113,10 +116,30 @@ impl<'a> PlayerSnapshotReader<'a> {
             .context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
         let txn = db.begin_read()?;
         validate_partition_format(&txn)?;
-        let Some(seq) = player_seq(&txn, uid)? else {
+        Self::from_transaction(&txn, uid)
+    }
+
+    fn from_transaction(tx: &redb::ReadTransaction, uid: &'a str) -> Result<Option<Self>> {
+        let Some(seq) = player_seq(tx, uid)? else {
             return Ok(None);
         };
-        Ok(Some(Self { uid, seq, table: txn.open_table(PARTS)? }))
+        Ok(Some(Self {
+            uid,
+            seq,
+            table: tx.open_table(PARTS)?,
+        }))
+    }
+
+    fn scan(&self, mut visit: impl FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {
+        let prefix = part_key(self.uid, "");
+        for row in self.table.range::<&str>(prefix.as_str()..)? {
+            let (key, value) = row?;
+            let Some(name) = key.value().strip_prefix(prefix.as_str()) else {
+                break;
+            };
+            visit(name, value.value())?;
+        }
+        Ok(())
     }
 
     pub fn partition(&self, name: &str) -> Result<SnapshotPartition> {
@@ -124,11 +147,10 @@ impl<'a> PlayerSnapshotReader<'a> {
         let Some(row) = self.table.get(key.as_str())? else {
             return Ok(SnapshotPartition::Missing);
         };
-        if row.value().len() > 8 * 1024 * 1024 {
+        if row.value().len() > MAX_LOCAL_BYTES {
             return Ok(SnapshotPartition::TooLarge);
         }
-        let json = crate::codec::decode(name, row.value())
-            .with_context(|| format!("decode player partition {name}"))?;
+        let json = codec::decode(name, row.value())?;
         Ok(SnapshotPartition::Json(json))
     }
 }
@@ -137,7 +159,7 @@ pub fn read_player_snapshot(
     path: &Path,
     uid: &str,
     requested: &[&str],
-) -> Result<Option<crate::PlayerSnapshot>> {
+) -> Result<Option<PlayerSnapshot>> {
     let Some(reader) = PlayerSnapshotReader::open(path, uid)? else {
         return Ok(None);
     };
@@ -153,7 +175,7 @@ pub fn read_player_snapshot(
 }
 
 pub(super) struct RedbPlayer {
-    pub(super) aux: AuxStore,
+    db: Database,
 }
 
 impl RedbPlayer {
@@ -175,13 +197,11 @@ impl RedbPlayer {
             crate::format::publish(path, crate::format::Backend::Redb)?;
             db
         };
-        Ok(Self {
-            aux: AuxStore { db },
-        })
+        Ok(Self { db })
     }
 
     pub fn player_ids(&self) -> Result<Vec<String>> {
-        let txn = self.aux.db.begin_read()?;
+        let txn = self.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
         let mut ids = Vec::new();
         for item in table.iter()? {
@@ -192,7 +212,7 @@ impl RedbPlayer {
     }
 
     pub fn max_player_seq(&self) -> Result<u64> {
-        let txn = self.aux.db.begin_read()?;
+        let txn = self.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
         let mut max = 0;
         for item in table.iter()? {
@@ -203,87 +223,114 @@ impl RedbPlayer {
     }
 
     pub fn has_player(&self, uid: &str) -> Result<bool> {
-        let txn = self.aux.db.begin_read()?;
+        let txn = self.db.begin_read()?;
         Ok(player_seq(&txn, uid)?.is_some())
     }
 
-    pub fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
-        let txn = self.aux.db.begin_read()?;
-        let Some(base_seq) = player_seq(&txn, uid)? else {
+    pub(super) fn partition_keys(&self, uid: &str) -> Result<Vec<String>> {
+        let txn = self.db.begin_read()?;
+        let mut keys = Vec::new();
+        if let Some(reader) = PlayerSnapshotReader::from_transaction(&txn, uid)? {
+            reader.scan(|name, _| {
+                keys.push(name.to_owned());
+                Ok(())
+            })?;
+        }
+        Ok(keys)
+    }
+
+    pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
+        let txn = self.db.begin_read()?;
+        let Some(reader) = PlayerSnapshotReader::from_transaction(&txn, uid)? else {
             return Ok(None);
         };
-        let parts = txn.open_table(PARTS)?;
-        let prefix = part_key(uid, "");
-        let mut out = Vec::new();
-        for item in parts.range::<&str>(prefix.as_str()..)? {
-            let (key, value) = item?;
-            let key = key.value();
-            let Some(rest) = key.strip_prefix(prefix.as_str()) else {
-                break;
-            };
-            let json = crate::codec::decode(rest, value.value())
-                .with_context(|| format!("decode player partition {rest}"))?;
-            out.push((rest.to_owned(), json));
-        }
-        Ok(Some((base_seq, out)))
-    }
-
-    pub(super) fn save_player(
-        &self,
-        uid: &str,
-        base_seq: u64,
-        parts: &[(&str, Vec<u8>)],
-        removed: &[String],
-        aux: &[(String, Vec<u8>)],
-        durability: SnapshotDurability,
-    ) -> Result<()> {
-        let mut txn = self.aux.db.begin_write()?;
-        txn.set_durability(match durability {
-            SnapshotDurability::OnCheckpoint => Durability::None,
-            SnapshotDurability::Immediate => Durability::Immediate,
+        let mut parts = Vec::new();
+        reader.scan(|name, value| {
+            parts.push(codec::decode_part(name, value)?);
+            Ok(())
         })?;
-        if !parts.is_empty() || !removed.is_empty() {
-            let mut table = txn.open_table(PARTS)?;
-            for (name, bytes) in parts {
-                table.insert(part_key(uid, name).as_str(), bytes.as_slice())?;
-            }
-            for name in removed {
-                table.remove(part_key(uid, name).as_str())?;
-            }
-            let mut meta = txn.open_table(PLAYER_META)?;
-            meta.insert(uid, base_seq.to_le_bytes().as_slice())?;
+        Ok(Some((reader.seq, parts)))
+    }
+
+    pub(super) fn commit<K: AsRef<str>, V: AsRef<[u8]>>(
+        &self,
+        batch: WriteBatch<'_, K, V>,
+    ) -> Result<()> {
+        commit(&self.db, batch)
+    }
+
+    pub(super) fn compact(&mut self) -> Result<bool> {
+        Ok(self.db.compact()?)
+    }
+
+    pub(super) fn meta_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        get(&self.db, SHARD_META, key)
+    }
+
+    pub(super) fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        get(&self.db, AUX, key)
+    }
+}
+
+pub(super) fn commit<K: AsRef<str>, V: AsRef<[u8]>>(
+    db: &Database,
+    batch: WriteBatch<'_, K, V>,
+) -> Result<()> {
+    let mut tx = db.begin_write()?;
+    tx.set_durability(match batch.durability() {
+        SnapshotDurability::OnCheckpoint => Durability::None,
+        SnapshotDurability::Immediate => Durability::Immediate,
+    })?;
+    batch.apply(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+impl WriteTransaction for redb::WriteTransaction {
+    fn snapshot(&self, player: &EncodedSnapshot<'_>) -> Result<()> {
+        let mut table = self.open_table(PARTS)?;
+        let mut key = part_key(player.uid, "");
+        let prefix_len = key.len();
+        for (name, bytes) in &player.parts {
+            key.truncate(prefix_len);
+            key.push_str(name);
+            table.insert(key.as_str(), bytes.as_slice())?;
         }
-        if !aux.is_empty() {
-            let mut table = txn.open_table(AUX)?;
-            for (key, value) in aux {
-                table.insert(key.as_str(), value.as_slice())?;
-            }
+        for name in player.removed {
+            key.truncate(prefix_len);
+            key.push_str(name);
+            table.remove(key.as_str())?;
         }
-        txn.commit()?;
+        self.open_table(PLAYER_META)?
+            .insert(player.uid, player.seq.as_slice())?;
         Ok(())
     }
 
-    /// 在推进 WAL 水位前用 Immediate 提交快照序号，让此前的 None 事务一并落盘。
-    pub fn flush_durable(&self, snapshot_seq: u64) -> Result<()> {
-        let mut txn = self.aux.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(SHARD_META)?;
-            table.insert("snapshot_seq", snapshot_seq.to_le_bytes().as_slice())?;
+    fn auxiliary<K: AsRef<str>, V: AsRef<[u8]>>(
+        &self,
+        upserts: &[(K, V)],
+        removals: &[K],
+    ) -> Result<()> {
+        let mut table = self.open_table(AUX)?;
+        for key in removals {
+            table.remove(key.as_ref())?;
         }
-        txn.commit()?;
+        for (key, value) in upserts {
+            table.insert(key.as_ref(), value.as_ref())?;
+        }
         Ok(())
     }
 
-    pub fn compact(&mut self) -> Result<bool> {
-        Ok(self.aux.db.compact()?)
+    fn checkpoint(&self, seq: &[u8]) -> Result<()> {
+        self.open_table(SHARD_META)?.insert("snapshot_seq", seq)?;
+        Ok(())
     }
+}
 
-    pub fn meta_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let txn = self.aux.db.begin_read()?;
-        let table = txn.open_table(SHARD_META)?;
-        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
-    }
+pub(super) fn get(db: &Database, table: RowTable, key: &str) -> Result<Option<Vec<u8>>> {
+    let txn = db.begin_read()?;
+    let table = txn.open_table(table)?;
+    Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
 }
 
 pub(super) fn scan_rows(
@@ -312,25 +359,27 @@ pub(super) fn scan_rows(
     Ok(out)
 }
 
-/// Independent of the service writer. Reads a single previously committed Redb
-/// transaction; WAL replay, repairs and unrelated player/AUX data are excluded.
-pub fn committed_local_player(path: &Path) -> Result<Option<crate::PlayerSnapshot>> {
+/// 仅从一次已提交的只读事务导出本机玩家，不触发修复或 WAL 恢复。
+pub fn committed_local_player(path: &Path) -> Result<Option<PlayerSnapshot>> {
     let Some(reader) = PlayerSnapshotReader::open(path, "1")? else {
         return Ok(None);
     };
-    let prefix = part_key("1", "");
     let mut rows = Vec::new();
     let mut bytes = 0usize;
-    for row in reader.table.range::<&str>(prefix.as_str()..)? {
-        let (key, value) = row?;
-        let Some(name) = key.value().strip_prefix(prefix.as_str()) else { break; };
-        anyhow::ensure!(!name.is_empty() && name.len() <= 256 && rows.len() < 1024
-            && value.value().len() <= 8 * 1024 * 1024, "快照分区不符合本机备份限制");
-        let decoded = crate::codec::decode(name, value.value())?;
-        bytes = bytes.saturating_add(decoded.len());
-        anyhow::ensure!(bytes <= 8 * 1024 * 1024, "快照超过 8 MiB 本机备份限制");
-        rows.push((name.to_owned(), decoded));
-    }
+    reader.scan(|name, value| {
+        anyhow::ensure!(
+            !name.is_empty()
+                && name.len() <= 256
+                && rows.len() < 1024
+                && value.len() <= MAX_LOCAL_BYTES,
+            "快照分区不符合本机备份限制"
+        );
+        let part = codec::decode_part(name, value)?;
+        bytes = bytes.saturating_add(part.1.len());
+        anyhow::ensure!(bytes <= MAX_LOCAL_BYTES, "快照超过 8 MiB 本机备份限制");
+        rows.push(part);
+        Ok(())
+    })?;
     Ok(Some((reader.seq, rows)))
 }
 
@@ -352,7 +401,7 @@ pub fn committed_local_backup(path: &Path, id: Option<&str>) -> Result<Option<Ve
     let tx = db.begin_read()?;
     let aux = tx.open_table(AUX)?;
     let Some(row) = aux.get(key.as_str())? else { return Ok(None); };
-    anyhow::ensure!(row.value().len() <= if id.is_none() { 128 * 1024 } else { 8 * 1024 * 1024 },
+    anyhow::ensure!(row.value().len() <= if id.is_none() { 128 * 1024 } else { MAX_LOCAL_BYTES },
         "备份数据过大，请在原服务核对");
     Ok(Some(row.value().to_vec()))
 }

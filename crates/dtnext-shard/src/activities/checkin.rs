@@ -74,8 +74,8 @@ impl ShardWorker {
         self.commit_staged_request(
             uid,
             Self::with_request_notices(action),
-            |worker, staged, mut reply| {
-                worker.attach_reward_notices(uid, staged, now, &mut reply)?;
+            |worker, staged, (mut reply, events)| {
+                reply.attach_push_batches(events, worker.reward_notices(uid, staged, now)?, true)?;
                 let current = &mut worker
                     .players
                     .get_mut(uid)

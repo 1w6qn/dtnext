@@ -1,10 +1,10 @@
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_shard::{PlayerOperation, ShardHandle, ShardReply};
+use dtnext_shard::{PlayerOperation, ShardReply};
 
-use crate::server::shard_reply;
+use crate::server::{send_to_shard, shard_reply};
+use crate::state::ServerState;
 
 pub(crate) mod gacha;
 pub(crate) mod recruit;
@@ -19,10 +19,10 @@ pub(crate) use side_story::{
     act25side, act27side, act29side, act35side, act42side, act44side, act45side, act54side,
 };
 
-pub(crate) type PlayerResponse = Response<Full<Bytes>>;
+pub(crate) type PlayerResponse = Response<Bytes>;
 
 pub(crate) struct PlayerContext<'a> {
-    pub shard: &'a ShardHandle,
+    pub state: &'a ServerState,
     pub uid: &'a str,
     pub now: i64,
     pub status: u16,
@@ -147,7 +147,7 @@ macro_rules! json_commands {
         $ctx.player().execute($op { action: $action, args: $args }).await
     };
     (@call $ctx:ident, $call:ident, $action:expr, $args:expr) => {
-        $call(&$ctx, $ctx.clock.server_time_seconds(), $action, $args).await
+        $call(&$ctx, $ctx.now, $action, $args).await
     };
 }
 pub(crate) use json_commands;
@@ -157,7 +157,7 @@ impl PlayerContext<'_> {
         self,
         operation: impl PlayerOperation<Output = ShardReply>,
     ) -> PlayerResponse {
-        let result = self.shard.execute(self.uid, self.now, operation).await;
-        shard_reply(result.ok(), self.status)
+        let result = send_to_shard(self.state, self.uid, self.now, operation).await;
+        shard_reply(result, self.status)
     }
 }

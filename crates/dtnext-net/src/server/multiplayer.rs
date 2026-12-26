@@ -14,9 +14,7 @@ fn decode_reply<T: serde::de::DeserializeOwned + 'static>(
     result: Option<dtnext_shard::ShardResult>,
     decode_error: Option<&'static str>,
 ) -> Result<T, crate::bindings::PlayerResponse> {
-    let Some(Ok(reply)) = result else {
-        return Err(super::shard_reply(result, 200));
-    };
+    let reply = super::shard_output(result)?;
     dtnext_json::from_slice(&reply.bytes).map_err(|error| {
         if let Some(message) = decode_error {
             tracing::error!(%error, "{message}");

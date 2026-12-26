@@ -1,27 +1,17 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
 use dtnext_rules::social::ASSIST_PROFESSIONS;
-use dtnext_shard::{player_ops, PlayerOperation};
+use dtnext_shard::player_ops;
 use crate::bindings::PlayerResponse;
-use super::{ServerState, bad_request, send_to_shard, service_unavailable, shard_reply};
+use super::{ServerState, bad_request, player_reply, query_shard, service_unavailable, shard_error};
 use serde_json::{Value, json};
-
-async fn dispatch<C: PlayerOperation>(
-    state: &ServerState, uid: &str, now: i64, command: C,
-) -> Result<C::Output, PlayerResponse> {
-    match send_to_shard(state, uid, now, command).await {
-        Some(Ok(value)) => Ok(value),
-        Some(Err(err)) => Err(shard_reply(Some(Err(err)), 200)),
-        None => Err(service_unavailable()),
-    }
-}
 
 pub(super) async fn ticket_list(
     state: &ServerState, uid: &str, now: i64, status: u16, ticket_index: String, profession: String,
 ) -> PlayerResponse {
     if !ASSIST_PROFESSIONS.contains(&profession.as_str()) { return bad_request(); }
     loop {
-        let page = match dispatch(state, uid, now, player_ops::rlv2::TicketAssistPage { profession: profession.clone() }).await {
+        let page = match query_shard(state, uid, now, player_ops::rlv2::TicketAssistPage { profession: profession.clone() }).await {
             Ok(page) => page, Err(reply) => return reply,
         };
         let assist_list = match providers(state, uid, now, page as usize, true).await {
@@ -30,8 +20,8 @@ pub(super) async fn ticket_list(
         let command = player_ops::rlv2::GetTicketAssistList {
             ticket_index: ticket_index.clone(), profession: profession.clone(), page, assist_list,
         };
-        match dispatch(state, uid, now, command).await {
-            Ok(Some(reply)) => return shard_reply(Some(Ok(reply)), status),
+        match query_shard(state, uid, now, command).await {
+            Ok(Some(reply)) => return player_reply(reply, status),
             Ok(None) => continue, // Another request consumed this exact profession page first.
             Err(reply) => return reply,
         }
@@ -43,7 +33,7 @@ pub(super) async fn quest_list(
 ) -> PlayerResponse {
     if !ASSIST_PROFESSIONS.contains(&profession) { return bad_request(); }
     loop {
-        let plan = match dispatch(state, uid, now, player_ops::battle::QuestAssistPlan {
+        let plan = match query_shard(state, uid, now, player_ops::battle::QuestAssistPlan {
             squad_id: squad_id.clone(), ask: ask_refresh,
         }).await {
             Ok(plan) => plan, Err(reply) => return reply,
@@ -56,8 +46,8 @@ pub(super) async fn quest_list(
         let command = player_ops::battle::FinishQuestAssist {
             profession: profession.to_owned(), expected: plan, profiles, local,
         };
-        match dispatch(state, uid, now, command).await {
-            Ok(Some(reply)) => return shard_reply(Some(Ok(reply)), 200),
+        match query_shard(state, uid, now, command).await {
+            Ok(Some(reply)) => return player_reply(reply, 200),
             Ok(None) => continue, // Roster, battle or squad changed while fetching providers.
             Err(reply) => return reply,
         }
@@ -157,7 +147,7 @@ async fn providers(
         let uids: Vec<_> = batch.iter().map(|candidate| candidate.uid.as_str()).collect();
         let offers = match state.router.assist_profiles(&uids, now).await {
             Ok(Ok(offers)) => offers,
-            Ok(Err(err)) => return Err(shard_reply(Some(Err(err)), 200)),
+            Ok(Err(err)) => return Err(shard_error(err)),
             Err(_) => return Err(service_unavailable()),
         };
         for (index, mut profile) in offers {

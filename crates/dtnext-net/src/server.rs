@@ -1,44 +1,45 @@
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body as HttpBody, Incoming};
+use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 
 use dtnext_config::clock::Clock;
-use dtnext_contract::handler::Account::OnlineLoginout;
-use dtnext_contract::handler::Payments;
-use dtnext_contract::handler::{Arkhub, Multiplay};
-use dtnext_contract::{PostRoute, Route};
-use dtnext_shard::{PlayerOperation, ShardResult};
+use dtnext_shard::{PlayerOperation, ShardError, ShardReply, ShardResult};
 
 use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
 mod activities;
-
-mod game_modes;
-
-mod multiplayer;
-
 pub(crate) mod assist;
 mod building;
-mod handlers;
-pub(crate) use handlers::account::is_account_capture_path;
-use handlers::battle_support::start_battle_assist;
-pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) mod external_pay;
-pub(crate) mod web_portal;
+mod game_modes;
+mod handlers;
+mod multiplayer;
+mod request;
 mod social;
+pub(crate) mod web_portal;
 
-// JSON battle reports and replays need room for their wire encoding and envelope.
-const POST_BODY_LIMIT: usize = 16 * 1024 * 1024;
-const POST_BODY_TIMEOUT: Duration = Duration::from_secs(30);
+use handlers::battle_support::start_battle_assist;
+pub(crate) use request::{
+    is_account_capture_path, is_appstore_payment_path, GetContext, PostContext,
+};
+
+struct HttpService {
+    listener: SocketAddr,
+    clock: Clock,
+    state: Arc<ServerState>,
+    assets: Option<Arc<crate::assets::Distribution>>,
+    plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
+    client_lua_console: bool,
+}
 
 pub async fn serve(
     listener: TcpListener,
@@ -48,8 +49,14 @@ pub async fn serve(
     plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
     client_lua_console: bool,
 ) -> std::io::Result<()> {
-    let listener_address = listener.local_addr()?;
-    let local_game = listener_address.ip() == std::net::Ipv4Addr::LOCALHOST;
+    let http = Arc::new(HttpService {
+        listener: listener.local_addr()?,
+        clock,
+        state,
+        assets,
+        plugins,
+        client_lua_console,
+    });
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let (stream, peer) = tokio::select! {
@@ -57,55 +64,9 @@ pub async fn serve(
             _ = connections.join_next(), if !connections.is_empty() => continue,
         };
         let io = TokioIo::new(stream);
-        let state = Arc::clone(&state);
-        let assets = assets.clone();
-        let plugins = plugins.clone();
+        let http = Arc::clone(&http);
         connections.spawn(async move {
-            let service = service_fn(move |req| {
-                let state = Arc::clone(&state);
-                let assets = assets.clone();
-                let plugins = plugins.clone();
-                async move {
-                    if web_portal::matches(req.uri().path()) {
-                        let response = web_portal::route(req, listener_address, peer, clock.server_time_seconds(), &state).await;
-                        return Ok(response.map(|body| body.map_err(|never| match never {}).boxed_unsync()));
-                    }
-                    if req.uri().path() == "/dtnext/client-lua-console/v1" {
-                        let allowed = local_game
-                            && client_lua_console
-                            && peer.ip().is_loopback()
-                            && req.method() == http::Method::HEAD;
-                        let builder =
-                            Response::builder().header(http::header::CACHE_CONTROL, "no-store");
-                        let builder = if allowed {
-                            builder.status(204).header("X-DTNext-Lua-Console", "1")
-                        } else {
-                            builder.status(404)
-                        };
-                        let body = Full::new(Bytes::new())
-                            .map_err(|never| match never {})
-                            .boxed_unsync();
-                        return Ok(builder
-                            .body(body)
-                            .expect("client console capability response"));
-                    }
-                    if let Some(plugins) = plugins {
-                        if let Some(response) =
-                            crate::plugin_delivery::PluginDelivery::route(plugins, &req).await
-                        {
-                            return Ok(response);
-                        }
-                    }
-                    if let Some(assets) = assets {
-                        if let Some(response) = assets.route(&req).await {
-                            return Ok(response);
-                        }
-                    }
-                    handle(req, clock, state).await.map(|response| {
-                        response.map(|body| body.map_err(|never| match never {}).boxed_unsync())
-                    })
-                }
-            });
+            let service = service_fn(|req| http.route(req, peer));
             if let Err(err) = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(Duration::from_secs(30))
@@ -119,256 +80,60 @@ pub async fn serve(
     }
 }
 
-fn is_appstore_payment(post: PostRoute) -> bool {
-    matches!(post, PostRoute::Payments(Payments::AppstoreUnavailable))
-}
-
-/// App Store SDK 请求可能携带支付收据及账号 token，整个请求不入抓包环。
-pub(crate) fn is_appstore_payment_path(path: &str) -> bool {
-    path.starts_with("/pay/")
-        && dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
-            .and_then(|endpoint| endpoint.post_route())
-            .is_some_and(is_appstore_payment)
-}
-
-async fn handle(
-    req: Request<Incoming>,
-    clock: Clock,
-    state: Arc<ServerState>,
-) -> Result<PlayerResponse, Infallible> {
-    if dtnext_ops::gold::is_credential_path(req.uri().path())
-        || is_account_capture_path(req.uri().path())
-        || is_appstore_payment_path(req.uri().path())
-        || req.uri().path().starts_with("/pay/external/")
-        || matches!(req.uri().path(), "/pay/createOrder" | "/pay/createOrderV2")
-        || matches!(
-            req.uri().path(),
-            "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel"
-        )
-    {
-        let mut response = handle_inner(req, clock, state, None).await?;
-        response.headers_mut().insert(
-            hyper::header::CACHE_CONTROL,
-            hyper::header::HeaderValue::from_static("no-store"),
-        );
-        response.headers_mut().insert(
-            hyper::header::REFERRER_POLICY,
-            hyper::header::HeaderValue::from_static("no-referrer"),
-        );
-        return Ok(response);
-    }
-    if !state.capture.enabled() {
-        return handle_inner(req, clock, state, None).await;
-    }
-    let started = std::time::Instant::now();
-    let header_uid = req
-        .headers()
-        .get("uid")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.to_string());
-    let user_agent = req
-        .headers()
-        .get(hyper::header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.to_string());
-    let mut draft = state.capture.begin(
-        req.method().as_str(),
-        req.uri().path(),
-        req.uri().query().unwrap_or_default(),
-        header_uid,
-        user_agent,
-    );
-    let resp = handle_inner(req, clock, Arc::clone(&state), Some(&mut draft)).await?;
-    let status = resp.status().as_u16();
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let (resp_bytes, captured_small) = match HttpBody::size_hint(resp.body()).exact() {
-        Some(size) => (size as usize, size <= state.capture.body_limit() as u64),
-        None => (0usize, false),
-    };
-    if !captured_small {
-        // 大包/未知长度只记大小，避免把 syncData 级别的响应每次复制一份。
-        state
-            .capture
-            .finish(draft, status, resp_bytes, None, elapsed_ms);
-        return Ok(resp);
-    }
-    let (parts, body) = resp.into_parts();
-    let bytes = body.collect().await?.to_bytes();
-    state
-        .capture
-        .finish(draft, status, bytes.len(), Some(&bytes), elapsed_ms);
-    Ok(Response::from_parts(parts, Full::new(bytes)))
-}
-
-async fn handle_inner(
-    req: Request<Incoming>,
-    clock: Clock,
-    state: Arc<ServerState>,
-    draft: Option<&mut crate::capture::CaptureDraft>,
-) -> Result<PlayerResponse, Infallible> {
-    let method = req.method();
-
-    let request_path = req.uri().path();
-    let Some(endpoint) = contract_endpoint(method, request_path) else {
-        return Ok(not_found(method, request_path));
-    };
-    let path = endpoint.path;
-    let post = match endpoint.route {
-        Some(Route::Get(get)) => {
-            let ctx = GetContext {
-                endpoint,
-                state: &state,
-                now: clock.server_time_seconds(),
-            };
-            return Ok(
-                handlers::dispatch_get(get, ctx, req.uri().query().unwrap_or_default()).await,
-            );
-        }
-        Some(Route::Post(post)) => post,
-        None => return Ok(not_found(method, path)),
-    };
-
-    let uid = if endpoint.auth {
-        let Some(uid) = authenticate(&req, &state) else {
-            let mut response = unauthorized();
-            if !req.body().is_end_stream() {
-                response.headers_mut().insert(
-                    hyper::header::CONNECTION,
-                    hyper::header::HeaderValue::from_static("close"),
-                );
-            }
-            return Ok(response);
-        };
-        uid
-    } else {
-        String::new()
-    };
-    let accept_gzip = req
-        .headers()
-        .get(hyper::header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.as_bytes()
-                .windows(4)
-                .any(|part| part.eq_ignore_ascii_case(b"gzip"))
-        });
-    let review_pixel_art = post == PostRoute::Arkhub(Arkhub::ReviewPixelArt);
-    let arkhub = path.starts_with("/activity/arkhub/") || review_pixel_art;
-    let gallery = path.starts_with("/gallery/");
-    let has_media_body = arkhub || gallery;
-    let content_type = if has_media_body {
-        req.headers()
-            .get(hyper::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_string()
-    } else {
-        String::new()
-    };
-    let authority = req
-        .headers()
-        .get(hyper::header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<http::uri::Authority>().ok())
-        .filter(|v| !v.as_str().contains('@'));
-    let host = authority.as_ref().map_or("", |authority| authority.host());
-    let origin = if has_media_body {
-        authority
-            .as_ref()
-            .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http")))
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let external = path.starts_with("/pay/external/");
-    let payment_request = external
-        || matches!(
-            post,
-            PostRoute::Payments(Payments::CreateOrder | Payments::CreateOrderV2)
-        );
-    let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
-    let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);
-    let sdk_sensitive = handlers::account::is_account_handler(post);
-    let (incoming, loginout_secret, external_headers) = {
-        let (mut parts, incoming) = req.into_parts();
-        let secret = (post == PostRoute::Account(OnlineLoginout)
-            && state.auth_mode == crate::AuthMode::Managed)
-            .then(|| parts.headers.remove("secret"))
-            .flatten();
-        (incoming, secret, payment_request.then_some(parts.headers))
-    };
-    let limit = if sdk_sensitive {
-        8 * 1024
-    } else if payment_request || is_appstore_payment(post) {
-        external_pay::BODY_LIMIT
-    } else if arkhub {
-        crate::arkhub::BODY_LIMIT
-    } else if gallery {
-        crate::gallery::BODY_LIMIT
-    } else if multiplay_log {
-        multiplayer::multiplay::UPLOAD_BODY_LIMIT
-    } else {
-        POST_BODY_LIMIT
-    };
-    // 完整消费正常请求体以保留 HTTP/1.1 keep-alive。
-    let Some(body) = read_body(incoming, limit).await else {
-        let mut response = bad_request();
-        response.headers_mut().insert(
-            hyper::header::CONNECTION,
-            hyper::header::HeaderValue::from_static("close"),
-        );
-        return Ok(response);
-    };
-    if let Some(draft) = draft {
-        // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-        if payment_request
-            || sdk_sensitive
-            || post == PostRoute::Arkhub(Arkhub::SavePixelArt)
-            || multiplay_log
-        {
-            draft.omit_request_body(body.len());
+impl HttpService {
+    async fn route(
+        &self,
+        req: Request<Incoming>,
+        peer: SocketAddr,
+    ) -> Result<Response<crate::assets::AssetBody>, Infallible> {
+        let response = if web_portal::matches(req.uri().path()) {
+            web_portal::route(
+                req,
+                self.listener,
+                peer,
+                self.clock.server_time_seconds(),
+                &self.state,
+            )
+            .await
+        } else if req.uri().path() == "/dtnext/client-lua-console/v1" {
+            self.console_capability(req.method(), peer)
         } else {
-            draft.set_request_body(&body);
-        }
-        draft.set_uid(&uid);
+            if let Some(plugins) = &self.plugins {
+                if let Some(response) =
+                    crate::plugin_delivery::PluginDelivery::route(Arc::clone(plugins), &req).await
+                {
+                    return Ok(response);
+                }
+            }
+            if let Some(assets) = &self.assets {
+                if let Some(response) = assets.route(&req).await {
+                    return Ok(response);
+                }
+            }
+            request::handle(req, self.clock, &self.state).await
+        };
+        Ok(response.map(crate::assets::full))
     }
 
-    Ok(handlers::dispatch(
-        post,
-        PostContext {
-            endpoint,
-            clock,
-            state,
-            uid,
-            accept_gzip,
-            content_type,
-            origin,
-            host,
-            external_headers,
-            pixel_reviewer,
-            loginout_secret,
-        },
-        body,
-    )
-    .await)
-}
-
-fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_contract::Endpoint> {
-    let contract_method = match *method {
-        Method::GET => dtnext_contract::Method::Get,
-        Method::POST => dtnext_contract::Method::Post,
-        _ => return None,
-    };
-    dtnext_contract::find_endpoint(contract_method, path)
+    fn console_capability(&self, method: &Method, peer: SocketAddr) -> PlayerResponse {
+        let allowed = self.listener.ip() == std::net::Ipv4Addr::LOCALHOST
+            && self.client_lua_console
+            && peer.ip().is_loopback()
+            && method == Method::HEAD;
+        let builder = Response::builder().header(http::header::CACHE_CONTROL, "no-store");
+        let builder = if allowed {
+            builder.status(204).header("X-DTNext-Lua-Console", "1")
+        } else {
+            builder.status(404)
+        };
+        builder
+            .body(Bytes::new())
+            .expect("client console capability response")
+    }
 }
 
 pub(crate) fn bad_request() -> PlayerResponse {
     error_response(dtnext_contract::errors::BAD_REQUEST)
-}
-fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
-    let uid = req.headers().get("uid").and_then(|v| v.to_str().ok());
-    let secret = req.headers().get("secret").and_then(|v| v.to_str().ok());
-    state.authenticate(uid, secret)
 }
 
 pub(crate) async fn send_to_shard<C: PlayerOperation>(
@@ -400,35 +165,45 @@ fn unauthorized() -> PlayerResponse {
     error_response(dtnext_contract::errors::MISSING_SECRET)
 }
 
-pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> PlayerResponse {
-    match result {
-        Some(Ok(reply)) => {
-            let Ok(status) = StatusCode::from_u16(status) else {
-                return service_unavailable();
-            };
-            let mut response = json_status(status, reply.bytes);
-            if reply.gzip {
-                response.headers_mut().insert(
-                    hyper::header::CONTENT_ENCODING,
-                    hyper::header::HeaderValue::from_static("gzip"),
-                );
-            }
-            response
-        }
-        Some(Err(err)) => json_status(
-            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            err.body,
-        ),
-        None => service_unavailable(),
-    }
+fn shard_error(error: ShardError) -> PlayerResponse {
+    json_status(
+        StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        error.body,
+    )
 }
 
-async fn read_body(body: Incoming, limit: usize) -> Option<Bytes> {
-    if body.size_hint().lower() > limit as u64 {
-        return None;
+fn shard_output<T>(result: Option<ShardResult<T>>) -> Result<T, PlayerResponse> {
+    result.ok_or_else(service_unavailable)?.map_err(shard_error)
+}
+
+async fn query_shard<C: PlayerOperation>(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    command: C,
+) -> Result<C::Output, PlayerResponse> {
+    shard_output(send_to_shard(state, uid, now, command).await)
+}
+
+fn player_reply(reply: ShardReply, status: u16) -> PlayerResponse {
+    let Ok(status) = StatusCode::from_u16(status) else {
+        return service_unavailable();
+    };
+    let mut response = json_status(status, reply.bytes);
+    if reply.gzip {
+        response.headers_mut().insert(
+            hyper::header::CONTENT_ENCODING,
+            hyper::header::HeaderValue::from_static("gzip"),
+        );
     }
-    let result = tokio::time::timeout(POST_BODY_TIMEOUT, Limited::new(body, limit).collect()).await;
-    Some(result.ok()?.ok()?.to_bytes())
+    response
+}
+
+pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> PlayerResponse {
+    match shard_output(result) {
+        Ok(reply) => player_reply(reply, status),
+        Err(response) => response,
+    }
 }
 
 fn json_value(value: serde_json::Value) -> PlayerResponse {
@@ -446,7 +221,7 @@ pub(crate) fn json_status(status: StatusCode, body: impl Into<Bytes>) -> PlayerR
             hyper::header::CONTENT_TYPE,
             "application/json; charset=utf-8",
         )
-        .body(Full::new(body.into()))
+        .body(body.into())
         .expect("valid response")
 }
 
@@ -459,6 +234,6 @@ pub(crate) fn not_found(method: &Method, path: &str) -> PlayerResponse {
     Response::builder()
         .status(StatusCode::NOT_FOUND)
         .header(hyper::header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .body(Full::new(Bytes::from(body.into_bytes())))
+        .body(Bytes::from(body))
         .expect("valid response")
 }

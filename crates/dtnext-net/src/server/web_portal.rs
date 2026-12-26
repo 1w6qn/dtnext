@@ -12,7 +12,7 @@ use dtnext_rules::rhodes_channel::{Change, ChannelProgress};
 use dtnext_rules::web_portal::Bulletin;
 use dtnext_shard::player_ops::rhodes_channel::ChannelState;
 use dtnext_shard::player_ops::web_portal::{BulletinSeen, GachaHistory, PortalAccount};
-use http_body_util::{BodyExt, Full, Limited};
+use super::request::{BodyError, read_body};
 use hyper::{body::Incoming, header, Method, Request, Response};
 use rand::{rngs::OsRng, RngCore};
 use serde::Deserialize;
@@ -223,7 +223,7 @@ fn raw(status: u16, mime: &str, body: impl Into<Bytes>) -> PlayerResponse {
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header("Cross-Origin-Resource-Policy", "same-origin")
         .header("X-Frame-Options", "DENY")
-        .body(Full::new(body.into()))
+        .body(body.into())
         .expect("static channel response")
 }
 fn json_response(status: u16, body: Value) -> PlayerResponse {
@@ -277,14 +277,12 @@ async fn body<T: serde::de::DeserializeOwned>(req: Request<Incoming>) -> Result<
     {
         return Err((415, "需要 JSON"));
     }
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(5),
-        Limited::new(req.into_body(), 4096).collect(),
-    )
-    .await
-    .map_err(|_| (408, "请求超时"))?
-    .map_err(|_| (400, "正文过大或无效"))?
-    .to_bytes();
+    let bytes = read_body(req.into_body(), 4096, Duration::from_secs(5))
+        .await
+        .map_err(|error| match error {
+            BodyError::Timeout => (408, "请求超时"),
+            BodyError::Invalid => (400, "正文过大或无效"),
+        })?;
     serde_json::from_slice(&bytes).map_err(|_| (400, "JSON 格式错误"))
 }
 
@@ -381,7 +379,7 @@ fn opener_uid(g: &Gateway, req: &Request<Incoming>, state: &ServerState) -> Resu
     if g.recognized_opener(req, state.auth_mode) {
         Ok(state.uid.clone())
     } else {
-        super::authenticate(req, state).ok_or((401, "需要本地 SDK 登录会话"))
+        super::request::authenticate(req.headers(), state).ok_or((401, "需要本地 SDK 登录会话"))
     }
 }
 async fn history(state: &ServerState, uid: &str, now: i64) -> Result<Vec<Value>, Fault> {
@@ -608,7 +606,7 @@ async fn api(
                 let uid = if g.recognized_opener(&req, state.auth_mode) {
                     Some(state.uid.clone())
                 } else {
-                    super::authenticate(&req, state)
+                    super::request::authenticate(req.headers(), state)
                 }
                 .ok_or((401, "需要当前 DTNext 存档会话"))?;
                 let ticket = Grants::issue(
@@ -644,7 +642,7 @@ async fn api(
     let uid = g
         .grant(&req, Target::Channel)
         .map(|grant| grant.uid)
-        .or_else(|| super::authenticate(&req, state))
+        .or_else(|| super::request::authenticate(req.headers(), state))
         .ok_or((401, "频道会话已失效"))?;
     let refresh =
         method == Method::GET && (path == format!("{LOCAL}status") || path.starts_with(API));

@@ -29,7 +29,7 @@ pub(crate) async fn quest_battle_start(
         _ => return bad_request(),
     };
     let player = ctx.player();
-    let assist = match resolve_battle_assist(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await
+    let assist = match resolve_battle_assist(ctx.state, &ctx.uid, player.now, &req.assist_friend).await
     {
         Ok(assist) => assist,
         Err(response) => return response,

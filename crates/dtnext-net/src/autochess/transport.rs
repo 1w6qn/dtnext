@@ -11,8 +11,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
-    sync::{broadcast, Semaphore},
-    task::JoinSet,
+    sync::broadcast,
     time,
 };
 
@@ -29,7 +28,6 @@ use super::{
     team_protocol::{self as team, connection_state, TeamRequest},
 };
 
-const MAX_CONNECTIONS: usize = 512;
 const MAX_PAYLOAD: usize = 64 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -45,28 +43,22 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
         }
     };
     tracing::info!(%address, "AutoChess TCP listener ready");
-    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let subscriptions = Arc::new(Subscriptions::default());
-    let mut connections = JoinSet::new();
-    loop {
-        tokio::select! {
-            accepted = crate::accept(&listener) => {
-                let (stream, peer) = accepted?;
-                let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
-                let state = state.clone();
-                let subscriptions = subscriptions.clone();
-                let capture = if peer.ip().is_loopback() { capture.clone() } else { None };
-                let loopback = address.ip().is_loopback() && peer.ip().is_loopback();
-                connections.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = connection(stream, clock, &state, capture.as_ref(), &subscriptions, loopback).await {
-                        tracing::debug!(%peer, %error, "AutoChess connection closed");
-                    }
-                });
+    crate::multiplay_transport::listen(
+        listener,
+        "AutoChess",
+        |stream, peer| {
+            let state = Arc::clone(&state);
+            let subscriptions = Arc::clone(&subscriptions);
+            let capture = if peer.ip().is_loopback() { capture.clone() } else { None };
+            let loopback = address.ip().is_loopback() && peer.ip().is_loopback();
+            async move {
+                connection(stream, clock, &state, capture.as_ref(), &subscriptions, loopback).await
             }
-            _ = connections.join_next(), if !connections.is_empty() => {}
-        }
-    }
+        },
+        std::future::pending(),
+    )
+    .await
 }
 
 async fn send(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Result<()> {
@@ -344,11 +336,10 @@ impl Ticket<'_> {
     }
 }
 
-fn heartbeat_reply(body: &[u8]) -> io::Result<Frame> {
-    Ok(Frame {
-        message_id: wire::HEARTBEAT_DN,
-        body: Heartbeat::decode(body)?.encode(),
-    })
+fn heartbeat_reply(mut frame: Frame) -> io::Result<Frame> {
+    Heartbeat::decode(&frame.body)?;
+    frame.message_id = wire::HEARTBEAT_DN;
+    Ok(frame)
 }
 
 // The native transport can send its initial heartbeat before dispatching
@@ -363,7 +354,7 @@ async fn read_join(
         match frame.message_id {
             wire::JOIN_UP => return Ok(Some(frame)),
             wire::HEARTBEAT_UP if early_heartbeats < 2 => {
-                send(writer, heartbeat_reply(&frame.body)?).await?;
+                send(writer, heartbeat_reply(frame)?).await?;
                 early_heartbeats += 1;
                 tracing::debug!("AutoChess replied to pre-join heartbeat");
             }
@@ -641,7 +632,7 @@ async fn connection(
             return Ok(());
         };
         if frame.message_id == wire::HEARTBEAT_UP {
-            send(&mut writer, heartbeat_reply(&frame.body)?).await?;
+            send(&mut writer, heartbeat_reply(frame)?).await?;
             continue;
         }
         if ticket.team {

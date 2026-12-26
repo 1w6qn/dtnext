@@ -1,13 +1,11 @@
-use super::resources::{ShardResources, ShardSettings};
-use crate::execution::PlayerTask;
-use super::runtime::{run_shard, ShardInbox};
-use super::storage::PreparedStore;
 use super::*;
 pub use crate::control::ControlRequest;
+use crate::execution::PlayerTask;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 
 mod layout;
+mod startup;
 
 pub(super) fn check_owner(uid: &str, id: usize, shards: usize) -> Result<()> {
     let expected = shard_id_for(uid, shards);
@@ -42,20 +40,44 @@ impl std::fmt::Display for ShardDispatchError {
 impl std::error::Error for ShardDispatchError {}
 
 impl ShardHandle {
-    pub async fn enqueue_operation<C: PlayerOperation>(
-        &self, uid: &str, now: i64, command: C,
-    ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
+    fn sender(&self) -> Result<&mpsc::Sender<PlayerTask>, ShardDispatchError> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(ShardDispatchError::Closed);
         }
-        let permit = self.tx.reserve().await.map_err(|_| ShardDispatchError::Closed)?;
+        Ok(&self.tx)
+    }
+
+    fn dispatch<T>(
+        permit: mpsc::Permit<'_, PlayerTask>,
+        task: impl FnOnce(oneshot::Sender<ShardResult<T>>) -> PlayerTask,
+    ) -> oneshot::Receiver<ShardResult<T>> {
+        // 获得队列容量后才分配任务和回包通道。
         let (reply, response) = oneshot::channel();
-        permit.send(command.into_task(uid.to_owned(), now, reply));
-        Ok(response)
+        permit.send(task(reply));
+        response
+    }
+
+    pub async fn enqueue_operation<C: PlayerOperation>(
+        &self,
+        uid: &str,
+        now: i64,
+        command: C,
+    ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
+        let permit = self
+            .sender()?
+            .reserve()
+            .await
+            .map_err(|_| ShardDispatchError::Closed)?;
+        Ok(Self::dispatch(permit, |reply| {
+            command.into_task(uid.to_owned(), now, reply)
+        }))
     }
 
     pub async fn execute<C: PlayerOperation>(
-        &self, uid: &str, now: i64, command: C,
+        &self,
+        uid: &str,
+        now: i64,
+        command: C,
     ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
         let response = self.enqueue_operation(uid, now, command).await?;
         response.await.map_err(|_| ShardDispatchError::ReplyLost)
@@ -63,24 +85,26 @@ impl ShardHandle {
 
     /// 满队列立即拒绝。只有 ReplyLost 表示分片已接收，业务可能已经提交。
     pub async fn try_execute<C: PlayerOperation>(
-        &self, uid: &str, now: i64, command: C,
+        &self,
+        uid: &str,
+        now: i64,
+        command: C,
     ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
-        self.try_dispatch(|reply| command.into_task(uid.to_owned(), now, reply)).await
+        self.try_dispatch(|reply| command.into_task(uid.to_owned(), now, reply))
+            .await
     }
 
     pub(crate) async fn try_dispatch<T>(
-        &self, task: impl FnOnce(oneshot::Sender<ShardResult<T>>) -> PlayerTask,
+        &self,
+        task: impl FnOnce(oneshot::Sender<ShardResult<T>>) -> PlayerTask,
     ) -> Result<ShardResult<T>, ShardDispatchError> {
-        if self.stopping.load(Ordering::Acquire) {
-            return Err(ShardDispatchError::Closed);
-        }
-        let permit = self.tx.try_reserve().map_err(|error| match error {
+        let permit = self.sender()?.try_reserve().map_err(|error| match error {
             mpsc::error::TrySendError::Full(_) => ShardDispatchError::Full,
             mpsc::error::TrySendError::Closed(_) => ShardDispatchError::Closed,
         })?;
-        let (reply, response) = oneshot::channel();
-        permit.send(task(reply));
-        response.await.map_err(|_| ShardDispatchError::ReplyLost)
+        Self::dispatch(permit, task)
+            .await
+            .map_err(|_| ShardDispatchError::ReplyLost)
     }
 }
 
@@ -137,7 +161,7 @@ impl ControlHandle {
 
 #[derive(Clone)]
 pub struct ControlRouter {
-    handles: Vec<ControlHandle>,
+    handles: Arc<[ControlHandle]>,
 }
 
 impl ControlRouter {
@@ -161,7 +185,7 @@ impl ControlRouter {
 pub struct ShardRouter {
     autochess_edits: tokio::sync::broadcast::Sender<String>,
     handles: Vec<ShardHandle>,
-    controls: Vec<ControlHandle>,
+    controls: Arc<[ControlHandle]>,
     social_directory: Arc<SocialDirectory>,
     team_quest_ids: std::collections::BTreeSet<String>,
     multiplay_v3_ids: std::collections::BTreeSet<String>,
@@ -179,80 +203,6 @@ impl ShardRouter {
         Ok(layout::Layout::inspect(root, configured)?.count)
     }
 
-    pub fn spawn(shards: usize, seed: PlayerSeed, options: ShardOptions) -> Result<Self> {
-        let requested = if options.log_dir.is_none() { shards.max(1) } else { shards };
-        let layout = layout::Layout::inspect(options.log_dir.as_deref(), requested)?;
-        let shards = layout.count;
-        // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。
-        if let Some(root) = options.log_dir.as_deref() {
-            for id in 0..shards {
-                let shard_dir = root.join(format!("shard-{id}"));
-                ShardStore::validate_database(&shard_dir, options.shard_database, |uid| check_owner(uid, id, shards))?;
-                for name in ["snapshot.bin", "cold.log"] {
-                    let path = shard_dir.join(name);
-                    match std::fs::symlink_metadata(&path) {
-                        Ok(_) => anyhow::bail!(
-                            "unsupported legacy shard storage {}; refusing to start without a verified conversion",
-                            path.display()
-                        ),
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(err) => return Err(err).with_context(|| format!("inspect {}", path.display())),
-                    }
-                }
-            }
-        }
-        let resources = Arc::new(ShardResources::load(&options, shards)?);
-        let require_storage = options.require_storage_on_start
-            || options.shard_database == dtnext_config::ShardDatabase::Sqlite;
-        let settings = ShardSettings::from(options);
-        anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
-        anyhow::ensure!(!require_storage || settings.log_dir.is_some(), "durable shards need log_dir");
-        // 已有分片恢复失败时在收取请求之前退出，防止把存档当成易失的新账号。
-        let prepared = (0..shards)
-            .map(|id| settings.log_dir.as_deref().map(|root| {
-                PreparedStore::open(root, id, settings.cache_mib * 1024 * 1024, settings.database)
-                    .with_context(|| format!("open shard storage {id}"))
-            }).transpose())
-            .collect::<Result<Vec<_>>>()?;
-        let social_directory = Arc::new(SocialDirectory::from_stores(&prepared)?);
-        let stores = prepared.into_iter()
-            .map(|store| store.map(PreparedStore::activate).transpose())
-            .collect::<Result<Vec<_>>>()?;
-        layout.publish()?;
-        let mut router = Self {
-            autochess_edits: resources.autochess_edits.clone(),
-            handles: Vec::with_capacity(shards),
-            controls: Vec::with_capacity(shards),
-            social_directory,
-            team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
-            multiplay_v3_ids: resources.package.as_deref().into_iter()
-                .flat_map(dtnext_rules::multiplay_v3::activity_ids).collect(),
-            stopping: Arc::new(AtomicBool::new(false)),
-            joins: Mutex::new(Vec::with_capacity(shards)),
-        };
-        for (id, opened) in stores.into_iter().enumerate() {
-            let (tx, rx) = mpsc::channel(1024);
-            let (ctx_tx, ctx_rx) = mpsc::channel(32);
-            let seed = seed.clone();
-            let resources = Arc::clone(&resources);
-            let settings = settings.clone();
-            let directory = Arc::clone(&router.social_directory);
-            let inbox = ShardInbox {
-                players: rx,
-                controls: ctx_rx,
-                stopping: Arc::clone(&router.stopping),
-            };
-            let join = std::thread::Builder::new()
-                .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, shards, seed, inbox, resources, settings, opened, directory))
-                .with_context(|| format!("spawn shard {id}"))?;
-            router.handles.push(ShardHandle { id, tx, stopping: Arc::clone(&router.stopping) });
-            router.controls.push(ControlHandle { id, tx: ctx_tx, stopping: Arc::clone(&router.stopping) });
-            router.joins.get_mut().expect("unpublished router").push(join);
-        }
-        Ok(router)
-    }
-
     pub fn len(&self) -> usize {
         self.handles.len()
     }
@@ -262,12 +212,16 @@ impl ShardRouter {
     }
 
     pub fn registered_social_ids(&self) -> Option<Arc<[String]>> {
-        self.handles.iter().all(|handle| !handle.tx.is_closed())
+        self.handles
+            .iter()
+            .all(|handle| !handle.tx.is_closed())
             .then(|| self.social_directory.snapshot())
     }
 
     pub fn social_name_candidates(&self, name: &str) -> Option<Vec<String>> {
-        self.handles.iter().all(|handle| !handle.tx.is_closed())
+        self.handles
+            .iter()
+            .all(|handle| !handle.tx.is_closed())
             .then(|| self.social_directory.candidates(name))
     }
 
@@ -290,7 +244,7 @@ impl ShardRouter {
 
     pub fn control_router(&self) -> ControlRouter {
         ControlRouter {
-            handles: self.controls.clone(),
+            handles: Arc::clone(&self.controls),
         }
     }
 
@@ -301,7 +255,10 @@ impl ShardRouter {
     /// 停服不占业务队列容量。先唤醒所有分片，再等待各自排空队列并完成落盘。
     pub fn shutdown(&self) -> Result<()> {
         let mut joins = self.joins.lock().unwrap_or_else(|err| err.into_inner());
-        anyhow::ensure!(!self.stopping.swap(true, Ordering::AcqRel), "shard router already stopped");
+        anyhow::ensure!(
+            !self.stopping.swap(true, Ordering::AcqRel),
+            "shard router already stopped"
+        );
         for join in joins.iter() {
             join.thread().unpark();
         }
@@ -317,7 +274,11 @@ impl ShardRouter {
                 Err(_) => failures.push(format!("shard {id}: worker panicked")),
             }
         }
-        anyhow::ensure!(failures.is_empty(), "shard shutdown failed: {}", failures.join("; "));
+        anyhow::ensure!(
+            failures.is_empty(),
+            "shard shutdown failed: {}",
+            failures.join("; ")
+        );
         Ok(())
     }
 }

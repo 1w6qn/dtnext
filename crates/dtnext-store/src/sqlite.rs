@@ -5,7 +5,11 @@ use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
 
-use super::{decode_seq, player::SnapshotDurability, PlayerSnapshot, FORMAT_VALUE};
+use super::{
+    codec, decode_seq_bytes,
+    player::{EncodedSnapshot, SnapshotDurability, WriteBatch, WriteTransaction},
+    PlayerSnapshot, FORMAT_VALUE,
+};
 
 const APP_ID: i64 = 0x4454_4e58;
 const SCHEMA_VERSION: i64 = 2;
@@ -65,7 +69,7 @@ const UPSERT_AUX: &str = "INSERT INTO aux VALUES (?1, ?2)
 
 pub(super) struct Sqlite {
     conn: Connection,
-    full_sync: Cell<bool>,
+    durability: Cell<SnapshotDurability>,
 }
 
 impl Sqlite {
@@ -87,7 +91,7 @@ impl Sqlite {
             (!existing && empty) || (app == APP_ID && version == SCHEMA_VERSION),
             "unknown SQLite shard schema"
         );
-        // Match redb's single-owner guarantee: the application WAL must not have two writers.
+        // 分片 WAL 与数据库共用唯一写者。
         conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         if empty {
             conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
@@ -127,22 +131,27 @@ impl Sqlite {
         }
         Ok(Self {
             conn,
-            full_sync: Cell::new(true),
+            durability: Cell::new(SnapshotDurability::Immediate),
         })
     }
 
-    fn write(&self, full: bool) -> Result<Transaction<'_>> {
-        // NORMAL amortizes syncs for writes protected by the application WAL.
-        // FULL protects auxiliary data and the checkpoint used before application WAL recycling.
-        if full != self.full_sync.get() {
-            self.conn
-                .pragma_update(None, "synchronous", if full { "FULL" } else { "NORMAL" })?;
-            self.full_sync.set(full);
+    pub(super) fn commit<K: AsRef<str>, V: AsRef<[u8]>>(
+        &self,
+        batch: WriteBatch<'_, K, V>,
+    ) -> Result<()> {
+        let durability = batch.durability();
+        if durability != self.durability.get() {
+            let mode = match durability {
+                SnapshotDurability::OnCheckpoint => "NORMAL",
+                SnapshotDurability::Immediate => "FULL",
+            };
+            self.conn.pragma_update(None, "synchronous", mode)?;
+            self.durability.set(durability);
         }
-        Ok(Transaction::new_unchecked(
-            &self.conn,
-            TransactionBehavior::Immediate,
-        )?)
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        batch.apply(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(super) fn player_ids(&self) -> Result<Vec<String>> {
@@ -159,77 +168,61 @@ impl Sqlite {
         let mut rows = stmt.query([])?;
         let mut max = 0;
         while let Some(row) = rows.next()? {
-            max = max.max(crate::decode_seq_bytes(row.get_ref(0)?.as_blob()?)?);
+            max = max.max(decode_seq_bytes(row.get_ref(0)?.as_blob()?)?);
         }
         Ok(max)
     }
 
     fn player_seq(conn: &Connection, uid: &str) -> Result<Option<u64>> {
         let mut stmt = conn.prepare_cached("SELECT seq FROM player_meta WHERE uid=?1")?;
-        let seq: Option<Vec<u8>> = stmt.query_row([uid], |row| row.get(0)).optional()?;
-        decode_seq(seq.as_deref()).with_context(|| format!("read player sequence for {uid}"))
+        let mut rows = stmt.query([uid])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        decode_seq_bytes(row.get_ref(0)?.as_blob()?)
+            .map(Some)
+            .with_context(|| format!("read player sequence for {uid}"))
     }
 
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
         Ok(Self::player_seq(&self.conn, uid)?.is_some())
     }
 
-    pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
+    fn read_player<T>(
+        &self,
+        uid: &str,
+        read: impl FnOnce(&Connection, u64) -> Result<T>,
+    ) -> Result<Option<T>> {
         let tx = self.conn.unchecked_transaction()?;
         let Some(seq) = Self::player_seq(&tx, uid)? else {
             return Ok(None);
         };
-        let parts = {
+        let snapshot = read(&tx, seq)?;
+        tx.commit()?;
+        Ok(Some(snapshot))
+    }
+
+    pub(super) fn partition_keys(&self, uid: &str) -> Result<Vec<String>> {
+        let keys = self.read_player(uid, |tx, _| {
+            let mut stmt = tx.prepare_cached("SELECT name FROM parts WHERE uid=?1 ORDER BY name")?;
+            let rows = stmt.query_map([uid], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+        })?;
+        Ok(keys.unwrap_or_default())
+    }
+
+    pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
+        self.read_player(uid, |tx, seq| {
             let mut stmt =
                 tx.prepare_cached("SELECT name,value FROM parts WHERE uid=?1 ORDER BY name")?;
             let mut rows = stmt.query([uid])?;
             let mut parts = Vec::new();
             while let Some(row) = rows.next()? {
-                let name: String = row.get(0)?;
-                let json = crate::codec::decode(&name, row.get_ref(1)?.as_blob()?)
-                    .with_context(|| format!("decode player partition {name}"))?;
-                parts.push((name, json));
+                let name = row.get_ref(0)?.as_str()?;
+                parts.push(codec::decode_part(name, row.get_ref(1)?.as_blob()?)?);
             }
-            parts
-        };
-        tx.commit()?;
-        Ok(Some((seq, parts)))
-    }
-
-    pub(super) fn save_player(
-        &self,
-        uid: &str,
-        seq: u64,
-        parts: &[(&str, Vec<u8>)],
-        removed: &[String],
-        aux: &[(String, Vec<u8>)],
-        durability: SnapshotDurability,
-    ) -> Result<()> {
-        let tx = self.write(match durability {
-            SnapshotDurability::OnCheckpoint => false,
-            SnapshotDurability::Immediate => true,
-        })?;
-        if !parts.is_empty() || !removed.is_empty() {
-            let mut put = tx.prepare_cached(
-                "INSERT INTO parts VALUES (?1,?2,?3)
-                ON CONFLICT(uid,name) DO UPDATE SET value=excluded.value",
-            )?;
-            let mut del = tx.prepare_cached("DELETE FROM parts WHERE uid=?1 AND name=?2")?;
-            for (name, value) in parts {
-                put.execute(params![uid, name, value])?;
-            }
-            for name in removed {
-                del.execute(params![uid, name])?;
-            }
-            tx.prepare_cached(
-                "INSERT INTO player_meta VALUES (?1,?2)
-                ON CONFLICT(uid) DO UPDATE SET seq=excluded.seq",
-            )?
-            .execute(params![uid, seq.to_le_bytes().as_slice()])?;
-        }
-        Self::apply_aux(&tx, aux, &[])?;
-        tx.commit()?;
-        Ok(())
+            Ok((seq, parts))
+        })
     }
 
     fn get(&self, sql: &str, key: &str) -> Result<Option<Vec<u8>>> {
@@ -248,59 +241,6 @@ impl Sqlite {
         self.get("SELECT value FROM aux WHERE key=?1", key)
     }
 
-    pub(super) fn aux_set_durable(&self, key: &str, value: &[u8]) -> Result<()> {
-        let tx = self.write(true)?;
-        tx.prepare_cached(UPSERT_AUX)?
-            .execute(params![key, value])?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub(super) fn aux_apply_durable(
-        &self,
-        upserts: &[(String, Vec<u8>)],
-        removals: &[String],
-    ) -> Result<()> {
-        if upserts.is_empty() && removals.is_empty() {
-            return Ok(());
-        }
-        let tx = self.write(true)?;
-        Self::apply_aux(&tx, upserts, removals)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn apply_aux(
-        tx: &Transaction<'_>,
-        upserts: &[(String, Vec<u8>)],
-        removals: &[String],
-    ) -> Result<()> {
-        if !removals.is_empty() {
-            let mut del = tx.prepare_cached("DELETE FROM aux WHERE key=?1")?;
-            for key in removals {
-                del.execute([key])?;
-            }
-        }
-        if !upserts.is_empty() {
-            let mut put = tx.prepare_cached(UPSERT_AUX)?;
-            for (key, value) in upserts {
-                put.execute(params![key, value])?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn flush_durable(&self, seq: u64) -> Result<()> {
-        let tx = self.write(true)?;
-        tx.prepare_cached(
-            "INSERT INTO shard_meta VALUES ('snapshot_seq',?1)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        )?
-        .execute([seq.to_le_bytes().as_slice()])?;
-        tx.commit()?;
-        Ok(())
-    }
-
     pub(super) fn compact(&mut self) -> Result<bool> {
         let pages = |conn: &Connection| {
             conn.pragma_query_value(None, "freelist_count", |row| row.get::<_, i64>(0))
@@ -311,5 +251,60 @@ impl Sqlite {
         }
         self.conn.execute_batch("PRAGMA incremental_vacuum(256)")?;
         Ok(pages(&self.conn)? < before)
+    }
+}
+
+impl WriteTransaction for Transaction<'_> {
+    fn snapshot(&self, player: &EncodedSnapshot<'_>) -> Result<()> {
+        if !player.parts.is_empty() {
+            let mut put = self.prepare_cached(
+                "INSERT INTO parts VALUES (?1,?2,?3)
+                ON CONFLICT(uid,name) DO UPDATE SET value=excluded.value",
+            )?;
+            for (name, value) in &player.parts {
+                put.execute(params![player.uid, name, value])?;
+            }
+        }
+        if !player.removed.is_empty() {
+            let mut del = self.prepare_cached("DELETE FROM parts WHERE uid=?1 AND name=?2")?;
+            for name in player.removed {
+                del.execute(params![player.uid, name])?;
+            }
+        }
+        self.prepare_cached(
+            "INSERT INTO player_meta VALUES (?1,?2)
+            ON CONFLICT(uid) DO UPDATE SET seq=excluded.seq",
+        )?
+        .execute(params![player.uid, player.seq.as_slice()])?;
+        Ok(())
+    }
+
+    fn auxiliary<K: AsRef<str>, V: AsRef<[u8]>>(
+        &self,
+        upserts: &[(K, V)],
+        removals: &[K],
+    ) -> Result<()> {
+        if !removals.is_empty() {
+            let mut del = self.prepare_cached("DELETE FROM aux WHERE key=?1")?;
+            for key in removals {
+                del.execute([key.as_ref()])?;
+            }
+        }
+        if !upserts.is_empty() {
+            let mut put = self.prepare_cached(UPSERT_AUX)?;
+            for (key, value) in upserts {
+                put.execute(params![key.as_ref(), value.as_ref()])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn checkpoint(&self, seq: &[u8]) -> Result<()> {
+        self.prepare_cached(
+            "INSERT INTO shard_meta VALUES ('snapshot_seq',?1)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        )?
+        .execute([seq])?;
+        Ok(())
     }
 }

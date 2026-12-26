@@ -1,14 +1,59 @@
-//! Applied player-state commits. Business rules run once on a private candidate;
-//! only the resulting partitions are persisted, before candidate publication.
+//! 规则只在候选态执行一次。回包和日志均准备成功后，分片才发布玩家状态及关联缓存。
 use super::*;
 use dtnext_store::wal::AppendDurability;
 
 // 前台结算和后台投递共享回执。后到的一方可能只读缓存并移除待投递结果。
 pub(super) const MULTIPLAYER_RECEIPT: AppendDurability = AppendDurability::Sync;
 
-enum WalPolicy {
-    AllowMemory,
-    Required(&'static str),
+pub(super) struct PlayerWrite {
+    now: i64,
+    operation: u16,
+    durability: AppendDurability,
+    required: Option<&'static str>,
+}
+
+impl PlayerWrite {
+    pub(super) fn new(now: i64, operation: u16, durability: AppendDurability) -> Self {
+        Self {
+            now,
+            operation,
+            durability,
+            required: None,
+        }
+    }
+
+    fn require_store(mut self, message: &'static str) -> Self {
+        self.required = Some(message);
+        self
+    }
+
+    fn append(
+        self,
+        worker: &mut ShardWorker,
+        uid: &str,
+        staged: &mut PlayerState,
+    ) -> ShardResult<()> {
+        if self.required.is_none() && worker.store.is_none() {
+            return if worker.memory_only {
+                Ok(())
+            } else {
+                Err(ShardError::unavailable("玩家持久化不可用"))
+            };
+        }
+        let current = &mut worker.players.get_mut(uid).expect("prepared player").player;
+        let partitions = persist::changed_partitions(current, staged)?;
+        // 仅消费待发增量仍须发布候选态。要求持久化的命令也只为实际变更写日志。
+        if partitions.is_empty() {
+            return Ok(());
+        }
+        let store = worker
+            .store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable(self.required.unwrap_or("玩家持久化不可用")))?;
+        store
+            .append_with_durability(self.now, uid, self.operation, partitions, self.durability)
+            .map_err(anyhow_to_shard)
+    }
 }
 
 impl ShardWorker {
@@ -42,62 +87,21 @@ impl ShardWorker {
         operation: u16,
         staged: &mut PlayerState,
     ) -> Result<(), ShardError> {
-        self.append_player_result_durable(uid, now, operation, staged, AppendDurability::Flush)
+        PlayerWrite::new(now, operation, AppendDurability::Flush).append(self, uid, staged)
     }
 
-    pub(super) fn append_player_result_durable(
+    pub(super) fn commit_with_receipt<T, R>(
         &mut self,
         uid: &str,
-        now: i64,
-        operation: u16,
-        staged: &mut PlayerState,
-        durability: AppendDurability,
-    ) -> Result<(), ShardError> {
-        self.append_partitions(
-            uid,
-            now,
-            operation,
-            staged,
-            durability,
-            WalPolicy::AllowMemory,
-        )
-    }
-
-    fn append_partitions(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        staged: &mut PlayerState,
-        durability: AppendDurability,
-        policy: WalPolicy,
-    ) -> ShardResult<()> {
-        if matches!(policy, WalPolicy::AllowMemory) && self.store.is_none() {
-            return if self.memory_only {
-                Ok(())
-            } else {
-                Err(ShardError::unavailable("玩家持久化不可用"))
-            };
-        }
-        let current = &mut self
-            .players
-            .get_mut(uid)
-            .expect("player was prepared")
-            .player;
-        let partitions = persist::changed_partitions(current, staged)?;
-        // 仅消费待发增量时仍须发布候选态，但没有要写入的分区。
-        if partitions.is_empty() {
-            return Ok(());
-        }
-        let store = self.store.as_mut().ok_or_else(|| {
-            ShardError::unavailable(match policy {
-                WalPolicy::Required(message) => message,
-                WalPolicy::AllowMemory => "玩家持久化不可用",
-            })
-        })?;
-        store
-            .append_with_durability(now, uid, operation, partitions, durability)
-            .map_err(anyhow_to_shard)
+        write: PlayerWrite,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+        receipt: impl FnOnce(&Self, &mut PlayerState, T) -> ShardResult<R>,
+    ) -> ShardResult<R> {
+        self.commit_staged_request(uid, action, |worker, staged, result| {
+            let reply = receipt(worker, staged, result)?;
+            write.append(worker, uid, staged)?;
+            Ok(reply)
+        })
     }
 
     pub(super) fn commit_required_request<T>(
@@ -109,17 +113,8 @@ impl ShardWorker {
         missing_store: &'static str,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
     ) -> ShardResult<T> {
-        self.commit_staged_request(uid, action, |worker, staged, reply| {
-            worker.append_partitions(
-                uid,
-                now,
-                operation,
-                staged,
-                durability,
-                WalPolicy::Required(missing_store),
-            )?;
-            Ok(reply)
-        })
+        let write = PlayerWrite::new(now, operation, durability).require_store(missing_store);
+        self.commit_with_receipt(uid, write, action, |_, _, result| Ok(result))
     }
 
     /// 此类写入即使在内存模式也要求非空变更先落日志。无变更时仍发布 delta 的消费。
@@ -133,8 +128,11 @@ impl ShardWorker {
         forced: &[&[&str]],
         apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<serde_json::Value>,
     ) -> ShardResult {
-        self.commit_staged_request(
+        let write =
+            PlayerWrite::new(now, operation, AppendDurability::Flush).require_store(missing_store);
+        self.commit_with_receipt(
             uid,
+            write,
             |player, package| {
                 let notices =
                     dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
@@ -144,16 +142,7 @@ impl ShardWorker {
             |worker, staged, (mut body, mut messages)| {
                 messages.extend(worker.reward_notices(uid, staged, now)?);
                 crate::activities::push::merge(&mut body, messages)?;
-                let reply = ShardReply::json_with_delta(&body, staged, forced, invalid_body)?;
-                worker.append_partitions(
-                    uid,
-                    now,
-                    operation,
-                    staged,
-                    AppendDurability::Flush,
-                    WalPolicy::Required(missing_store),
-                )?;
-                Ok(reply)
+                ShardReply::json_with_delta(&body, staged, forced, invalid_body)
             },
         )
     }
@@ -206,9 +195,9 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_staged_request(uid, action, |worker, staged, mut reply| {
+        let write = PlayerWrite::new(now, operation, AppendDurability::Flush);
+        self.commit_with_receipt(uid, write, action, |worker, staged, mut reply| {
             worker.attach_reward_notices(uid, staged, now, &mut reply)?;
-            worker.append_player_result(uid, now, operation, staged)?;
             Ok(reply)
         })
     }
@@ -230,10 +219,8 @@ impl ShardWorker {
         durability: AppendDurability,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
     ) -> ShardResult<T> {
-        self.commit_staged_request(uid, action, |worker, staged, reply| {
-            worker.append_player_result_durable(uid, now, operation, staged, durability)?;
-            Ok(reply)
-        })
+        let write = PlayerWrite::new(now, operation, durability);
+        self.commit_with_receipt(uid, write, action, |_, _, result| Ok(result))
     }
 
     /// 规则只追加消息，当前响应取走新增部分，后台积压仍由账号同步投递。
@@ -244,17 +231,32 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_reward_request(uid, now, operation, Self::with_request_notices(action))
+        let write = PlayerWrite::new(now, operation, AppendDurability::Flush);
+        self.commit_with_receipt(
+            uid,
+            write,
+            Self::with_request_notices(action),
+            |worker, staged, (mut reply, events)| {
+                reply.attach_push_batches(
+                    events,
+                    worker.reward_notices(uid, staged, now)?,
+                    true,
+                )?;
+                Ok(reply)
+            },
+        )
     }
 
     pub(super) fn with_request_notices(
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
-    ) -> impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult {
+    ) -> impl FnOnce(
+        &mut PlayerWorker,
+        Option<&Package>,
+    ) -> ShardResult<(ShardReply, Vec<serde_json::Value>)> {
         move |player, package| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
-            let mut reply = action(player, package)?;
-            reply.attach_pushes(notices.take(&mut player.player)?, true)?;
-            Ok(reply)
+            let reply = action(player, package)?;
+            Ok((reply, notices.take(&mut player.player)?))
         }
     }
 }

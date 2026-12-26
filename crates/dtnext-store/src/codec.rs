@@ -4,10 +4,27 @@ use serde_json::{Map, Value};
 
 const MAGIC: &[u8; 8] = b"DTPS\x01\0\0\0";
 const HEADER: usize = 21;
-const GENERIC: u8 = 0;
-const INVENTORY: u8 = 1;
-const STATUS: u8 = 2;
-const EXTENSIONS: u8 = 3;
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum PartitionKind {
+    Generic = 0,
+    Inventory = 1,
+    Status = 2,
+    Extensions = 3,
+}
+
+impl PartitionKind {
+    fn for_name(name: &str) -> Self {
+        match name {
+            "inventory" => Self::Inventory,
+            "status" => Self::Status,
+            "dnExt" => Self::Extensions,
+            _ => Self::Generic,
+        }
+    }
+}
+
 const WALLET_FIELDS: [&str; 16] = [
     "gold",
     "androidDiamond",
@@ -199,23 +216,14 @@ impl BattleLedger {
     }
 }
 
-fn expected_tag(name: &str) -> u8 {
-    match name {
-        "inventory" => INVENTORY,
-        "status" => STATUS,
-        "dnExt" => EXTENSIONS,
-        _ => GENERIC,
-    }
-}
-
 fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
-    let tag = expected_tag(name);
+    let kind = PartitionKind::for_name(name);
     let mut bytes = Vec::with_capacity(HEADER + json.len());
     bytes.extend_from_slice(MAGIC);
-    bytes.push(tag);
+    bytes.push(kind as u8);
     bytes.resize(HEADER, 0);
-    match tag {
-        INVENTORY => {
+    match kind {
+        PartitionKind::Inventory => {
             let map = object(dtnext_json::from_slice(json)?, "inventory")?;
             let balances = map
                 .into_iter()
@@ -228,7 +236,7 @@ fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
                 .collect::<Result<_>>()?;
             serde_json::to_writer(&mut bytes, &Inventory { balances })?
         }
-        STATUS => {
+        PartitionKind::Status => {
             let mut profile = object(dtnext_json::from_slice(json)?, "status")?;
             let mut wallet = [None; WALLET_FIELDS.len()];
             for (slot, field) in wallet.iter_mut().zip(WALLET_FIELDS) {
@@ -236,12 +244,12 @@ fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
             }
             serde_json::to_writer(&mut bytes, &Status { wallet, profile })?
         }
-        EXTENSIONS => {
+        PartitionKind::Extensions => {
             let mut domains = object(dtnext_json::from_slice(json)?, "extensions")?;
             let battles = take(&mut domains, "battle", BattleLedger::project)?;
             serde_json::to_writer(&mut bytes, &Extensions { battles, domains })?
         }
-        _ => {
+        PartitionKind::Generic => {
             dtnext_json::from_slice::<serde::de::IgnoredAny>(json)?;
             bytes.extend_from_slice(json);
         }
@@ -252,14 +260,13 @@ fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+fn payload<'a>(name: &str, kind: PartitionKind, bytes: &'a [u8]) -> Result<&'a [u8]> {
     ensure!(
         bytes.len() >= HEADER && &bytes[..8] == MAGIC,
         "unsupported player partition schema: {name}"
     );
-    let tag = bytes[8];
     ensure!(
-        tag == expected_tag(name),
+        bytes[8] == kind as u8,
         "player partition kind mismatch: {name}"
     );
     let length = u64::from_le_bytes(bytes[9..17].try_into()?);
@@ -273,8 +280,14 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         crc32fast::hash(payload) == checksum,
         "player partition checksum mismatch: {name}"
     );
-    let value = match tag {
-        INVENTORY => {
+    Ok(payload)
+}
+
+fn decode_payload(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    let kind = PartitionKind::for_name(name);
+    let payload = payload(name, kind, bytes)?;
+    let value = match kind {
+        PartitionKind::Inventory => {
             let stored: Inventory = dtnext_json::from_slice(payload)?;
             let mut map = Map::new();
             for row in stored.balances {
@@ -285,7 +298,7 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
             }
             Value::Object(map)
         }
-        STATUS => {
+        PartitionKind::Status => {
             let stored: Status = dtnext_json::from_slice(payload)?;
             let mut map = stored.profile;
             for (field, value) in WALLET_FIELDS.into_iter().zip(stored.wallet) {
@@ -299,7 +312,7 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
             }
             Value::Object(map)
         }
-        EXTENSIONS => {
+        PartitionKind::Extensions => {
             let stored: Extensions = dtnext_json::from_slice(payload)?;
             let mut domains = stored.domains;
             put(
@@ -310,7 +323,7 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
             )?;
             Value::Object(domains)
         }
-        _ => {
+        PartitionKind::Generic => {
             dtnext_json::from_slice::<serde::de::IgnoredAny>(payload)?;
             return Ok(payload.to_vec());
         }
@@ -318,7 +331,15 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&value)?)
 }
 
-pub(crate) fn encode_parts(parts: &[(String, Vec<u8>)]) -> Result<Vec<(&str, Vec<u8>)>> {
+pub(super) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    decode_payload(name, bytes).with_context(|| format!("decode player partition {name}"))
+}
+
+pub(super) fn decode_part(name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>)> {
+    Ok((name.to_owned(), decode(name, bytes)?))
+}
+
+pub(super) fn encode_parts(parts: &[(String, Vec<u8>)]) -> Result<Vec<(&str, Vec<u8>)>> {
     parts
         .iter()
         .map(|(name, bytes)| {
