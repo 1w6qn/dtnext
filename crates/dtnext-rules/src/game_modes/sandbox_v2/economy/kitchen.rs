@@ -220,7 +220,7 @@ pub(in super::super) fn eat(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
     let char_inst = req["charInstId"].as_i64().context("missing sandbox V2 operator")?;
     let key = char_inst.to_string();
     ensure!(
-        char_inst > 0 && ctx.player.get(&["troop", "chars", &key]).is_some(),
+        char_inst > 0 && ctx.player.contains(&["troop", "chars", &key]),
         "unknown sandbox V2 operator"
     );
     let instance = string(req, "foodInstId")?;

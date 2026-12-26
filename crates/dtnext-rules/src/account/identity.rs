@@ -132,15 +132,10 @@ pub mod business_card {
         }
     }
 
-    fn owned_skin<'a>(style: &Value, data: Record<'a>, id: &str) -> RuleResult<Record<'a>> {
+    fn owned_skin<'a>(state: &mut PlayerState, data: Record<'a>, id: &str) -> RuleResult<Record<'a>> {
         let skin = card_entry(data, NameCardKind::Skin, id)
             .ok_or_else(|| RuleError::bad_request(format!("未知名片皮肤：{id}")))?;
-        if style
-            .get("skin")
-            .and_then(|value| value.get("state"))
-            .and_then(|value| value.get(id))
-            .and_then(|value| value.get("unlock"))
-            .and_then(boolean)
+        if state.get(&["nameCardStyle", "skin", "state", id, "unlock"]).as_ref().and_then(boolean)
             != Some(true)
         {
             return Err(RuleError::bad_request(format!("名片皮肤未解锁：{id}")));
@@ -148,17 +143,35 @@ pub mod business_card {
         Ok(skin)
     }
 
-    fn object_field<'a>(
-        object: &'a mut Map<String, Value>,
-        field: &str,
-    ) -> RuleResult<&'a mut Map<String, Value>> {
-        if !object.contains_key(field) {
-            object.insert(field.to_string(), Value::Object(Map::new()));
+    #[derive(Default)]
+    struct CardEdit<'a> {
+        order: Option<&'a Value>,
+        selected: Option<&'a str>,
+        template: Option<(&'a str, i64)>,
+        misc: Vec<(&'static str, bool)>,
+    }
+
+    impl CardEdit<'_> {
+        fn apply(self, state: &mut PlayerState) -> RuleResult<bool> {
+            let root = &["nameCardStyle"];
+            let mut changed = false;
+            if let Some(order) = self.order {
+                changed |= state.set_value_with_delta_root(root, &["componentOrder"], order)?;
+            }
+            if let Some(id) = self.selected {
+                changed |= state.set_value_with_delta_root(root, &["skin", "selected"], json!(id))?;
+            }
+            if let Some((id, template)) = self.template {
+                changed |= state.set_value_with_delta_root(root, &["skin", "tmpl", id], json!(template))?;
+            }
+            for (key, value) in self.misc {
+                changed |= state.set_value_with_delta_root(root, &["misc", key], json!(value))?;
+            }
+            if !state.contains(root) {
+                changed |= state.set_value(root, json!({}))?;
+            }
+            Ok(changed)
         }
-        object
-            .get_mut(field)
-            .and_then(Value::as_object_mut)
-            .ok_or_else(|| RuleError::internal(format!("名片 {field} 必须是对象")))
     }
 
     // 客户端会给 EditNameCardFlag 未选中的字段传 null。选中字段格式错误时按协议忽略整次编辑，业务校验失败才报错。
@@ -174,8 +187,11 @@ pub mod business_card {
         let content = some_or!(content.as_object(), return Ok(false));
         let package = package.or_internal("内容包未加载，无法校验名片")?;
         let data = card_data(package)?;
-        let mut style = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
-        RuleError::internal_if(!style.is_object(), "nameCardStyle 存档必须是对象")?;
+        RuleError::internal_if(
+            state.contains(&["nameCardStyle"]) && state.object_len(&["nameCardStyle"]).is_none(),
+            "nameCardStyle 存档必须是对象",
+        )?;
+        let mut edit = CardEdit::default();
 
         if flag & COMPONENT_ORDER != 0 {
             let Some(Value::Array(components)) = content.get("component") else {
@@ -196,7 +212,7 @@ pub mod business_card {
                     return Err(RuleError::bad_request(format!("名片组件重复：{id}")));
                 }
             }
-            style["componentOrder"] = Value::Array(components.clone());
+            edit.order = content.get("component");
         }
 
         if flag & (SKIN_ID | SKIN_TMPL) != 0 {
@@ -204,44 +220,40 @@ pub mod business_card {
             if id.is_empty() {
                 return Ok(false);
             }
-            let skin_data = owned_skin(&style, data, id)?;
+            let skin_data = owned_skin(state, data, id)?;
             if flag & SKIN_ID != 0 {
-                let skin = object_field(style.as_object_mut().expect("style object checked"), "skin")?;
-                skin.insert("selected".to_string(), Value::String(id.to_string()));
+                edit.selected = Some(id);
             }
             if flag & SKIN_TMPL != 0 {
                 let template = some_or!(content.field_i64("skinTmpl"), return Ok(false));
                 let count = skin_data
                     .i64("SkinTmplCnt").filter(|count| *count > 0).or_internal("名片皮肤模板数量无效")?;
                 RuleError::reject_if(template < 0 || template >= count, "名片皮肤模板编号超出范围")?;
-                let skin = object_field(style.as_object_mut().expect("style object checked"), "skin")?;
-                let templates = object_field(skin, "tmpl")?;
-                templates.insert(id.to_string(), json!(template));
+                RuleError::internal_if(
+                    state.object_row(&["nameCardStyle", "skin", "tmpl"]).is_some_and(|row| !row.is_object()),
+                    "名片 tmpl 必须是对象",
+                )?;
+                edit.template = Some((id, template));
             }
         }
 
         if flag & MISC != 0 {
             let misc = some_or!(content.field_object("misc"), return Ok(false));
             // 旧档用 0/1 表示布尔值。语义相同时保留原表示，避免无效编辑推进任务。
-            let mut updates = Vec::new();
             for field in ["showDetail", "showBirthday"] {
                 if let Some(value) = misc.get(field) {
-                    let value = some_or!(boolean(value), return Ok(false));
-                    updates.push((field, value));
+                    edit.misc.push((field, some_or!(boolean(value), return Ok(false))));
                 }
             }
-            if !updates.is_empty() {
-                let stored =
-                    object_field(style.as_object_mut().expect("style object checked"), "misc")?;
-                for (field, value) in updates {
-                    if stored.get(field).and_then(boolean) != Some(value) {
-                        stored.insert(field.to_string(), Value::Bool(value));
-                    }
+            if !edit.misc.is_empty() {
+                if let Some(stored) = state.object_row(&["nameCardStyle", "misc"]) {
+                    RuleError::internal_if(!stored.is_object(), "名片 misc 必须是对象")?;
+                    edit.misc.retain(|(key, value)| stored.get_value(key).as_ref().and_then(boolean) != Some(*value));
                 }
             }
         }
 
-        let changed = state.set_value(&["nameCardStyle"], style)?;
+        let changed = edit.apply(state)?;
         if changed {
             dtnext_rules_core::mission::on_edit_business_card(state, package)?;
         }

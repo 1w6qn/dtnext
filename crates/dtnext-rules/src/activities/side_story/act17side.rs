@@ -399,14 +399,14 @@ pub(crate) fn medal_treasure_count(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    wanted: &[String],
+    wanted: &[&str],
 ) -> Option<i64> {
     let period = medal_group(package, now)?;
-    state.get(&[SAVE, "treasures"])?.as_object()?;
+    state.object_len(&[SAVE, "treasures"])?;
     let rows = content::treasure_rows(package, period)?;
     // 现行勋章清单用复刻 TreasureId。通过两期表中的同一 NodeId 对应到首开宝箱。
     let rerun = (period == ORIGINAL).then(|| content::treasure_rows(package, REISSUE)).flatten();
-    let wanted: BTreeSet<_> = wanted.iter().map(String::as_str).collect();
+    let wanted: BTreeSet<_> = wanted.iter().copied().collect();
     let mut count = 0;
     for row in rows.into_values() {
         let treasure = Treasure::from_row(period, row)?;

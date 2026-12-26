@@ -5,6 +5,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards;
+use super::progress;
 
 pub use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
 pub const TRAINING_CAMP_DATA: &str = "TrainingCampData";
@@ -108,14 +109,6 @@ impl Default for TrainingGroundFinish {
     }
 }
 
-fn partition(state: &mut PlayerState) -> Value {
-    state.get(&[PARTITION]).filter(Value::is_object).unwrap_or_else(|| json!({}))
-}
-
-fn store(state: &mut PlayerState, value: Value) -> RuleResult<bool> {
-    Ok(state.set_value(&[PARTITION], value)?)
-}
-
 // 仅新建满档模板可直接生成训练进度，首通仍须实际发奖。
 pub(crate) fn seed_template_completion(
     state: &mut PlayerState,
@@ -128,14 +121,12 @@ pub(crate) fn seed_template_completion(
     }
     let reward = some_or!(tables.reward(), return Ok(()));
     state.try_update(|draft| {
-        let mut root = partition(draft);
         for id in tables.stages.keys() {
-            if !stage_cleared(&root, id) {
-                let items = grant_first_clear(draft, &mut root, id, now, reward)?;
+            if !stage_cleared(draft, id) {
+                let items = grant_first_clear(draft, id, now, reward)?;
                 RuleError::internal_if(items.is_empty(), "训练场模板的首通奖励未实际发放")?;
             }
         }
-        store(draft, root)?;
         Ok(())
     })
 }
@@ -146,13 +137,12 @@ fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> boo
         || dtnext_rules_core::activity::stage_cleared(state, unlock_stage)
 }
 
-fn stage_cleared(root: &Value, stage_id: &str) -> bool {
-    root["stages"][stage_id]["state"].as_i64() == Some(CLEARED_STATE)
+fn stage_cleared(state: &mut PlayerState, stage_id: &str) -> bool {
+    state.get_i64(&[PARTITION, "stages", stage_id, "state"]) == Some(CLEARED_STATE)
 }
 
 fn grant_first_clear(
     draft: &mut PlayerState,
-    root: &mut Value,
     stage_id: &str,
     now: i64,
     reward: &RewardBundle,
@@ -165,10 +155,11 @@ fn grant_first_clear(
     let items = grant_rewards(draft, None, now, std::slice::from_ref(reward))?;
     // 缺少发奖所需上下文时，保留首通资格。
     if !items.is_empty() {
-        if !root["stages"].is_object() {
-            root["stages"] = json!({});
-        }
-        root["stages"][stage_id] = json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now });
+        progress::write(
+            draft,
+            &[PARTITION, "stages", stage_id],
+            json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
+        )?;
     }
     Ok(items)
 }
@@ -234,16 +225,14 @@ pub fn battle_finish(
     {
         return rejected();
     }
-    let mut root = partition(state);
-    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(&root, stage_id);
+    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(state, stage_id);
     let mut draft = state.fork();
     let items = if first {
         let reward = some_or!(tables.reward(), return rejected());
-        let items = grant_first_clear(&mut draft, &mut root, stage_id, now, reward)?;
+        let items = grant_first_clear(&mut draft, stage_id, now, reward)?;
         if items.is_empty() {
             return rejected();
         }
-        store(&mut draft, root)?;
         items
     } else {
         Vec::new()

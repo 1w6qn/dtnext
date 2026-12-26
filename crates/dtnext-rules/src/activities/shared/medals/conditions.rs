@@ -1,6 +1,13 @@
-use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state;
 use super::*;
+
+fn target_ids(param: &[String]) -> Option<(Vec<&str>, i64)> {
+    let ids: Vec<_> = stat_ids(param.first()?).collect();
+    let target = match param_num(param, 1, 0) {
+        n if n > 0 => n,
+        _ => ids.len() as i64,
+    };
+    (!ids.is_empty()).then_some((ids, target))
+}
 
 impl Editions<'_> {
     pub(crate) fn halfidle_stages(
@@ -13,8 +20,7 @@ impl Editions<'_> {
             return None;
         }
         let target = param_num(param, 2, wanted.len() as i64);
-        let saved = crate::halfidle::missions::Progress::read(state);
-        let progress = wanted.iter().filter(|id| saved.killed_boss(id)).count() as i64;
+        let progress = crate::halfidle::missions::killed_boss_count(state, wanted);
         Some(Derived::Progress { progress, target })
     }
 
@@ -58,7 +64,7 @@ impl Editions<'_> {
                 }
                 let target = param.get(1)?.parse::<i64>().ok()?;
                 let phase = param.get(3)?.parse::<i64>().ok()?;
-                let progress = crate::halfidle::missions::Progress::read(state).elite_count(phase);
+                let progress = crate::halfidle::missions::elite_count(state, phase);
                 Some(Derived::Progress { progress, target })
             }
             crate::act35side::MEDAL_TEMPLATE => Some(Derived::Progress {
@@ -185,21 +191,9 @@ impl Editions<'_> {
                 param_num(param, 1, 0),
             )),
             "ActivityUnlockSiracusaArea" => {
-                let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
-                if wanted.is_empty() {
-                    return None;
-                }
-                let target = match param_num(param, 1, 0) {
-                    value if value > 0 => value,
-                    _ => wanted.len() as i64,
-                };
-                let Some(Value::Object(area)) = state.get(&["siracusaMap", "area"]) else {
-                    return None;
-                };
-                let progress = wanted
-                    .iter()
-                    .filter(|id| area.get(id.as_str()).and_then(Value::as_i64).unwrap_or(0) > 0)
-                    .count() as i64;
+                let (wanted, target) = target_ids(param)?;
+                let areas = state.object_row(&["siracusaMap", "area"]).filter(|row| row.is_object())?;
+                let progress = wanted.iter().filter(|id| areas.get_i64_or_zero(id) > 0).count() as i64;
                 Some((progress, target))
             }
             "Act25SideFinInvestigation" => {
@@ -212,39 +206,19 @@ impl Editions<'_> {
                 if target <= 0 {
                     return None;
                 }
-                let Some(Value::Object(like)) = state.get(&["siracusaMap", "opera", "like"]) else {
-                    return None;
-                };
-                Some((like.len() as i64, target))
+                Some((state.object_len(&["siracusaMap", "opera", "like"])? as i64, target))
             }
             "ActivityTechTreeActive" => {
                 crate::act17side::medal_group(pkg, now)?;
-                let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
-                if wanted.is_empty() {
-                    return None;
-                }
-                let target = match param_num(param, 1, 0) {
-                    value if value > 0 => value,
-                    _ => wanted.len() as i64,
-                };
-                let Some(Value::Object(trees)) = state.get(&["deepSea", "techTrees"]) else {
-                    return None;
-                };
-                let progress = wanted
-                    .iter()
-                    .filter(|id| trees.get(id.as_str()).and_then(|tree| tree["state"].as_i64()) == Some(2))
-                    .count() as i64;
+                let (wanted, target) = target_ids(param)?;
+                let trees = state.object_row(&["deepSea", "techTrees"]).filter(|row| row.is_object())?;
+                let progress = wanted.iter().filter(|id| {
+                    trees.member(id).and_then(|tree| tree.get_i64("state")) == Some(2)
+                }).count() as i64;
                 Some((progress, target))
             }
             "ActivityTreasureGain" => {
-                let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
-                if wanted.is_empty() {
-                    return None;
-                }
-                let target = match param_num(param, 1, 0) {
-                    value if value > 0 => value,
-                    _ => wanted.len() as i64,
-                };
+                let (wanted, target) = target_ids(param)?;
                 let progress = crate::act17side::medal_treasure_count(state, pkg, now, &wanted)?;
                 Some((progress, target))
             }
@@ -259,28 +233,19 @@ impl Editions<'_> {
                 if target <= 0 {
                     return None;
                 }
-                let Some(Value::Object(cards)) = state.get(&["siracusaMap", "card"]) else {
-                    return None;
-                };
-                let mut progress = 0i64;
-                for card in cards.values() {
-                    let rings = some_or!(card.field_object("taskRing"), continue);
-                    if rings.is_empty() {
-                        continue;
-                    }
-                    let finished = rings
-                        .values()
-                        .all(|ring| ring.field_i64("state").unwrap_or(0) >= 3);
-                    if finished {
-                        progress += 1;
-                    }
-                }
+                let progress = state.object_rows(&["siracusaMap", "card"])?
+                    .filter_map(|(_, card)| card.member("taskRing"))
+                    .filter(|rings| {
+                        rings.field_count().is_some_and(|n| n > 0)
+                            && rings.entries().all(|(_, ring)| ring.get_i64_or_zero("state") >= 3)
+                    })
+                    .count() as i64;
                 Some((progress, target))
             }
             "ActVecBreakV2PassStageBeforeTime" => {
                 // 目标是截止前完成全部核心突破关，参数未单列数量。截止后保留已有进度。
                 let gate = param_num(param, 1, 3).max(2);
-                let wanted = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+                let wanted: Vec<_> = stat_ids(param.get(2)?).collect();
                 if wanted.is_empty() {
                     return None;
                 }
@@ -291,12 +256,9 @@ impl Editions<'_> {
                 if deadline > 0 && now > deadline {
                     return None;
                 }
-                if state.get(&["dungeon", "stages"]).is_none() {
-                    return None;
-                }
-                let progress = wanted
-                    .iter()
-                    .filter(|id| stage_state(state, id) >= gate)
+                let stages = state.object_row(&["dungeon", "stages"])?;
+                let progress = wanted.iter()
+                    .filter(|id| stages.member(id).is_some_and(|stage| stage.get_i64_or_zero("state") >= gate))
                     .count() as i64;
                 Some((progress, wanted.len() as i64))
             }
@@ -306,8 +268,8 @@ impl Editions<'_> {
                 while index < param.len() && param[index].trim().parse::<i64>().is_err() {
                     index += 1;
                 }
-                let wanted = split_stat_list(param.get(index + 1).map(String::as_str).unwrap_or(""));
-                let allowed = split_stat_list(param.get(index + 3).map(String::as_str).unwrap_or(""));
+                let wanted: Vec<_> = stat_ids(param.get(index + 1)?).collect();
+                let allowed: Vec<_> = stat_ids(param.get(index + 3)?).collect();
                 if wanted.is_empty() || allowed.is_empty() {
                     return None;
                 }
@@ -322,7 +284,7 @@ impl Editions<'_> {
                             .map(|snapshot| {
                                 snapshot
                                     .iter()
-                                    .all(|rune| allowed.iter().any(|known| known == rune))
+                                    .all(|rune| allowed.contains(&rune.as_str()))
                             })
                             .unwrap_or(false)
                     })
@@ -358,7 +320,7 @@ impl Act42D0Battle<'_> {
             "Act42D0UnlockArea" => {
                 let area_id = def.params.get(1)?;
                 let unlocked = state
-                    .get(&["activity", "TYPE_ACT42D0", self.activity_id, "areas", area_id])
+                    .object_row(&["activity", "TYPE_ACT42D0", self.activity_id, "areas", area_id])
                     .is_some_and(|area| area.is_object());
                 (i64::from(unlocked), 1)
             }

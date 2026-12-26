@@ -39,6 +39,30 @@ use dtnext_rules_core::activity::wallet::ActivityWallet;
 use dtnext_rules_core::prelude::*;
 use crate::{act54side, act55side, arkodc};
 
+#[derive(Clone, Copy)]
+pub(in crate::activities) struct ActivityEntry {
+    previous: Option<bool>,
+    pub open: bool,
+}
+
+impl ActivityEntry {
+    pub fn resolve(previous: Option<bool>, unlocked: impl FnOnce() -> bool) -> Self {
+        Self { previous, open: previous == Some(true) || unlocked() }
+    }
+
+    pub fn newly_opened(self) -> bool {
+        self.open && self.previous != Some(true)
+    }
+
+    // 登录补发只通知已见过关闭入口的玩家。通关时首次创建入口也须即时通知。
+    pub fn notify(self, state: &mut PlayerState, id: &str, path: &str) -> RuleResult {
+        if self.open && self.previous == Some(false) {
+            crate::system_push::enqueue(state, path, json!({"actId":id}))?;
+        }
+        Ok(())
+    }
+}
+
 /// 固定商店按代币和商店 ID 双向查找，故事集的钱包仍由内容包动态构造。
 pub(crate) struct SideStory {
     pub kind: BattleStage,

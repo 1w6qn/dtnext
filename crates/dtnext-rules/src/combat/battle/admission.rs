@@ -78,18 +78,13 @@ pub mod stage {
     }
 
     pub(in super::super) fn owns_paradox_char(state: &mut PlayerState, meta: &ParadoxMeta) -> bool {
-        let chars = some_or!(state.get(&["troop", "chars"]), return false);
-        let chars = some_or!(chars.as_object(), return false);
-        for instance in chars.values() {
-            if instance.field_str("charId") != Some(meta.char_id.as_str()) {
-                continue;
-            }
-            let phase = instance.field_i64("evolvePhase")
-                .unwrap_or(0);
-            let level = instance.field_i64("level").unwrap_or(0);
-            return phase >= meta.unlock_phase && level >= meta.unlock_level;
-        }
-        false
+        state.object_rows(&["troop", "chars"]).is_some_and(|mut chars| {
+            chars.find(|(_, row)| row.get_str("charId").as_deref() == Some(meta.char_id.as_str()))
+                .is_some_and(|(_, row)| {
+                    row.get_i64_or_zero("evolvePhase") >= meta.unlock_phase
+                        && row.get_i64_or_zero("level") >= meta.unlock_level
+                })
+        })
     }
 }
 

@@ -8,6 +8,7 @@ use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::milestone;
+use crate::activities::shared::sidestory::ActivityEntry;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
 
@@ -61,8 +62,8 @@ pub fn refresh(
     }
     crate::activities::missions::refresh_informant(state, package, now)?;
     let activity = content::load(package, id)?;
-    let opened = initialize(state, id, &activity, cleared_stage.is_none())?;
-    Ok(opened.then(|| id.to_owned()))
+    let entry = initialize(state, id, &activity, cleared_stage.is_none())?;
+    Ok((cleared_stage.is_some() && entry.newly_opened()).then(|| id.to_owned()))
 }
 
 fn initialize(
@@ -70,14 +71,12 @@ fn initialize(
     id: &str,
     activity: &Activity,
     defer_push: bool,
-) -> RuleResult<bool> {
+) -> RuleResult<ActivityEntry> {
     let open_path = ["activity", TYPE, id, "outerOpen"];
-    let previous = state.get(&open_path).and_then(|value| {
+    let previous = state.object_row(&open_path).and_then(|value| {
         value.as_bool().or_else(|| value.as_i64().map(|flag| flag == 1))
     });
-    let was_open = previous == Some(true);
-    let should_open =
-        was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry_stage));
+    let entry = ActivityEntry::resolve(previous, || passed(state, &activity.entry_stage));
     let tokens = currency_count(state, id, &activity.token_id, "informantPt");
     let day = state.get_i64_or_zero(&["activity", TYPE, id, "businessDay"]);
     for (key, default) in [
@@ -104,12 +103,11 @@ fn initialize(
     }
     let game_path = ["activity", TYPE, id, "game"];
     state.set_if_missing(&game_path, || Value::Null)?;
-    state.set_value(&open_path, json!(should_open))?;
-    let opened = should_open && !was_open;
-    if defer_push && opened && previous == Some(false) {
-        crate::system_push::enqueue(state, "act44sideOuterOpen", json!({"actId": id}))?;
+    state.set_value(&open_path, json!(entry.open))?;
+    if defer_push {
+        entry.notify(state, id, "act44sideOuterOpen")?;
     }
-    Ok(opened && !defer_push)
+    Ok(entry)
 }
 
 pub fn apply(
@@ -122,13 +120,16 @@ pub fn apply(
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!activity.window.allows(ActivityPeriod::Play, now), "相谈室当前未营业")?;
     RuleError::reject_if(!passed(state, MAIN_ENTRY), "请先通关主线 1-10")?;
-    initialize(state, activity_id, &activity, true)?;
-    if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
+    if !initialize(state, activity_id, &activity, true)?.open {
         return Err(RuleError::bad_request("请先通关 AT-TR-1"));
     }
 
     let game_path = ["activity", TYPE, activity_id, "game"];
-    let saved = state.get(&game_path).filter(|value| !value.is_null());
+    let saved = state.object_row(&game_path).filter(|value| !value.is_null());
+    if matches!(action, Action::Start) && saved.is_some() {
+        return Ok(());
+    }
+    let saved = saved.map(|row| row.to_value());
     let day_path = ["activity", TYPE, activity_id, "businessDay"];
     let day = state.get_i64_or_zero(&day_path);
     let training = day == 0;
@@ -138,7 +139,7 @@ pub fn apply(
         .unwrap_or_else(|| seed(state, activity_id, day, now));
 
     let game = match (action, saved) {
-        (Action::Start, Some(_)) | (Action::Next(RESULT), None) => return Ok(()),
+        (Action::Next(RESULT), None) => return Ok(()),
         (Action::Start, None) => {
             let game = Game::start(&activity, day, &mut rng)?;
             if !training {

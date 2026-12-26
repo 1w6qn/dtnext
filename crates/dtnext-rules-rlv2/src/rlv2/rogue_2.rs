@@ -73,7 +73,7 @@ pub(in crate::rlv2) mod battle_start {
 
 pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::content::RogueTables;
-    use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
+    use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{battle::experience, buffs::{EffectQuery, Phase, Stack}, rogue_2::{archive, combat, commission, difficulty, modes, progress, story}};
 
@@ -81,8 +81,7 @@ pub(in crate::rlv2) mod battle_finish {
     impl FinishRules for Rogue2 {
         fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
             let ending = pkg.rogue_detail(story::THEME).and_then(|detail| {
-                let current = state.get(&["rlv2", "current"])?;
-                story::stage_ending(&detail, &current, b.zone, b.stage)
+                story::stage_ending(&detail, &relic_context(state), b.zone, b.stage)
             }).map(str::to_owned);
             Ok(Verdict { final_battle: ending.is_some(), ending, ..Verdict::default() })
         }
@@ -113,36 +112,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok(())
         }
-        fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
-            let b = p.battle;
-            let mut bonuses = Vec::new();
-            if let Some(current) = p.state.get(&["rlv2", "current"]) {
-                combat::adjust_exp(&current, b.zone, &mut bonuses);
-                bonuses.extend(experience::paid(p.state, p.pkg, &current, b.theme));
-                let query = EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_2_exp");
-                let band = difficulty::band_buffs(p.pkg, &current, Phase::AfterBattle.name())
-                    .filter(|buff| query.matches(buff)).filter_map(|buff| buff.num("up"))
-                    .map(|value| (value * 100.0).round() as i64).sum();
-                bonuses.push(band);
-            }
-            Ok(Experience { base: Some(combat::battle_exp(b.stage)), bonuses })
-        }
-        fn record_gain(&self, p: &mut BattlePhase<'_, '_, '_>, property: &Value, earn: &Value, _before: i64) -> RuleResult {
-            run_counter_add(p.state, &["expEarned"], earn["exp"].i64_or_zero());
-            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-            archive::record_capacity(p.state, property)?;
-            if let Some(current) = p.state.get(&["rlv2", "current"]) {
-                modes::progress(p.pkg, &current, p.player, "ITEM_GET", "POPULATION", earn["populationMax"].i64_or_zero());
-            }
-            Ok(())
-        }
-        fn apply_gain(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, property: &mut Value, earn: &mut Value, perfect: bool) -> RuleResult {
-            if perfect {
-                let hp = property["hp"]["current"].i64_or_zero() - r.hp_gain;
-                progress::perfect_battle_shield(p.state, p.pkg, property, earn, hp);
-            }
-            Ok(())
-        }
         fn record_trace(&self) -> bool { false }
         fn ending_verified(&self, p: &mut BattlePhase<'_, '_, '_>, ending: &str) -> RuleResult {
             story::record_endbook_battle(p.state, p.battle.stage, ending, p.battle.outcome.rogue_2().map_or(0, |f| f.endbook))
@@ -162,10 +131,34 @@ pub(in crate::rlv2) mod battle_finish {
     }
 
     impl RewardRules for Rogue2 {
-        fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+        fn experience(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> {
             let b = p.battle;
-            let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            combat::rewards(p.state, p.pkg, p.detail, &current, b.snapshot, b.kind, b.zone, b.now, b.outcome)
+            let mut bonuses = Vec::new();
+            combat::adjust_exp(&p.current, b.zone, &mut bonuses);
+            bonuses.extend(experience::paid(p.state, p.pkg, &p.current, b.theme));
+            let query = EffectQuery::new("up_reward", "up", Stack::Sum).with_label("id", "rogue_2_exp");
+            let band = difficulty::band_buffs(p.pkg, &p.current, Phase::AfterBattle.name())
+                .filter(|buff| query.matches(buff)).filter_map(|buff| buff.num("up"))
+                .map(|value| (value * 100.0).round() as i64).sum();
+            bonuses.push(band);
+            Ok(Experience { base: Some(combat::battle_exp(b.stage)), bonuses })
+        }
+        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, earn: &Value) -> RuleResult {
+            run_counter_add(p.state, &["expEarned"], earn["exp"].i64_or_zero());
+            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
+            archive::record_capacity(p.state, property)?;
+            modes::progress(p.pkg, &p.current, p.player, "ITEM_GET", "POPULATION", earn["populationMax"].i64_or_zero());
+            Ok(())
+        }
+        fn apply_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &mut Value, earn: &mut Value) -> RuleResult {
+            if p.perfect {
+                let hp = property["hp"]["current"].i64_or_zero() - p.result.hp_gain;
+                progress::perfect_battle_shield(p.state, p.pkg, property, earn, hp);
+            }
+            Ok(())
+        }
+        fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+            combat::rewards(p)
         }
     }
 }

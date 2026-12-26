@@ -40,28 +40,49 @@ fn const_string<'a>(data: Record<'a>, field: &str) -> RuleResult<&'a str> {
         .ok_or_else(|| RuleError::internal(format!("缺少默认界面配置：{field}")))
 }
 
-fn rotation_value(state: &mut PlayerState) -> RuleResult<Map<String, Value>> {
-    match state.get(&["charRotation"]) {
-        Some(Value::Object(rotation)) => Ok(rotation),
-        None if !state.contains(&["charRotation"]) => Ok(Map::new()),
-        _ => Err(RuleError::internal("charRotation 存档必须是对象")),
+fn check_rotation(state: &mut PlayerState) -> RuleResult {
+    RuleError::internal_if(
+        state.contains(&["charRotation"]) && state.object_len(&["charRotation"]).is_none(),
+        "charRotation 存档必须是对象",
+    )
+}
+
+#[derive(Default)]
+struct PresetIndex {
+    count: usize,
+    last_id: i64,
+    matching: Vec<(u64, String)>,
+}
+
+impl PresetIndex {
+    fn read(state: &mut PlayerState, appearance: Option<(&str, &str)>) -> RuleResult<Self> {
+        let mut index = Self::default();
+        if let Some(presets) = state.object_row(&["charRotation", "preset"]) {
+            index.count = presets.field_count().or_internal("界面配置预设表必须是对象")?;
+            for (id, preset) in presets.entries() {
+                if let Ok(n) = id.parse::<i64>() {
+                    index.last_id = index.last_id.max(n);
+                }
+                let Some((background, theme)) = appearance else { continue };
+                let Ok(n) = id.parse::<u64>() else { continue };
+                if n > 0 && preset.get_str("background").as_deref() == Some(background)
+                    && preset.get_str("homeTheme").as_deref() == Some(theme)
+                {
+                    index.matching.push((n, id.to_owned()));
+                }
+            }
+        }
+        index.matching.sort_unstable();
+        Ok(index)
+    }
+
+    fn next_id(&self) -> RuleResult<String> {
+        self.last_id.checked_add(1).map(|id| id.to_string()).or_bad_request("界面配置预设编号已耗尽")
     }
 }
 
-fn preset_map(rotation: &mut Map<String, Value>) -> RuleResult<&mut Map<String, Value>> {
-    rotation.entry("preset")
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut().or_internal("界面配置预设表必须是对象")
-}
-
-fn next_preset_id(presets: &Map<String, Value>) -> RuleResult<String> {
-    let max = presets
-        .keys()
-        .filter_map(|key| key.parse::<i64>().ok())
-        .filter(|id| *id > 0)
-        .max()
-        .unwrap_or(0);
-    max.checked_add(1).map(|id| id.to_string()).or_bad_request("界面配置预设编号已耗尽")
+fn save_preset(state: &mut PlayerState, id: &str, preset: Value) -> RuleResult<bool> {
+    Ok(state.set_value_with_delta_root(&["charRotation"], &["preset", id], preset)?)
 }
 
 fn bool_value(value: &Value, field: &str) -> RuleResult<bool> {
@@ -257,21 +278,20 @@ pub fn set_current(
     package: Option<&Package>,
     preset_id: &str,
 ) -> RuleResult<bool> {
-    let mut rotation = rotation_value(state)?;
-    let value = some_or!(rotation.get("preset").and_then(|map| map.get(preset_id)), return Ok(false));
+    check_rotation(state)?;
+    let value = some_or!(state.get(&["charRotation", "preset", preset_id]), return Ok(false));
     let preset = value.as_object().or_bad_request("界面配置预设必须是对象")?;
     let package = appearance_package(package)?;
-    let background = string_field(preset, "background")?.to_string();
-    let theme = string_field(preset, "homeTheme")?.to_string();
-    validate_background(state, package, &background)?;
-    validate_theme(state, package, &theme)?;
+    let background = string_field(preset, "background")?;
+    let theme = string_field(preset, "homeTheme")?;
+    validate_background(state, package, background)?;
+    validate_theme(state, package, theme)?;
     let mut catalog = OwnedAppearance::read(state, package)?;
     let profile = catalog.saved_profile(preset)?;
     let slots = preset.get("slots").or_bad_request("缺少轮换皮肤列表")?;
     catalog.validate_slots(slots, limit(package, "CharRotationSkinListMaxCnt")?)?;
-    rotation.insert("current".into(), Value::from(preset_id));
-    let changed = state.set_value(&["charRotation"], Value::Object(rotation))?;
-    Ok(apply_selected(state, Some(&background), Some(&theme), profile.as_ref())? || changed)
+    let changed = state.set_value_with_delta_root(&["charRotation"], &["current"], json!(preset_id))?;
+    Ok(apply_selected(state, Some(background), Some(theme), profile.as_ref())? || changed)
 }
 
 /// 开启时客户端本地抽取预设；关闭时固定到客户端当时展示的实例。
@@ -289,26 +309,6 @@ pub fn set_preset_random(
     Ok(())
 }
 
-fn find_compatible_preset(
-    presets: &Map<String, Value>,
-    background: &str,
-    theme: &str,
-    mut valid: impl FnMut(&Map<String, Value>) -> bool,
-) -> Option<String> {
-    presets
-        .iter()
-        .filter_map(|(id, preset)| {
-            let preset = preset.as_object()?;
-            let id_num = id.parse::<u64>().ok().filter(|n| *n > 0)?;
-            (preset.field_str("background") == Some(background)
-                && preset.field_str("homeTheme") == Some(theme)
-                && valid(preset))
-                .then_some((id_num, id))
-        })
-        .min()
-        .map(|(_, id)| id.clone())
-}
-
 // PC 从当前预设初始化背景、主题和助理编辑器。修复悬空引用时应保留现有外观。
 pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> RuleResult {
     crate::onboarding::recover_appearance(state, package)?;
@@ -317,12 +317,9 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     }) {
         return Ok(());
     }
-    let Ok(mut rotation) = rotation_value(state) else {
+    if check_rotation(state).is_err() {
         return Ok(());
-    };
-    let Ok(presets) = preset_map(&mut rotation) else {
-        return Ok(());
-    };
+    }
     let (Some(background), Some(theme), Some(char_id), Some(skin_id)) = (
         state.get_str(&["background", "selected"]),
         state.get_str(&["homeTheme", "selected"]),
@@ -339,6 +336,9 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     let skin_sp = state.get(&["status", "secretarySkinSp"])
         .and_then(|value| bool_value(&value, "secretarySkinSp").ok())
         .unwrap_or(false);
+    let Ok(presets) = PresetIndex::read(state, Some((&background, &theme))) else {
+        return Ok(());
+    };
     let Ok(mut catalog) = OwnedAppearance::read(state, package) else {
         return Ok(());
     };
@@ -346,52 +346,52 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
         return Ok(());
     }
     let compatible = limit(package, "CharRotationSkinListMaxCnt").ok().and_then(|max| {
-        find_compatible_preset(presets, &background, &theme, |preset| {
+        presets.matching.iter().find_map(|(_, id)| {
+            let value = catalog.state.get(&["charRotation", "preset", id])?;
+            let preset = value.as_object()?;
             let profile_matches = catalog.saved_profile(preset).is_ok_and(|profile| {
                 profile.is_none_or(|profile| {
                     profile.char_id == char_id && profile.skin_id == skin_id
                         && profile.special == skin_sp
                 })
             });
-            profile_matches && preset.get("slots")
-                .is_some_and(|slots| catalog.validate_slots(slots, max).is_ok())
+            (profile_matches && preset.get("slots")
+                .is_some_and(|slots| catalog.validate_slots(slots, max).is_ok())).then(|| id.clone())
         })
     });
     let id = if let Some(id) = compatible {
         id
     } else {
-        if !presets.is_empty() && !limit(package, "CharRotationPresetMaxCnt")
-            .is_ok_and(|max_presets| presets.len() < max_presets)
+        if presets.count > 0 && !limit(package, "CharRotationPresetMaxCnt")
+            .is_ok_and(|max_presets| presets.count < max_presets)
         {
             return Ok(());
         }
-        let Ok(id) = next_preset_id(presets) else {
+        let Ok(id) = presets.next_id() else {
             return Ok(());
         };
         let Ok(name) = game_consts(package)
             .and_then(|data| const_string(data, "DefaultCrpresetName")) else { return Ok(()) };
         let slots = json!([{ "charId": char_id, "skinId": skin_id, "skinSp": skin_sp }]);
-        presets.insert(
-            id.clone(),
-            json!({ "name": name, "background": background, "homeTheme": theme, "slots": slots }),
-        );
+        save_preset(state, &id, json!({
+            "name": name, "background": background, "homeTheme": theme, "slots": slots,
+        }))?;
         id
     };
-    rotation.insert("current".into(), Value::String(id));
-    if !rotation.contains_key("presetRandomized") && !rotation.contains_key("presetRandom") {
-        rotation.insert("presetRandomized".into(), Value::Bool(false));
+    state.set_value_with_delta_root(&["charRotation"], &["current"], json!(id))?;
+    if !state.contains(&["charRotation", "presetRandomized"]) && !state.contains(&["charRotation", "presetRandom"]) {
+        state.set_value_with_delta_root(&["charRotation"], &["presetRandomized"], json!(false))?;
     }
-    state.set_value(&["charRotation"], Value::Object(rotation))?;
     Ok(())
 }
 
 pub fn create_preset(state: &mut PlayerState, package: Option<&Package>) -> RuleResult<String> {
-    let mut rotation = rotation_value(state)?;
+    check_rotation(state)?;
     let package = appearance_package(package)?;
     let max_presets = limit(package, "CharRotationPresetMaxCnt")?;
-    let presets = preset_map(&mut rotation)?;
-    RuleError::reject_if(presets.len() >= max_presets, "界面配置预设数量已达上限")?;
-    let inst_id = next_preset_id(presets)?;
+    let presets = PresetIndex::read(state, None)?;
+    RuleError::reject_if(presets.count >= max_presets, "界面配置预设数量已达上限")?;
+    let inst_id = presets.next_id()?;
     let data = game_consts(package)?;
     let name = const_string(data, "DefaultCrpresetName")?;
     let background = const_string(data, "DefaultCrpresetBgid")?;
@@ -402,15 +402,15 @@ pub fn create_preset(state: &mut PlayerState, package: Option<&Package>) -> Rule
     validate_theme(state, package, theme)?;
     let mut catalog = OwnedAppearance::read(state, package)?;
     let profile = catalog.profile(profile_id, None, Some(char_id), false)?;
-    presets.insert(
-        inst_id.clone(),
+    save_preset(
+        state,
+        &inst_id,
         json!({
             "name": name, "background": background, "homeTheme": theme,
             "profile": profile.skin_id, "profileInst": profile.inst_id, "profileSp": false,
             "slots": [{"charId": char_id, "skinId": profile_id, "skinSp": false}],
         }),
-    );
-    state.set_value(&["charRotation"], Value::Object(rotation))?;
+    )?;
     Ok(inst_id)
 }
 
@@ -432,14 +432,11 @@ pub fn update_preset(
 ) -> RuleResult<RotationUpdateOutcome> {
     RuleError::reject_if(flag & !ALL_FLAGS != 0, "无效的界面配置更新标志")?;
     let patch = data.as_object().or_bad_request("data 必须是对象")?;
-    let mut rotation = rotation_value(state)?;
-    let is_current = rotation.field_str("current") == Some(preset_id);
-    let original = rotation
-        .get_mut("preset")
-        .and_then(|presets| presets.get_mut(preset_id))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| RuleError::bad_request(format!("未知界面配置预设：{preset_id}")))?;
-    let mut preset = original.clone();
+    check_rotation(state)?;
+    let is_current = state.get_str(&["charRotation", "current"]).as_deref() == Some(preset_id);
+    let Some(Value::Object(mut preset)) = state.get(&["charRotation", "preset", preset_id]) else {
+        return Err(RuleError::bad_request(format!("未知界面配置预设：{preset_id}")));
+    };
     if flag & PRESET_NAME != 0 {
         let name = patch.field_str("name").or_bad_request("name 必须是字符串")?;
         if name.encode_utf16().count() > PRESET_NAME_MAX_UTF16 {
@@ -504,11 +501,7 @@ pub fn update_preset(
             preset.insert("slots".to_string(), Value::Array(slots));
         }
     }
-    let mut changed = preset != *original;
-    if changed {
-        *original = preset;
-        state.set_value(&["charRotation"], Value::Object(rotation))?;
-    }
+    let mut changed = save_preset(state, preset_id, Value::Object(preset))?;
     if is_current {
         changed |= apply_selected(state, background, theme, profile.as_ref())?;
     }

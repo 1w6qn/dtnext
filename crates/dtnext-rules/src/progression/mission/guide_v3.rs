@@ -258,16 +258,12 @@ fn exchange_done(state: &mut PlayerState) -> bool {
 
 fn building_done(state: &mut PlayerState, description: &str) -> bool {
     if let Some(level) = number_after(description, "中枢升级至LV.") {
-        return state
-            .get(&["building", "roomSlots"])
-            .as_ref()
-            .and_then(Value::as_object)
-            .is_some_and(|rooms| {
-                rooms.values().any(|room| {
-                    room.field_str("roomId") == Some("CONTROL")
-                        && room.field_i64("level").is_some_and(|value| value >= level)
-                })
-            });
+        return state.object_rows(&["building", "roomSlots"]).is_some_and(|mut rooms| {
+            rooms.any(|(_, room)| {
+                room.get_str("roomId").as_deref() == Some("CONTROL")
+                    && room.get_i64("level").is_some_and(|value| value >= level)
+            })
+        });
     }
     description.contains("专精")
         && state

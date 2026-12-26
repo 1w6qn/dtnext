@@ -20,7 +20,7 @@ fn complete_costumes(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    owned: &BTreeSet<&str>,
+    owned: &BTreeSet<String>,
 ) -> RuleResult {
     let mut keys = package.keys(SKIN_TABLE, SKINS_CONTAINER).unwrap_or_default();
     keys.sort();
@@ -236,7 +236,7 @@ fn settle_gallery_rewards(
 }
 
 fn seed_operator_archives(
-    state: &mut PlayerState, package: &Package, now: i64, owned: &BTreeSet<&str>,
+    state: &mut PlayerState, package: &Package, now: i64, owned: &BTreeSet<String>,
 ) -> RuleResult {
     use dtnext_rules_core::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_TABLE};
     for character in owned {
@@ -316,9 +316,9 @@ pub(crate) fn settle_earned_collection_rewards(
 pub(super) fn seed_standard_entitlements(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> RuleResult {
-    let characters = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned = characters.object_values()
-        .filter_map(|character| character.get("charId")?.as_str()).collect();
+    let owned = state.object_rows(&["troop", "chars"]).into_iter().flatten()
+        .filter_map(|(_, row)| row.get_str("charId").map(|id| id.into_owned()))
+        .collect();
     complete_costumes(state, package, now, &owned)?;
     seed_operator_archives(state, package, now, &owned)?;
     complete_furniture(state, package)?;

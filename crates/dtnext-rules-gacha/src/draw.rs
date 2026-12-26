@@ -688,13 +688,19 @@ fn grant_extra_item_v3(
     Ok(())
 }
 
+struct DrawProgress {
+    shared: GachaPityRecord,
+    pity: pity::shared::PityState,
+    target: Option<guarantee::TargetGuarantee>,
+}
+
 fn pull_one_v3(
     state: &mut PlayerState,
     package: &Package,
     draw: &DrawPool<'_>,
     now: i64,
     rng: &mut Rng,
-    shared: &mut GachaPityRecord,
+    progress: &mut DrawProgress,
     grant_char: GrantChar,
 ) -> RuleResult<CharGetOutcome> {
     let pool = draw.pool;
@@ -705,7 +711,7 @@ fn pull_one_v3(
         advance_limit_cnt(state, pool_id)?;
     }
     // 共享值只用于本次稀有度判定。历史未知时沿用本池计数，首次实际六星后立即建立共享基线。
-    let mut pity = read_pity(state, pool);
+    let DrawProgress { shared, pity, target } = progress;
     let ordinal = pity.cnt.checked_add(1).or_internal("寻访累计次数溢出")?;
     let kernel_draw = kernel_target::before(state, tables, pool, pity.cnt)?;
     let mut linkage = draw
@@ -719,7 +725,10 @@ fn pull_one_v3(
         let non_hit = shared.non_hit_before.unwrap_or(pity.non_hit);
         roll_rank(rng, draw, non_hit, pity.avail && ordinal == pity.max_cnt)?
     };
-    let guaranteed = guarantee::candidates(state, package, tables, pool, rank)?;
+    let guaranteed = match target.as_ref() {
+        Some(target) => target.candidates(state, package, tables, pool, rank)?,
+        None => None,
+    };
     let char_id = if let Some(char_id) = linkage_target {
         char_id
     } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
@@ -746,9 +755,10 @@ fn pull_one_v3(
     if rank >= FIVE_STAR {
         pity.avail = false;
     }
-    write_pity(state, pool_id, &pity)?;
-    // ATTAIN 的持有判断必须在发放前完成。
-    guarantee::finish(state, package, tables, pool, &char_id, now)?;
+    write_pity(state, pool_id, pity)?;
+    if let Some(target) = target {
+        target.finish(state, pool, &char_id, rank, now)?;
+    }
     if let Some(draw) = kernel_draw {
         draw.finish(state, pool, ordinal, rank, &char_id)?;
     }
@@ -793,12 +803,17 @@ pub fn draw(
         "本期卫戍寻访仅开放十连",
     )?;
     let draw_pool = validate_draw(package, tables, state, pool, now)?;
-    let mut cursor = prepare_pity_v3(state, tables, pool_id, now)?;
+    let shared = prepare_pity_v3(state, tables, pool_id, now)?;
     assert_newbee_quota(state, pool, count as i64)?;
     refresh_limit_free(state, tables, pool_id, now)?;
     pay_draw(state, package, tables, pool, now, use_tkt, draw)?;
     // 初始化目标保障时需要读取抽前的共享保底。
-    store_pity_record(state, &cursor)?;
+    store_pity_record(state, &shared)?;
+    let mut progress = DrawProgress {
+        shared,
+        pity: read_pity(state, pool),
+        target: guarantee::TargetGuarantee::prepare(state, package, tables, pool)?,
+    };
     let mut rng = Rng::from_seed(seed);
     let mut chars = Vec::with_capacity(count);
     for _ in 0..count {
@@ -808,10 +823,13 @@ pub fn draw(
             &draw_pool,
             now,
             &mut rng,
-            &mut cursor,
+            &mut progress,
             grant_char,
         )?);
     }
-    store_pity_record(state, &cursor)?;
+    if let Some(target) = progress.target {
+        target.store(state, pool)?;
+    }
+    store_pity_record(state, &progress.shared)?;
     Ok(chars)
 }

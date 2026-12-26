@@ -186,13 +186,9 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
         "MAGAZINE_LEAF" => state.contains(&["gallery", "leafMap", id]),
         "STICKER" => state.contains(&["gallery", "stickerMap", id]),
         _ if dtnext_rules_core::item::is_consumable_type(item_type) => state
-            .object_keys(&["consumable", id])
-            .unwrap_or_default()
-            .iter()
-            .any(|inst| {
-                state.get_i64_or_zero(&["consumable", id, inst, "count"])
-                    > 0
-            }),
+            .object_rows(&["consumable", id])
+            .into_iter().flatten()
+            .any(|(_, item)| item.get_i64_or_zero("count") > 0),
         _ => state.inventory_count(id) > 0,
     }
 }
@@ -205,7 +201,7 @@ pub(super) fn unique_claim(
     require_type(package, activity_id, UNIQUE)?;
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
-    if let Some(marker) = state.get(&path) {
+    if let Some(marker) = state.object_row(&path) {
         let marker = marker.as_i64().or_internal("唯一登录奖励领取标记无效")?;
         if marker == 0 {
             return Ok(response_field("reward", &[]));

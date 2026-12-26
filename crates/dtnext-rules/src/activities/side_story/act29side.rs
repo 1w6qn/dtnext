@@ -159,21 +159,15 @@ fn refresh_board(
         return Ok(());
     }
     let slot_path = ["activity", TYPE, id, "dailyNPC", "slot"];
-    let saved = state.get(&slot_path);
-    let valid_slots = saved.as_ref().and_then(Value::as_object).filter(|slots| {
-        slots.len() == DAILY_SLOTS.len()
-            && slots.values().all(|row| {
-                row["npc"]
-                    .as_str()
-                    .is_some_and(|id| activity.daily.iter().any(|npc| npc == id))
-            })
+    let valid_slots = state.object_snapshot(&slot_path).filter(|slots| {
+        slots.len() == DAILY_SLOTS.len() && slots.entries().all(|(_, row)| {
+            row.get_str("npc").is_some_and(|npc| activity.daily.iter().any(|id| id == npc.as_ref()))
+        })
     });
     if previous.is_none() {
-        let visible_count = valid_slots
-            .into_iter()
-            .flat_map(|slots| slots.values())
-            .filter(|visit| visit["hasRecv"] == true)
-            .count() as i64;
+        let visible_count = valid_slots.as_ref().map_or(0, |slots| {
+            slots.entries().filter(|(_, row)| row.get_bool("hasRecv") == Some(true)).count() as i64
+        });
         let saved_count = crate::activities::missions::saved_tuning_completions(state, package, id);
         let total = saved_count.max(visible_count);
         if total > daily_completed(state, id) {
@@ -186,8 +180,8 @@ fn refresh_board(
         } else {
             daily_selection(state, activity, day)?
         };
-        let keys: Vec<_> = valid_slots
-            .map(|slots| slots.keys().map(String::as_str).collect())
+        let keys: Vec<_> = valid_slots.as_ref()
+            .map(|slots| slots.entries().map(|(key, _)| key).collect())
             .unwrap_or_else(|| DAILY_SLOTS.to_vec());
         let slots: BTreeMap<_, _> = keys
             .into_iter()
@@ -268,15 +262,13 @@ pub fn synthesise(
         RuleError::reject_if(count < cost, "情绪节符不足")?;
         balances.push((fragment, count - cost));
     }
-    let history = state
-        .get(&["activity", TYPE, act_id, "melodyNax"])
-        .unwrap_or_default();
-    let count = history.object_entries()
+    let count = state.object_rows(&["activity", TYPE, act_id, "melodyNax"])
+        .into_iter().flatten()
         .filter_map(|(_, count)| count.as_i64())
         .fold(0_i64, i64::saturating_add);
     let rare_at = if act_id == RERUN { 15 } else { 30 };
     let rare_path = ["activity", TYPE, act_id, "rareMelodyMade"];
-    let make_rare = count >= rare_at - 1 && state.get(&rare_path) != Some(Value::Bool(true));
+    let make_rare = count >= rare_at - 1 && state.object_row(&rare_path).and_then(|row| row.as_bool()) != Some(true);
     let product = if make_rare {
         &activity.rare_product
     } else {
@@ -303,10 +295,10 @@ pub fn synthesise(
 pub fn start_major(state: &mut PlayerState, package: &Package, now: i64, act_id: &str) -> RuleResult {
     let activity = ready(state, package, now, act_id)?;
     let path = ["activity", TYPE, act_id, "majorNPC"];
-    if state
-        .get(&path)
-        .is_some_and(|row| row["isOpen"] == true && row["npc"]["hasRecv"] != true)
-    {
+    if state.object_row(&path).is_some_and(|row| {
+        row.get_bool("isOpen") == Some(true)
+            && row.member("npc").and_then(|npc| npc.get_bool("hasRecv")) != Some(true)
+    }) {
         return Ok(());
     }
     let next = next_major(state, &activity);
@@ -335,40 +327,42 @@ pub fn commit_melody(
         .get(npc_id).or_bad_request("未知的查访对象")?;
     let board = ["activity", TYPE, act_id];
     let mut path = board.to_vec();
-    let daily_visits = state.get(&["activity", TYPE, act_id, "dailyNPC", "slot"]);
+    let daily_slot;
+    let mut completed_daily = false;
     match investigation.kind {
         InvestigationKind::Daily => {
-            let slot = daily_visits
-                .as_ref()
-                .and_then(Value::as_object)
-                .and_then(|slots| {
-                    slots
-                        .iter()
-                        .find(|(_, visit)| visit["npc"].as_str() == Some(npc_id))
-                }).map(|(slot, _)| slot.as_str()).or_bad_request("查访对象不在今日名单")?;
-            path.extend(["dailyNPC", "slot", slot]);
+            let slots = state.object_row(&["activity", TYPE, act_id, "dailyNPC", "slot"])
+                .or_bad_request("查访对象不在今日名单")?;
+            let is_target = |visit: dtnext_state::ObjectRow<'_>| {
+                visit.get_str("npc").as_deref() == Some(npc_id)
+            };
+            daily_slot = slots.entries().find_map(|(slot, visit)| is_target(visit).then(|| slot.to_owned()))
+                .or_bad_request("查访对象不在今日名单")?;
+            completed_daily = slots.field_count() == Some(DAILY_SLOTS.len())
+                && slots.entries().all(|(_, visit)| is_target(visit) || visit.get_bool("hasRecv") == Some(true));
+            path.extend(["dailyNPC", "slot", daily_slot.as_str()]);
         }
         InvestigationKind::Major => {
-            if state.get(&["activity", TYPE, act_id, "majorNPC", "isOpen"])
-                != Some(Value::Bool(true))
+            if state.object_row(&["activity", TYPE, act_id, "majorNPC"])
+                .and_then(|row| row.get_bool("isOpen")) != Some(true)
             {
                 return Err(RuleError::bad_request("密令查访尚未开启"));
             }
             path.extend(["majorNPC", "npc"]);
         }
         InvestigationKind::Rare => {
-            if state.get(&["activity", TYPE, act_id, "hidenNPC", "needShow"])
-                != Some(Value::Bool(true))
+            if state.object_row(&["activity", TYPE, act_id, "hidenNPC"])
+                .and_then(|row| row.get_bool("needShow")) != Some(true)
             {
                 return Err(RuleError::bad_request("突发事态尚未开启"));
             }
             path.extend(["hidenNPC", "npc"]);
         }
     }
-    let progress = state
-        .get(&path)
-        .filter(|row| row["npc"].as_str() == Some(npc_id) && row["hasRecv"] != true)
-        .or_bad_request("查访尚未开启或已经完成")?;
+    let tries = state.object_row(&path)
+        .filter(|row| row.get_str("npc").as_deref() == Some(npc_id) && row.get_bool("hasRecv") != Some(true))
+        .or_bad_request("查访尚未开启或已经完成")?
+        .get_i64_or_zero("tryTimes");
     let bag = ["activity", TYPE, act_id, "melodyBag", melody_id];
     let owned = state.get_i64_or_zero(&bag);
     let melody = activity
@@ -376,7 +370,6 @@ pub fn commit_melody(
         .get(melody_id).filter(|_| owned > 0).or_bad_request("术法集谱中没有这份心扉之乐")?;
     let target =
         answers::answer(npc_id).or_internal("循心觅迹查访答案缺失")?;
-    let tries = progress["tryTimes"].i64_or_zero();
     let mut out = InvestOutcome {
         try_times: tries,
         ..Default::default()
@@ -385,9 +378,9 @@ pub fn commit_melody(
     let hidden = ["activity", TYPE, act_id, "hidenNPC"];
     if melody_id == activity.rare_product
         && investigation.kind != InvestigationKind::Rare
-        && state
-            .get(&hidden)
-            .is_none_or(|row| row["npc"]["npc"].str_or_empty().is_empty())
+        && state.object_row(&hidden)
+            .and_then(|row| row.member("npc")?.get_str("npc"))
+            .is_none_or(|npc| npc.is_empty())
     {
         state.set_value(
             &hidden,
@@ -438,16 +431,7 @@ pub fn commit_melody(
         InvestigationKind::Daily => {
             let total = daily_completed(state, act_id).saturating_add(1);
             ext_set_i64(state, &[EXT, act_id, "dailyCompleted"], total)?;
-            if daily_visits
-                .as_ref()
-                .and_then(Value::as_object)
-                .is_some_and(|slots| {
-                    slots.len() == DAILY_SLOTS.len()
-                        && slots.values().all(|visit| {
-                            visit["npc"].as_str() == Some(npc_id) || visit["hasRecv"] == true
-                        })
-                })
-            {
+            if completed_daily {
                 add_token(state, act_id, 1)?;
             }
             crate::activities::missions::refresh_tuning_missions(state, package, now, act_id)?;
@@ -479,12 +463,9 @@ pub(crate) fn discovered_forms(
     act_id: &str,
 ) -> Option<i64> {
     let activity = content::load(package, act_id).ok()?;
-    let history = state.get(&["activity", TYPE, act_id, "melodyNax"])?;
-    let forms: BTreeSet<_> = history
-        .as_object()?
-        .iter()
+    let forms: BTreeSet<_> = state.object_rows(&["activity", TYPE, act_id, "melodyNax"])?
         .filter(|(_, count)| count.as_i64().is_some_and(|count| count > 0))
-        .filter_map(|(id, _)| activity.products.get(id)?.recipe_id.as_deref())
+        .filter_map(|(id, _)| activity.products.get(id.as_ref())?.recipe_id.as_deref())
         .collect();
     Some(forms.len() as i64)
 }

@@ -59,10 +59,8 @@ pub fn v2_battle_start_live(
     RuleError::reject_if(!schedule.map_open(&info["mapStageDataMap"][map_id], now), "危机合约 V2 地图未开放")?;
 
     state.try_update(|draft| {
-        v2_refresh(draft, tables, now)?;
-        if draft.get_str(&["crisisV2", "current"]).as_deref() != Some(json_str(info, "seasonId")) {
-            return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));
-        }
+        let season = refresh_current(draft, tables, now)?
+            .or_bad_request("危机合约 V2 需要先通关主线 2-10")?;
         discard_obsolete_pending(draft, tables, now)?;
         RuleError::reject_if(ext_get(draft, &["crisis", "v1Pending"]).is_some(), "已有未结束的经典危机合约战斗")?;
         let login_time = dtnext_rules_core::report::login_time_of(draft);
@@ -71,8 +69,7 @@ pub fn v2_battle_start_live(
         }
 
         let season_id = json_str(info, "seasonId");
-        let mut root = read_crisis_v2(draft);
-        let record = stage_record(ensure_v2_season(&mut root, season_id), map_id, permanent);
+        let record = if permanent { &season["permanent"] } else { &season["temporary"][map_id] };
         let detail = &info["mapDetailDataMap"][map_id];
         let rune_slots = graph::selection(detail, record, rune_slots)?;
         let squad = squad::capture(draft, squad, assist)?;
@@ -89,7 +86,6 @@ pub fn v2_battle_start_live(
         };
         let pending = serde_json::to_value(pending)?;
         ext_set(draft, &["crisis", "v2Pending"], pending)?;
-        store_crisis_v2(draft, &root)?;
         Ok(())
     })
 }
@@ -167,15 +163,10 @@ fn settle(
         return Err(RuleError::bad_request("危机合约 V2 战报关卡不匹配"));
     }
     let permanent = json_str(stage, "stageType") == "PERMANENT";
-    let mut root = read_crisis_v2(state);
-    let season = ensure_v2_season(&mut root, &pending.season_id);
-    let record = stage_record(season, map_id, permanent);
+    let mut season = season_progress(state, &pending.season_id);
+    let record = stage_record(&mut season, map_id, permanent);
     let scored = graph::score(detail, &pending.rune_slots);
     let old_count = completed_count(record, detail);
-    let old_comments = record["comment"].array_items()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
     let mut out = CrisisV2Finish {
         map_id: map_id.clone(),
         rune_ids: scored.rune_ids.clone(),
@@ -237,12 +228,10 @@ fn settle(
             &pending.squad,
             pending.assist.as_ref(),
         );
+        let old_comments = record["comment"].array_items().filter_map(Value::as_str).collect::<Vec<_>>();
         (out.comment_old, out.comment_new) =
-            earned.into_iter().partition(|id| old_comments.contains(id));
-        let all = old_comments
-            .iter()
-            .chain(&out.comment_new)
-            .collect::<Vec<_>>();
+            earned.into_iter().partition(|id| old_comments.contains(&id.as_str()));
+        let all = old_comments.into_iter().chain(out.comment_new.iter().map(String::as_str)).collect::<Vec<_>>();
         record["comment"] = json!(all);
 
         if out.is_new_record {
@@ -261,7 +250,7 @@ fn settle(
         }
     } else if let Some(main) = main_map(info) {
         refresh_runes(
-            season,
+            &mut season,
             &info["mapDetailDataMap"],
             main,
             &tables.v2_schedule,
@@ -269,15 +258,16 @@ fn settle(
         );
     }
 
-    let social = ensure_obj_child(season, "social");
+    let social = ensure_obj_child(&mut season, "social");
     record_social(social, total, pending.assist.as_ref());
     if pending.assist.is_some() {
         crate::medal_progress::record_crisis_assist(state, "CrisisV2UseAssist", &pending.season_id);
     }
+    prepare_root(state, None)?;
+    progress::write(state, &[ROOT, "seasons", &pending.season_id], season)?;
     if permanent && out.is_new_record {
-        root["newRecordTs"] = json!(now);
+        progress::write(state, &[ROOT, "newRecordTs"], json!(now))?;
     }
-    store_crisis_v2(state, &root)?;
     if let Some(package) = package {
         crate::medal_progress::settle_crisis_v2_medals(state, package, now, &pending.season_id)?;
     }

@@ -235,6 +235,19 @@ fn flat_expiries(config: Record<'_>) -> Value {
     Value::Object(expiries.collect())
 }
 
+struct PreparedCheckin<'a, C> {
+    id: &'a str,
+    family: &'a str,
+    config: C,
+    activity: Map<String, Value>,
+}
+
+impl<C> PreparedCheckin<'_, C> {
+    fn save(self, state: &mut PlayerState) -> RuleResult {
+        write_activity(state, self.family, self.id, self.activity)
+    }
+}
+
 fn write_activity(
     state: &mut PlayerState,
     family: &str,
@@ -295,10 +308,10 @@ fn static_history<'a>(
     state: &mut PlayerState,
     package: &'a Package,
     now: i64,
-    family: &str,
-    id: &str,
+    family: &'a str,
+    id: &'a str,
     end: i64,
-) -> RuleResult<(Record<'a>, Map<String, Value>)> {
+) -> RuleResult<PreparedCheckin<'a, Record<'a>>> {
     let config = checkin_detail(package, family, id)?;
     let list = config.list("CheckInList")
         .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少签到档位")))?;
@@ -312,7 +325,7 @@ fn static_history<'a>(
             .entry("dynOpt")
             .or_insert_with(|| serde_json::json!([initial]));
     }
-    Ok((config, activity))
+    Ok(PreparedCheckin { id, family, config, activity })
 }
 
 fn dynamic_option<'a>(
@@ -351,13 +364,15 @@ fn checkin_claim(
     let Event { package, now, id } = event;
     require_type(package, id, family)?;
     let (_, end) = checkin_window(package, id, now)?;
-    let (config, mut activity) = static_history(state, package, now, family, id, end)?;
+    let mut checkin = static_history(state, package, now, family, id, end)?;
+    let config = checkin.config;
+    let activity = &mut checkin.activity;
     match activity["history"]
         .get(index as usize)
         .and_then(Value::as_i64)
     {
         Some(0) => {
-            write_activity(state, family, id, activity)?;
+            checkin.save(state)?;
             return Ok(response_checkin(&[]));
         }
         Some(1) => {}
@@ -365,7 +380,7 @@ fn checkin_claim(
     }
     let daily = dict_int_entry(config, "CheckInList", index)
         .and_then(|row| row.table("Value")).or_bad_request("签到档位不存在")?;
-    let dynamic = dynamic_option(config, &mut activity, index, option)?;
+    let dynamic = dynamic_option(config, activity, index, option)?;
     let rewards = if daily.bool("IsDynItem") == Some(true) {
         let (dynamic, option) = dynamic.or_bad_request("该签到档位需要选择动态选项")?;
         let rows = dynamic.records("DynItemDict")
@@ -381,7 +396,7 @@ fn checkin_claim(
         .get_mut("history")
         .and_then(Value::as_array_mut)
         .expect("history was refreshed")[index as usize] = Value::from(0);
-    write_activity(state, family, id, activity)?;
+    checkin.save(state)?;
     Ok(Map::from_iter([
         ("items".into(), items),
         ("result".into(), Value::from(0)),
@@ -528,14 +543,14 @@ pub fn needs_status_refresh(
         || april_fool::needs_refresh(state, package, now)
         || active_switches(package, now).any(|(id, config)| {
             let path = ["activity", "SWITCH_ONLY", id, "rewards"];
-            let Some(Value::Object(flags)) = state.get(&path) else {
+            let Some(flags) = state.object_row(&path).filter(|row| row.is_object()) else {
                 return true;
             };
             let releases = switch_releases.get(id);
             config.list("Rewards").is_some_and(|list| {
                 (0..list.len()).any(|index| {
                     let reward_id = some_or!(list.table(index).and_then(|row| row.str("Key")), return false);
-                    match flags.get(reward_id).and_then(Value::as_i64) {
+                    match flags.get_i64(reward_id) {
                         Some(0) => switch_released(releases, reward_id, now),
                         Some(_) => false,
                         None => true,
@@ -604,7 +619,7 @@ pub fn refresh(
             }
             Some(family @ ("CHECKIN_ONLY" | "CHECKIN_ALL_PLAYER")) => {
                 static_history(state, package, now, family, id, end)
-                    .and_then(|(_, activity)| write_activity(state, family, id, activity))
+                    .and_then(|checkin| checkin.save(state))
                     .and_then(|_| {
                         if family == "CHECKIN_ALL_PLAYER" {
                             all_player::sync(state, Event { package, now, id }, totals(id).as_ref(), all_player::Sync)?;
@@ -615,9 +630,12 @@ pub fn refresh(
             Some("CHECKIN_ACCESS") => require_dyn_act_config(package, id)
                 .and_then(|config| access_state(state, now, id, end, &config))
                 .and_then(|(activity, _)| write_activity(state, "CHECKIN_ACCESS", id, activity)),
-            Some("CHECKIN_VIDEO") => video_bless::refresh_video(state, package, now, id).map(drop),
-            Some("BLESS_ONLY") => video_bless::refresh_bless(state, package, now, id).map(drop),
-            Some("CHECKIN_VS") => versus::refresh(state, package, now, id, totals(id).as_ref()),
+            Some("CHECKIN_VIDEO") => video_bless::video(state, Event { package, now, id })
+                .and_then(|checkin| checkin.save(state)),
+            Some("BLESS_ONLY") => video_bless::bless(state, Event { package, now, id })
+                .and_then(|checkin| checkin.save(state)),
+            Some("CHECKIN_VS") => versus::prepare(state, Event { package, now, id }, totals(id).as_ref())
+                .and_then(|checkin| checkin.save(state)),
             Some("PRAY_ONLY") if now <= end => login_variants::refresh_pray(state, package, now, id),
             Some("GRID_GACHA") if now <= end => {
                 grid_gacha::refresh(state, package, now, id, grid_gacha::Version::Original)

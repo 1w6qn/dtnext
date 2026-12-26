@@ -240,8 +240,7 @@ pub fn merge_archive_snapshot(state: &mut PlayerState, snapshot: &Value) -> Rule
     merge_receipts(state, received, dynamic)
 }
 
-/// Replacing an imported player snapshot must not discard the local mailbox's
-/// durable historical receipts, including receipts after archive envelopes were removed.
+/// 导入存档时保留本地历史回执，原邮件可能已经删除。
 pub fn preserve_local_archive(state: &mut PlayerState, previous: &Value) -> RuleResult {
     let ids: BTreeSet<String> = previous
         .pointer("/dnExt/mailCollection/collections")
@@ -279,11 +278,13 @@ fn merge_receipts(
                 .map(str::to_owned),
         );
     }
-    if let Some(Value::Object(existing)) = state.get(&["dnExt", "mailCollection", "extra"]) {
+    if let Some(existing) = state.object_rows(&["dnExt", "mailCollection", "extra"]) {
         for (id, row) in existing {
-            if let Ok(entry) = serde_json::from_value::<MailArchiveItem>(row) {
-                if ids.contains(&id) && entry.matches(&id) {
-                    extra.entry(id).or_insert(entry);
+            let id = id.as_ref();
+            if !ids.contains(id) || extra.contains_key(id) { continue; }
+            if let Ok(entry) = serde_json::from_value::<MailArchiveItem>(row.to_value()) {
+                if entry.matches(id) {
+                    extra.insert(id.to_owned(), entry);
                 }
             }
         }

@@ -53,16 +53,16 @@ fn news_config(detail: Record<'_>) -> BTreeMap<&str, &str> {
 
 pub(crate) fn refresh_news(state: &mut PlayerState, id: &str, detail: Record<'_>) -> RuleResult {
     let path = ["activity", TYPE, id, "news"];
-    let mut saved = state
-        .get(&path)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    if state.object_len(&path).is_none() {
+        state.set_value(&path, json!({}))?;
+    }
     for (news, stage) in news_config(detail) {
-        if stage.is_empty() || stage_cleared(state, stage) {
-            saved.entry(news).or_insert(json!(0));
+        if !state.contains(&["activity", TYPE, id, "news", news])
+            && (stage.is_empty() || stage_cleared(state, stage))
+        {
+            state.set_value_with_delta_root(&path, &[news], json!(0))?;
         }
     }
-    state.set_value(&path, Value::Object(saved))?;
     Ok(())
 }
 
@@ -89,21 +89,11 @@ pub fn read_news(
         refresh_edition(state, package, now, id, detail)?;
     }
     let path = ["activity", TYPE, id, "news"];
-    let mut saved = state
-        .get(&path)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
     for news_id in ids {
-        if saved
-            .get(news_id)
-            .and_then(Value::as_i64)
-            .unwrap_or_default()
-            <= 0
-        {
-            saved.insert(news_id.clone(), json!(now));
+        if state.get_i64_or_zero(&["activity", TYPE, id, "news", news_id]) <= 0 {
+            state.set_value_with_delta_root(&path, &[news_id], json!(now))?;
         }
     }
-    state.set_value(&path, Value::Object(saved))?;
     if crate::act13d5::is_edition(id) {
         settle_activity_medals(state, package, now, ActivityScope::CasimirProgress)?;
     }
@@ -112,12 +102,10 @@ pub fn read_news(
 
 pub(crate) fn read_count(state: &mut PlayerState, package: &Package, id: &str) -> Option<i64> {
     let news = news_config(detail(package, id)?);
-    let Value::Object(saved) = state.get(&["activity", TYPE, id, "news"])? else {
-        return None;
-    };
+    let saved = state.object_row(&["activity", TYPE, id, "news"]).filter(|row| row.is_object())?;
     Some(
         news.keys()
-            .filter(|&&id| saved.get(id).and_then(Value::as_i64).unwrap_or(0) > 0)
+            .filter(|&&id| saved.get_i64_or_zero(id) > 0)
             .count() as i64,
     )
 }
@@ -470,13 +458,9 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
     if entered(state, package, "") && active_ids(package, now, true).next().is_some() {
         return true;
     }
-    state
-        .object_keys(&["activity", TYPE])
-        .is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|id| is_activity(package, id) && !rewarding(package, id, now))
-        })
+    state.object_rows(&["activity", TYPE])
+        .into_iter().flatten()
+        .any(|(id, _)| is_activity(package, id) && !rewarding(package, id, now))
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {

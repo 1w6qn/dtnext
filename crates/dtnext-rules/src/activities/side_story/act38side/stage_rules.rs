@@ -285,12 +285,12 @@ pub mod progress {
         ) -> RuleResult {
             let puzzles = ["activity", ACTIVITY_TYPE, self.edition, PUZZLES];
             let edition = &puzzles[..3];
-            if self.state.get(edition).is_none_or(|value| value.is_null()) {
+            if self.state.object_row(edition).is_none_or(|value| value.is_null()) {
                 self.state
                     .set_value(edition, json!({"coin": 0, "fireworkPuzzleDict": {}}))?;
             } else if self
                 .state
-                .get(&puzzles)
+                .object_row(&puzzles)
                 .is_some_and(|value| value.is_null())
             {
                 self.state.set_value(&puzzles, json!({}))?;
@@ -304,7 +304,7 @@ pub mod progress {
                 let status = puzzle_field(self.edition, id, STATUS);
                 let puzzle = &status[..5];
                 let open = unlocked && schedule.start <= now;
-                if self.state.get(puzzle).is_none_or(|value| value.is_null()) {
+                if self.state.object_row(puzzle).is_none_or(|value| value.is_null()) {
                     let status = if open { OPEN } else { LOCKED };
                     self.state
                         .set_value(puzzle, json!({"puzzleStatus": status, "solutionList": []}))?;
@@ -351,15 +351,9 @@ pub mod progress {
         }
 
         pub fn completed_count(&mut self) -> i64 {
-            let Some(Value::Object(puzzles)) =
-                self.state
-                    .get(&["activity", ACTIVITY_TYPE, self.edition, PUZZLES])
-            else {
-                return 0;
-            };
-            puzzles
-                .values()
-                .filter(|row| row[STATUS].as_i64() == Some(COMPLETE))
+            self.state.object_rows(&["activity", ACTIVITY_TYPE, self.edition, PUZZLES])
+                .into_iter().flatten()
+                .filter(|(_, row)| row.get_i64(STATUS) == Some(COMPLETE))
                 .count() as i64
         }
     }

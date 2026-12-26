@@ -36,6 +36,18 @@ impl<Mode> Context<'_, Mode> {
         )
     }
 
+    pub(super) fn credit_shop(&mut self, shop: &str, points: i64) -> Result<i64> {
+        let room = self.template_shop
+            .and_then(|tables| tables.sandbox_points_room(self.player, shop, self.now));
+        let amount = points.max(0).min(room.unwrap_or(i64::MAX));
+        if amount > 0 {
+            let path = ["tshop", shop, "coin"];
+            let balance = self.player.get_i64_or_zero(&path).max(0);
+            self.player.set_i64(&path, balance.saturating_add(amount))?;
+        }
+        Ok(amount)
+    }
+
     pub fn finish_private(self, extension: &str, previous: Value) -> Result<()> {
         if self.private != previous {
             self.player.set_value(&["dnExt", extension, self.topic], self.private)?;
@@ -45,10 +57,7 @@ impl<Mode> Context<'_, Mode> {
 }
 
 pub(super) fn root_defaults(player: &mut PlayerState) -> Result<()> {
-    if !player.contains(&[PARTITION, "isClose"]) {
-        player.set_value(&[PARTITION, "isClose"], json!(false))?;
-    }
-    Ok(())
+    player.set_if_missing(&[PARTITION, "isClose"], || json!(false))
 }
 
 pub(super) fn number(value: &Value) -> i64 {

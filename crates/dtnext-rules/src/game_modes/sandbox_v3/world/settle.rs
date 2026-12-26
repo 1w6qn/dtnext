@@ -179,16 +179,8 @@ fn grant(
     let count = match kind {
         "CURRENCY" => {
             let shop = string(ctx.basic, "templateShopId")?;
-            let delta = ctx
-                .template_shop
-                .and_then(|tables| tables.sandbox_points_room(ctx.player, shop, ctx.now))
-                .map_or(amount, |room| room.min(amount));
+            let delta = ctx.credit_shop(shop, amount)?;
             *shop_coin_max |= delta < amount;
-            if delta > 0 {
-                let path = ["tshop", shop, "coin"];
-                let balance = ctx.player.get_i64(&path).unwrap_or(0).max(0);
-                ctx.player.set_i64(&path, balance.saturating_add(delta))?;
-            }
             delta
         }
         "TECHPOINT" => {

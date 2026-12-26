@@ -1,29 +1,35 @@
-use crate::rlv2::{battle::{policy::finish::{FinishInput, Resolution, RewardExtras}}, battle_reward, common::pending_event, content};
+use super::{LevelRow, experience::Experience, policy::finish::{FinishInput, Resolution}};
+use crate::rlv2::{battle_reward, common::pending_event, content};
 use dtnext_rules_core::prelude::*;
 
-pub(in crate::rlv2) struct RewardRequest<'a, 'b, 'p> {
+pub(in crate::rlv2) struct RewardPhase<'a, 'b, 'p> {
     pub state: &'a mut PlayerState,
     pub pkg: &'a crate::Context<'p>,
     pub battle: &'a FinishInput<'b>,
     pub result: &'a Resolution,
-    pub player: &'a Value,
+    pub player: &'a mut Value,
+    pub pushes: &'a mut Vec<Value>,
+    pub current: Value,
     pub before_level: i64,
+    pub perfect: bool,
     pub detail: &'a Record<'a>,
-    pub extras: RewardExtras,
+    pub groups: Vec<Value>,
 }
 
 pub(in crate::rlv2) trait RewardRules: Sync {
-    fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> { ordinary(p) }
-    fn drawn(&self, _p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> { Ok(Vec::new()) }
+    fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> Vec<LevelRow> { super::player_level_table(p.detail) }
+    fn draws_earn_experience(&self) -> bool { false }
+    fn experience(&self, _p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> { Ok(Experience::default()) }
+    fn record_gain(&self, _p: &mut RewardPhase<'_, '_, '_>, _property: &Value, _earn: &Value) -> RuleResult { Ok(()) }
+    fn apply_gain(&self, _p: &mut RewardPhase<'_, '_, '_>, _property: &mut Value, _earn: &mut Value) -> RuleResult { Ok(()) }
+    fn reward_effects(&self, _p: &mut RewardPhase<'_, '_, '_>, _earn: &mut Value) -> RuleResult { Ok(()) }
+    fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+        let mut groups = std::mem::take(&mut p.groups);
+        battle_reward::append_recruit_ticket_rewards(p.state, p.pkg, p.detail, &p.current, p.battle, &mut groups)?;
+        Ok(groups)
+    }
+    fn drawn(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> { Ok(std::mem::take(&mut p.groups)) }
     fn show(&self) -> &'static str { "1" }
-}
-
-fn ordinary(p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
-    let mut groups = Vec::new();
-    battle_reward::append_recruit_ticket_rewards(
-        p.state, p.pkg, p.detail, p.battle.theme, p.battle.now, p.battle.snapshot["battleId"].str_or_empty(), &mut groups,
-    )?;
-    Ok(groups)
 }
 
 /// Add options only to a collectible reward that has already been rolled.
@@ -62,29 +68,23 @@ pub(in crate::rlv2) fn extend_collectible_choices<'a>(
     }
 }
 
-impl RewardRequest<'_, '_, '_> {
+impl RewardPhase<'_, '_, '_> {
     /// Build the one public pending event, after resource and level effects have been projected.
-    pub(super) fn event(self, rules: &dyn RewardRules, seq: i64, earn: Value) -> RuleResult<Value> {
-        let pkg = self.pkg;
-        // The loot choice, weights and RNG remain canonical. Project only
-        // the already materialized reward's public native ID for this run.
-        let run = matches!(self.battle.theme, "rogue_3" | "rogue_4" | "rogue_5")
-            .then(|| self.state.get(&["rlv2", "current", "game"]))
-            .flatten()
-            .map(|game| json!({"game":game}));
+    pub(super) fn event(mut self, rules: &dyn RewardRules, seq: i64, earn: Value) -> RuleResult<Value> {
         let mut groups = if self.result.verdict.special.is_draw(self.battle.outcome) {
-            rules.drawn(self)?
+            rules.drawn(&mut self)?
         } else if self.result.victory {
-            rules.won(self)?
+            rules.won(&mut self)?
         } else {
             Vec::new()
         };
-        if let Some(run) = run.as_ref() {
+        // 只在抽取后投影当前难度的公开藏品 ID，保持奖池和随机顺序。
+        if matches!(self.battle.theme, "rogue_3" | "rogue_4" | "rogue_5") {
             for item in groups.iter_mut()
                 .flat_map(|group| group["items"].as_array_mut().into_iter().flatten())
             {
                 let Some(id) = item.field_str("id") else { continue; };
-                let variant = content::effective_relic_id(pkg, run, id);
+                let variant = content::effective_relic_id(self.pkg, &self.current, id);
                 if variant != id {
                     item["id"] = json!(variant);
                 }
@@ -105,7 +105,7 @@ pub(in crate::rlv2) mod claim {
     use crate::rlv2::{
         dice_event_content, economy::{ResourceQuote, SpendKind, locked_chest_quote}, pools::RunPoolConfig,
         rogue_1::endings, rogue_2::{combat, commission, modes}, rogue_3::{chaos, progress},
-        rogue_4::{challenge, mechanics}, rogue_5::copper, rogue_6::{mechanics as grid, scrap},
+        rogue_4::challenge, rogue_5::copper, rogue_6::{mechanics as grid, scrap},
         runtime::pending::PendingQueue,
     };
 
@@ -138,7 +138,7 @@ pub(in crate::rlv2) mod claim {
 
     pub(in crate::rlv2) trait ClaimRules: Sync {
         fn awards_recruit_tickets(&self) -> bool { true }
-        fn filter_tickets(&self, _state: &mut PlayerState, _pool: &mut Vec<String>) -> RuleResult { Ok(()) }
+        fn filter_tickets(&self, _current: &Value, _pool: &mut Vec<String>) {}
         fn special_ticket(&self, _current: &Value) -> Option<&'static str> { None }
         fn ticket_override(&self, _pkg: &Package, _current: &Value, _ticket: &str, _source: &str) -> Option<String> { None }
         fn preflight(&self, _p: &mut ClaimPhase<'_, '_>, _item: &mut Value) -> RuleResult<ClaimPlan> { Ok(ClaimPlan::default()) }
@@ -225,10 +225,8 @@ pub(in crate::rlv2) mod claim {
     }
 
     impl ClaimRules for Rogue4 {
-        fn filter_tickets(&self, state: &mut PlayerState, pool: &mut Vec<String>) -> RuleResult {
-            let current = mechanics::current(state)?;
-            challenge::filter_tickets(&current, pool);
-            Ok(())
+        fn filter_tickets(&self, current: &Value, pool: &mut Vec<String>) {
+            challenge::filter_tickets(current, pool);
         }
         fn persist_changed_parts(&self) -> &'static [&'static str] { &["module", "inventory", "troop"] }
     }
@@ -319,16 +317,17 @@ pub(in crate::rlv2) mod award {
         state: &mut PlayerState,
         pkg: &Package,
         detail: &Record<'_>,
-        theme: &str,
-        now: i64,
-        battle_id: &str,
+        current: &Value,
+        battle: &super::FinishInput<'_>,
         rewards: &mut Vec<Value>,
     ) -> RuleResult {
+        let theme = battle.theme;
+        let now = battle.now;
+        let battle_id = battle.snapshot["battleId"].str_or_empty();
         let hooks = BattleRules::for_theme(theme).claim;
         if !hooks.awards_recruit_tickets() { return Ok(()); }
-        let current = some_or!(state.get(&["rlv2", "current"]), return Ok(()));
         let mut pool = crate::rlv2::recruit::battle_recruit_ticket_pool(detail, theme);
-        hooks.filter_tickets(state, &mut pool)?;
+        hooks.filter_tickets(current, &mut pool);
         if pool.is_empty() {
             return Ok(());
         }
@@ -369,7 +368,7 @@ pub(in crate::rlv2) mod award {
             .and_then(|group| group.get_mut("items"))
             .and_then(Value::as_array_mut)
         {
-            let preferred = hooks.special_ticket(&current);
+            let preferred = hooks.special_ticket(current);
             if let Some(ticket) = preferred.filter(|id| {
                 pool.iter().any(|item| item.as_str() == *id)
                     && pool_config.as_ref().and_then(|config| config.weight(PoolKind::RecruitTicket, id)) != Some(0)
@@ -385,7 +384,7 @@ pub(in crate::rlv2) mod award {
             let mut displayed = std::collections::BTreeSet::new();
             items.retain_mut(|item| {
                 let Some(ticket_id) = item.field_str("id") else { return true; };
-                let id = recruit_ticket_variant(pkg, &current, theme, ticket_id, "battle");
+                let id = recruit_ticket_variant(pkg, current, theme, ticket_id, "battle");
                 if !displayed.insert(id.clone()) { return false; }
                 item["id"] = json!(id);
                 true
@@ -396,7 +395,7 @@ pub(in crate::rlv2) mod award {
         }
         let mut extra_options = 0usize;
         let mut extra_tickets = 0usize;
-        for (slot, buffs) in active_relic_buffs(pkg, &current, theme) {
+        for (slot, buffs) in active_relic_buffs(pkg, current, theme) {
             for (index, buff) in buffs.iter().enumerate() {
                 match buff.key.as_str() {
                     "battle_extra_recruit_ticket" => {
@@ -437,7 +436,7 @@ pub(in crate::rlv2) mod award {
             let mut candidates = Vec::<(String, usize)>::new();
             let mut weighted = false;
             for raw in &pool {
-                let id = recruit_ticket_variant(pkg, &current, theme, raw, "battle");
+                let id = recruit_ticket_variant(pkg, current, theme, raw, "battle");
                 if existed.contains(id.as_str()) { continue; }
                 let hint = pool_config.as_ref().and_then(|config| config.weight(PoolKind::RecruitTicket, raw));
                 weighted |= hint.is_some();
@@ -490,7 +489,7 @@ pub(in crate::rlv2) mod award {
             .pop() else {
                 break;
             };
-            let ticket = recruit_ticket_variant(pkg, &current, theme, &ticket, "battle");
+            let ticket = recruit_ticket_variant(pkg, current, theme, &ticket, "battle");
             let index = rewards.len();
             rewards.push(json!({
                 "index": index,
@@ -510,7 +509,7 @@ pub(in crate::rlv2) mod award {
         let hooks = BattleRules::for_theme(theme).claim;
         if !hooks.awards_recruit_tickets() { return Ok(()); }
         let mut pool = crate::rlv2::recruit::battle_recruit_ticket_pool(detail, theme);
-        hooks.filter_tickets(state, &mut pool)?;
+        hooks.filter_tickets(current, &mut pool);
         let config = active_pool_config(state, theme)?;
         if let Some(ticket) = pick_pool_n(seed(now, theme, &format!("battle-recruit|{battle_id}|{source}")),
             &pool, 1, config.as_ref(), PoolKind::RecruitTicket).pop()

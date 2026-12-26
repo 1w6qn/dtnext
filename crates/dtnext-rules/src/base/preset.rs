@@ -103,11 +103,12 @@ fn clear_locked_workers_from_presets(
     if locked_workers.is_empty() {
         return Ok(());
     }
-    let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else {
+    let Some(slots) = state.object_snapshot(&["building", "roomSlots"]) else {
         return Ok(());
     };
-    for (slot_id, slot) in slots {
-        let room_type = some_or!(slot["roomId"].as_str(), continue);
+    for (slot_id, slot) in slots.entries() {
+        let room_type = some_or!(slot.get_str("roomId"), continue);
+        let room_type = room_type.as_ref();
         // V080 slotPrequeDatas 中的工作区；宿舍、训练室、加工站及活动室不在其内。
         if !matches!(
             room_type,
@@ -115,7 +116,7 @@ fn clear_locked_workers_from_presets(
         ) {
             continue;
         }
-        let path = ["building", "rooms", room_type, slot_id.as_str(), "presetQueue"];
+        let path = ["building", "rooms", room_type, slot_id, "presetQueue"];
         let Some(Value::Array(mut groups)) = state.get(&path) else {
             continue;
         };

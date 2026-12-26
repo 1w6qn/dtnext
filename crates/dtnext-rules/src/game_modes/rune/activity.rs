@@ -1,5 +1,6 @@
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::prelude::*;
+use dtnext_state::ObjectRow;
 use super::{archive_root, effects, record_best, Rotation, Rune, Stage, StageKind, Tables};
 use super::{ACTIVITY_ID, LAST_BATTLE_DAY};
 
@@ -81,12 +82,14 @@ fn rune_path<'a>(stage_id: &'a str, rune_id: &'a str) -> [&'a str; 7] {
     [activity, kind, id, map, stage, "rune", rune_id]
 }
 
-fn is_unlocked(state: &mut PlayerState, stage: &Stage, rune: &Rune) -> bool {
+fn rune_bits<'a>(state: &'a mut PlayerState, stage: &Stage) -> Option<ObjectRow<'a>> {
+    state.object_row(&stage_path(&stage.stage_id))?.member("rune")
+}
+
+fn is_unlocked(bits: Option<ObjectRow<'_>>, stage: &Stage, rune: &Rune) -> bool {
     stage.kind == StageKind::Daily
         || !rune.needs_purchase
-        || state.get_i64_or_zero(&rune_path(&stage.stage_id, &rune.id))
-            & RUNE_UNLOCKED
-            != 0
+        || bits.is_some_and(|row| row.get_i64_or_zero(&rune.id) & RUNE_UNLOCKED != 0)
 }
 
 pub(super) fn check_unlocked(
@@ -96,8 +99,9 @@ pub(super) fn check_unlocked(
     ids: &[String],
 ) -> RuleResult {
     let stage = &tables.stages[stage_id];
+    let bits = rune_bits(state, stage);
     RuleError::reject_if(
-        stage.runes.iter().any(|rune| ids.contains(&rune.id) && !is_unlocked(state, stage, rune)),
+        stage.runes.iter().any(|rune| ids.contains(&rune.id) && !is_unlocked(bits, stage, rune)),
         "所选常驻合约尚未解锁",
     )?;
     Ok(())
@@ -114,10 +118,10 @@ fn is_released(rune: &Rune, day: u8) -> bool {
     rune.unlock_day <= day && rune.days.contains(&day)
 }
 
-fn can_unlock(state: &mut PlayerState, stage: &Stage, rune: &Rune, day: u8) -> bool {
+fn can_unlock(bits: Option<ObjectRow<'_>>, stage: &Stage, rune: &Rune, day: u8) -> bool {
     is_released(rune, day)
         && prerequisite(stage, rune)
-            .is_none_or(|prior| is_released(prior, day) && is_unlocked(state, stage, prior))
+            .is_none_or(|prior| is_released(prior, day) && is_unlocked(bits, stage, prior))
 }
 
 pub fn buy_rune(
@@ -136,8 +140,9 @@ pub fn buy_rune(
     let rune = stage
         .runes
         .iter().find(|rune| rune.id == rune_id).or_bad_request("未知常驻合约")?;
-    RuleError::reject_if(is_unlocked(state, stage, rune), "该合约已解锁")?;
-    RuleError::reject_if(!can_unlock(state, stage, rune, day), "该合约尚未开放或前置合约尚未解锁")?;
+    let bits = rune_bits(state, stage);
+    RuleError::reject_if(is_unlocked(bits, stage, rune), "该合约已解锁")?;
+    RuleError::reject_if(!can_unlock(bits, stage, rune, day), "该合约尚未开放或前置合约尚未解锁")?;
     let cost = tables.economy.unlock_costs[(rune.score - 1) as usize];
     let points = balance(state, "pt");
     RuleError::reject_if(points < cost, "行动协议不足")?;
@@ -153,26 +158,16 @@ pub fn buy_rune(
 pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
     let day = some_or!(tables.day().filter(|_| gate_passed(state)), return Ok(()));
     let root = archive_root(state)?;
-    for currency in ["coin", "pt"] {
-        let [activity, kind, id] = ACTIVITY_PATH;
-        if !state.contains(&[activity, kind, id, currency]) {
-            set_balance(state, currency, 0)?;
-        }
-    }
     let [activity, kind, id] = ACTIVITY_PATH;
-    for path in [
-        &[activity, kind, id, "shop", "info"][..],
-        &[activity, kind, id, "shop", "progressInfo"],
-    ] {
-        if !state.contains(path) {
-            state.set_value(path, json!({}))?;
-        }
+    for currency in ["coin", "pt"] {
+        state.set_if_missing(&[activity, kind, id, currency], || json!(0))?;
+    }
+    for field in ["info", "progressInfo"] {
+        state.set_if_missing(&[activity, kind, id, "shop", field], || json!({}))?;
     }
     for stage in tables.stages.values() {
         let enemies = [activity, kind, id, "stageEnemy", stage.stage_id.as_str()];
-        if !state.contains(&enemies) {
-            state.set_value(&enemies, json!(stage.enemy_ids))?;
-        }
+        state.set_if_missing(&enemies, || json!(stage.enemy_ids))?;
         let period = tables.period(day, &stage.stage_id).ok();
         let score_period = if stage.kind == StageKind::Permanent {
             Some("season")
@@ -180,46 +175,39 @@ pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
             period
         };
         let path = stage_path(&stage.stage_id);
-        let previous = state.get(&path);
-        let mut stage_state = match &previous {
-            Some(Value::Object(value)) => value.clone(),
-            Some(_) => return Err(RuleError::internal("初代危机合约关卡状态损坏")),
-            None => Map::new(),
-        };
-        stage_state.insert(
-            "schedule".into(),
-            json!(period.map(schedule_id).unwrap_or_default()),
-        );
-        stage_state.insert(
-            "available".into(),
-            json!(if period.is_some() { STAGE_OPEN } else { 0 }),
-        );
+        let previous = state.object_row(&path);
+        RuleError::internal_if(previous.is_some_and(|row| !row.is_object()), "初代危机合约关卡状态损坏")?;
         let score = score_period
             .map(|period| record_best(&root, &stage.stage_id, period))
             .transpose()?
             .flatten()
             .unwrap_or(0);
-        stage_state.insert("scores".into(), json!(score));
-        let bits = stage_state
-            .entry("rune")
-            .or_insert_with(|| json!({})).as_object_mut().or_internal("初代危机合约合约状态损坏")?;
+        let bits = previous.and_then(|row| row.member("rune"));
+        RuleError::internal_if(bits.is_some_and(|row| !row.is_object()), "初代危机合约合约状态损坏")?;
+        let mut changes = Vec::new();
         for rune in &stage.runes {
-            let unlocked = match stage.kind {
-                StageKind::Daily => is_released(rune, day),
-                StageKind::Permanent => is_unlocked(state, stage, rune),
+            let (unlocked, available) = match stage.kind {
+                StageKind::Daily => {
+                    let released = is_released(rune, day);
+                    (released, released)
+                }
+                StageKind::Permanent => (is_unlocked(bits, stage, rune), can_unlock(bits, stage, rune, day)),
             };
-            let available = match stage.kind {
-                StageKind::Daily => unlocked,
-                StageKind::Permanent => can_unlock(state, stage, rune, day),
-            };
-            bits.insert(
-                rune.id.clone(),
-                json!(i64::from(unlocked) * RUNE_UNLOCKED | i64::from(available) * RUNE_AVAILABLE),
-            );
+            let flags = i64::from(unlocked) * RUNE_UNLOCKED | i64::from(available) * RUNE_AVAILABLE;
+            if bits.and_then(|row| row.get_i64(&rune.id)) != Some(flags) {
+                changes.push((rune.id.as_str(), flags));
+            }
         }
-        let next = Value::Object(stage_state);
-        if previous.as_ref() != Some(&next) {
-            state.set_value(&path, next)?;
+        let seed_bits = bits.is_none() && stage.runes.is_empty();
+        let schedule = period.map(schedule_id).unwrap_or_default();
+        state.set_value_with_delta_root(&path, &["schedule"], json!(schedule))?;
+        state.set_value_with_delta_root(&path, &["available"], json!(if period.is_some() { STAGE_OPEN } else { 0 }))?;
+        state.set_value_with_delta_root(&path, &["scores"], json!(score))?;
+        if seed_bits {
+            state.set_value_with_delta_root(&path, &["rune"], json!({}))?;
+        }
+        for (id, flags) in changes {
+            state.set_value_with_delta_root(&path, &["rune", id], json!(flags))?;
         }
     }
     missions::refresh(state, tables, day)

@@ -1,5 +1,3 @@
-// 回顾组与 status.flags 可能是 Raw 叶子，须整体读写。
-
 pub use dtnext_data::tables::{STORY_REVIEW_TABLE, STORY_TABLE};
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
@@ -17,60 +15,68 @@ pub const MINI_ACT_TRIAL_MAP: &str = "MiniActTrialDataMap";
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const STORY_REVIEW_COIN: &str = "STORY_REVIEW_COIN";
 
-fn empty_review() -> Value {
-    json!({"groups":{},"tags":{}})
-}
+const REVIEW: &str = "storyreview";
 
-/// The native archive track point and AVG controller read these dictionaries
-/// even when the player has never unlocked a chapter or seen the fast-play tip.
+/// 回顾界面首次打开前就会读取两个字典。
 pub fn ensure_initialized(state: &mut PlayerState) -> RuleResult<bool> {
-    if state.object_len(&["storyreview", "groups"]).is_some()
-        && state.object_len(&["storyreview", "tags"]).is_some()
-    {
-        return Ok(false);
-    }
-    let existing = state.get(&["storyreview"]);
-    let mut review = match existing {
-        None | Some(Value::Null) => return write_review(state, empty_review()),
-        Some(Value::Object(review)) => review,
-        Some(_) => return Err(RuleError::internal("Invalid story review partition")),
-    };
-    let mut changed = false;
+    let mut missing = Vec::new();
     for key in ["groups", "tags"] {
-        match review.get(key) {
-            None | Some(Value::Null) => {
-                review.insert(key.to_string(), json!({}));
-                changed = true;
-            }
-            Some(Value::Object(_)) => {}
-            Some(_) => return Err(RuleError::internal("Invalid story review dictionary")),
+        match state.object_row(&[REVIEW, key]) {
+            Some(row) if row.is_object() => {}
+            Some(row) if !row.is_null() => return Err(RuleError::internal("Invalid story review dictionary")),
+            _ => missing.push(key),
         }
     }
-    if !changed {
-        return Ok(false);
+    for key in &missing {
+        state.set_value_with_delta_root(&[REVIEW], &[key], json!({}))?;
     }
-    write_review(state, Value::Object(review))
+    Ok(!missing.is_empty())
 }
 
-fn review_value(state: &mut PlayerState) -> Value {
-    state.get(&["storyreview"]).unwrap_or_else(empty_review)
-}
-
-fn dictionary<'a>(review: &'a mut Value, name: &str) -> &'a mut Map<String, Value> {
-    let root = review.as_object_mut().expect("storyreview partition must be an object");
-    let entry = root.entry(name).or_insert(Value::Null);
-    if !entry.is_object() {
-        *entry = json!({});
+fn write_entry(state: &mut PlayerState, section: &str, key: &str, value: Value) -> RuleResult<bool> {
+    if !state.contains(&[REVIEW]) {
+        let mut root = json!({"groups": {}, "tags": {}});
+        root[section][key] = value;
+        return Ok(state.set_value(&[REVIEW], root)?);
     }
-    entry.as_object_mut().expect("story review dictionary just ensured")
+    if state.object_row(&[REVIEW, section]).is_some_and(|row| !row.is_object()) {
+        return Ok(state.set_value_with_delta_root(&[REVIEW], &[section], json!({ (key): value }))?);
+    }
+    Ok(state.set_value_with_delta_root(&[REVIEW], &[section, key], value)?)
 }
 
-fn groups_mut(review: &mut Value) -> &mut Map<String, Value> {
-    dictionary(review, "groups")
+struct ReviewGroup<'a> {
+    id: &'a str,
+    data: Value,
 }
 
-fn write_review(state: &mut PlayerState, review: Value) -> RuleResult<bool> {
-    Ok(state.set_value(&["storyreview"], review)?)
+impl<'a> ReviewGroup<'a> {
+    fn load(state: &mut PlayerState, id: &'a str) -> Self {
+        Self {
+            id,
+            data: state.get(&[REVIEW, "groups", id]).unwrap_or_else(|| json!({"rts": -1, "stories": []})),
+        }
+    }
+
+    fn unlocked(&self, story_id: &str) -> bool {
+        self.data["stories"].array_items().any(|story| story.field_str("id") == Some(story_id))
+    }
+
+    fn seed(&mut self, story_id: &str, now: i64, rc: i64) -> bool {
+        let Some(group) = self.data.as_object_mut() else { return false };
+        let Some(stories) = group.entry("stories").or_insert_with(|| json!([])).as_array_mut() else {
+            return false;
+        };
+        if stories.iter().any(|story| story.field_str("id") == Some(story_id)) {
+            return false;
+        }
+        stories.push(json!({ "id": story_id, "uts": now, "rc": rc }));
+        true
+    }
+
+    fn store(self, state: &mut PlayerState) -> RuleResult<bool> {
+        write_entry(state, "groups", self.id, self.data)
+    }
 }
 
 // 回顾组键可含下划线，须用内容表确认剧情归属，不能只截取 storyId 前缀。
@@ -156,11 +162,6 @@ fn review_exchange_available(
     review_group_available(state, package, group_id, group, now)
 }
 
-fn story_is_unlocked(groups: &Map<String, Value>, group_id: &str, story_id: &str) -> bool {
-    groups.get(group_id).is_some_and(|group| {
-        group["stories"].array_items().any(|story| story.field_str("id") == Some(story_id))
-    })
-}
 
 // 密录没有 RequiredStages，资格由 addonStory/unlock 记录证明。
 fn character_story_unlocked(
@@ -197,16 +198,16 @@ fn story_stage_conditions_met(state: &mut PlayerState, story: &Record<'_>) -> bo
 fn story_can_seed<'a>(
     state: &mut PlayerState,
     package: &Package,
-    groups: &Map<String, Value>,
+    saved: &ReviewGroup<'_>,
     now: i64,
-    group_id: &str,
     group: &Record<'a>,
     mut story: Record<'a>,
 ) -> bool {
+    let group_id = saved.id;
     let mut visiting = BTreeSet::new();
     loop {
         let Some(id) = story.str("StoryId") else { return false };
-        if story_is_unlocked(groups, group_id, id) {
+        if saved.unlocked(id) {
             return true;
         }
         if !visiting.insert(id) || !chapter_archive_available(group, now)
@@ -237,23 +238,12 @@ fn story_can_seed<'a>(
         {
             return true;
         }
-        if story_is_unlocked(groups, group_id, prior) {
+        if saved.unlocked(prior) {
             return true;
         }
         let Some(previous) = story_in_group(group, prior) else { return false };
         story = previous;
     }
-}
-
-fn seed_story(review: &mut Value, group_id: &str, story_id: &str, now: i64, rc: i64) -> bool {
-    let group = groups_mut(review).entry(group_id).or_insert_with(|| json!({"rts": -1, "stories": []}));
-    let Some(object) = group.as_object_mut() else { return false };
-    let stories = some_or!(object.entry("stories").or_insert_with(|| json!([])).as_array_mut(), return false);
-    if stories.iter().any(|story| story.field_str("id") == Some(story_id)) {
-        return false;
-    }
-    stories.push(json!({ "id": story_id, "uts": now, "rc": rc }));
-    true
 }
 
 // 新档模板完成剧情后，回顾条目仍须保持未读。
@@ -298,11 +288,10 @@ pub(crate) fn seed_authored_template_plot(
         // A template must not select a mutually exclusive player branch.
         return Ok(false);
     }
-    let mut review = review_value(state);
-    let groups = groups_mut(&mut review);
-    if story_is_unlocked(groups, group_id, story_id)
+    let saved = ReviewGroup::load(state, group_id);
+    if saved.unlocked(story_id)
         || plot.str("StoryDependence").filter(|id| !id.is_empty() && *id != story_id)
-            .is_some_and(|prior| !story_is_unlocked(groups, group_id, prior))
+            .is_some_and(|prior| !saved.unlocked(prior))
     {
         return Ok(false);
     }
@@ -314,17 +303,11 @@ pub(crate) fn seed_authored_template_plot(
         }
     }
     let added = if kind == Some("ACTIVITY") {
-        if !record_completed_activity_plot(&mut candidate, package, now, stage_id, &stage)? {
-            false
-        } else {
-            let mut updated = review_value(&mut candidate);
-            story_is_unlocked(groups_mut(&mut updated), group_id, story_id)
-        }
-    } else if story_can_seed(&mut candidate, package, groups, now, group_id, &group, plot) {
-        let mut candidate_review = review_value(&mut candidate);
-        let added = seed_story(&mut candidate_review, group_id, story_id, now, 0);
-        if added { write_review(&mut candidate, candidate_review)?; }
-        added
+        record_completed_activity_plot(&mut candidate, package, now, stage_id, &stage)?
+            && ReviewGroup::load(&mut candidate, group_id).unlocked(story_id)
+    } else if story_can_seed(&mut candidate, package, &saved, now, &group, plot) {
+        let mut updated = ReviewGroup::load(&mut candidate, group_id);
+        updated.seed(story_id, now, 0) && updated.store(&mut candidate)?
     } else { false };
     if added { *state = candidate; }
     Ok(added)
@@ -361,8 +344,7 @@ pub(crate) fn settle_template_collection_archives(
                         if state.inventory_count(item) >= count {
                             unlock_story_by_coin(state, Some(package), now, id)?;
                         }
-                        let mut review = review_value(state);
-                        if !story_is_unlocked(groups_mut(&mut review), &group_id, id) {
+                        if !ReviewGroup::load(state, &group_id).unlocked(id) {
                             continue;
                         }
                     }
@@ -439,12 +421,12 @@ pub(crate) fn unlock_collection_story(
     if !is_story_collection(&definition) || story_in_group(&definition, story_id).is_none() {
         return Ok(false);
     }
-    let mut review = review_value(state);
-    if !seed_story(&mut review, group_id, story_id, now, 0) {
+    let mut saved = ReviewGroup::load(state, group_id);
+    if !saved.seed(story_id, now, 0) {
         return Ok(false);
     }
     let mut prepared = state.fork();
-    write_review(&mut prepared, review)?;
+    saved.store(&mut prepared)?;
     settle_story_medals(&mut prepared, package, now, group_id)?;
     *state = prepared;
     Ok(true)
@@ -503,32 +485,23 @@ pub(crate) fn record_completed_activity_plot(
     {
         return Ok(false);
     }
-    let mut review = review_value(state);
-    if !review.is_object() {
+    let mut saved = ReviewGroup::load(state, group_id);
+    if !saved.seed(story_id, now, 0) {
         return Ok(false);
     }
-    if !seed_story(&mut review, group_id, story_id, now, 0) {
-        return Ok(false);
-    }
-    write_review(state, review)
+    saved.store(state)
 }
 
-pub fn group_key_of(story_id: &str, groups: &Map<String, Value>) -> String {
-    if groups.contains_key(story_id) {
-        return story_id.to_string();
-    }
-    let mut best = "";
-    for key in groups.keys() {
-        if story_id.starts_with(key.as_str()) && story_id[key.len()..].starts_with('_') {
-            if key.len() > best.len() {
-                best = key.as_str();
-            }
+fn group_key_of(state: &mut PlayerState, story_id: &str) -> String {
+    let mut key = story_id;
+    loop {
+        if state.contains(&[REVIEW, "groups", key]) {
+            return key.to_owned();
         }
+        let Some((prefix, _)) = key.rsplit_once('_') else { break };
+        key = prefix;
     }
-    if !best.is_empty() {
-        return best.to_string();
-    }
-    let first = story_id.split('_').next().unwrap_or(story_id);
+    let first = key;
     if first.contains("min") && !first.contains("mini") {
         return format!("{first}i");
     }
@@ -541,14 +514,7 @@ fn trial_group<'a>(package: &'a Package, group_id: &str) -> Option<Record<'a>> {
 }
 
 pub fn mark_story_acce_known(state: &mut PlayerState) -> RuleResult<bool> {
-    let mut review = review_value(state);
-    let tags = dictionary(&mut review, "tags");
-    let already = tags.field_i64("knownStoryAcceleration").unwrap_or(0);
-    if already == 1 {
-        return Ok(false);
-    }
-    tags.insert("knownStoryAcceleration".to_string(), json!(1));
-    write_review(state, review)
+    write_entry(state, "tags", "knownStoryAcceleration", json!(1))
 }
 
 // 缺失条目仅在显式上报阅读时补建，不能在登录时回算。
@@ -567,9 +533,7 @@ pub fn read_story(
             return Ok(None);
         }
     }
-    let mut review = review_value(state);
-    let groups = groups_mut(&mut review);
-    let key = group_key_of(story_id, groups);
+    let key = group_key_of(state, story_id);
     if let Some(pkg) = package {
         if let Some(group) = pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &key) {
             if !chapter_archive_available(&group, now)
@@ -581,24 +545,25 @@ pub fn read_story(
             }
         }
     }
-    let existing = groups.get_mut(&key)
-        .and_then(|group| group.get_mut("stories")?.as_array_mut())
+    let mut saved = ReviewGroup::load(state, &key);
+    let existing = saved.data.get_mut("stories").and_then(Value::as_array_mut)
         .and_then(|stories| stories.iter_mut().find(|row| row.field_str("id") == Some(story_id)));
     if let Some(story) = existing {
         // 客户端 rc/readCount 是 int。
         let count = story["rc"].i64_or_zero().clamp(0, i32::MAX as i64 - 1) + 1;
         story["rc"] = json!(count);
-        write_review(state, review)?;
+        saved.store(state)?;
         return Ok(Some(count));
     }
     let Some(package) = package else { return Ok(None) };
     let Some((id, group, story)) = package_story(package, story_id) else { return Ok(None) };
-    if !story_can_seed(state, package, groups, now, &id, &group, story)
-        || !seed_story(&mut review, &id, story_id, now, 1)
+    let mut saved = if id == key { saved } else { ReviewGroup::load(state, &id) };
+    if !story_can_seed(state, package, &saved, now, &group, story)
+        || !saved.seed(story_id, now, 1)
     {
         return Ok(None);
     }
-    write_review(state, review)?;
+    saved.store(state)?;
     settle_story_medals(state, package, now, &id)?;
     Ok(Some(1))
 }
@@ -621,18 +586,18 @@ pub fn unlock_story_by_coin(
     story_id: &str,
 ) -> RuleResult<Option<i64>> {
     let package = package.or_internal("内容包未加载，无法校验剧情解锁条件")?;
-    let mut review = review_value(state);
     let (group_key, group_def, story) = some_or!(package_story(package, story_id), return Ok(None));
     if !review_exchange_available(state, package, &group_key, &group_def, now) {
         return Ok(None);
     }
     let Some((item, count)) = coin_cost(story) else { return Ok(None) };
-    if !seed_story(&mut review, &group_key, story_id, now, 0) {
+    let mut saved = ReviewGroup::load(state, &group_key);
+    if !saved.seed(story_id, now, 0) {
         return Ok(None);
     }
     RuleError::reject_if(state.inventory_count(item) < count, "事相碎片不足")?;
     dtnext_rules_core::item::Resource::Inventory(item).debit(state, Some((package, now)), "事相碎片", count)?;
-    write_review(state, review)?;
+    saved.store(state)?;
     settle_story_medals(state, package, now, &group_key)?;
     Ok(Some(now))
 }
@@ -643,9 +608,7 @@ pub fn reward_group(
     now: i64,
     group_id: &str,
 ) -> RuleResult<Vec<GrantedItem>> {
-    let mut review = review_value(state);
-    let groups = groups_mut(&mut review);
-    let Some(Value::Object(group)) = groups.get_mut(group_id) else {
+    let Some(Value::Object(group)) = state.get(&[REVIEW, "groups", group_id]) else {
         return Ok(Vec::new());
     };
     let claimed = group.field_i64("rts").is_some_and(|value| value > 0);
@@ -677,8 +640,7 @@ pub fn reward_group(
         return Ok(Vec::new());
     }
     let items = grant_rewards(state, Some(package), now, &rewards)?;
-    group.insert("rts".to_string(), json!(now));
-    write_review(state, review)?;
+    state.set_value_with_delta_root(&[REVIEW], &["groups", group_id, "rts"], json!(now))?;
     Ok(items)
 }
 
@@ -705,13 +667,11 @@ pub fn trail_reward(
     let configured: BTreeSet<&str> = (0..story_defs.len())
         .filter_map(|index| story_defs.table(index).and_then(|story| story.str("StoryId")))
         .collect();
-    let mut review = review_value(state);
+    let Some(Value::Object(mut group)) = state.get(&[REVIEW, "groups", group_id]) else {
+        return Ok(RestoreRewardOutcome::default());
+    };
     let mut pending = Vec::new();
     {
-        let groups = groups_mut(&mut review);
-        let Some(Value::Object(group)) = groups.get_mut(group_id) else {
-            return Ok(RestoreRewardOutcome::default());
-        };
         let claimed: BTreeSet<&str> = match group.get("trailRewards") {
             Some(Value::Array(array)) => array.iter().filter_map(Value::as_str).collect(),
             None => BTreeSet::new(),
@@ -744,10 +704,6 @@ pub fn trail_reward(
             return Ok(RestoreRewardOutcome::default());
         }
     }
-    let group = groups_mut(&mut review)
-        .get_mut(group_id)
-        .and_then(Value::as_object_mut)
-        .expect("trial group was validated");
     let claimed = group
         .entry("trailRewards")
         .or_insert_with(|| Value::Array(Vec::new()))
@@ -766,7 +722,9 @@ pub fn trail_reward(
         }
     }
     if settled {
-        write_review(&mut prepared, review)?;
+        prepared.set_value_with_delta_root(
+            &[REVIEW], &["groups", group_id, "trailRewards"], Value::Array(std::mem::take(claimed)),
+        )?;
         *state = prepared;
     }
     Ok(outcome)

@@ -12,13 +12,12 @@ fn counter(activity: &Map<String, Value>, key: &str) -> i64 {
     activity.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
-pub(super) fn refresh(
+pub(super) fn prepare<'a>(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
+    event: Event<'a>,
     totals: Option<&BTreeMap<String, i64>>,
-) -> RuleResult {
+) -> RuleResult<PreparedCheckin<'a, Record<'a>>> {
+    let Event { package, now, id } = event;
     let (start, end) = checkin_window(package, id, now)?;
     let config = config(package, id)?;
     let days = config.i64_or_zero("VersusTotalDays");
@@ -65,7 +64,7 @@ pub(super) fn refresh(
         activity.insert("socialState".into(), Value::from(result));
     }
     activity.entry("socialState").or_insert(Value::from(1));
-    write_activity(state, FAMILY, id, activity)
+    Ok(PreparedCheckin { id, family: FAMILY, config, activity })
 }
 
 pub(super) fn sign(
@@ -78,15 +77,16 @@ pub(super) fn sign(
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
         .filter(|choice| matches!(choice, 0..=2)).or_bad_request("tasteChoice 必须为 0、1 或 2")?;
-    refresh(state, package, now, id, totals)?;
-    let config = config(package, id)?;
-    let mut activity = activity_state(state, FAMILY, id)?;
-    if counter(&activity, "availSignCnt") == 0 {
+    let mut checkin = prepare(state, event, totals)?;
+    let config = checkin.config;
+    let activity = &mut checkin.activity;
+    if counter(activity, "availSignCnt") == 0 {
+        checkin.save(state)?;
         return Ok(response_field("items", &[]));
     }
     let can_vote = activity["canVote"].as_bool() == Some(true);
     RuleError::reject_if(can_vote != (choice != 0), "当前签到阶段不接受该助威选项")?;
-    let next = counter(&activity, "signedCnt") + 1;
+    let next = counter(activity, "signedCnt") + 1;
     let row = dict_int_entry(config, "CheckInDict", next)
         .and_then(|row| row.table("Value")).or_internal("签到对决档位无效")?;
     let mut rewards = rewards_from_record(package, row, "RewardList")?;
@@ -96,7 +96,7 @@ pub(super) fn sign(
         } else {
             "saltyVote"
         };
-        activity.insert(key.into(), Value::from(counter(&activity, key) + 1));
+        activity.insert(key.into(), Value::from(counter(activity, key) + 1));
         activity.insert("todayVoteState".into(), Value::from(choice));
         if let Some(totals) = totals {
             let sweet = totals
@@ -117,11 +117,11 @@ pub(super) fn sign(
             }
         }
     }
-    if counter(&activity, "voteRewardState") == 1 {
-        let taste = match counter(&activity, "sweetVote").cmp(&counter(&activity, "saltyVote")) {
+    if counter(activity, "voteRewardState") == 1 {
+        let taste = match counter(activity, "sweetVote").cmp(&counter(activity, "saltyVote")) {
             std::cmp::Ordering::Greater => 1,
             std::cmp::Ordering::Less => 2,
-            std::cmp::Ordering::Equal => counter(&activity, "socialState"),
+            std::cmp::Ordering::Equal => counter(activity, "socialState"),
         };
         let reward = dict_int_entry(config, "TasteRewardDict", taste)
             .and_then(|entry| entry.table("Value"))
@@ -138,6 +138,6 @@ pub(super) fn sign(
         &["checkinVs", id, "lastSignDay"],
         Value::from(game_day_key(now)),
     )?;
-    write_activity(state, FAMILY, id, activity)?;
+    checkin.save(state)?;
     Ok(response_field("items", &items))
 }

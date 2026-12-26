@@ -18,7 +18,6 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_4124_iana",
     "char_4126_fuze",
 ];
-const DOMAIN: &[&str] = &["templateTrap", "domains", ID];
 const SHOP_COIN: &[&str] = &["tshop", SHOP, "coin"];
 const ACTIVITY_COIN: &[&str] = &["activity", TYPE, ID, "coin"];
 const TRAP_UNLOCK_STAGES: [(&str, &str); 3] = [
@@ -130,5 +129,5 @@ pub(crate) fn valid_trap_squad(
     if !playing(package, now) || !unlocked(state) {
         return false;
     }
-    trap_config(package).is_some_and(|config| valid_template_squad(state, config, DOMAIN, squad))
+    trap_config(package).is_some_and(|config| valid_template_squad(state, config, ID, squad))
 }

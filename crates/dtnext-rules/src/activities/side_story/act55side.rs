@@ -9,7 +9,7 @@ use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::{self, stage_cleared as passed};
+use crate::activities::shared::sidestory::{self, ActivityEntry, stage_cleared as passed};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
@@ -119,7 +119,9 @@ pub fn refresh(
     if cleared_stage.is_none() {
         seed_stage_entries(state, package, now)?;
     }
-    refresh_activity(state, package, &activity, now)
+    let papers = refresh_papers(state, &activity, now)?;
+    papers.save_score(state, package, &activity)?;
+    Ok(papers.unlocks)
 }
 
 fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -132,42 +134,44 @@ fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> R
     )
 }
 
-fn refresh_activity(
-    state: &mut PlayerState,
-    package: &Package,
-    activity: &Activity,
-    now: i64,
-) -> RuleResult<Unlocks> {
+struct Newspapers {
+    unlocks: Unlocks,
+    open: bool,
+    total: i64,
+}
+
+impl Newspapers {
+    fn save_score(&self, state: &mut PlayerState, package: &Package, activity: &Activity) -> RuleResult {
+        state.set_i64(&["activity", TYPE, &activity.id, "totalHighScore"], self.total)?;
+        sync_influence(state, package, activity, self.total, self.open)
+    }
+}
+
+fn refresh_papers(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleResult<Newspapers> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
     state.set_if_missing_or_null(&base, || json!({}))?;
-    let was_open = state.get(&["activity", TYPE, id, "outerOpen"]) == Some(Value::Bool(true));
-    let entry_completed = stage_state(state, &activity.entry_stage) >= COMPLETE_STATE;
-    let open = was_open || (entered(state) && entry_completed);
+    let previous = state.object_row(&base).and_then(|row| row.get_bool("outerOpen"));
+    let entry = ActivityEntry::resolve(previous, || {
+        stage_state(state, &activity.entry_stage) >= COMPLETE_STATE
+    });
     let mut unlocks = Unlocks {
         activity_id: id.clone(),
-        outer: open && !was_open,
+        outer: entry.newly_opened(),
         papers: Vec::new(),
     };
     state.set_value(&["activity", TYPE, id, "favorList"], json!(FAVOR))?;
-    state.set_value(&["activity", TYPE, id, "outerOpen"], json!(open))?;
+    state.set_value(&["activity", TYPE, id, "outerOpen"], json!(entry.open))?;
     let mut total = 0;
     for paper in &activity.papers {
         let path = ["activity", TYPE, id, "newspaperMap", &paper.id];
-        let saved = state.get(&path);
-        let previous = saved
-            .as_ref()
-            .and_then(|row| row.get("state"))
-            .and_then(Value::as_i64)
-            .unwrap_or(LOCKED);
-        let score = saved
-            .as_ref()
-            .and_then(|row| row.get("highScore"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let saved = state.object_row(&path).filter(|row| !row.is_null());
+        let previous = saved.and_then(|row| row.get_i64("state")).unwrap_or(LOCKED);
+        let score = saved.and_then(|row| row.get_i64("highScore")).unwrap_or_default();
+        let missing = saved.is_none();
         // 首份报纸从活动首秒开放，各日新增报纸的表值为开放前一秒。
         let date_open = paper.unlock_ts <= activity.start || now > paper.unlock_ts;
-        if previous == LOCKED && open && date_open && passed(state, &paper.unlock_stage) {
+        if previous == LOCKED && entry.open && date_open && passed(state, &paper.unlock_stage) {
             state.set_value(
                 &path,
                 json!({"highScore": score, "state": UNLOCKED, "cardList": []}),
@@ -175,7 +179,7 @@ fn refresh_activity(
             if !unlocks.outer {
                 unlocks.papers.push(paper.id.clone());
             }
-        } else if saved.is_none_or(|value| value.is_null()) {
+        } else if missing {
             state.set_value(
                 &path,
                 json!({"highScore": 0, "state": LOCKED, "cardList": []}),
@@ -183,9 +187,7 @@ fn refresh_activity(
         }
         total += score;
     }
-    state.set_i64(&["activity", TYPE, id, "totalHighScore"], total)?;
-    sync_influence(state, package, activity, total, open)?;
-    Ok(unlocks)
+    Ok(Newspapers { unlocks, open: entry.open, total })
 }
 
 fn sync_influence(
@@ -258,8 +260,7 @@ pub fn settle(
         .papers
         .iter().find(|paper| paper.id == newspaper_id).or_bad_request("未知的报纸版面")?;
     let score = score(paper, card_list)?;
-    let unlocks = refresh_activity(state, package, &activity, now)?;
-    let outer = ["activity", TYPE, activity_id, "outerOpen"];
+    let mut papers = refresh_papers(state, &activity, now)?;
     let path = ["activity", TYPE, activity_id, "newspaperMap", newspaper_id];
     let state_path = [
         "activity",
@@ -270,7 +271,7 @@ pub fn settle(
         "state",
     ];
     let prev_state = state.get_i64(&state_path).unwrap_or(LOCKED);
-    if state.get(&outer) != Some(Value::Bool(true))
+    if !papers.open
         || !(UNLOCKED..=ADVANCED_FINISHED).contains(&prev_state)
     {
         return Err(RuleError::bad_request("报纸版面尚未开放"));
@@ -294,21 +295,18 @@ pub fn settle(
             &path,
             json!({"highScore": score, "state": next_state, "cardList": card_list}),
         )?;
-        let total_path = ["activity", TYPE, activity_id, "totalHighScore"];
-        let total = state.get_i64_or_zero(&total_path);
-        let total = total - prev_score + score;
-        state.set_i64(&total_path, total)?;
-        sync_influence(state, package, &activity, total, true)?;
+        papers.total = papers.total - prev_score + score;
     } else if next_state != prev_state {
         state.set_i64(&state_path, next_state)?;
     }
+    papers.save_score(state, package, &activity)?;
     settle_activity_medals(state, package, now, ActivityScope::Newspaper(activity_id))?;
     Ok(Settlement {
         rewards,
         score,
         prev_state,
         prev_score,
-        unlocks,
+        unlocks: papers.unlocks,
     })
 }
 

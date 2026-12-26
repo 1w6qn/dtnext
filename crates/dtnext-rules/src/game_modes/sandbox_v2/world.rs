@@ -221,20 +221,20 @@ pub(super) fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
         !flag(&ctx.save["status"]["isChallenge"]) && !flag(&ctx.save["status"]["isRift"]),
         "cannot delete an active sandbox challenge or rift"
     );
-    let previous = std::mem::take(&mut ctx.save);
+    let mut previous = std::mem::take(&mut ctx.save);
     initial(ctx)?;
     for key in ["collect", "month"] {
-        ctx.save[key] = previous[key].clone();
+        ctx.save[key] = previous[key].take();
     }
     for key in ["mode", "exploreMode"] {
-        ctx.save["status"][key] = previous["status"][key].clone();
+        ctx.save["status"][key] = previous["status"][key].take();
     }
     for key in ["best", "last", "reward", "hasEnteredOnce"] {
         if !previous["challenge"][key].is_null() {
-            ctx.save["challenge"][key] = previous["challenge"][key].clone();
+            ctx.save["challenge"][key] = previous["challenge"][key].take();
         }
     }
-    ctx.save["troop"]["squad"] = previous["troop"]["squad"].clone();
+    ctx.save["troop"]["squad"] = previous["troop"]["squad"].take();
     let refunded = previous["tech"]["unlock"].array_items()
         .filter_map(Value::as_str)
         .map(|id| report::tech_cost(&ctx.data["developmentData"][id]))

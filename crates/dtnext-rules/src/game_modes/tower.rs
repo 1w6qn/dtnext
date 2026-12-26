@@ -3,7 +3,6 @@ mod roster;
 
 use dtnext_rules_core::str_list;
 use rewards::{advance_battle_missions, advance_recruit_mission, ensure_period};
-pub(crate) use rewards::seed_template_milestones;
 pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_game, sweep_game};
 use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
@@ -326,9 +325,11 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> RuleResult<Vec<Leve
 
 /// 任务酬劳统计保存在 dnExt，旧的客户端分区值只用于一次性迁入。
 fn current_tally(state: &mut PlayerState, root: &Value) -> (i64, i64) {
-    let tally = ext_get(state, &["tower", CURRENT_REWARD])
-        .unwrap_or_else(|| root["current"]["reward"].clone());
-    (at_i64(&tally, "low").max(0), at_i64(&tally, "high").max(0))
+    if let Some(tally) = state.object_row(&["dnExt", "tower", CURRENT_REWARD]) {
+        return (tally.get_i64_or_zero("low").max(0), tally.get_i64_or_zero("high").max(0));
+    }
+    let tally = &root["current"]["reward"];
+    (at_i64(tally, "low").max(0), at_i64(tally, "high").max(0))
 }
 
 struct RewardQuota<'a> {
@@ -409,9 +410,10 @@ fn accumulate_level_drops(
     root: &Value,
     package: Option<&Package>,
     level_id: &str,
-) -> RuleResult<Vec<TallyDrop>> {
+    before: (i64, i64),
+) -> RuleResult<(Vec<TallyDrop>, SweepReward)> {
     let detail = detail_const(package);
-    let mut tally = PeriodTally::new(detail, root, current_tally(state, root))?;
+    let mut tally = PeriodTally::new(detail, root, before)?;
     let out = level_drops(package, level_id)?
         .into_iter()
         .filter_map(|entry| tally.add_drop(entry))
@@ -421,7 +423,8 @@ fn accumulate_level_drops(
         &["tower", CURRENT_REWARD],
         json!({ "low": tally.low.pending, "high": tally.high.pending }),
     )?;
-    Ok(out)
+    let after = (tally.low.pending, tally.high.pending);
+    Ok((out, SweepReward::between(before, after)))
 }
 
 fn settle_tally(
@@ -432,16 +435,11 @@ fn settle_tally(
 ) -> RuleResult<Vec<GrantedItem>> {
     let detail = detail_const(package);
     let (low, high) = current_tally(state, root);
-    if let Some(current) = root["current"].as_object_mut() {
-        current.remove("reward");
-    }
     if low == 0 && high == 0 {
-        ext_remove(state, &["tower", CURRENT_REWARD])?;
         return Ok(Vec::new());
     }
     let granted = PeriodTally::new(detail, root, (low, high))?.deposit(root);
     rewards::grant_rewards(state, package, now, &granted)?;
-    ext_remove(state, &["tower", CURRENT_REWARD])?;
     Ok(granted)
 }
 
@@ -543,28 +541,41 @@ fn ensure_tower_value(mut root: Value) -> Value {
     root
 }
 
-pub struct UnlockSnapshot(Value);
+#[derive(Clone, Copy, Default)]
+struct Unlocks {
+    hard: bool,
+    sweep: bool,
+    hard_sweep: bool,
+}
+
+pub struct UnlockSnapshot(BTreeMap<Arc<str>, Unlocks>);
 
 impl UnlockSnapshot {
     pub fn capture(state: &mut PlayerState) -> Self {
-        Self(state.get(&["tower", "outer", "towers"]).unwrap_or_default())
+        let towers = state.object_rows(&["tower", "outer", "towers"]).into_iter().flatten();
+        Self(towers.map(|(id, row)| {
+            let flags = Unlocks {
+                hard: row.get_bool("unlockHard") == Some(true),
+                sweep: row.get_bool("canSweep") == Some(true),
+                hard_sweep: row.get_bool("canSweepHard") == Some(true),
+            };
+            (Arc::clone(id), flags)
+        }).collect())
     }
 
     pub fn after(self, state: &mut PlayerState) -> Vec<Value> {
-        let Self(after) = Self::capture(state);
-        let Some(towers) = after.as_object() else { return Vec::new() };
-        let mut ids: Vec<_> = towers.keys().collect();
-        ids.sort_unstable();
         let mut messages = Vec::new();
-        for id in ids {
-            let before = &self.0[id];
-            let after = &towers[id];
-            let gained = |field| !at_bool(before, field) && at_bool(after, field);
-            if gained("unlockHard") {
+        for (id, after) in Self::capture(state).0 {
+            let before = self.0.get(&id).copied().unwrap_or_default();
+            let id = id.as_ref();
+            if after.hard && !before.hard {
                 messages.push(json!({"path":"towerHardUnlock","payload":{"towerId":id}}));
             }
-            for (field, hard) in [("canSweep", false), ("canSweepHard", true)] {
-                if gained(field) {
+            for (gained, hard) in [
+                (after.sweep && !before.sweep, false),
+                (after.hard_sweep && !before.hard_sweep, true),
+            ] {
+                if gained {
                     messages.push(json!({"path":"towerSweepUnlock","payload":{"towerId":id,"isHard":hard}}));
                 }
             }
@@ -580,7 +591,7 @@ fn read_tower(state: &mut PlayerState) -> Value {
 
 fn store_tower(state: &mut PlayerState, mut root: Value) -> RuleResult<bool> {
     if let Some(reward) = root["current"].as_object_mut().and_then(|run| run.remove("reward")) {
-        if ext_get(state, &["tower", CURRENT_REWARD]).is_none() {
+        if !state.contains(&["dnExt", "tower", CURRENT_REWARD]) {
             ext_set(state, &["tower", CURRENT_REWARD], reward)?;
         }
     }
@@ -667,15 +678,16 @@ fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: DetailCons
     if modules == 0 {
         return Ok(true);
     }
-    let chars = state.get(&["troop", "chars"]).unwrap_or_default();
-    let unlocked = chars.object_values().filter(|char| {
-        std::iter::once(*char).chain(char["tmpl"].object_values()).any(|form| {
-            form["equip"].object_entries().any(|(id, item)| {
-                (item["locked"].as_i64() == Some(0) || item["locked"].as_bool() == Some(false))
+    let chars = state.object_rows(&["troop", "chars"]).into_iter().flatten();
+    let unlocked = chars.filter(|(_, char)| {
+        let templates = char.member("tmpl").into_iter().flat_map(|row| row.entries().map(|(_, form)| form));
+        std::iter::once(*char).chain(templates).any(|form| {
+            form.member("equip").is_some_and(|equipment| equipment.entries().any(|(id, item)| {
+                (item.get_i64("locked") == Some(0) || item.get_bool("locked") == Some(false))
                     && package.record(UNIEQUIP_TABLE, EQUIP_DICT, id)
                         .and_then(|record| record.i64("Type"))
                         .is_some_and(|kind| kind > 0)
-            })
+            }))
         })
     });
     Ok(unlocked.take(modules).count() == modules)
@@ -686,7 +698,7 @@ fn training_completed(root: &Value, tower: &str) -> bool {
         || root["outer"]["training"][tower].as_bool() == Some(true)
 }
 
-pub(crate) fn seed_maxed_unlocks(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+pub(crate) fn seed_template(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let pkg = Some(package);
     let mut ids = some_or!(package.keys(TOWER_TABLE, TOWERS), return Ok(()));
     if !tower_unlocked(state, package, detail_const(pkg))? {
@@ -718,6 +730,11 @@ pub(crate) fn seed_maxed_unlocks(state: &mut PlayerState, package: &Package, now
             root["outer"]["towers"][id]["unlockHard"] = json!(true);
         }
     }
+    if current_state(&root) == STATE_NONE {
+        if let Some(season) = current_season(pkg, now) {
+            rewards::seed_template_milestones(state, pkg, &mut root, &season, now)?;
+        }
+    }
     store_tower(state, root)?;
     Ok(())
 }
@@ -729,13 +746,13 @@ pub fn create_game(
     is_hard: bool,
     now: i64,
 ) -> RuleResult<bool> {
-    let mut root = read_tower(state);
     let pkg = some_or!(package, return Ok(false));
     let area = some_or!(tower_record(package, tower), return Ok(false));
     let levels = tower_levels(package, tower, is_hard);
     if levels.is_empty() || !tower_unlocked(state, pkg, detail_const(package))? {
         return Ok(false);
     }
+    let mut root = read_tower(state);
     let training = is_training_tower(package, tower);
     if training {
         if area.nonempty_str("PreTowerId")
@@ -865,7 +882,7 @@ pub fn battle_start(
     current["layer"][coord]["try"] = json!(tries.saturating_add(1));
     refresh_owned_cards(state, current);
     let login_time = login_time_of(state);
-    if ext_get(state, &["tower", PENDING_BATTLE]).is_some() {
+    if state.contains(&["dnExt", "tower", PENDING_BATTLE]) {
         mark_failed_attempt(state)?;
     }
     ext_set(
@@ -935,6 +952,7 @@ pub fn battle_finish(
     let before = current_tally(state, &root);
     let mut outcome = BattleFinishOutcome {
         passed,
+        reward: SweepReward::between(before, before),
         ..Default::default()
     };
     if passed {
@@ -950,7 +968,7 @@ pub fn battle_finish(
         let best = at_i64(record, if hard { "hardBest" } else { "best" });
         outcome.is_new_record = !training && prev_cleared + 1 > best;
         if !training {
-            outcome.drop = accumulate_level_drops(state, &root, package, stage)?;
+            (outcome.drop, outcome.reward) = accumulate_level_drops(state, &root, package, stage, before)?;
         }
         let next = coord + 1;
         let current = &mut root["current"];
@@ -982,7 +1000,6 @@ pub fn battle_finish(
     } else {
         mark_failed_attempt(state)?;
     }
-    outcome.reward = SweepReward::between(before, current_tally(state, &root));
     ext_remove(state, &["tower", PENDING_BATTLE])?;
     store_tower(state, root)?;
     Ok(outcome)

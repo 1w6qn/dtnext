@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use crate::prelude::*;
+use dtnext_state::ObjectRow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {
@@ -51,27 +52,39 @@ pub struct Instance {
     pub count: i64,
 }
 
-fn instance_ids(
-    state: &mut PlayerState,
+struct SavedInstance<'a> {
+    key: &'a str,
+    row: ObjectRow<'a>,
+}
+
+impl SavedInstance<'_> {
+    fn shop_values(&self) -> RuleResult<(i32, i64)> {
+        let count = self.row.get_i64("count").and_then(instance_count)
+            .or_bad_request("商店消耗品实例数量缺失或无效")?;
+        let ts = self.row.get_i64("ts").or_bad_request("商店消耗品实例期限缺失或无效")?;
+        Ok((count, ts))
+    }
+}
+
+fn instances<'a>(
+    state: &'a mut PlayerState,
     item: &str,
     source: GrantSource,
-) -> RuleResult<BTreeMap<i32, String>> {
-    let path = ["consumable", item];
+) -> RuleResult<BTreeMap<i32, SavedInstance<'a>>> {
     let mut ids = BTreeMap::new();
-    let Some(keys) = state.object_keys(&path) else {
-        return if state.contains(&path) {
-            Err(source.invalid_record("消耗品实例表无效"))
-        } else {
-            Ok(ids)
-        };
-    };
-    for key in keys {
+    let Some(table) = state.object_row(&["consumable", item]) else { return Ok(ids) };
+    if !table.is_object() {
+        return Err(source.invalid_record("消耗品实例表无效"));
+    }
+    let mut rows: Vec<_> = table.entries().collect();
+    rows.sort_unstable_by_key(|&(key, _)| key);
+    for (key, row) in rows {
         let id = match key.parse::<i32>() {
             Ok(id) if source != GrantSource::Shop || id > 0 => id,
             Err(_) if matches!(source, GrantSource::Activity | GrantSource::Crisis) => continue,
             _ => return Err(source.invalid_record("消耗品实例键不是有效 Int32")),
         };
-        if ids.insert(id, key).is_some() {
+        if ids.insert(id, SavedInstance { key, row }).is_some() {
             return Err(source.invalid_record("消耗品实例编号重复"));
         }
     }
@@ -82,23 +95,11 @@ fn instance_count(count: i64) -> Option<i32> {
     i32::try_from(count).ok().filter(|count| *count >= 0)
 }
 
-fn shop_instance_values(state: &mut PlayerState, item: &str, key: &str) -> RuleResult<(i32, i64)> {
-    let count = state
-        .get_i64(&["consumable", item, key, "count"])
-        .and_then(instance_count).or_bad_request("商店消耗品实例数量缺失或无效")?;
-    let ts = state
-        .get_i64(&["consumable", item, key, "ts"]).or_bad_request("商店消耗品实例期限缺失或无效")?;
-    Ok((count, ts))
-}
-
 pub fn shop_payment_instances(state: &mut PlayerState, item: &str) -> RuleResult<Vec<Instance>> {
-    instance_ids(state, item, GrantSource::Shop)?
-        .into_iter()
-        .map(|(id, key)| {
-            let (count, ts) = shop_instance_values(state, item, &key)?;
-            Ok(Instance { id, key, count: i64::from(count), ts })
-        })
-        .collect()
+    instances(state, item, GrantSource::Shop)?.into_iter().map(|(id, instance)| {
+        let (count, ts) = instance.shop_values()?;
+        Ok(Instance { id, key: instance.key.to_owned(), count: i64::from(count), ts })
+    }).collect()
 }
 
 fn next_instance_id(
@@ -122,10 +123,10 @@ fn next_instance_id(
         None => return Err(RuleError::internal("Invalid consumable inventory")),
     };
     for other in items.iter().filter(|other| other.as_str() != item) {
-        let ids = instance_ids(state, other, source)?;
+        let ids = instances(state, other, source)?;
         if source == GrantSource::Shop {
-            for key in ids.values() {
-                shop_instance_values(state, other, key)?;
+            for instance in ids.values() {
+                instance.shop_values()?;
             }
         }
         if let Some((&id, _)) = ids.last_key_value() {
@@ -143,24 +144,26 @@ pub fn permanent_count(state: &mut PlayerState, item: &str) -> i64 {
 
 fn permanent_instances<'a>(
     state: &'a mut PlayerState,
-    item: &'a str,
-) -> impl Iterator<Item = (i32, String, i64)> + 'a {
-    state.object_keys(&["consumable", item]).into_iter().flatten()
-        .filter_map(move |key| {
+    item: &str,
+) -> impl Iterator<Item = (i32, &'a str, i64)> + 'a {
+    state.object_rows(&["consumable", item]).into_iter().flatten()
+        .filter_map(|(key, row)| {
             let id = if key.is_empty() { 0 } else { key.parse().ok()? };
-            if state.get_i64(&["consumable", item, &key, "ts"]).is_some_and(|ts| ts > 0) {
+            if row.get_i64_or_zero("ts") > 0 {
                 return None;
             }
-            let count = state.get_i64(&["consumable", item, &key, "count"])?;
-            (count > 0).then_some((id, key, count))
+            let count = row.get_i64("count")?;
+            (count > 0).then_some((id, key.as_ref(), count))
         })
 }
 
 pub fn debit_permanent(state: &mut PlayerState, item: &str, amount: i64) -> RuleResult {
     let mut remaining = amount;
     let mut next = state.fork();
-    let mut instances: Vec<_> = permanent_instances(&mut next, item).collect();
-    instances.sort_unstable_by_key(|(id, _, _)| *id);
+    let mut instances: Vec<_> = permanent_instances(&mut next, item)
+        .map(|(id, key, count)| (id, key.to_owned(), count)).collect();
+    // 旧档允许空键或带前导零的编号，同一编号仍按键名顺序扣减。
+    instances.sort_unstable();
     for (_, key, count) in instances {
         if remaining <= 0 {
             break;
@@ -182,30 +185,26 @@ pub fn grant(
     source: GrantSource,
 ) -> RuleResult {
     let amount = i32::try_from(amount).ok().filter(|amount| *amount > 0).or_internal("消耗品奖励数量无效")?;
-    let ids = instance_ids(state, item, source)?;
-    let matching = if source == GrantSource::Shop {
-        // 商店须校验全部实例，但合并时只使用同期限的最小编号。
-        let mut matching = None;
-        for key in ids.values() {
-            let (count, ts) = shop_instance_values(state, item, key)?;
-            if ts == expiry && matching.is_none() {
-                matching = Some((key, count));
-            }
-        }
-        matching
-    } else if let Some(key) = ids.values()
-        .find(|key| state.get_i64(&["consumable", item, key, "ts"]) == Some(expiry))
-    {
-        let count = state.get_i64(&["consumable", item, key, "count"])
-            .or_else(|| (source == GrantSource::LimitedGacha).then_some(0))
-            .and_then(instance_count).or_internal("消耗品实例数量缺失、无效或溢出")?;
-        Some((key, count))
-    } else {
-        None
-    };
+    let ids = instances(state, item, source)?;
+    let mut matching = None;
+    for instance in ids.values() {
+        let count = if source == GrantSource::Shop {
+            // 商店校验全部实例，合并时只使用同期限的最小编号。
+            let (count, ts) = instance.shop_values()?;
+            if matching.is_some() || ts != expiry { continue; }
+            count
+        } else {
+            if instance.row.get_i64("ts") != Some(expiry) { continue; }
+            instance.row.get_i64("count")
+                .or_else(|| (source == GrantSource::LimitedGacha).then_some(0))
+                .and_then(instance_count).or_internal("消耗品实例数量缺失、无效或溢出")?
+        };
+        matching = Some((instance.key.to_owned(), count));
+        if source != GrantSource::Shop { break; }
+    }
     if let Some((key, count)) = matching {
         let next = count.checked_add(amount).or_internal("消耗品实例数量缺失、无效或溢出")?;
-        state.set_i64(&["consumable", item, key, "count"], i64::from(next))?;
+        state.set_i64(&["consumable", item, &key, "count"], i64::from(next))?;
         return Ok(());
     }
 

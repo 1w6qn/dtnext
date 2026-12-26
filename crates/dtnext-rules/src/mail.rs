@@ -230,7 +230,7 @@ fn unreceived() -> i64 {
 
 impl MailItem {
     pub fn is_survey(&self) -> bool {
-        normalize_type(&self.ty) == TYPE_SURVEY
+        mail_type(&self.ty) == TYPE_SURVEY
     }
 
     pub fn survey_id(&self) -> String {
@@ -604,9 +604,8 @@ pub fn mailbox(
     survey_mail_ids: &[String],
     now: i64,
 ) -> Vec<MailItem> {
-    list.retain(|mail| {
-        !mail.expired(now) && matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids)
-    });
+    let filter = MailFilter::new(mail_ids, sys_mail_ids, survey_mail_ids);
+    list.retain(|mail| !mail.expired(now) && filter.matches(mail));
     list
 }
 
@@ -616,20 +615,26 @@ pub fn receive(
     request_type: Option<&str>,
     now: i64,
 ) -> MailClaim {
+    let requested = request_type.map(mail_type);
     let Some(mail) = list.iter_mut().find(|mail| {
-        !mail.is_survey() && mail.mail_id == mail_id && type_matches(&mail.ty, request_type)
+        mail.mail_id == mail_id && !mail.is_survey() && requested.is_none_or(|ty| mail.ty == ty)
     }) else {
         return MailClaim::default();
     };
     if mail.receive_at != -1 || mail.expired(now) {
         return MailClaim::default();
     }
-    mail.receive_at = now;
-    mail.state = 1;
-    MailClaim {
-        claims: vec![(mail.mail_id, now)],
-        batch_rows: Vec::new(),
-        items: mail.items.clone(),
+    let mut claim = MailClaim::default();
+    claim.credit(mail, now);
+    claim
+}
+
+impl MailClaim {
+    fn credit(&mut self, mail: &mut MailItem, now: i64) {
+        mail.receive_at = now;
+        mail.state = 1;
+        self.claims.push((mail.mail_id, now));
+        self.items.extend(mail.items.iter().cloned());
     }
 }
 
@@ -641,9 +646,10 @@ pub fn receive_all(
     now: i64,
     package: Option<&dtnext_data::Package>,
 ) -> MailClaim {
+    let filter = MailFilter::new(mail_ids, sys_mail_ids, survey_mail_ids);
     let mut claim = MailClaim::default();
-    for mail in list.iter_mut() {
-        if mail.is_survey() || !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
+    for mail in list {
+        if mail.is_survey() || !filter.matches(mail) {
             continue;
         }
         // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
@@ -654,18 +660,10 @@ pub fn receive_all(
         {
             "expired"
         } else {
+            claim.credit(mail, now);
             "credited"
         };
-        claim
-            .batch_rows
-            .push((normalize_type(&mail.ty), mail.mail_id, status));
-        if status != "credited" {
-            continue;
-        }
-        mail.receive_at = now;
-        mail.state = 1;
-        claim.claims.push((mail.mail_id, now));
-        claim.items.extend(mail.items.iter().cloned());
+        claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
     }
     claim
 }
@@ -676,9 +674,10 @@ pub fn remove_all_received(
     sys_mail_ids: &[i64],
     survey_mail_ids: &[String],
 ) -> usize {
+    let filter = MailFilter::new(mail_ids, sys_mail_ids, survey_mail_ids);
     let before = list.len();
     list.retain(|mail| {
-        if !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
+        if !filter.matches(mail) {
             return true;
         }
         let received = mail.receive_at != -1 || mail.state == 1;
@@ -687,36 +686,43 @@ pub fn remove_all_received(
     before - list.len()
 }
 
+// 请求可以使用枚举名或枚举序号，空值沿用系统邮件类型。
+fn mail_type(raw: &str) -> &str {
+    match raw.trim() {
+        "0" => TYPE_FROM_PERSON,
+        "" | "1" => TYPE_FROM_SYSTEM,
+        "2" => TYPE_SURVEY,
+        other => other,
+    }
+}
+
 pub fn normalize_type(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return TYPE_FROM_SYSTEM.to_string();
-    }
-    match trimmed {
-        "0" => TYPE_FROM_PERSON.to_string(),
-        "1" => TYPE_FROM_SYSTEM.to_string(),
-        "2" => TYPE_SURVEY.to_string(),
-        other => other.to_string(),
-    }
+    mail_type(raw).to_owned()
 }
 
-/// 请求里的 type 可能是枚举名或序号（不同客户端版本序列化不同），两者都接受。
-fn type_matches(stored: &str, requested: Option<&str>) -> bool {
-    let requested = some_or!(requested, return true);
-    stored == normalize_type(requested)
+struct MailFilter<'a> {
+    personal: std::collections::HashSet<i64>,
+    system: std::collections::HashSet<i64>,
+    surveys: std::collections::HashSet<&'a str>,
 }
 
-fn matches_filters(
-    mail: &MailItem,
-    mail_ids: &[i64],
-    sys_mail_ids: &[i64],
-    survey_mail_ids: &[String],
-) -> bool {
-    match normalize_type(&mail.ty).as_str() {
-        TYPE_FROM_PERSON => mail_ids.contains(&mail.mail_id),
-        TYPE_FROM_SYSTEM => sys_mail_ids.contains(&mail.mail_id),
-        TYPE_SURVEY => survey_mail_ids.iter().any(|id| id == &mail.survey_id()),
-        _ => false,
+impl<'a> MailFilter<'a> {
+    fn new(personal: &[i64], system: &[i64], surveys: &'a [String]) -> Self {
+        Self {
+            personal: personal.iter().copied().collect(),
+            system: system.iter().copied().collect(),
+            surveys: surveys.iter().map(String::as_str).collect(),
+        }
+    }
+
+    fn matches(&self, mail: &MailItem) -> bool {
+        match mail_type(&mail.ty) {
+            TYPE_FROM_PERSON => self.personal.contains(&mail.mail_id),
+            TYPE_FROM_SYSTEM => self.system.contains(&mail.mail_id),
+            TYPE_SURVEY if mail.survey_mail_id.is_empty() => self.surveys.contains(mail.mail_id.to_string().as_str()),
+            TYPE_SURVEY => self.surveys.contains(mail.survey_mail_id.as_str()),
+            _ => false,
+        }
     }
 }
 

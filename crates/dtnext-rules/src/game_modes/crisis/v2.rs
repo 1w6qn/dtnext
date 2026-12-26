@@ -1,5 +1,6 @@
 use dtnext_rules_core::activity::stage_cleared;
 use super::*;
+use crate::game_modes::progress;
 use serde::Deserialize;
 
 mod battle;
@@ -17,37 +18,39 @@ pub(super) use history::{Season as HistorySeason, load as load_history};
 pub use rewards::v2_confirm_missions;
 pub use snapshot::get as v2_get_snapshot;
 
-fn ensure_crisis_v2_root(mut root: Value) -> Value {
-    if !root.is_object() {
-        root = json!({});
+const ROOT: &str = "crisisV2";
+
+fn prepare_root(state: &mut PlayerState, schedule: Option<(&str, i64)>) -> RuleResult {
+    if let Some((current, _)) = schedule {
+        progress::write(state, &[ROOT, "current"], json!(current))?;
+    } else {
+        progress::seed(state, &[ROOT, "current"], || json!(""))?;
     }
-    let map = root.as_object_mut().expect("object");
-    map.entry("current").or_insert_with(|| json!(""));
-    map.remove("currentSeason");
-    map.entry("seasons").or_insert_with(|| json!({}));
-    map.entry("shop").or_insert_with(empty_shop);
+    if state.remove_value_with_delta(&[ROOT, "currentSeason"])? {
+        state.mark_partition_whole(ROOT);
+    }
+    progress::seed(state, &[ROOT, "seasons"], || json!({}))?;
+    progress::seed(state, &[ROOT, "shop"], empty_shop)?;
     // 官服初值都是 -1（无「上次新纪录」「下次刷新」）。
-    map.entry("newRecordTs").or_insert_with(|| json!(-1));
-    map.entry("nst").or_insert_with(|| json!(-1));
-    root
+    progress::seed(state, &[ROOT, "newRecordTs"], || json!(-1))?;
+    if let Some((_, nst)) = schedule {
+        progress::write(state, &[ROOT, "nst"], json!(nst))?;
+    } else {
+        progress::seed(state, &[ROOT, "nst"], || json!(-1))?;
+    }
+    Ok(())
 }
 
-fn read_crisis_v2(state: &mut PlayerState) -> Value {
-    ensure_crisis_v2_root(state.get(&["crisisV2"]).unwrap_or_else(|| json!({})))
-}
-
-fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
-    Ok(state.set_value(&["crisisV2"], root)?)
-}
-
-fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
-    let season = ensure_season(root, "seasons", season_id);
+fn season_progress(state: &mut PlayerState, season_id: &str) -> Value {
+    let mut season = state.get(&[ROOT, "seasons", season_id])
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
     let map = season.as_object_mut().expect("season");
     map.entry("permanent").or_insert_with(|| json!({}));
     map.entry("temporary").or_insert_with(|| json!({}));
     map.entry("social")
         .or_insert_with(|| json!({ "assistCnt": 0, "maxPnt": "0", "chars": [] }));
-    let perm = ensure_obj_child(season, "permanent");
+    let perm = ensure_obj_child(&mut season, "permanent");
     let pm = perm.as_object_mut().expect("permanent");
     pm.entry("state").or_insert_with(|| json!(false));
     for field in ["scoreTotal", "scoreSingle"] {
@@ -270,11 +273,13 @@ pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> 
     let season = json_str(info,"seasonId");
     let Some(permanent) = main_map(info) else { return Vec::new() };
     if state.get_str(&["crisisV2","current"]).as_deref() != Some(season) { return Vec::new() }
-    let actual = state.get(&["crisisV2","seasons",season,"permanent","exRunes"]).unwrap_or_default();
+    let Some(actual) = state.object_row(&[ROOT, "seasons", season, "permanent", "exRunes"]) else {
+        return Vec::new();
+    };
     let mut groups = std::collections::BTreeMap::<&str,Vec<String>>::new();
     for (slot,row) in info["mapDetailDataMap"][permanent]["dailyRuneUnlcokDataMap"].object_entries() {
         let temporary = json_str(row,"mapAttachOn");
-        if !temporary.is_empty() && json_i64(&actual,slot) >= RUNE_UNLOCKED {
+        if !temporary.is_empty() && actual.get_i64_or_zero(slot) >= RUNE_UNLOCKED {
             groups.entry(temporary).or_default().push(slot.clone());
         }
     }
@@ -305,30 +310,27 @@ pub fn v2_needs_refresh(state: &mut PlayerState, tables: &CrisisTables, now: i64
         || (!current.is_empty() && !state.contains(&["crisisV2", "seasons", current]))
 }
 
-pub fn v2_refresh(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
+fn refresh_current(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult<Option<Value>> {
     let (current, nst) = projection(state, tables, now);
-    let mut root = read_crisis_v2(state);
-    root["current"] = json!(current);
-    root["nst"] = json!(nst);
-    if let Some(info) = tables.v2_info().filter(|_| !current.is_empty()) {
-        let season = ensure_v2_season(&mut root, current);
-        for (map_id, stage) in info["mapStageDataMap"].object_entries() {
-            if json_str(stage, "stageType") == "TEMPORARY" {
-                stage_record(season, map_id, false);
-            }
-        }
-        if let Some(map) = main_map(info) {
-            refresh_runes(
-                season,
-                &info["mapDetailDataMap"],
-                map,
-                &tables.v2_schedule,
-                now,
-            );
+    prepare_root(state, Some((current, nst)))?;
+    let Some(info) = tables.v2_info().filter(|_| !current.is_empty()) else {
+        return Ok(None);
+    };
+    let mut season = season_progress(state, current);
+    for (map_id, stage) in info["mapStageDataMap"].object_entries() {
+        if json_str(stage, "stageType") == "TEMPORARY" {
+            stage_record(&mut season, map_id, false);
         }
     }
-    store_crisis_v2(state, &root)?;
-    Ok(())
+    if let Some(map) = main_map(info) {
+        refresh_runes(&mut season, &info["mapDetailDataMap"], map, &tables.v2_schedule, now);
+    }
+    progress::write(state, &[ROOT, "seasons", current], &season)?;
+    Ok(Some(season))
+}
+
+pub fn v2_refresh(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
+    refresh_current(state, tables, now).map(drop)
 }
 
 pub fn v2_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult<Value> {
@@ -356,13 +358,10 @@ pub fn v2_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> 
             }
         }
     }
-    let seasons = state.get(&["crisisV2", "seasons"]).unwrap_or(Value::Null);
     let mut history = serde_json::Map::new();
     for (id, archive) in &tables.v2_history {
-        if let Some(player) = seasons[id].get("permanent") {
-            if seasons[id]["permanent"]["state"].as_bool() == Some(true)
-                || json_i64(player, "state") > 0
-            {
+        if let Some(player) = state.object_row(&[ROOT, "seasons", id, "permanent"]) {
+            if player.get_bool("state") == Some(true) || player.get_i64_or_zero("state") > 0 {
                 history.insert(id.clone(), archive.project(player));
             }
         }

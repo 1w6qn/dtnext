@@ -1,6 +1,5 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
@@ -8,14 +7,12 @@ use dtnext_rules_core::tables::{
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
-use crate::act32side::TrapUnlock;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::template_trap::{unlock_traps, valid_template_squad};
+use crate::template_trap::{TrapUnlock, unlock_traps, valid_template_squad};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
 pub const TRAP_DOMAIN: &str = "template_trap_46side";
 use dtnext_rules_core::activity::act46side::STAGE_PREFIX;
-const DOMAIN: &[&str] = &["templateTrap", "domains", TRAP_DOMAIN];
 const TRAP_UNLOCKS: [(&str, &str); 3] = [
     ("act46side_trap_unlock_1", "act46side_02"),
     ("act46side_trap_unlock_2", "act46side_04"),
@@ -40,13 +37,10 @@ pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, n
     if archive(package, now).is_none() || !entry_unlocked(state) || retro::block_open(state, RETRO) {
         return Ok(());
     }
-    let participated = state
-        .object_keys(&["dungeon", "stages"])
-        .unwrap_or_default()
-        .iter()
-        .filter(|id| stage_belongs(id))
-        .any(|id| {
-            stage_state(state, id) >= 1
+    let participated = state.object_rows(&["dungeon", "stages"])
+        .into_iter().flatten()
+        .any(|(id, stage)| {
+            stage_belongs(id) && stage.get_i64_or_zero("state") >= 1
                 && package.record(RETRO_TABLE, RETRO_STAGE_LIST, id).is_some()
         });
     if participated {
@@ -131,5 +125,5 @@ pub(crate) fn valid_trap_squad(
     squad: &[String],
 ) -> bool {
     trap_config(state, package, now)
-        .is_some_and(|config| valid_template_squad(state, config, DOMAIN, squad))
+        .is_some_and(|config| valid_template_squad(state, config, TRAP_DOMAIN, squad))
 }

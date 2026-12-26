@@ -16,8 +16,8 @@ fn rejected() -> TrapSquadOutcome {
     }
 }
 
-pub(crate) fn trap_count(node: &Value, id: &str) -> i64 {
-    node["traps"][id]["count"].i64_or_zero()
+fn trap_count(state: &mut PlayerState, domain: &str, id: &str) -> i64 {
+    state.get_i64_or_zero(&["templateTrap", "domains", domain, "traps", id, "count"])
 }
 
 #[derive(Debug, Clone)]
@@ -37,12 +37,14 @@ pub(in crate::activities) fn unlock_traps(
         None => None,
     };
     let path = ["templateTrap", "domains", domain];
-    let current = state.get(&path);
-    let mut next = match catalogue {
-        Some(_) => current.clone().filter(|value| !value.is_null()).unwrap_or_else(|| json!({"squad": [], "traps": {}})),
-        None => current.clone().unwrap_or_else(|| json!({"traps": {}, "squad": []})),
-    };
-    let mut first = !next["traps"].object_values().any(|trap| trap["count"].i64_or_zero() > 0);
+    if catalogue.is_some() {
+        state.set_if_missing_or_null(&path, || json!({"squad": [], "traps": {}}))?;
+    } else {
+        state.set_if_missing(&path, || json!({"traps": {}, "squad": []}))?;
+    }
+    let owned = state.object_rows(&["templateTrap", "domains", domain, "traps"]);
+    let valid = owned.is_some();
+    let mut first = !owned.into_iter().flatten().any(|(_, trap)| trap.get_i64_or_zero("count") > 0);
     let mut granted = Vec::new();
     for &(mission, stage) in unlocks {
         if !stage_cleared(state, stage) {
@@ -54,25 +56,29 @@ pub(in crate::activities) fn unlock_traps(
             .and_then(|row| row.list("Rewards")), continue);
         for reward in rewards.records() {
             let (id, count) = some_or!(reward.str("Id").zip(reward.i64("Count")), continue);
-            if count <= 0 || trap_count(&next, id) > 0
+            if count <= 0 || trap_count(state, domain, id) > 0
                 || catalogue.is_some_and(|traps| !traps.records().any(|row| row.str("Key") == Some(id)))
             {
                 continue;
             }
-            next.get_mut("traps").and_then(Value::as_object_mut).or_internal(invalid)?
-                .insert(id.to_owned(), json!({"count": count}));
+            RuleError::internal_if(!valid, invalid)?;
+            state.set_value_with_delta_root(&path, &["traps", id], json!({"count": count}))?;
             granted.push(TrapUnlock { id: id.to_owned(), is_first: first });
             first = false;
         }
     }
     // 积雪清理系统需要已装备的首项，客户端才会显示为已解锁。
-    if let Some(traps) = catalogue.filter(|_| !next["squad"][0].as_str().is_some_and(|id| trap_count(&next, id) > 0)) {
-        if let Some(id) = traps.records().filter_map(|row| row.str("Key")).find(|id| trap_count(&next, id) > 0) {
-            next["squad"] = json!([id]);
+    if let Some(traps) = catalogue {
+        let equipped = state.get(&["templateTrap", "domains", domain, "squad"]);
+        let ready = equipped.as_ref().and_then(|squad| squad[0].as_str())
+            .is_some_and(|id| trap_count(state, domain, id) > 0);
+        if !ready {
+            if let Some(id) = traps.records().filter_map(|row| row.str("Key"))
+                .find(|id| trap_count(state, domain, id) > 0)
+            {
+                state.set_value_with_delta_root(&path, &["squad"], json!([id]))?;
+            }
         }
-    }
-    if current.as_ref() != Some(&next) {
-        state.set_value(&path, next)?;
     }
     Ok(granted)
 }
@@ -80,7 +86,7 @@ pub(in crate::activities) fn unlock_traps(
 pub(crate) fn valid_template_squad(
     state: &mut PlayerState,
     config: Record<'_>,
-    domain: &[&str],
+    domain: &str,
     squad: &[String],
 ) -> bool {
     let consts = some_or!(config.table("TrapConstData"), return false);
@@ -88,12 +94,15 @@ pub(crate) fn valid_template_squad(
     if squad.len() > maximum || (squad.is_empty() && consts.bool("MustSelectTrap") == Some(true)) {
         return false;
     }
-    let (Some(traps), Some(owned)) = (config.list("TemplateTraps"), state.get(domain)) else {
+    let Some(traps) = config.list("TemplateTraps") else {
         return false;
     };
+    if !state.contains(&["templateTrap", "domains", domain]) {
+        return false;
+    }
     squad.iter().enumerate().all(|(index, id)| {
         !squad[..index].contains(id)
-            && trap_count(&owned, id) > 0
+            && trap_count(state, domain, id) > 0
             && traps.records()
                 .any(|row| row.str("Key") == Some(id))
     })
@@ -138,20 +147,12 @@ pub fn set_trap_squad(
 ) -> RuleResult<TrapSquadOutcome> {
     let domain_id = some_or!(trap_domain_id.map(str::trim).filter(|id| !id.is_empty()), return Ok(rejected()));
     let squad = some_or!(trap_squad, return Ok(rejected()));
-    let mut root = some_or!(state.get(&["templateTrap"]), return Ok(rejected()));
-    let domains = some_or!(root.get_mut("domains").and_then(Value::as_object_mut), return Ok(rejected()));
-    let domain = some_or!(domains.get_mut(domain_id).and_then(Value::as_object_mut), return Ok(rejected()));
-    let next = Value::Array(squad.iter().cloned().map(Value::String).collect());
-    if domain.get("squad") == Some(&next) {
-        return Ok(TrapSquadOutcome {
-            applied: true,
-            changed: false,
-        });
+    let domain = some_or!(state.object_row(&["templateTrap", "domains", domain_id])
+        .filter(|row| row.is_object()), return Ok(rejected()));
+    let next = json!(squad);
+    let changed = domain.get_value("squad").as_ref() != Some(&next);
+    if changed {
+        state.set_value_with_delta_root(&["templateTrap"], &["domains", domain_id, "squad"], next)?;
     }
-    domain.insert("squad".to_string(), next);
-    state.set_value(&["templateTrap"], root)?;
-    Ok(TrapSquadOutcome {
-        applied: true,
-        changed: true,
-    })
+    Ok(TrapSquadOutcome { applied: true, changed })
 }

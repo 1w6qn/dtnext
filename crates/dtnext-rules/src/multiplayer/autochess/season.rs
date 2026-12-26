@@ -65,11 +65,6 @@ pub fn check_entry(state: &mut PlayerState, activity: &str) -> RuleResult {
     Ok(())
 }
 
-fn object<'a>(parent: &'a mut Map<String, Value>, name: &str) -> RuleResult<&'a mut Map<String, Value>> {
-    parent.entry(name.to_string()).or_insert_with(|| json!({})).as_object_mut()
-        .ok_or_else(|| RuleError::internal(format!("invalid AutoChess {name}")))
-}
-
 fn mode_kind<'a>(package: &'a Package, row: &'a Value) -> &'a str {
     row.get("modeType").and_then(|value| {
         package.enum_text(super::data::MODE_TYPE_ENUM, value)
@@ -223,8 +218,8 @@ fn refresh_modes(
     modes: &mut Map<String, Value>, package: &Package, rows: &Map<String, Value>,
     now: i64, period: &str, regulation: bool,
 ) -> RuleResult {
-    let completed = modes.clone();
-    let regulation = regulation.then(|| RegulationModeUnlocks::from_progress(&completed, package, rows));
+    // 解锁关系基于刷新前的状态，刷新只补零，不会改写已有通关次数。
+    let regulation = regulation.then(|| RegulationModeUnlocks::from_progress(modes, package, rows));
     for (id, row) in rows {
         let kind = mode_kind(package, row);
         let difficulty = row.field_i64("difficulty").unwrap_or(1);
@@ -234,10 +229,10 @@ fn refresh_modes(
                     mode_kind(package, other) == kind
                         && other.get("groupList") == row.get("groupList")
                         && other.field_i64("difficulty").unwrap_or(1) >= difficulty - 1
-                        && mode_wins(&completed, other_id) > 0
+                        && mode_wins(modes, other_id) > 0
                 });
                 let cross_complete = row.field_str("unlockDiffierentModeId")
-                    .is_some_and(|other| mode_wins(&completed, other) > 0);
+                    .is_some_and(|other| mode_wins(modes, other) > 0);
                 previous_complete || cross_complete
             });
         let mode = modes.entry(id.clone()).or_insert_with(|| json!({"unlock": false, "completeCnt": 0}));
@@ -404,10 +399,11 @@ fn refresh_regulation_bands(
             *progress = json!({});
         }
         let progress = progress.as_object_mut().or_internal("invalid AutoChess band progress")?;
-        let value = progress.field_i64("value").unwrap_or_default().max(wins(modes, requirement));
+        let completed = wins(modes, requirement);
+        let value = progress.field_i64("value").unwrap_or_default().max(completed);
         progress.insert("value".into(), json!(value.min(i64::from(i32::MAX))));
         progress.insert("target".into(), json!(target));
-        if wins(modes, requirement) >= target {
+        if completed >= target {
             earned.push(id.clone());
         }
     }
@@ -602,6 +598,62 @@ fn refresh_season(
     Ok(true)
 }
 
+const PERMANENT: &[&str] = &["autochessPerm"];
+
+fn check_permanent_object(state: &mut PlayerState, path: &[&str], label: &str) -> RuleResult {
+    if state.contains(path) && state.object_len(path).is_none() {
+        return Err(RuleError::internal(format!("invalid AutoChess {label}")));
+    }
+    Ok(())
+}
+
+fn read_progress(state: &mut PlayerState, path: &[&str]) -> RuleResult<Map<String, Value>> {
+    match state.get(path) {
+        None => Ok(Map::new()),
+        Some(Value::Object(data)) => Ok(data),
+        _ => Err(RuleError::internal(format!("invalid AutoChess {}", path.last().unwrap_or(&"state")))),
+    }
+}
+
+fn seed_permanent(state: &mut PlayerState, path: &[&str], default: impl FnOnce() -> Value) -> RuleResult {
+    if !state.contains(&[PERMANENT, path].concat()) {
+        state.set_value_with_delta_root(PERMANENT, path, default())?;
+    }
+    Ok(())
+}
+
+fn empty_shop() -> Value {
+    json!({"coin": 0, "info": [], "progressInfo": {}, "coinUsed": 0, "mainRewardRecv": []})
+}
+
+fn seed_shops(state: &mut PlayerState, data: &AutoChessData, now: i64) -> RuleResult {
+    seed_permanent(state, &["shop", "permShop"], empty_shop)?;
+    seed_permanent(state, &["shop", "seasonShop"], || json!({}))?;
+    for (id, row) in data.versions.object_entries() {
+        if row.field_i64("startTime").unwrap_or(i64::MAX) > now { continue; }
+        let shop_id = row.field_str("activityId")
+            .and_then(|activity| data.season(activity, id))
+            .and_then(|season| season.pointer("/seasonShop/shopId")).and_then(Value::as_str);
+        if let Some(shop_id) = shop_id {
+            seed_permanent(state, &["shop", "seasonShop", shop_id], empty_shop)?;
+        }
+    }
+    Ok(())
+}
+
+fn seed_current_season(state: &mut PlayerState, activity: &str, version: &str) -> RuleResult {
+    state.set_value_with_delta_root(PERMANENT, &["seasons", activity, "versionId"], json!(version))?;
+    for (key, value) in [
+        ("chessSquad", json!({})), ("band", json!({})), ("protectTs", json!(0)),
+        ("trophyNum", json!(0)), ("team", json!({"teamId":"", "serverAddress":"", "serverToken":""})),
+        ("match", json!({"bannedUntilTs": 0})), ("scene", json!({"lastMate": []})),
+        ("farmCoin", json!(0)), ("soldOut", json!(false)), ("missionPoint", json!({"point": 0, "recv": []})),
+    ] {
+        seed_permanent(state, &["seasons", activity, key], || value)?;
+    }
+    Ok(())
+}
+
 fn refresh_permanent(
     state: &mut PlayerState,
     package: &Package,
@@ -612,76 +664,50 @@ fn refresh_permanent(
     period: &str,
     now: i64,
 ) -> RuleResult {
-    let mut root = state.get(&["autochessPerm"]).unwrap_or_else(|| json!({}));
-    let root_object = root.as_object_mut().or_internal("invalid AutoChess state")?;
-    for key in ["band", "trainingModeFin", "skins"] {
-        object(root_object, key)?;
+    check_permanent_object(state, PERMANENT, "state")?;
+    for key in ["trainingModeFin", "skins", "shop", "seasons"] {
+        check_permanent_object(state, &["autochessPerm", key], key)?;
     }
-    root_object.entry("globalBan".to_string()).or_insert(json!(false));
-    root_object.insert("latestVersion".into(), json!(version_id));
+    check_permanent_object(state, &["autochessPerm", "shop", "seasonShop"], "seasonShop")?;
+    check_permanent_object(state, &["autochessPerm", "seasons", activity_id], "season state")?;
     let default_skin = data.shared.pointer("/skinConsts/defaultAutoChessSkinId").and_then(Value::as_str)
         .filter(|id| !id.is_empty()).or_internal("missing AutoChess default skin")?;
-    root_object.entry("skinSelect".to_string()).or_insert(json!(default_skin));
-    object(root_object, "skins")?.entry(default_skin.to_string())
-        .or_insert(json!({"unlockTs": 0, "voiceLan": 0}));
-    let shops = object(root_object, "shop")?;
-    shops.entry("permShop".to_string()).or_insert(json!({
-        "coin": 0, "info": [], "progressInfo": {}, "coinUsed": 0, "mainRewardRecv": [],
-    }));
-    let season_shops = object(shops, "seasonShop")?;
-    for (id, row) in data.versions.object_entries() {
-        if row.field_i64("startTime").unwrap_or(i64::MAX) > now {
-            continue;
-        }
-        let shop_id = row.field_str("activityId")
-            .and_then(|activity| data.season(activity, id))
-            .and_then(|season| season.pointer("/seasonShop/shopId")).and_then(Value::as_str);
-        if let Some(shop_id) = shop_id {
-            season_shops.entry(shop_id.to_string()).or_insert(json!({
-                "coin": 0, "info": [], "progressInfo": {}, "coinUsed": 0, "mainRewardRecv": [],
-            }));
-        }
-    }
-    refresh_default_band_unlocks(object(root_object, "band")?, &data.shared, season)?;
-    let seasons = object(root_object, "seasons")?;
-    let current = seasons.entry(activity_id.to_string()).or_insert_with(|| json!({}));
-    let current = current.as_object_mut().or_internal("invalid AutoChess season state")?;
-    current.insert("versionId".into(), json!(version_id));
-    for (key, value) in [
-        ("chessSquad", json!({})), ("band", json!({})), ("protectTs", json!(0)),
-        ("trophyNum", json!(0)), ("team", json!({"teamId":"", "serverAddress":"", "serverToken":""})),
-        ("match", json!({"bannedUntilTs": 0})), ("scene", json!({"lastMate": []})),
-        ("farmCoin", json!(0)), ("soldOut", json!(false)), ("missionPoint", json!({"point": 0, "recv": []})),
-    ] {
-        current.entry(key.to_string()).or_insert(value);
-    }
-    let modes = object(current, "mode")?;
-    let rows = season.field_object("modeDataDict")
-        .or_internal("missing AutoChess modes")?;
-    let previous = modes.clone();
+    let mut unlocks = read_progress(state, &["autochessPerm", "band"])?;
+    refresh_default_band_unlocks(&mut unlocks, &data.shared, season)?;
+    let mut bands = read_progress(state, &["autochessPerm", "seasons", activity_id, "band"])?;
+    let mut modes = read_progress(state, &["autochessPerm", "seasons", activity_id, "mode"])?;
+    let rows = season.field_object("modeDataDict").or_internal("missing AutoChess modes")?;
+    let available = |mode: &Value| mode["open"] == true && mode["unlock"] == true;
+    let previous: BTreeSet<_> = modes.iter()
+        .filter(|(_, mode)| available(mode)).map(|(id, _)| id.clone()).collect();
     let regulation = super::data::is_regulation_version(version_id);
-    refresh_modes(modes, package, rows, now, period, regulation)?;
-    for (id, mode) in modes.iter() {
-        let was_available = previous.get(id).is_some_and(|m| m["open"] == true && m["unlock"] == true);
-        if !was_available && mode["open"] == true && mode["unlock"] == true {
+    refresh_modes(&mut modes, package, rows, now, period, regulation)?;
+    let modes = Value::Object(modes);
+    let earned = refresh_regulation_bands(&mut bands, season, if regulation { &modes } else { &Value::Null })?;
+    if regulation {
+        for id in earned {
+            let unlock = unlocks.entry(id).or_insert(json!(0));
+            if unlock.as_i64() == Some(0) { *unlock = json!(1); }
+        }
+    }
+
+    for (id, mode) in modes.object_entries() {
+        if !previous.contains(id) && available(mode) {
             crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
                 json!({"actId":activity_id,"modeId":id}))?;
         }
     }
-    if super::data::is_regulation_version(version_id) {
-        let mode_snapshot = Value::Object(modes.clone());
-        let earned = refresh_regulation_bands(object(current, "band")?, season, &mode_snapshot)?;
-        let unlocks = object(root_object, "band")?;
-        for id in earned {
-            let unlock = unlocks.entry(id).or_insert(json!(0));
-            if unlock.as_i64() == Some(0) {
-                *unlock = json!(1);
-            }
-        }
-    } else {
-        refresh_regulation_bands(object(current, "band")?, season, &Value::Null)?;
-    }
-    state.set_value(&["autochessPerm"], root)?;
+    state.set_value_with_delta_root(PERMANENT, &["band"], Value::Object(unlocks))?;
+    seed_permanent(state, &["trainingModeFin"], || json!({}))?;
+    seed_permanent(state, &["skins"], || json!({}))?;
+    seed_permanent(state, &["globalBan"], || json!(false))?;
+    state.set_value_with_delta_root(PERMANENT, &["latestVersion"], json!(version_id))?;
+    seed_permanent(state, &["skinSelect"], || json!(default_skin))?;
+    seed_permanent(state, &["skins", default_skin], || json!({"unlockTs": 0, "voiceLan": 0}))?;
+    seed_shops(state, data, now)?;
+    seed_current_season(state, activity_id, version_id)?;
+    state.set_value_with_delta_root(PERMANENT, &["seasons", activity_id, "band"], Value::Object(bands))?;
+    state.set_value_with_delta_root(PERMANENT, &["seasons", activity_id, "mode"], modes)?;
     Ok(())
 }
 

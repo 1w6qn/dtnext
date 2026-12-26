@@ -10,6 +10,33 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
     crate::dungeon::ensure_unowned_write(path)
 }
 
+/// 跨分区查询或写入时保留读取时的对象，后续写入沿用槽树的写时复制。
+pub struct ObjectSnapshot(Arc<Obj>);
+
+impl Default for ObjectSnapshot {
+    fn default() -> Self {
+        Self(Arc::new(Obj::empty()))
+    }
+}
+
+impl ObjectSnapshot {
+    pub fn get(&self, key: &str) -> Option<ObjectRow<'_>> {
+        self.0.get(key).map(ObjectRow)
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (&str, ObjectRow<'_>)> {
+        self.0.entries().map(|(key, value)| (key, ObjectRow(value)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// 对象成员的只读视图。非对象成员保留键，各字段按缺失处理。
 #[derive(Clone, Copy)]
 pub struct ObjectRow<'a>(pub(super) &'a Val);
@@ -21,6 +48,32 @@ impl<'a> ObjectRow<'a> {
 
     pub fn member(&self, name: &str) -> Option<ObjectRow<'a>> {
         self.field(name).map(ObjectRow)
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (&'a str, ObjectRow<'a>)> + 'a {
+        self.0.as_object().into_iter()
+            .flat_map(|row| row.entries())
+            .map(|(key, value)| (key, ObjectRow(value)))
+    }
+
+    pub fn as_str(&self) -> Option<std::borrow::Cow<'a, str>> {
+        self.0.string_value()
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self.0 {
+            Val::Raw(bytes) if bytes.as_ref() == b"true" => Some(true),
+            Val::Raw(bytes) if bytes.as_ref() == b"false" => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self.0, Val::Raw(bytes) if bytes.as_ref() == b"null")
+    }
+
+    pub fn is_array(&self) -> bool {
+        matches!(self.0, Val::Raw(bytes) if bytes.first() == Some(&b'['))
     }
 
     pub fn as_i64(&self) -> Option<i64> {
@@ -58,8 +111,16 @@ impl<'a> ObjectRow<'a> {
         }
     }
 
+    pub fn get_bool(&self, name: &str) -> Option<bool> {
+        self.member(name)?.as_bool()
+    }
+
     pub fn get_i64(&self, name: &str) -> Option<i64> {
         self.field(name)?.as_i64()
+    }
+
+    pub fn get_i64_or_zero(&self, name: &str) -> i64 {
+        self.get_i64(name).unwrap_or_default()
     }
 
     pub fn get_f64(&self, name: &str) -> Option<f64> {
@@ -88,11 +149,15 @@ impl PlayerState {
         }
     }
 
-    fn object_at(&mut self, path: &[&str]) -> Option<&Obj> {
+    fn object_at(&mut self, path: &[&str]) -> Option<&Arc<Obj>> {
         match path {
             [head] => Some(self.partition_tree(head)?),
             _ => Some(self.slot_at(path)?.as_object()?),
         }
+    }
+
+    pub fn object_snapshot(&mut self, path: &[&str]) -> Option<ObjectSnapshot> {
+        self.object_at(path).map(|object| ObjectSnapshot(Arc::clone(object)))
     }
 
     /// 借用分区内的单个成员。非对象仍视为存在，字段读取返回 None。
@@ -247,11 +312,7 @@ impl PlayerState {
     ) -> Result<()> {
         let missing = match path {
             [key] => self.partition_tree(key).is_none(),
-            _ => match self.slot_at(path) {
-                None => true,
-                Some(Val::Raw(raw)) => raw.as_ref() == b"null",
-                Some(_) => false,
-            },
+            _ => self.object_row(path).is_none_or(|value| value.is_null()),
         };
         if missing {
             self.set_value(path, default())?;
@@ -268,7 +329,7 @@ impl PlayerState {
         self.set_leaf(path, Val::from_json(value)?)
     }
 
-    /// 只改子字段，客户端仍按父对象整体接收增量。
+    /// 只改子字段，客户端仍按父对象整体接收增量。整分区投递时同步记录替换对象中消失的键。
     pub fn set_value_with_delta_root(
         &mut self,
         delta_root: &[&str],
@@ -302,8 +363,15 @@ impl PlayerState {
         let idx = self.ensure_partition(head)?;
         let part = &mut self.parts[idx];
         // 先比较再取得写权限，同值写入不分离共享树，也不让压缩缓存失效。
-        if part.tree_ref()?.get_at(rest).is_some_and(|old| old.matches_write(&next)) {
-            return Ok(false);
+        if let Some(old) = part.tree_ref()?.get_at(rest) {
+            if old.matches_write(&next) {
+                return Ok(false);
+            }
+            if delta_root.len() == 1 && *head != EXT_PARTITION {
+                if let (Val::Obj(before), Val::Obj(after)) = (old, &next) {
+                    before.collect_deletions(after, path.iter().map(|s| (*s).to_owned()).collect(), &mut self.deleted);
+                }
+            }
         }
         part.tree_mut()?.set_at(parents, key, next)?;
         if let Some(modified) = self.record_write(idx) {

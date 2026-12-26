@@ -202,16 +202,11 @@ fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> R
             .is_some_and(|flags| !flags.is_empty());
         if excluded {
             // 两种技能引导互斥，仅在预建基建已支持时选择高级引导。
-            let already_built = state
-                .get(&["building", "roomSlots"])
-                .and_then(|rooms| {
-                    rooms.as_object().map(|rooms| {
-                        rooms
-                            .values()
-                            .any(|room| room["roomId"] == "TRAINING" && room["state"] == 2)
-                    })
+            let already_built = state.object_rows(&["building", "roomSlots"]).is_some_and(|mut rooms| {
+                rooms.any(|(_, room)| {
+                    room.get_str("roomId").as_deref() == Some("TRAINING") && room.get_i64("state") == Some(2)
                 })
-                .unwrap_or(false);
+            });
             if !already_built
                 || row.table("Trigger").and_then(|t| t.str("Key")) != Some("training_sys_intro")
             {

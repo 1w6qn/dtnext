@@ -89,32 +89,31 @@ pub(super) fn sync(
         };
         statuses.insert(id.to_string(), Value::from(next));
     }
-    activity.insert("allRecord".to_string(), Value::Object(records));
-    activity.insert("allRewardStatus".to_string(), Value::Object(statuses));
-    activity
-        .entry("personalRecord")
-        .or_insert_with(|| Value::Object(Map::new()));
-    activity
-        .entry("history")
-        .or_insert_with(|| Value::Array(Vec::new()));
+    activity.insert("allRecord".into(), Value::Object(records));
+    activity.insert("allRewardStatus".into(), Value::Object(statuses));
+    activity.entry("personalRecord").or_insert_with(|| json!({}));
+    activity.entry("history").or_insert_with(|| json!([]));
+    let response = match action {
+        Sync => Map::new(),
+        Claim(requested) => {
+            let id = require_string(requested, "allBehaviorId")?;
+            let row = behaviors.get(id).copied().or_bad_request("未知全服签到行为")?;
+            match activity["allRewardStatus"][id].as_i64() {
+                Some(RECEIVED) => response_checkin(&[]),
+                Some(AVAILABLE) => {
+                    let rewards = rewards_from_record(package, row, "Rewards")?;
+                    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
+                    let mut flags = activity.remove("allRewardStatus").expect("全服行为状态已刷新");
+                    flags[id] = Value::from(RECEIVED);
+                    activity.insert("allRewardStatus".into(), flags);
+                    response_checkin(&items)
+                }
+                _ => return Err(RuleError::bad_request("全服签到行为奖励尚未开放")),
+            }
+        }
+    };
     write_activity(state, BUCKET, activity_id, activity)?;
-    let Claim(id) = action else { return Ok(Map::new()) };
-    let all_behavior_id = require_string(id, "allBehaviorId")?;
-    let row = behaviors.get(all_behavior_id).copied().or_bad_request("未知全服签到行为")?;
-    let mut activity = activity_state(state, BUCKET, activity_id)?;
-    let mut statuses = state_object(activity.remove("allRewardStatus"), "全服行为奖励")?;
-    match status(&statuses, all_behavior_id)? {
-        RECEIVED => return Ok(response_checkin(&[])),
-        AVAILABLE => {}
-        _ => return Err(RuleError::bad_request("全服签到行为奖励尚未开放")),
-    }
-
-    let rewards = rewards_from_record(package, row, "Rewards")?;
-    let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
-    statuses.insert(all_behavior_id.to_string(), Value::from(RECEIVED));
-    activity.insert("allRewardStatus".to_string(), Value::Object(statuses));
-    write_activity(state, BUCKET, activity_id, activity)?;
-    Ok(response_checkin(&items))
+    Ok(response)
 }
 
 /// 内容包行为端点没有关卡字段。首通与重复作战的绑定来自 2023 年「未来序曲」活动公告。

@@ -515,7 +515,7 @@ pub(crate) mod mission_rules {
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
     use crate::halfidle::{
-        missions::{active, Progress},
+        missions::{active, MissionProgress},
         ID,
     };
 
@@ -536,7 +536,7 @@ pub(crate) mod mission_rules {
         if !group_unlocked(state, group) {
             return Ok(());
         }
-        let mut progress = Progress::read(state);
+        let mut progress = MissionProgress::read(state);
         for meta in missions {
             if !conditions_met(state, pkg, meta)
                 || state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
@@ -544,7 +544,7 @@ pub(crate) mod mission_rules {
                 continue;
             }
             let previous = saved_value(state, meta);
-            if let Some((target, value)) = progress.task(pkg, meta, previous) {
+            if let Some((target, value)) = progress.task(state, pkg, meta, previous) {
                 set_node(
                     state,
                     meta,

@@ -4,7 +4,7 @@ use dtnext_rules_core::mission::{
 };
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use super::{balance, check_entry, currency_bundle, is_unlocked, set_balance};
+use super::{balance, check_entry, currency_bundle, is_unlocked, rune_bits, set_balance};
 use super::{COIN_ID, DAY_SECONDS, PT_ID};
 use crate::mission::ActivityClaim;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
@@ -370,10 +370,11 @@ pub(super) fn record_unlock(
     stage: &Stage,
     day: u8,
 ) -> RuleResult {
+    let bits = rune_bits(state, stage);
     let count = stage
         .runes
         .iter()
-        .filter(|rune| rune.needs_purchase && is_unlocked(state, stage, rune))
+        .filter(|rune| rune.needs_purchase && is_unlocked(bits, stage, rune))
         .count() as i64;
     for mission in tables.economy.missions.iter().filter(|mission| {
         mission.stage == stage.stage_id

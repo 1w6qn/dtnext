@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use super::crisis::{ensure_obj_child, ensure_season};
+use super::progress;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
 
@@ -247,29 +247,18 @@ impl RecalRuneTables {
 
     /// 客户端需要玩家分区和关卡条目才能显示全息作战矩阵批次。
     pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> RuleResult {
-        let seasons: Vec<_> = self
-            .seasons
-            .values()
-            .filter(|season| season.start_ts <= now && !season.stages.is_empty()
-                && self.season_entry_open(state, &season.season_id))
-            .collect();
-        if seasons.is_empty() {
-            return Ok(());
-        }
-        let mut root = read_root(state);
-        for season in seasons {
-            for stage_id in season.stages.keys() {
-                ensure_stage_entry(&mut root, &season.season_id, stage_id);
+        for season in self.seasons.values() {
+            let id = season.season_id.as_str();
+            if season.start_ts > now || season.stages.is_empty() || !self.season_entry_open(state, id) {
+                continue;
             }
-            let entry = ensure_season(&mut root, "seasons", &season.season_id);
-            let reward = ensure_obj_child(entry, "reward")
-                .as_object_mut()
-                .expect("reward object");
-            for key in ["junior", "senior"] {
-                reward.entry(key).or_insert(json!(0));
+            for stage in season.stages.keys() {
+                progress::seed(state, &[ROOT, "seasons", id, "stage", stage], empty_stage)?;
+            }
+            for tier in ["junior", "senior"] {
+                progress::seed(state, &[ROOT, "seasons", id, "reward", tier], || json!(0))?;
             }
         }
-        store_root(state, &root)?;
         Ok(())
     }
 }
@@ -299,23 +288,8 @@ fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<
     Some(RewardBundle::new(id.to_owned(), count, item_type))
 }
 
-fn read_root(state: &mut PlayerState) -> Value {
-    match state.get(&[ROOT]) {
-        Some(value) if value.is_object() => value,
-        _ => json!({}),
-    }
-}
-
-fn store_root(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
-    Ok(state.set_value(&[ROOT], root)?)
-}
-
-fn ensure_stage_entry<'a>(root: &'a mut Value, season_id: &str, stage_id: &str) -> &'a mut Value {
-    let season = ensure_season(root, "seasons", season_id);
-    let stage_map = ensure_obj_child(season, "stage");
-    let map = stage_map.as_object_mut().expect("stage map");
-    map.entry(stage_id.to_string())
-        .or_insert_with(|| json!({ "state": 0, "record": 0, "runes": [] }))
+fn empty_stage() -> Value {
+    json!({ "state": 0, "record": 0, "runes": [] })
 }
 
 fn num_i64(value: Option<&Value>) -> i64 {
@@ -440,10 +414,9 @@ fn apply_finish(
     runes: &[String],
     hp: i64,
 ) -> RuleResult<RecalBattleFinish> {
-    let mut root = read_root(state);
-    ext_remove(state, &[ROOT, PENDING_BATTLE])?;
+    let path = [ROOT, "seasons", season_id, "stage", stage_id];
+    let mut entry = state.get(&path).unwrap_or_else(empty_stage);
     let mut new_record = false;
-    let entry = ensure_stage_entry(&mut root, season_id, stage_id);
     if completed {
         let old_record = entry.field_i64("record").unwrap_or(0);
         entry["state"] = json!(1);
@@ -463,7 +436,8 @@ fn apply_finish(
             }
         }
     }
-    store_root(state, &root)?;
+    progress::write(state, &path, entry)?;
+    ext_remove(state, &[ROOT, PENDING_BATTLE])?;
     Ok(RecalBattleFinish {
         season_id: season_id.to_string(),
         stage_id: stage_id.to_string(),
@@ -476,21 +450,79 @@ fn apply_finish(
     })
 }
 
-fn earned_season_medals(root: &Value, season: &RecalSeason, senior: bool) -> i64 {
-    let mut earned = 0i64;
-    for (stage_id, stage) in season.stages() {
-        let entry = &root["seasons"][&season.season_id]["stage"][stage_id];
-        let record = entry.field_i64("record").unwrap_or(0);
-        let threshold = if senior {
-            stage.senior_medal_score
-        } else {
-            stage.junior_medal_score
-        };
-        if threshold > 0 && entry["state"].as_i64() == Some(1) && record >= threshold {
-            earned += 1;
+struct SeasonAward<'a> {
+    path: [&'a str; 5],
+    need: i64,
+    earned: i64,
+    bundle: Option<&'a RewardBundle>,
+}
+
+impl SeasonAward<'_> {
+    fn claim(&self, state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult<RecalSeasonReward> {
+        if state.get_i64(&self.path) == Some(1) {
+            return Ok(RecalSeasonReward { claimed: true, ..Default::default() });
         }
+        if self.earned < self.need {
+            return Err(RuleError::bad_request(format!(
+                "重构符文赛季奖励未达成：已获 {} / 需 {} 枚奖章", self.earned, self.need
+            )));
+        }
+        let reward = self.bundle.or_internal("重构符文赛季奖励配置缺失")?;
+        let items = grant_confirmed_bundle(state, package, now, reward)?
+            .or_internal("全息作战赛季奖励未能入库")?;
+        let changed = progress::write(state, &self.path, json!(1))?;
+        Ok(RecalSeasonReward { items, claimed: true, changed })
     }
-    earned
+}
+
+impl RecalRuneTables {
+    fn awards<'a>(&self, state: &mut PlayerState, season: &'a RecalSeason) -> [SeasonAward<'a>; 2] {
+        let id = season.season_id.as_str();
+        let mut awards = [
+            SeasonAward {
+                path: [ROOT, "seasons", id, "reward", "junior"],
+                need: self.junior_reward_medals,
+                earned: 0,
+                bundle: season.reward(false),
+            },
+            SeasonAward {
+                path: [ROOT, "seasons", id, "reward", "senior"],
+                need: self.senior_reward_medals,
+                earned: 0,
+                bundle: season.reward(true),
+            },
+        ];
+        if let Some(stages) = state.object_row(&[ROOT, "seasons", id, "stage"]) {
+            for (key, stage) in season.stages() {
+                let Some(entry) = stages.member(key).filter(|row| row.get_i64("state") == Some(1)) else {
+                    continue;
+                };
+                let score = entry.get_i64_or_zero("record");
+                let thresholds = [stage.junior_medal_score, stage.senior_medal_score];
+                for (award, threshold) in awards.iter_mut().zip(thresholds) {
+                    award.earned += i64::from(threshold > 0 && score >= threshold);
+                }
+            }
+        }
+        awards
+    }
+
+    pub(crate) fn settle_earned_rewards(
+        &self,
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+    ) -> RuleResult<usize> {
+        let mut claims = 0;
+        for season in self.playable_seasons(state, now) {
+            for award in self.awards(state, season) {
+                if award.need > 0 && award.earned >= award.need && award.bundle.is_some() {
+                    claims += usize::from(award.claim(state, Some(package), now)?.changed);
+                }
+            }
+        }
+        Ok(claims)
+    }
 }
 
 pub(crate) fn settle_earned_season_rewards(
@@ -499,27 +531,7 @@ pub(crate) fn settle_earned_season_rewards(
     now: i64,
 ) -> RuleResult<usize> {
     let tables = RecalRuneTables::load(package);
-    let root = read_root(state);
-    state.try_update(|staged| {
-        let mut claims = 0;
-        for season in tables.playable_seasons(staged, now) {
-            for (tier, senior, need) in [
-                (0, false, tables.junior_reward_medals()),
-                (1, true, tables.senior_reward_medals()),
-            ] {
-                if need <= 0 || season.reward(senior).is_none()
-                    || earned_season_medals(&root, season, senior) < need
-                {
-                    continue;
-                }
-                let outcome = gain_season_reward(
-                    staged, &tables, Some(package), now, &season.season_id, tier,
-                )?;
-                claims += usize::from(outcome.changed);
-            }
-        }
-        Ok(claims)
-    })
+    state.try_update(|draft| tables.settle_earned_rewards(draft, package, now))
 }
 
 pub fn gain_season_reward(
@@ -531,9 +543,9 @@ pub fn gain_season_reward(
     reward_type: i64,
 ) -> RuleResult<RecalSeasonReward> {
     let season_id = season_id.trim();
-    let senior = match reward_type {
-        0 => false,
-        1 => true,
+    let tier = match reward_type {
+        0 => 0,
+        1 => 1,
         other => {
             return Err(RuleError::bad_request(format!(
                 "非法的重构符文奖励档位：{other}"
@@ -541,29 +553,6 @@ pub fn gain_season_reward(
         }
     };
     let season = tables.playable_season(state, season_id, now)?;
-    let key = if senior { "senior" } else { "junior" };
-    let need = if senior {
-        tables.senior_reward_medals
-    } else {
-        tables.junior_reward_medals
-    };
-    let mut root = read_root(state);
-    if root["seasons"][season_id]["reward"][key].as_i64() == Some(1) {
-        return Ok(RecalSeasonReward { claimed: true, ..Default::default() });
-    }
-    let earned = earned_season_medals(&root, season, senior);
-    if earned < need {
-        return Err(RuleError::bad_request(format!(
-            "重构符文赛季奖励未达成：已获 {earned} / 需 {need} 枚奖章"
-        )));
-    }
-    let reward = season.reward(senior).cloned().or_internal("重构符文赛季奖励配置缺失")?;
-    let entry = ensure_season(&mut root, "seasons", season_id);
-    ensure_obj_child(entry, "reward")[key] = json!(1);
-    state.try_update(|draft| {
-        let items = grant_confirmed_bundle(draft, package, now, &reward)?
-            .or_internal("全息作战赛季奖励未能入库")?;
-        let changed = store_root(draft, &root)?;
-        Ok(RecalSeasonReward { items, claimed: true, changed })
-    })
+    let awards = tables.awards(state, season);
+    state.try_update(|draft| awards[tier].claim(draft, package, now))
 }

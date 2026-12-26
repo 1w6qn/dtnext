@@ -55,7 +55,7 @@ pub(in crate::game_modes::crisis) fn load(info: &Value) -> Option<(String, Seaso
 }
 
 impl Season {
-    pub(super) fn project(&self, player: &Value) -> Value {
+    pub(super) fn project(&self, player: dtnext_state::ObjectRow<'_>) -> Value {
         let mut runes = Vec::new();
         for (slot, rune) in &self.runes {
             let storage = if self.extra.contains(slot) {
@@ -63,15 +63,13 @@ impl Season {
             } else {
                 "rune"
             };
-            if json_i64(&player[storage], slot) == RUNE_FINISHED {
+            if player.member(storage).and_then(|runes| runes.get_i64(slot)) == Some(RUNE_FINISHED) {
                 runes.push(rune);
             }
         }
         runes.sort_by_key(|rune| json_i64(rune, "sortId"));
-        let unlocked = player["comment"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let unlocked = player.get_value("comment").unwrap_or_default();
+        let unlocked = unlocked.as_array().map(Vec::as_slice).unwrap_or_default();
         let mut comments = self
             .comments
             .iter()

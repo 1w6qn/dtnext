@@ -7,7 +7,7 @@ mod objectives;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::stage_cleared as passed;
+use crate::activities::shared::sidestory::{ActivityEntry, stage_cleared as passed};
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -72,7 +72,9 @@ fn completed_customers(state: &mut PlayerState, id: &str, activity: &Activity) -
 
 fn update_unlocks(state: &mut PlayerState, id: &str, activity: &Activity) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
+    let mut done = 0;
     for customer in &activity.customers {
+        let mut complete = true;
         let mut previous = COMPLETE;
         for task in &customer.tasks {
             let saved = task_state(state, id, task);
@@ -85,19 +87,14 @@ fn update_unlocks(state: &mut PlayerState, id: &str, activity: &Activity) -> Rul
                     unlocked.push(task.clone());
                 }
             }
+            complete &= saved == COMPLETE;
             previous = saved;
         }
         let path = ["activity", TYPE, id, "gunMap", &customer.gun];
-        let available = i64::from(
-            customer
-                .tasks
-                .iter()
-                .all(|task| task_state(state, id, task) == COMPLETE),
-        );
+        done += usize::from(complete);
         let saved = state.get_i64_or_zero(&path);
-        state.set_i64(&path, saved.max(available))?;
+        state.set_i64(&path, saved.max(i64::from(complete)))?;
     }
-    let done = completed_customers(state, id, activity);
     for (index, file) in activity.files.iter().enumerate() {
         let path = ["activity", TYPE, id, "fileMap", file];
         let saved = state.get_i64_or_zero(&path);
@@ -110,10 +107,10 @@ fn update_unlocks(state: &mut PlayerState, id: &str, activity: &Activity) -> Rul
     Ok(unlocked)
 }
 
-fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i64) -> RuleResult<bool> {
+fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i64) -> RuleResult<ActivityEntry> {
     let path = ["activity", TYPE, id, "outerPlayerOpen"];
-    let was_open = state.get(&path) == Some(Value::Bool(true));
-    let available = was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry));
+    let previous = state.object_row(&path).and_then(|row| row.as_bool());
+    let entry = ActivityEntry::resolve(previous, || passed(state, MAIN_ENTRY) && passed(state, &activity.entry));
     let coffee = activity.daily_coffee;
     let has_path = ["activity", TYPE, id, "trustedItem", "has"];
     let got_path = ["activity", TYPE, id, "trustedItem", "got"];
@@ -123,10 +120,10 @@ fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i6
     let pending_path = [EXT, id, "pendingCoffee"];
     let tier_path = [EXT, id, "dailyRewardTier"];
     let day = game_day_key(now);
-    state.set_value(&path, json!(available))?;
+    state.set_value(&path, json!(entry.open))?;
     state.set_if_missing(&["activity", TYPE, id, "favorList"], || json!(economy::FAVOR))?;
     economy::sync_currency(state, id)?;
-    if !available {
+    if !entry.open {
         for key in ["taskMap", "gunMap", "fileMap"] {
             let map = ["activity", TYPE, id, key];
             state.set_if_missing(&map, || json!({}))?;
@@ -141,21 +138,21 @@ fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i6
                 state.set_i64(path, 0)?;
             }
         }
-        return Ok(false);
+        return Ok(entry);
     }
     update_unlocks(state, id, activity)?;
-    if !was_open {
+    if entry.newly_opened() {
         state.set_i64(&has_path, coffee)?;
         state.set_i64(&got_path, coffee)?;
         state.set_i64(&coffee_state_path, 0)?;
         state.set_i64(&reward_path, 1)?;
         ext_set_i64(state, &day_path, day)?;
         ext_set_i64(state, &tier_path, 0)?;
-        return Ok(true);
+        return Ok(entry);
     }
     let previous = ext_get_i64(state, &day_path);
     if previous.is_some_and(|previous| day <= previous) {
-        return Ok(false);
+        return Ok(entry);
     }
     let room = activity
         .coffee_limit
@@ -190,7 +187,7 @@ fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i6
         .unwrap_or(0);
     ext_set_i64(state, &tier_path, tier as i64)?;
     ext_set_i64(state, &day_path, day)?;
-    Ok(false)
+    Ok(entry)
 }
 
 fn collect_coffee(state: &mut PlayerState, id: &str) -> RuleResult {
@@ -226,8 +223,7 @@ pub fn apply(
 ) -> RuleResult<Outcome> {
     let activity = content::load(package, id)?;
     RuleError::reject_if(!(activity.schedule.start..=activity.schedule.reward_end).contains(&now), "制铳师之夜当前未开放")?;
-    refresh_entry(state, id, &activity, now)?;
-    if state.get(&["activity", TYPE, id, "outerPlayerOpen"]) != Some(Value::Bool(true)) {
+    if !refresh_entry(state, id, &activity, now)?.open {
         return Err(RuleError::bad_request("请先通关 MT-1"));
     }
     let mut outcome = Outcome::default();
@@ -373,7 +369,7 @@ impl<'a> Battle<'a> {
             return Ok(());
         }
         let activity = content::load(package, id)?;
-        if battle.stage == activity.entry && refresh_entry(state, id, &activity, battle.now)? {
+        if battle.stage == activity.entry && refresh_entry(state, id, &activity, battle.now)?.newly_opened() {
             push.push(json!({"path": "act42sideOuterOpen", "payload": {"actId": id}}));
         }
         if battle.rank != dtnext_rules_core::stage::COMPLETE_STATE {

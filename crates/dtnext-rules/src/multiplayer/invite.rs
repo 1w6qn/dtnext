@@ -2,28 +2,6 @@
 
 use dtnext_rules_core::prelude::*;
 
-fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
-    match state.get(&["invite"]) {
-        Some(Value::Object(map)) => map,
-        _ => Map::new(),
-    }
-}
-
-fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> RuleResult {
-    state.set_value(&["invite"], Value::Object(map.clone()))?;
-    Ok(())
-}
-
-fn object_mut<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
-    let entry = map
-        .entry(key.to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !entry.is_object() {
-        *entry = Value::Object(Map::new());
-    }
-    entry.as_object_mut().expect("object inserted above")
-}
-
 pub fn switch_invite_accept(
     state: &mut PlayerState,
     invite_type: &str,
@@ -33,12 +11,15 @@ pub fn switch_invite_accept(
     if invite_type.is_empty() || invite_id.is_empty() {
         return Ok(false);
     }
-    let mut map = read_partition(state);
-    let by_type = object_mut(&mut map, invite_type);
-    let entry = object_mut(by_type, invite_id);
     let close = operate == 0;
-    let changed = entry.field_bool("closeAccept") != Some(close);
-    entry.insert("closeAccept".to_string(), Value::Bool(close));
-    write_partition(state, &map)?;
+    let path = ["invite", invite_type];
+    let changed = match state.object_row(&path) {
+        Some(row) if !row.is_object() => state.set_value_with_delta_root(
+            &["invite"], &[invite_type], json!({ (invite_id): { "closeAccept": close } }),
+        )?,
+        Some(row) if row.member(invite_id).is_some_and(|entry| !entry.is_object()) =>
+            state.set_value_with_delta_root(&["invite"], &[invite_type, invite_id], json!({ "closeAccept": close }))?,
+        _ => state.set_value_with_delta_root(&["invite"], &[invite_type, invite_id, "closeAccept"], json!(close))?,
+    };
     Ok(changed)
 }

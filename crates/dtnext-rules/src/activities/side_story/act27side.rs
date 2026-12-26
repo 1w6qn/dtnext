@@ -97,7 +97,7 @@ fn points(state: &mut PlayerState, id: &str) -> i64 {
         .unwrap_or(STARTING_POINTS)
 }
 
-fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64) -> RuleResult {
+fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64) -> RuleResult<Market> {
     for (key, default) in [
         ("day", json!(0)),
         ("signedIn", json!(false)),
@@ -108,8 +108,10 @@ fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64
         ("campaignCnt", json!(0)),
     ] {
         let path = ["activity", TYPE, id, key];
-        if !state.contains(&path) || (key != "sale" && state.get(&path) == Some(Value::Null)) {
-            state.set_value(&path, default)?;
+        if key == "sale" {
+            state.set_if_missing(&path, || default)?;
+        } else {
+            state.set_if_missing_or_null(&path, || default)?;
         }
     }
     event::sync_currency(state, id)?;
@@ -127,7 +129,7 @@ fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64
     let day = state.get_i64_or_zero(&["activity", TYPE, id, "day"]);
     let calendar = game_day_key(now);
     let signed_path = ["activity", TYPE, id, "signedIn"];
-    let signed_in = state.get(&signed_path) == Some(json!(true));
+    let signed_in = state.object_row(&signed_path).and_then(|flag| flag.as_bool()) == Some(true);
     let calendar_path = ["dnExt", ORIGINAL, id, "signInDate"];
     let last_signed_in = state.get_i64(&calendar_path);
     if let Some(previous) = last_signed_in {
@@ -151,15 +153,16 @@ fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64
         }
         state.set_i64(&inquire_path, calendar)?;
     }
-    Ok(())
+    Ok(market)
 }
 
 fn load_market(state: &mut PlayerState, id: &str) -> RuleResult<Market> {
-    let row = state
-        .get(&["activity", TYPE, id])
-        .unwrap_or_else(|| json!({}));
+    let activity = state.object_row(&["activity", TYPE, id]).or_internal("汐斯塔风情街存档缺失")?;
+    let fields = ["state", "stock", "sale"].into_iter()
+        .filter_map(|key| Some((key.to_owned(), activity.get_value(key)?)))
+        .collect();
     let invalid = |error| RuleError::internal(format!("汐斯塔风情街存档无效：{error}"));
-    let mut market: Market = serde_json::from_value(row).map_err(invalid)?;
+    let mut market: Market = serde_json::from_value(Value::Object(fields)).map_err(invalid)?;
     if let Some(hidden) = state.get(&["dnExt", ORIGINAL, id, "market"]) {
         market.hidden = serde_json::from_value(hidden).map_err(invalid)?;
     }
@@ -174,8 +177,10 @@ fn save_market(state: &mut PlayerState, id: &str, market: &Market) -> RuleResult
     };
     for (key, value) in fields {
         let path = ["activity", TYPE, id, &key];
-        if let Some(previous) = state.get(&path) {
-            remove_market_keys(state, &mut path.to_vec(), &previous, &value)?;
+        if value.is_object() {
+            if let Some(previous) = state.object_snapshot(&path) {
+                remove_market_keys(state, &mut path.to_vec(), previous.entries(), &value)?;
+            }
         }
         state.set_value(&path, value)?;
     }
@@ -190,20 +195,19 @@ fn save_market(state: &mut PlayerState, id: &str, market: &Market) -> RuleResult
 fn remove_market_keys<'a>(
     state: &mut PlayerState,
     path: &mut Vec<&'a str>,
-    previous: &'a Value,
+    previous: impl Iterator<Item = (&'a str, dtnext_state::ObjectRow<'a>)>,
     next: &Value,
 ) -> RuleResult {
     // 客户端递归合并字典，必须显式清除上一轮的预测和结算条目。
-    if let (Some(previous), Some(next)) = (previous.as_object(), next.as_object()) {
-        for (key, value) in previous {
-            path.push(key);
-            if let Some(current) = next.get(key) {
-                remove_market_keys(state, path, value, current)?;
-            } else {
-                state.remove_value_with_delta(path)?;
-            }
-            path.pop();
+    let Some(next) = next.as_object() else { return Ok(()) };
+    for (key, value) in previous {
+        path.push(key);
+        if let Some(current) = next.get(key) {
+            remove_market_keys(state, path, value.entries(), current)?;
+        } else {
+            state.remove_value_with_delta(path)?;
         }
+        path.pop();
     }
     Ok(())
 }
@@ -220,8 +224,7 @@ pub fn apply(
     }
     let data = MarketData::load(package, id)?;
     RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
-    initialize(state, id, &data, now)?;
-    let market = &mut load_market(state, id)?;
+    let market = &mut initialize(state, id, &data, now)?;
     let day_path = ["activity", TYPE, id, "day"];
     let day = state.get_i64_or_zero(&day_path);
     let calendar = game_day_key(now);
@@ -229,7 +232,8 @@ pub fn apply(
     let settled = ["dnExt", ORIGINAL, id, "settledDay"];
     let seed_path = ["dnExt", ORIGINAL, id, "seed"];
     let point_prev = ["dnExt", ORIGINAL, id, "pointPrev"];
-    let signed_in = state.get(&["activity", TYPE, id, "signedIn"]) == Some(json!(true));
+    let signed_in = state.object_row(&["activity", TYPE, id])
+        .and_then(|row| row.get_bool("signedIn")) == Some(true);
     let registered = state.get_i64(&sign_in) == Some(calendar);
 
     match action {

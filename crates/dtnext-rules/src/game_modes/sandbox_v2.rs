@@ -151,7 +151,7 @@ impl Context<'_> {
     fn publish_topic(&mut self) -> Result<()> {
         self.initialize()?;
         self.player.set_value(&[PARTITION, "template", TEMPLATE, self.topic], &self.save)?;
-        write_summary(self)
+        write_summary(self.player, self.topic)
     }
 
     fn node_type<'a>(&'a self, node: &'a Value) -> Option<&'a str> {
@@ -216,17 +216,7 @@ impl Context<'_> {
         let shop = self.basic["templateShopId"]
             .as_str()
             .context("主题缺少奖励商店")?;
-        let room = self
-            .template_shop
-            .and_then(|tables| tables.sandbox_points_room(self.player, shop, self.now));
-        let amount = points.max(0).min(room.unwrap_or(i64::MAX));
-        if amount == 0 {
-            return Ok(0);
-        }
-        let path = ["tshop", shop, "coin"];
-        let balance = self.player.get_i64(&path).unwrap_or(0).max(0);
-        self.player.set_i64(&path, balance.saturating_add(amount))?;
-        Ok(amount)
+        self.credit_shop(shop, points)
     }
 }
 
@@ -266,9 +256,7 @@ pub fn refresh(
     for (topic, _) in content.topics.object_entries() {
         if !player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
             let mut ctx = context(player, package, content, None, uid, topic, now);
-            if ctx.save.is_null() {
-                ctx.publish_topic()?;
-            }
+            ctx.publish_topic()?;
         }
     }
     Ok(())
@@ -304,7 +292,12 @@ pub fn apply(
             "未知的生息演算主题"
         );
         if content.topics.get(topic).is_some() {
-            context(player, package, content, template_shop, uid, topic, now).publish_topic()?;
+            let path = [PARTITION, "template", TEMPLATE, topic];
+            if player.object_row(&path).is_none_or(|save| save.is_null()) {
+                context(player, package, content, template_shop, uid, topic, now).publish_topic()?;
+            } else {
+                write_summary(player, topic)?;
+            }
         }
         player.set_value(&[PARTITION, key], Value::from(topic))?;
         return Ok(if action == Action::ChangeTopic {
@@ -337,10 +330,17 @@ pub fn apply(
         }
     }
     racing::refresh_unlock(&mut ctx);
-    if ctx.save != previous {
+    let save_changed = if ctx.save == previous {
+        false
+    } else {
         battle::refresh_raid_conditions(&mut ctx)?;
-    }
-    let save_changed = ctx.save != previous;
+        publish_delta(
+            ctx.player,
+            &mut vec![PARTITION, "template", TEMPLATE, topic],
+            &previous,
+            &ctx.save,
+        )?
+    };
     if save_changed && !matches!(action, Load | ToLoad) {
         let notices = super::sandbox_push::v2(
             &ctx,
@@ -351,13 +351,7 @@ pub fn apply(
         super::sandbox_push::merge(&mut response, notices);
     }
     if save_changed {
-        publish_delta(
-            ctx.player,
-            &mut vec![PARTITION, "template", TEMPLATE, topic],
-            &previous,
-            &ctx.save,
-        )?;
-        write_summary(&mut ctx)?;
+        write_summary(ctx.player, topic)?;
     }
     if save_changed
         || (ctx.private != previous_private && matches!(action, BattleFinish | RiftSettle))
@@ -368,13 +362,18 @@ pub fn apply(
     Ok(response)
 }
 
-fn write_summary(ctx: &mut Context<'_>) -> Result<()> {
-    let summary = ["sandboxPerm", "summary", TEMPLATE, ctx.topic];
-    let mut value = ctx.player.get(&summary).unwrap_or_else(|| json!({}));
-    value["day"] = json!(ctx.save["main"]["game"]["day"].i64_or_zero());
-    value["inChallenge"] = json!(ctx.save["status"]["isChallenge"].as_bool().unwrap_or(false));
-    value["seasonType"] = json!(ctx.save["main"]["map"]["season"]["type"].i64_or_zero());
-    ctx.player.set_value(&summary, value)?;
+fn write_summary(player: &mut PlayerState, topic: &str) -> Result<()> {
+    let path = [PARTITION, "summary", TEMPLATE, topic];
+    let mut value = player.get(&path).unwrap_or_else(|| json!({}));
+    let save = player.object_row(&[PARTITION, "template", TEMPLATE, topic]);
+    let main = save.and_then(|row| row.member("main"));
+    let day = main.and_then(|row| row.member("game")).and_then(|game| game.get_i64("day"));
+    let challenge = save.and_then(|row| row.member("status")).and_then(|status| status.get_bool("isChallenge"));
+    let season = main.and_then(|row| row.member("map")).and_then(|map| map.member("season"));
+    value["day"] = json!(day.unwrap_or_default());
+    value["inChallenge"] = json!(challenge.unwrap_or_default());
+    value["seasonType"] = json!(season.and_then(|row| row.get_i64("type")).unwrap_or_default());
+    player.set_value(&path, value)?;
     Ok(())
 }
 
@@ -384,9 +383,9 @@ fn publish_delta<'a>(
     path: &mut Vec<&'a str>,
     old: &'a Value,
     new: &'a Value,
-) -> Result<()> {
+) -> Result<bool> {
     if old == new {
-        return Ok(());
+        return Ok(false);
     }
     if let (Some(old), Some(new)) = (old.as_object(), new.as_object()) {
         for (key, value) in new {
@@ -406,5 +405,5 @@ fn publish_delta<'a>(
     } else {
         player.set_value(path, new)?;
     }
-    Ok(())
+    Ok(true)
 }

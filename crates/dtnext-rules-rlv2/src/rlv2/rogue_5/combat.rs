@@ -765,16 +765,14 @@ pub(in crate::rlv2) fn record_battle_loot(
 }
 
 pub(in crate::rlv2) fn settle_battle_loot(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
-    outcome: &BattleOutcome,
-    player: &mut Value,
+    p: &mut crate::rlv2::battle::rewards::RewardPhase<'_, '_, '_>,
     earn: &mut Value,
-) -> ((i64, i64), bool) {
-    let relics = held_buffs(pkg, current);
-    let active = super::super::rogue_5_copper::active_buffs(pkg, current);
-    let Some(facts) = outcome.rogue_5() else { return ((0,0), false); };
+) {
+    let outcome = p.battle.outcome;
+    let Some(facts) = outcome.rogue_5() else { return; };
+    let player = &mut *p.player;
+    let relics = held_buffs(p.pkg, &p.current);
+    let active = super::super::rogue_5_copper::active_buffs(p.pkg, &p.current);
     let mut gourd_counts = facts.gourd_kills;
     gourd_counts[2] = gourd_counts[2].max(facts.moving_gourd_kills).max(
         outcome
@@ -789,7 +787,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
         .zip([2, 5, 10])
         .map(|(count, gold)| count * gold)
         .sum::<i64>();
-    let traps = pkg.rogue_detail(THEME).as_ref().map(super::super::battle::chest_traps).unwrap_or_default();
+    let traps = super::super::battle::chest_traps(p.detail);
     for buff in relics
         .iter()
         .chain(&active)
@@ -808,7 +806,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
             .max(0)
             .min(-gold);
         add_property_i64(player, "gold", -loss);
-        run_counter_add(state, &["goldSpent"], loss);
+        run_counter_add(p.state, &["goldSpent"], loss);
     }
     let cost = relics
         .iter()
@@ -827,13 +825,18 @@ pub(in crate::rlv2) fn settle_battle_loot(
         add_hp(player, "current", -loss);
         earn["hp"] = json!(earn["hp"].i64_or_zero().saturating_sub(loss));
         earn["damage"] = json!(earn["damage"].i64_or_zero().saturating_add(loss));
+        p.pushes.push(crate::rlv2::push::empty("rlv2BattleEventSimpleEvilTemple"));
     }
-    ((gold.max(0), facts.sculpture_loot * 4), loss > 0)
+    for (index, count) in [(1, gold), (5, facts.sculpture_loot * 4)] {
+        if count > 0 {
+            p.groups.push(json!({"index": index, "done": 0, "items": [{"id": GOLD, "count": count, "sub": 0}]}));
+        }
+    }
 }
 
 pub(in crate::rlv2) fn tag_rewards(
     rewards: &mut Vec<Value>,
-    (gourd_gold, sculpture_gold): (i64, i64),
+    loot: &mut Vec<Value>,
     copper_gift: Option<usize>,
 ) {
     let mut open = (0..).filter(|index| !matches!(index, 1 | 4 | 5));
@@ -844,24 +847,20 @@ pub(in crate::rlv2) fn tag_rewards(
             json!(open.next().unwrap_or_default())
         };
     }
-    for (index, count) in [(1, gourd_gold), (5, sculpture_gold)] {
-        if count > 0 {
-            rewards.push(json!({"index": index, "done": 0, "items": [{"id": GOLD, "count": count, "sub": 0}]}));
-        }
-    }
+    rewards.append(loot);
     rewards.sort_by_key(|reward| reward["index"].as_i64());
 }
 
 pub(in crate::rlv2) fn duel_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    snapshot: &Value,
-    group: i64,
-    won: bool,
-    now: i64,
+    p: &mut crate::rlv2::battle::rewards::RewardPhase<'_, '_, '_>, won: bool,
 ) -> RuleResult<Vec<Value>> {
-    let current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
+    let state = &mut *p.state;
+    let pkg = p.pkg;
+    let detail = p.detail;
+    let current = &p.current;
+    let snapshot = p.battle.snapshot;
+    let group = p.battle.outcome.duel.group;
+    let now = p.battle.now;
     let stage = snapshot["stage"].str_or_empty();
     let battle_id = snapshot["battleId"].str_or_empty();
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
@@ -897,11 +896,11 @@ pub(in crate::rlv2) fn duel_rewards(
         );
     }
     for id in pick_n(roll ^ 1, &tickets, extra_tickets) {
-        let id = super::super::battle_reward::recruit_ticket_variant(pkg, &current, THEME, &id, "battle");
+        let id = super::super::battle_reward::recruit_ticket_variant(pkg, current, THEME, &id, "battle");
         reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
     }
     if won && matches!(group, 2 | 3) {
-        if let Some(id) = rogue_5_mechanics::pick_relics(state, detail, &current, false, roll ^ 2, 1)?.first() {
+        if let Some(id) = rogue_5_mechanics::pick_relics(state, detail, current, false, roll ^ 2, 1)?.first() {
             reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
         }
     }
@@ -913,7 +912,7 @@ pub(in crate::rlv2) fn duel_rewards(
     if !choices.is_empty() {
         let mut choice_group = vec![json!({"index": 0, "done": 0, "items": choices})];
         super::super::battle_reward::append_recruit_ticket_rewards(
-            state, pkg, detail, THEME, now, battle_id, &mut choice_group,
+            state, pkg, detail, current, p.battle, &mut choice_group,
         )?;
         rewards.extend(choice_group);
     }

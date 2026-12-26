@@ -6,7 +6,6 @@ use dtnext_rules_core::medal::{
     activity_consumption, counter_progress, param_num, Derived, MedalActivity, MedalDef,
 };
 use dtnext_state::PlayerState;
-use serde_json::Value;
 
 pub(crate) mod battle;
 mod conditions;
@@ -42,12 +41,12 @@ pub(crate) struct Editions<'a> {
     snow: Option<&'static str>,
 }
 
+fn stat_ids(text: &str) -> impl Iterator<Item = &str> {
+    text.split(';').map(str::trim).filter(|id| !id.is_empty())
+}
+
 fn split_stat_list(text: &str) -> Vec<String> {
-    text.split(';')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
+    stat_ids(text).map(str::to_owned).collect()
 }
 
 pub(crate) use crate::act20side::reward_id as car_accessory_edition;

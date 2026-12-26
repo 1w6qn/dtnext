@@ -61,16 +61,16 @@ pub fn move_and_battle_start(
 }
 
 pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
-    let troop = state.get(&["rlv2", "current", "troop", "chars"]).unwrap_or_default();
+    let troop = state.object_row(&["rlv2", "current", "troop", "chars"]);
     let members: Vec<_> = squad["slots"].array_items().filter_map(|slot| {
         let inst = &slot["charInstId"];
         let id = inst.as_i64().or_else(|| inst.as_str()?.parse().ok())?;
-        let char = troop.get(id.to_string())?;
+        let char = troop?.member(&id.to_string())?;
         let mut member = json!({
-            "charId": char["charId"].as_str()?,
-            "phase": char["upgradePhase"].i64_or_zero(),
+            "charId": char.get_str("charId")?,
+            "phase": char.get_i64("upgradePhase").unwrap_or(0),
         });
-        if let Some(form) = char["currentTmpl"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(form) = char.get_str("currentTmpl").filter(|s| !s.is_empty()) {
             member["currentTmpl"] = json!(form);
         }
         Some(member)
@@ -180,12 +180,12 @@ fn start_battle_for_landing(
         pending.install(phase.player);
         hooks.moved_ready(&mut phase)?;
     }
-    state.save_part("player", player)?;
-    state.save_part("map", map)?;
+    current["player"] = player;
+    current["map"] = map;
+    state.save_present(&current, &["player", "map"])?;
     state.save_changed(&current, "module", &cost.module_before_visit)?;
     fight.save(state, None)?;
-    let entered = common::require_current(state)?;
-    super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
+    super::monthly::dungeon_entered(state, pkg, &current, zone, now)?;
     super::collection::visit_node(state, pkg, now, node_type)?;
     Ok(battle_id)
 }
@@ -313,8 +313,10 @@ fn start_queued_battle_inner(
     }
     fight.save(state, Some(marker.hunt))?;
     hooks.after_queue_save(state, pkg, &stage, squad, marker)?;
-    let entered = common::require_current(state)?;
-    super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
+    if state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("MONTH_TEAM") {
+        let entered = common::require_current(state)?;
+        super::monthly::dungeon_entered(state, pkg, &entered, zone, now)?;
+    }
     Ok(battle_id)
 }
 
@@ -340,9 +342,9 @@ pub fn battle_finish(
     outcome: &BattleOutcome,
 ) -> RuleResult<BattleFinishOutcome> {
     RunTxn::apply(state, |candidate| {
-        let theme = current_theme(candidate).unwrap_or_default();
+        let theme = common::require_theme(candidate)?;
         let rules = BattleRules::for_theme(&theme);
-        let result = battle_finish_inner(candidate, pkg, now, outcome, rules)?;
+        let result = battle_finish_inner(candidate, pkg, now, outcome, &theme, rules)?;
         rules.finish.after_action(candidate, pkg)?;
         Ok(result)
     })
@@ -353,13 +355,14 @@ fn battle_finish_inner(
     pkg: &crate::Context<'_>,
     now: i64,
     outcome: &BattleOutcome,
+    theme: &str,
     rules: &BattleRules,
 ) -> RuleResult<BattleFinishOutcome> {
-    let theme = common::require_theme(state)?;
     let mut player = common::require_player(state)?;
     RuleError::reject_if(player.field_str("state") != Some("PENDING"), "当前没有进行中的集成战略战斗")?;
-    let pending = PendingQueue::from_player(&player);
-    let (_, started) = pending.find_kind("BATTLE").or_bad_request("当前没有进行中的集成战略战斗")?;
+    let started = PendingQueue::view(&player).iter()
+        .find(|event| event.field_str("type") == Some("BATTLE"))
+        .cloned().or_bad_request("当前没有进行中的集成战略战斗")?;
     let battle_event = started["index"].as_str();
     let snapshot = crate::ext::ext_get(state, &["rlv2", "battle"]).or_bad_request("战斗上下文已丢失")?;
     let zone = snapshot.field_i64("zone").unwrap_or(0);
@@ -376,7 +379,7 @@ fn battle_finish_inner(
         else if kind & 2 != 0 { Some("elite") }
         else if kind & 1 != 0 { Some("normal") } else { None };
     let battle = FinishInput {
-        theme: &theme, snapshot: &snapshot, started, event: battle_event, outcome, stage,
+        theme, snapshot: &snapshot, started: &started, event: battle_event, outcome, stage,
         node_index, node: node.as_ref(), kind, zone, zone_end, hunt, hunt_boss, battle_slot, now,
     };
     let hooks = rules.finish;
@@ -406,13 +409,11 @@ fn battle_finish_inner(
     } else {
         build_terminal_event(&mut phase, &resolved, hooks, perfect, event_index)?
     };
-    phase.player["pending"].as_array().or_internal("战斗结算时待办队列缺失")?;
-    let mut pending = PendingQueue::from_player(phase.player);
-    let position = pending.as_slice().iter().position(|event| {
+    let pending = phase.player["pending"].as_array_mut().or_internal("战斗结算时待办队列缺失")?;
+    let started = pending.iter_mut().find(|event| {
         event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_event
     }).or_internal("战斗结算时待办事件缺失")?;
-    pending.replace_at(position, event);
-    pending.install(phase.player);
+    *started = event;
     phase.player["state"] = json!("PENDING");
     hooks.before_player_save(&mut phase, &resolved)?;
 
@@ -427,17 +428,22 @@ fn build_reward_event(
     p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, rules: &BattleRules, perfect: bool, seq: i64,
 ) -> RuleResult<Value> {
     let b = p.battle;
-    let hooks = rules.finish;
-    hooks.prepare_award(b, r)?;
-    let detail = p.pkg.rogue_detail(b.theme)
-        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{}", b.theme)))?;
-    let rows = hooks.level_rows(p.state, &detail);
-    let mut property = p.player.get("property").cloned().unwrap_or_else(|| json!({}));
+    rules.finish.prepare_award(b, r)?;
+    let detail = common::theme_detail(p.pkg, b.theme)?;
+    let hooks = rules.rewards;
+    // 判定和救援可修改藏品、模块及地图。发奖从这些效果提交后的同一份对局开始。
+    let current = common::require_current(p.state)?;
+    let before_level = p.player["property"]["level"].as_i64().unwrap_or(1);
+    let mut award = rewards::RewardPhase {
+        state: p.state, pkg: p.pkg, battle: b, result: r, player: p.player, pushes: p.pushes,
+        current, before_level, perfect, detail: &detail, groups: Vec::new(),
+    };
+    let mut property = award.player.get_mut("property").map(Value::take).unwrap_or_else(|| json!({}));
     let mut earn = if r.victory || hooks.draws_earn_experience() && r.verdict.special.is_draw(b.outcome) {
-        let before = property["level"].as_i64().unwrap_or(1);
-        let xp = hooks.experience(p, r, perfect)?;
+        let rows = hooks.level_rows(&award);
+        let xp = hooks.experience(&mut award)?;
         let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base);
-        hooks.record_gain(p, &property, &earn, before)?;
+        hooks.record_gain(&mut award, &property, &earn)?;
         earn
     } else {
         json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
@@ -451,22 +457,17 @@ fn build_reward_event(
     for (key, gain) in [("hp", r.recovered), ("hp", r.hp_gain), ("populationMax", r.hope_gain)] {
         if gain != 0 { earn[key] = json!(earn[key].i64_or_zero() + gain); }
     }
-    hooks.apply_gain(p, r, &mut property, &mut earn, perfect)?;
-    let before_level = p.player["property"]["level"].as_i64().unwrap_or(1);
-    p.player["property"] = property;
-    let mut extras = hooks.reward_effects(p, r, &detail, &mut earn, before_level, perfect)?;
-    if hooks.record_trace() {
+    hooks.apply_gain(&mut award, &mut property, &mut earn)?;
+    award.player["property"] = property;
+    hooks.reward_effects(&mut award, &mut earn)?;
+    if rules.finish.record_trace() {
         record_step_battle(
-            p.state, p.player, b.snapshot, r.victory, perfect, r.damage.hp, earn["exp"].as_i64(),
+            award.state, award.player, b.snapshot, r.victory, perfect, r.damage.hp, earn["exp"].as_i64(),
             b.outcome, None,
         )?;
     }
-    extras.currency = hooks.reward_currency(p, r);
-    let reward = rewards::RewardRequest {
-        state: p.state, pkg: p.pkg, battle: b, result: r, player: p.player, before_level,
-        detail: &detail, extras,
-    }.event(rules.rewards, seq, earn)?;
-    hooks.reward_ready(p);
+    let reward = award.event(hooks, seq, earn)?;
+    rules.finish.reward_ready(p);
     Ok(reward)
 }
 

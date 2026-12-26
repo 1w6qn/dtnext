@@ -1,6 +1,6 @@
 mod construct;
 mod daily {
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+    use dtnext_rules_core::character::{char_row, CHARACTER_TABLE, CHARS_CONTAINER};
     use super::super::{
         array_mut, change_item, contains, item_count, members, multiply, number, quantity, string,
         values, Context,
@@ -248,9 +248,9 @@ mod daily {
         let mut professions = BTreeMap::<String, i64>::new();
         if ctx.save["supply"]["enable"].as_bool() == Some(true) {
             for inst in values(&ctx.save["supply"]["char"]) {
-                let char = some_or!(ctx.player.get(&["troop", "chars", &number(inst).to_string()]), continue);
-                let id = some_or!(char["charId"].as_str(), continue);
-                let record = some_or!(ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, id), continue);
+                let char = some_or!(char_row(ctx.player, number(inst)), continue);
+                let id = some_or!(char.get_str("charId"), continue);
+                let record = some_or!(ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
                 let profession = some_or!(record.i64("Profession"), continue);
                 let Some(suffix) = values(&ctx.data["logisticsData"])
                     .find(|row| row["profession"].as_i64() == Some(profession))
@@ -258,8 +258,8 @@ mod daily {
                 else {
                     continue;
                 };
-                let phase = number(&char["evolvePhase"]);
-                let level = number(&char["level"]);
+                let phase = char.get_i64_or_zero("evolvePhase");
+                let level = char.get_i64_or_zero("level");
                 let rarity = record.i64_or_zero("Rarity").to_string();
                 let thresholds = &ctx.data["logisticsCharMapping"][&rarity][&phase.to_string()];
                 let points = values(thresholds)

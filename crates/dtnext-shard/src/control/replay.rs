@@ -7,16 +7,7 @@ pub(super) fn replay_index(
     uid: &str,
     rules: Option<&mut Phase>,
 ) -> ControlResult<Vec<u8>> {
-    let dungeon = player.get(&["dungeon"]).unwrap_or_default();
-    let battle = player
-        .get(&[dtnext_state::EXT_PARTITION, "battle"])
-        .unwrap_or_default();
-    let rows = Phase::observe(rules, || {
-        archive::recordings(&dungeon, &battle, "live", uid, None)
-            .into_iter()
-            .map(|item| item.row)
-            .collect::<Vec<_>>()
-    });
+    let rows = Phase::observe(rules, || archive::live_index(player, uid));
     let data = serde_json::to_vec(&rows)
         .map_err(|_| ControlError::new("cannot encode replay index"))?;
     if data.len() > 1024 * 1024 {
@@ -50,18 +41,7 @@ impl ShardWorker {
             .player_mut(uid)
             .map_err(|_| ControlError::new("could not load replay player"))?
             .player;
-        let dungeon = player.get(&["dungeon"]).unwrap_or_default();
-        let battle = player
-            .get(&[dtnext_state::EXT_PARTITION, "battle"])
-            .unwrap_or_default();
-        let records = archive::recordings(&dungeon, &battle, "live", uid, Some(stage));
-        if records.is_empty() {
-            return Ok(None);
-        }
-        let selected =
-            archive::select(records, record).map_err(|e| ControlError::new(e.to_string()))?;
-        archive::decode(selected.encoded, Some(stage))
-            .map_err(|e| ControlError::new(e.to_string()))?;
-        Ok(Some(selected.encoded.to_owned()))
+        archive::live_recording(player, uid, stage, record)
+            .map_err(|error| ControlError::new(error.to_string()))
     }
 }

@@ -73,16 +73,11 @@ fn built_in_skin_owned(
     let base = some_or!(skin.str("CharId"), return false);
     let target = skin.nonempty_str("TmplId")
         .unwrap_or(base);
-    let characters = some_or!(state.get(&["troop", "chars"]).and_then(|v| v.as_object().cloned()), return false);
-    characters.values().any(|character| {
-        if character.field_str("charId") != Some(base) {
-            return false;
-        }
-        if target != base && character.get("tmpl").and_then(|v| v.get(target)).is_none() {
-            return false;
-        }
-        let phase = character.field_i64("evolvePhase").unwrap_or(0);
-        built_in_skin_allowed(package, base, target, phase, id)
+    let Some(mut characters) = state.object_rows(&["troop", "chars"]) else { return false };
+    characters.any(|(_, row)| {
+        row.get_str("charId").as_deref() == Some(base)
+            && (target == base || row.member("tmpl").and_then(|templates| templates.member(target)).is_some())
+            && built_in_skin_allowed(package, base, target, row.get_i64_or_zero("evolvePhase"), id)
     })
 }
 
@@ -480,23 +475,16 @@ pub mod performance_story {
         {
             return Err(RuleError::bad_request(format!("未知演出剧情：{id}")));
         }
-        if state
-            .get(&["performanceStory", "unlock"])
-            .and_then(|value| value.as_object().map(|unlock| unlock.contains_key(id)))
-            .unwrap_or(false)
-        {
+        let path = ["performanceStory", "unlock", id];
+        if state.contains(&path) {
             return Ok(false);
         }
-        let root = state.get(&["performanceStory"]);
-        let changed = match root {
-            Some(root) if root.is_object() => {
-                if root.get("unlock").is_some_and(Value::is_object) {
-                    state.set_i64(&["performanceStory", "unlock", id], 1)?
-                } else {
-                    state.set_value(&["performanceStory", "unlock"], json!({ (id): 1 }))?
-                }
-            }
-            _ => state.set_value(&["performanceStory"], json!({ "unlock": { (id): 1 } }))?,
+        let changed = if !state.contains(&["performanceStory"]) {
+            state.set_value(&["performanceStory"], json!({ "unlock": { (id): 1 } }))?
+        } else if state.object_len(&["performanceStory", "unlock"]).is_none() {
+            state.set_value(&["performanceStory", "unlock"], json!({ (id): 1 }))?
+        } else {
+            state.set_i64(&path, 1)?
         };
         Ok(changed)
     }

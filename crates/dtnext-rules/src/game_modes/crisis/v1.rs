@@ -261,7 +261,7 @@ pub fn v1_get_info(
 ) -> RuleResult<CrisisV1Info> {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, package.is_some());
     refresh_root(&mut root, tables, data, season, season_id, now);
     root["lst"] = json!(now);
     rewards::queue_season_boxes(package, tables, &mut root, now)?;
@@ -407,7 +407,7 @@ pub fn v1_battle_start_live(
     {
         return Err(RuleError::bad_request("已有未结束的危机合约战斗"));
     }
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, false);
     refresh_root(&mut root, tables, data, season, season_id, now);
     let mut selected = BTreeSet::new();
     let mut mutex = BTreeSet::new();
@@ -534,7 +534,7 @@ pub fn v1_battle_finish_live(
     )?;
     RuleError::reject_if(selection.rotation != pending.rotation.as_deref(), "危机合约 V1 战斗凭证的轮换已变更")?;
     let cleared = rank == 3 && !super::abandoned(&report);
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, false);
     let mut out = CrisisV1Finish {
         ts: now,
         cleared,
@@ -643,7 +643,7 @@ pub fn v1_unlock_rune_live(
     let group = catalog::permanent(season)
         .filter(|g| stage_id.is_none_or(|id| g["stageId"].as_str() == Some(id)))
         .or_bad_request("危机合约 V1 常驻关卡非法")?;
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, false);
     refresh_root(&mut root, tables, data, season, season_id, now);
     let season_state = &mut root["season"][season_id];
     let permanent = &mut season_state["permanent"];

@@ -111,19 +111,16 @@ pub mod content {
     pub(in super::super) fn passed_courses(
         package: &Package,
         activity_id: &str,
-        records: &serde_json::Map<String, serde_json::Value>,
+        records: dtnext_state::ObjectRow<'_>,
     ) -> Option<i64> {
+        records.field_count()?;
         let (_, activity) = details(package).find(|(id, _)| *id == activity_id)?;
         let courses = activity.list("ChallengeDataMap")?;
         Some(
             rows(courses)
                 .flatten()
                 .filter(|row| {
-                    let Some(best) = row
-                        .str("Key")
-                        .and_then(|id| records.get(id))
-                        .and_then(serde_json::Value::as_i64)
-                    else {
+                    let Some(best) = row.str("Key").and_then(|id| records.get_i64(id)) else {
                         return false;
                     };
                     row.table("Value")

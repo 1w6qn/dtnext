@@ -295,10 +295,7 @@ pub use recruit::{
     boost_normal_gacha, buy_recruit_slot, cancel_normal_gacha, finish_normal_gacha, normal_gacha,
     sync_normal_gacha, FinishOutcome, RefreshOutcome,
 };
-pub use reslock::{
-    apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,
-    unlock_inventory, ReslockKind,
-};
+pub use reslock::{apply_reslock, ReslockKind};
 pub use credit_shop::refresh_daily as credit_shop_refresh_daily;
 pub use shop::{refresh_gp_shop, refresh_ls_shop, ShopListKind, ShopTables};
 pub use shop_buy::{
@@ -344,6 +341,6 @@ pub use sp_char::{
     addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome,
 };
 pub use story_review::{
-    finish_story, group_key_of, mark_story_acce_known, read_story, reward_group, trail_reward,
+    finish_story, mark_story_acce_known, read_story, reward_group, trail_reward,
     unlock_story_by_coin, STORY_REVIEW_COIN,
 };

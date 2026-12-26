@@ -293,9 +293,7 @@ fn initialize(state: &mut PlayerState, activity: &Activity) -> RuleResult {
         ("favorList", json!([])),
     ] {
         let path = [base[0], base[1], base[2], field];
-        if state.get(&path).is_none() {
-            state.set_value(&path, initial)?;
-        }
+        state.set_if_missing(&path, || initial)?;
     }
     Ok(())
 }
@@ -306,9 +304,8 @@ fn refresh_courses(
     now: i64,
     notify_entry: bool,
 ) -> RuleResult<(bool, Vec<String>)> {
-    let previous = state.get(&["activity", ACTIVITY_TYPE, &activity.id, "unlock"]);
-    let baseline = previous.as_ref().and_then(Value::as_object);
-    let was_unlocked = baseline.is_some_and(|map| !map.is_empty());
+    let baseline = state.object_len(&["activity", ACTIVITY_TYPE, &activity.id, "unlock"]);
+    let was_unlocked = baseline.is_some_and(|count| count > 0);
     initialize(state, activity)?;
     let unlocked = unlock_courses(state, activity, now)?;
     if !unlocked.is_empty() {
@@ -439,8 +436,8 @@ pub(crate) fn cleared_courses(
     activity_id: &str,
 ) -> Option<i64> {
     let count = |state: &mut PlayerState, id| {
-        let records = state.get(&["activity", ACTIVITY_TYPE, id, "record"])?;
-        content::passed_courses(package, id, records.as_object()?)
+        let records = state.object_row(&["activity", ACTIVITY_TYPE, id, "record"])?;
+        content::passed_courses(package, id, records)
     };
     let current = count(state, activity_id);
     if activity_id == "act35sre" {

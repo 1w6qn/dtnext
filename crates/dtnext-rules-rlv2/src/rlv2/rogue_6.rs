@@ -50,7 +50,7 @@ pub(in crate::rlv2) mod battle_start {
 }
 
 pub(in crate::rlv2) mod battle_finish {
-    use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
+    use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{
         add_hp, clamp_hp_current, battle::experience, map, mercenary, portal,
@@ -60,8 +60,7 @@ pub(in crate::rlv2) mod battle_finish {
     pub(in crate::rlv2) struct Rogue6;
     impl FinishRules for Rogue6 {
         fn describe(&self, state: &mut PlayerState, pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
-            let current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            let ending = story::stage_ending(pkg, b.stage, b.zone, &current).map(str::to_owned);
+            let ending = story::stage_ending(pkg, b.stage, b.zone, &relic_context(state)).map(str::to_owned);
             let island = !b.hunt && story::is_island(state, &b.zone.to_string(), b.node_index);
             let mut v = Verdict { final_battle: ending.is_some(), ending, island, ..Verdict::default() };
             if b.stage.starts_with("ro6_duel_") {
@@ -137,20 +136,19 @@ pub(in crate::rlv2) mod battle_finish {
             let flag = ["rlv2", "run", "battleFailProtected"];
             if r.victory || !b.outcome.played_out() || !b.is_nonterminal(r)
                 || r.verdict.special == Encounter::PerfectDuel || b.hunt
-                || crate::ext::ext_get_i64(p.state, &flag).unwrap_or(0) != 0
-                || !p.state.get(&["rlv2", "current"]).is_some_and(|current| !relics::buffs(p.pkg, &current, "battle_fail_protect").is_empty()) {
+                || crate::ext::ext_get_i64(p.state, &flag).unwrap_or(0) != 0 {
                 return Ok(0);
             }
+            let mut current = relic_context(p.state);
+            if relics::buffs(p.pkg, &current, "battle_fail_protect").is_empty() { return Ok(0); }
             let before = p.player["property"]["hp"]["current"].i64_or_zero();
             add_hp(p.player, "current", 1);
             clamp_hp_current(p.player);
             let after = p.player["property"]["hp"]["current"].as_i64().unwrap_or(before);
             if after > before {
                 crate::ext::ext_set_i64(p.state, &flag, 1)?;
-                if let Some(mut current) = p.state.get(&["rlv2", "current"]) {
-                    relics::mark_used(&mut current, "rogue_6_relic_legacy_94");
-                    p.state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].take())?;
-                }
+                relics::mark_used(&mut current, "rogue_6_relic_legacy_94");
+                p.state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
             }
             Ok((after - before).max(0))
         }
@@ -159,34 +157,6 @@ pub(in crate::rlv2) mod battle_finish {
             // None would instead activate the generic legacy EXP amount.
             if r.victory { r.verdict.base_award = Some((0, 0)); }
             Ok(())
-        }
-        fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
-            let b = p.battle;
-            let mut bonuses = Vec::new();
-            if let Some(current) = p.state.get(&["rlv2", "current"]) {
-                bonuses.extend(experience::paid(p.state, p.pkg, &current, b.theme));
-                bonuses.extend(relics::reward_bonus(p.pkg, &current, "rogue_6_exp"));
-            }
-            Ok(Experience { base: r.verdict.base_award.map(|(exp, _)| exp), bonuses })
-        }
-        fn record_gain(&self, p: &mut BattlePhase<'_, '_, '_>, property: &Value, earn: &Value, before: i64) -> RuleResult {
-            track_level_ups(p.state, property, before);
-            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
-            relic_archive::record_max(p.state, "maxCapacity", property["capacity"].i64_or_zero())
-        }
-        fn apply_gain(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, property: &mut Value, earn: &mut Value, _perfect: bool) -> RuleResult {
-            if (r.victory || r.verdict.special == Encounter::PerfectDuel || r.recovered > 0) && p.battle.outcome.played_out() {
-                if let Some(current) = p.state.get(&["rlv2", "current"]) { bands::command_recovery(p.pkg, &current, property, earn); }
-            }
-            Ok(())
-        }
-        fn reward_effects(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _detail: &Record<'_>, _earn: &mut Value, before: i64, _perfect: bool) -> RuleResult<RewardExtras> {
-            if let Some(current) = p.state.get(&["rlv2", "current"]) { triggers::level_rewards(p.pkg, &current, p.player, before); }
-            Ok(RewardExtras::default())
-        }
-        fn reward_currency(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> i64 {
-            let gold = r.verdict.base_award.map_or(0, |(_, gold)| gold);
-            if r.victory { p.state.get(&["rlv2", "current"]).map_or(gold, |current| triggers::battle_gold(p.state, p.pkg, &current, gold)) } else { gold }
         }
         fn before_player_save(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult {
             if r.verdict.special == Encounter::PerfectDuel { portal::finish_duel_node(p.state, p.battle.zone, p.battle.node_index)?; }
@@ -234,22 +204,46 @@ pub(in crate::rlv2) mod battle_finish {
     }
 
     impl RewardRules for Rogue6 {
-        fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+        fn experience(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> {
             let b = p.battle;
-            let (state, pkg, detail, stage, now, gold) = (p.state, p.pkg, p.detail, b.stage, b.now, p.extras.currency);
-            let (hunt, zone, node_type, snapshot, island) = (b.hunt, b.zone, b.kind, b.snapshot, p.result.verdict.island);
+            let mut bonuses = experience::paid(p.state, p.pkg, &p.current, b.theme);
+            bonuses.extend(relics::reward_bonus(p.pkg, &p.current, "rogue_6_exp"));
+            Ok(Experience { base: p.result.verdict.base_award.map(|(exp, _)| exp), bonuses })
+        }
+        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, earn: &Value) -> RuleResult {
+            track_level_ups(p.state, property, p.before_level);
+            run_counter_add(p.state, &["hopeGained"], earn["populationMax"].i64_or_zero());
+            relic_archive::record_max(p.state, "maxCapacity", property["capacity"].i64_or_zero())
+        }
+        fn apply_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &mut Value, earn: &mut Value) -> RuleResult {
+            if (p.result.victory || p.result.verdict.special == Encounter::PerfectDuel || p.result.recovered > 0) && p.battle.outcome.played_out() {
+                bands::command_recovery(p.pkg, &p.current, property, earn);
+            }
+            Ok(())
+        }
+        fn reward_effects(&self, p: &mut RewardPhase<'_, '_, '_>, _earn: &mut Value) -> RuleResult {
+            triggers::level_rewards(p.pkg, &p.current, p.player, p.before_level);
+            Ok(())
+        }
+        fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
+            let b = p.battle;
+            let state = &mut *p.state;
+            let base = p.result.verdict.base_award.map_or(0, |(_, gold)| gold);
+            let gold = triggers::battle_gold(state, p.pkg, &p.current, base);
+            let stage = b.stage;
+            let snapshot = b.snapshot;
             let receipt = battle_receipt(b)?;
             let stage_source = format!("base-stage:{stage}");
             reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_exp", None)?;
             reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_gold", None)?;
-            if hunt && !b.hunt_boss {
-                let mut rewards = mechanics::hunt_reward(detail, now, stage);
+            if b.hunt && !b.hunt_boss {
+                let mut rewards = mechanics::hunt_reward(p.detail, b.now, stage);
                 if gold > 0 {
                     rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
                 }
                 return Ok(rewards);
             }
-            let scrap_source = match (stage.starts_with("ro6_n_"), hunt, zone, node_type) {
+            let scrap_source = match (stage.starts_with("ro6_n_"), b.hunt, b.zone, b.kind) {
                 (true, false, _, 1) => Some("node_battle_normal_scrap"),
                 (true, false, _, 2) => Some("node_battle_elite_scrap"),
                 (_, false, 1002, 4) => Some("node_battle_boss_scrap"),
@@ -263,40 +257,39 @@ pub(in crate::rlv2) mod battle_finish {
             let mut rewards = Vec::new();
             let battle_id = snapshot["battleId"].str_or_empty();
             bands::ordinary_battle_rewards(
-                detail,
+                p.detail,
                 stage,
                 gold,
-                now,
+                b.now,
                 battle_id,
                 &mut rewards,
             );
-            if let Some(current) = state.get(&["rlv2", "current"]) {
-                let hunt_mark = relics::HUNT_MARK;
-                if snapshot["huntMark"].as_bool() == Some(true) && !crate::rlv2::has_relic(&current, hunt_mark) {
-                    rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
-                }
-                triggers::battle_drops(
-                    state,
-                    pkg,
-                    detail,
-                    &current,
-                    snapshot,
-                    stage,
-                    node_type,
-                    zone,
-                    now,
-                    receipt,
-                    &mut rewards,
-                )?;
-                bands::note_geology_reward_modifier(state, pkg, &current, receipt)?;
+            let hunt_mark = relics::HUNT_MARK;
+            if snapshot["huntMark"].as_bool() == Some(true) && !crate::rlv2::has_relic(&p.current, hunt_mark) {
+                rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
             }
-            if !hunt {
+            triggers::battle_drops(
+                state,
+                p.pkg,
+                p.detail,
+                &p.current,
+                snapshot,
+                stage,
+                b.kind,
+                b.zone,
+                b.now,
+                receipt,
+                &mut rewards,
+            )?;
+            bands::note_geology_reward_modifier(state, p.pkg, &p.current, receipt)?;
+
+            if !b.hunt {
                 story::extra_battle_reward(
                     state,
-                    detail,
+                    p.detail,
                     stage,
-                    island,
-                    now,
+                    p.result.verdict.island,
+                    b.now,
                     battle_id,
                     &mut rewards,
                 );

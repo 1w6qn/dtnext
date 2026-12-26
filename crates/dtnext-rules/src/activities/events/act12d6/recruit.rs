@@ -1,5 +1,6 @@
 use dtnext_rules_core::some_or;
 use std::collections::BTreeMap;
+use dtnext_state::ObjectRow;
 use dtnext_rules_core::character::{
     official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
 };
@@ -156,7 +157,7 @@ impl<'a> Rules<'a> {
     fn snapshot(
         &self,
         operator: &Operator<'_>,
-        source: Option<&Value>,
+        source: Option<ObjectRow<'_>>,
         origin: Origin,
         promoted: bool,
     ) -> Option<Value> {
@@ -165,19 +166,19 @@ impl<'a> Rules<'a> {
         let phases = operator.data.list("Phases")?;
         let max_phase = phases.len().checked_sub(1)? as i64;
         let owned_phase = source
-            .map_or(max_phase, |source| number(&source["evolvePhase"]))
+            .map_or(max_phase, |row| row.get_i64_or_zero("evolvePhase"))
             .clamp(0, max_phase);
         let phase = owned_phase.min(cap);
         let level_cap = phases.table(phase as usize)?.i64("MaxLevel")?.max(1);
         let use_owned_level = source.filter(|_| phase == owned_phase);
         let level = use_owned_level.map_or(level_cap, |source| {
-            number(&source["level"]).clamp(1, level_cap)
+            source.get_i64_or_zero("level").clamp(1, level_cap)
         });
-        let value = |key: &str| source.and_then(|source| source.get(key)).unwrap_or(&Value::Null);
-        let existing_skills = value("skills").as_array();
+        let value = |key: &str| source.and_then(|row| row.get_value(key)).unwrap_or_default();
+        let existing_skills = if phase >= 2 { value("skills") } else { Value::Null };
         let mastery = number(&phase_rules["skillSpecializeLevel"]);
         let skills = official_skills(self.package, operator.id).iter().map(|(id, required)| {
-            let skill = existing_skills.into_iter().flatten().find(|skill| skill["skillId"] == id.as_str());
+            let skill = existing_skills.array_items().find(|skill| skill["skillId"] == id.as_str());
             let specialize = skill.map_or(source.map_or(mastery, |_| 0), |skill| number(&skill["specializeLevel"]).min(mastery));
             json!({"skillId":id,"unlock":i64::from(*required <= phase),
                 "specializeLevel":if phase >= 2 && *required <= phase { specialize.max(0) } else { 0 }})
@@ -188,26 +189,25 @@ impl<'a> Rules<'a> {
             .filter(|&index| skills.get(index).is_some_and(|skill| skill["unlock"] == 1))
             .or_else(|| skills.iter().position(|skill| skill["unlock"] == 1))
             .map_or(-1, |index| index as i64);
-        let skin = value("skin")
-            .as_str()
+        let skin = source.and_then(|row| row.get_str("skin"))
             .filter(|id| !id.is_empty())
-            .map_or_else(|| format!("{}#1", operator.id), str::to_owned);
+            .unwrap_or_else(|| format!("{}#1", operator.id).into());
         let skill_level = number(&phase_rules["skillLevel"]).max(1);
         let potential = match source {
-            Some(source) => number(&source["potentialRank"]),
+            Some(row) => row.get_i64_or_zero("potentialRank"),
             None => max_potential_rank(&operator.data)?,
         };
         let favor = match source {
-            Some(source) => number(&source["favorPoint"]),
+            Some(row) => row.get_i64_or_zero("favorPoint"),
             None => dtnext_rules_core::character::load_max_favor(self.package)?,
         };
         Some(json!({
             "charId":operator.id,"evolvePhase":phase,"level":level,
-            "exp":use_owned_level.map_or(0, |source| number(&source["exp"])),
+            "exp":use_owned_level.and_then(|row| row.get_i64("exp")).unwrap_or_default(),
             "potentialRank":potential,
             "favorPoint":favor,
-            "mainSkillLvl":source.map_or(skill_level, |source| number(&source["mainSkillLvl"]).clamp(1, skill_level)),
-            "gainTime":source.and_then(|source| source["gainTime"].as_i64()).unwrap_or(self.now),
+            "mainSkillLvl":source.map_or(skill_level, |row| row.get_i64_or_zero("mainSkillLvl").clamp(1, skill_level)),
+            "gainTime":source.and_then(|row| row.get_i64("gainTime")).unwrap_or(self.now),
             "currentTmpl":value("currentTmpl"),"tmpl":value("tmpl"),"skills":skills,
             "defaultSkillIndex":default_skill,"skin":skin,
             "isAddition":i64::from(matches!(origin, Origin::Reserve)),
@@ -253,8 +253,10 @@ pub(super) fn activate(
     if run.meta.active_ticket.as_deref() == Some(ticket_index) {
         return Ok(json!({}));
     }
-    let account = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned: BTreeMap<_, _> = characters(&account).collect();
+    let owned: BTreeMap<_, _> = state.object_rows(&["troop", "chars"])
+        .into_iter().flatten()
+        .filter_map(|(_, row)| Some((row.get_str("charId")?, row)))
+        .collect();
     let hired: BTreeMap<_, _> = characters(&run.current["chars"]).collect();
     let rules = Rules::new(run, package);
     let mut recruit = Vec::new();
@@ -339,7 +341,8 @@ pub(super) fn activate(
             let pick = (next_u64(&mut rng) % elites.len() as u64) as usize;
             extras.insert(elites.swap_remove(pick), Origin::Elite);
         }
-        for (&id, &source) in &owned {
+        for (id, source) in owned {
+            let id = id.as_ref();
             if hired.contains_key(id) || extras.contains_key(id) {
                 continue;
             }
@@ -423,8 +426,10 @@ pub(super) fn select(
     let operator =
         Operator::load(package, char_id).or_internal("候选干员数据缺失")?;
     if matches!(origin, Origin::Owned) {
-        let account = state.get(&["troop", "chars"]).unwrap_or_default();
-        RuleError::reject_if(!characters(&account).any(|(id, _)| id == char_id), "该干员未加入账号干员名册")?;
+        let owned = state.find_map_str_field(&["troop", "chars"], "charId", |_, id| {
+            (id == char_id).then_some(())
+        });
+        RuleError::reject_if(owned.is_none(), "该干员未加入账号干员名册")?;
     }
     let key = id.to_string();
     let hired = &run.current["chars"];

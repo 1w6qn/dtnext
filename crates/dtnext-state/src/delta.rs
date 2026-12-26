@@ -22,10 +22,16 @@ impl Partition {
             parsed = Obj::parse_object(&bytes)?;
             &parsed
         };
-        let mut missing = Vec::new();
-        missing_children(before, &Obj::parse_object(next)?, &mut vec![self.key.name.clone()], &mut missing);
-        deleted.extend(missing.into_iter().map(|(_, removed)| removed));
+        before.collect_deletions(&Obj::parse_object(next)?, vec![self.key.name.clone()], deleted);
         Ok(())
+    }
+}
+
+impl Obj {
+    pub(super) fn collect_deletions(&self, next: &Obj, mut path: Vec<String>, deleted: &mut Vec<DeletedValue>) {
+        let mut missing = Vec::new();
+        missing_children(self, next, &mut path, &mut missing);
+        deleted.extend(missing.into_iter().map(|(_, removed)| removed));
     }
 }
 

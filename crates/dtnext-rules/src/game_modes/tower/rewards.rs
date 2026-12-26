@@ -39,7 +39,7 @@ pub(super) fn ensure_period(
     if let Some(info) = &season {
         let saved_season = at_str(&root["season"], "id");
         let changing_season = !saved_season.is_empty() && saved_season != info.id;
-        let initialize_cycle = ext_get(state, &["tower", CYCLE_RECORDS]).is_none();
+        let initialize_cycle = !state.contains(&["dnExt", "tower", CYCLE_RECORDS]);
         if changing_season || initialize_cycle {
             reset_cycle_records(state, root, info, changing_season)?;
         }
@@ -103,8 +103,7 @@ fn reset_cycle_records(
                 let (best_field, no_assist_field, flag) = mode_fields(hard);
                 let best = at_i64(record, best_field).max(0);
                 let path = ["tower", NO_ASSIST_RECORDS, id.as_str(), best_field];
-                let no_assist = ext_get(state, &path)
-                    .and_then(|value| value.as_i64())
+                let no_assist = crate::ext::ext_get_i64(state, &path)
                     .unwrap_or_else(|| if at_bool(record, flag) { best } else { 0 });
                 if no_assist > 0 {
                     ext_set(state, &path, json!(no_assist))?;
@@ -139,17 +138,13 @@ fn uses_historical_records(
 }
 
 fn cycle_best(state: &mut PlayerState, tower: &str, field: &str) -> i64 {
-    ext_get(state, &["tower", CYCLE_RECORDS, tower, field])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0)
+    crate::ext::ext_get_i64(state, &["tower", CYCLE_RECORDS, tower, field]).unwrap_or(0)
 }
 
 fn sweep_best(state: &mut PlayerState, tower: &str, hard: bool, historical: bool) -> i64 {
     let (best_field, no_assist_field, _) = mode_fields(hard);
     if historical {
-        ext_get(state, &["tower", NO_ASSIST_RECORDS, tower, best_field])
-            .and_then(|value| value.as_i64())
-            .unwrap_or(0)
+        crate::ext::ext_get_i64(state, &["tower", NO_ASSIST_RECORDS, tower, best_field]).unwrap_or(0)
     } else {
         cycle_best(state, tower, no_assist_field)
     }
@@ -237,7 +232,7 @@ fn update_records(
     record[best_field] = json!(at_i64(record, best_field).max(cleared));
     let update = |state: &mut PlayerState, group: &str, field: &str| {
         let path = ["tower", group, tower, field];
-        let previous = ext_get(state, &path).and_then(|value| value.as_i64()).unwrap_or(0);
+        let previous = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
         ext_set(state, &path, json!(previous.max(cleared)))
     };
     update(state, CYCLE_RECORDS, best_field)?;
@@ -282,45 +277,33 @@ fn cleared_layers(root: &Value) -> i64 {
         .count() as i64
 }
 
-pub(crate) fn seed_template_milestones(
+pub(super) fn seed_template_milestones(
     state: &mut PlayerState,
-    package: &Package,
+    package: Option<&Package>,
+    root: &mut Value,
+    season: &SeasonInfo,
     now: i64,
 ) -> RuleResult {
-    let pkg = Some(package);
-    let Some(season) = current_season(pkg, now) else { return Ok(()) };
-    if !tower_unlocked(state, package, detail_const(pkg))? {
-        return Ok(());
-    }
-    let mut root = read_tower(state);
-    if current_state(&root) != STATE_NONE {
-        return Ok(());
-    }
-    ensure_period(state, pkg, &mut root, now)?;
-    let mut claimable = Vec::new();
+    ensure_period(state, package, root, now)?;
     for tower in &season.towers {
-        let normal = tower_levels(pkg, tower, false).len() as i64;
+        let normal = tower_levels(package, tower, false).len() as i64;
         if normal == 0 {
             continue;
         }
-        update_records(state, pkg, &mut root, &season, tower, false, normal, now)?;
+        update_records(state, package, root, season, tower, false, normal, now)?;
         if at_bool(&root["outer"]["towers"][tower], "unlockHard") {
-            let hard = tower_levels(pkg, tower, true).len() as i64;
+            let hard = tower_levels(package, tower, true).len() as i64;
             if hard > 0 {
-                update_records(state, pkg, &mut root, &season, tower, true, hard, now)?;
+                update_records(state, package, root, season, tower, true, hard, now)?;
             }
         }
-        // A full authored normal floor count establishes only the matching
-        // unconditional clear objective, not a card/team/recruit condition.
-        advance_full_clear_missions(&season, &mut root["season"], tower, "", &[]);
-        claimable.push(tower);
+        // 满层只能证明无编队或导能元件要求的通关目标。
+        advance_full_clear_missions(season, &mut root["season"], tower, "", &[]);
+        let granted = claim_layer_rewards(package, root, tower, 1..=normal)?;
+        grant_rewards(state, package, now, &granted)?;
     }
-    store_tower(state, root)?;
-    for tower in claimable {
-        layer_reward(state, pkg, Some(tower), None, now)?;
-    }
-    season_mission_award(state, pkg, &[], now)?;
-    Ok(())
+    let granted = claim_missions(season, &mut root["season"], &[])?;
+    grant_rewards(state, package, now, &granted)
 }
 
 pub fn layer_reward(
@@ -537,9 +520,16 @@ pub fn season_mission_award(
         store_tower(state, root)?;
         return Ok(Vec::new());
     };
+    let granted = claim_missions(&info, &mut root["season"], mission_ids)?;
+    grant_rewards(state, package, now, &granted)?;
+    store_tower(state, root)?;
+    Ok(granted)
+}
+
+fn claim_missions(info: &SeasonInfo, season: &mut Value, mission_ids: &[String]) -> RuleResult<Vec<GrantedItem>> {
     let mut granted = Vec::new();
     let mut claim = |(id, def): &(String, MissionDef)| -> RuleResult {
-        let entry = &mut root["season"]["missions"][id];
+        let entry = &mut season["missions"][id];
         if at_bool(entry, "hasRecv") || at_i64(entry, "value") < at_i64(entry, "target") {
             return Ok(());
         }
@@ -558,8 +548,6 @@ pub fn season_mission_award(
             }
         }
     }
-    grant_rewards(state, package, now, &granted)?;
-    store_tower(state, root)?;
     Ok(granted)
 }
 

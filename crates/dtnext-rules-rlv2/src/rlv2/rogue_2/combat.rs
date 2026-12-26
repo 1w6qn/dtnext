@@ -544,16 +544,17 @@ pub(in crate::rlv2) fn wish_rewards(
 }
 
 pub(in crate::rlv2) fn rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    current: &Value,
-    snapshot: &Value,
-    node: i64,
-    zone: i64,
-    now: i64,
-    outcome: &BattleOutcome,
+    p: &mut crate::rlv2::battle::rewards::RewardPhase<'_, '_, '_>,
 ) -> RuleResult<Vec<Value>> {
+    let state = &mut *p.state;
+    let pkg = p.pkg;
+    let detail = p.detail;
+    let current = &p.current;
+    let snapshot = p.battle.snapshot;
+    let node = p.battle.kind;
+    let zone = p.battle.zone;
+    let now = p.battle.now;
+    let outcome = p.battle.outcome;
     let battle_id = snapshot["battleId"].str_or_empty();
     let mut rng = SeededRng::new(seed(now, THEME, battle_id));
     let gold = if node & 4 != 0 {
@@ -570,7 +571,7 @@ pub(in crate::rlv2) fn rewards(
         gold * if variation(current, zone, 4) { 2 } else { 1 },
     );
     super::super::battle_reward::append_recruit_ticket_rewards(
-        state, pkg, detail, THEME, now, battle_id, &mut rewards,
+        state, pkg, detail, current, p.battle, &mut rewards,
     )?;
     let provisions = detail.dict_record("VariationData", "rogue_2_variation_5")
         .and_then(|row| row.nonempty_str("FunctionDesc"))

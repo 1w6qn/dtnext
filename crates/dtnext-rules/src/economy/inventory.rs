@@ -187,41 +187,38 @@ pub mod reslock {
                 _ => return None,
             })
         }
-    }
 
-    pub fn assert_reslockable(package: Option<&Package>, item_id: &str) -> RuleResult {
-        let package = package.or_internal("内容包未加载，无法校验保险库资格")?;
-        let Some(record) = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id) else {
-            return Err(RuleError::bad_request(format!("物品不存在：{item_id}")));
-        };
-        if record.bool("CanReslock") != Some(true) {
-            return Err(RuleError::bad_request(format!(
-                "该物品不可存入保险库：{item_id}"
-            )));
+        fn depositing(self) -> bool {
+            matches!(self, Self::LockInventory | Self::LockConsumable)
         }
-        Ok(())
-    }
 
-    fn assert_bucket(package: Option<&Package>, item_id: &str, consumable: bool) -> RuleResult {
-        let package =
-            package.or_internal("内容包未加载，无法校验保险库物品分类")?;
-        let record = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
-            .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
-        let classify = record
-            .enum_name("ClassifyType", CLASSIFY_TYPE_ENUM)
-            .ok_or_else(|| RuleError::internal(format!("物品分类缺失：{item_id}")))?;
-        let correct = if consumable {
-            classify == "CONSUME"
-        } else {
-            matches!(classify, "NORMAL" | "MATERIAL" | "MEMENTO")
-        };
-        if !correct {
-            return Err(RuleError::bad_request(format!(
-                "保险库物品分类与操作不符：{item_id}"
-            )));
+        fn consumable(self) -> bool {
+            matches!(self, Self::LockConsumable | Self::UnlockConsumable)
         }
-        Ok(())
+
+        fn check_item(self, package: Option<&Package>, item_id: &str) -> RuleResult {
+            let package = package.or_internal(if self.depositing() {
+                "内容包未加载，无法校验保险库资格"
+            } else {
+                "内容包未加载，无法校验保险库物品分类"
+            })?;
+            let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
+                .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
+            if self.depositing() && record.bool("CanReslock") != Some(true) {
+                return Err(RuleError::bad_request(format!("该物品不可存入保险库：{item_id}")));
+            }
+            let class = record.enum_name("ClassifyType", CLASSIFY_TYPE_ENUM)
+                .ok_or_else(|| RuleError::internal(format!("物品分类缺失：{item_id}")))?;
+            let valid = if self.consumable() {
+                class == "CONSUME"
+            } else {
+                matches!(class, "NORMAL" | "MATERIAL" | "MEMENTO")
+            };
+            if !valid {
+                return Err(RuleError::bad_request(format!("保险库物品分类与操作不符：{item_id}")));
+            }
+            Ok(())
+        }
     }
 
     fn validate_count(count: i64) -> RuleResult {
@@ -229,116 +226,106 @@ pub mod reslock {
         Ok(())
     }
 
-    fn parse_inst(inst_id: &str) -> RuleResult<String> {
+    fn parse_inst(inst_id: &str) -> RuleResult<&str> {
         let valid = inst_id
             .parse::<i32>()
             .ok()
             .filter(|&v| v > 0)
             .filter(|v| v.to_string() == inst_id);
-        valid.map(|v| v.to_string()).ok_or_else(|| {
+        valid.map(|_| inst_id).ok_or_else(|| {
             RuleError::bad_request(format!("消耗品实例 id 必须为规范正 int32：{inst_id}"))
         })
     }
 
-    fn object(value: Option<Value>, label: &str) -> RuleResult<Map<String, Value>> {
-        match value {
-            None => Ok(Map::new()),
-            Some(Value::Object(map)) => Ok(map),
-            Some(_) => Err(RuleError::internal(format!(
-                "保险库相关存档结构损坏：{label}"
-            ))),
+    fn check_object(state: &mut PlayerState, path: &[&str]) -> RuleResult {
+        if state.contains(path) && state.object_len(path).is_none() {
+            return Err(RuleError::internal(format!("保险库相关存档结构损坏：{}", path.join("."))));
         }
+        Ok(())
     }
 
-    fn partition(state: &mut PlayerState, key: &str) -> RuleResult<Option<Value>> {
-        // get() 会把顶层分区解析为对象；损坏的根值解析失败时会消费原始缓冲。
-        // 先用无副作用的字节接口校验形状，拒绝请求不能改变既有存档。
-        let mut bytes = Vec::new();
-        if !state.append_partition_json(key, &mut bytes) {
-            return Ok(None);
-        }
-        dtnext_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| RuleError::internal(format!("保险库相关分区 JSON 损坏：{key}")))
-    }
-
-    fn read_reslock(state: &mut PlayerState) -> RuleResult<Map<String, Value>> {
-        let mut container = object(partition(state, "reslock")?, "reslock")?;
-        for key in ["inventory", "consumable"] {
-            match container.get(key) {
-                None => {
-                    container.insert(key.to_string(), Value::Object(Map::new()));
-                }
-                Some(Value::Object(_)) => {}
-                Some(_) => {
-                    return Err(RuleError::internal(format!(
-                        "保险库存档结构损坏：reslock.{key}"
-                    )))
-                }
+    fn check_vault(state: &mut PlayerState) -> RuleResult {
+        check_object(state, &["reslock"])?;
+        for bucket in ["inventory", "consumable"] {
+            if state.object_row(&["reslock", bucket]).is_some_and(|row| !row.is_object()) {
+                return Err(RuleError::internal(format!("保险库存档结构损坏：reslock.{bucket}")));
             }
         }
-        Ok(container)
+        Ok(())
     }
 
-    fn bucket<'a>(container: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
-        container
-            .get_mut(key)
-            .and_then(Value::as_object_mut)
-            .expect("read_reslock validated both buckets")
+    #[derive(Clone, Copy)]
+    enum Location {
+        Bag,
+        Vault,
     }
 
-    fn stored_count(value: Option<&Value>, label: &str) -> RuleResult<i64> {
-        match value {
-            None => Ok(0),
-            Some(value) => value
-                .as_i64()
-                .filter(|v| (0..=MAX_COUNT).contains(v))
-                .ok_or_else(|| RuleError::internal(format!("保险库相关存档数量非法：{label}"))),
+    #[derive(Default)]
+    struct Stock {
+        count: i64,
+        expiry: Option<i64>,
+    }
+
+    impl Location {
+        fn read(self, state: &mut PlayerState, item: &str, instance: Option<&str>) -> RuleResult<Stock> {
+            let bucket = if instance.is_some() { "consumable" } else { "inventory" };
+            let bag = [bucket, item];
+            let vault = ["reslock", bucket, item];
+            let path: &[&str] = match self {
+                Self::Bag => {
+                    check_object(state, &[bucket])?;
+                    &bag
+                }
+                Self::Vault => {
+                    check_vault(state)?;
+                    &vault
+                }
+            };
+            let Some(entry) = state.object_row(path) else { return Ok(Stock::default()) };
+            let Some(id) = instance else {
+                let count = entry.as_i64().filter(|v| (0..=MAX_COUNT).contains(v))
+                    .ok_or_else(|| RuleError::internal(format!("保险库相关存档数量非法：{}", path.join("."))))?;
+                return Ok(Stock { count, expiry: None });
+            };
+            if !entry.is_object() {
+                return Err(RuleError::internal(format!("保险库相关存档结构损坏：{}", path.join("."))));
+            }
+            let Some(row) = entry.member(id) else { return Ok(Stock::default()) };
+            let label = || format!("{}.{id}", path.join("."));
+            if !row.is_object() {
+                return Err(RuleError::internal(format!("保险库相关存档结构损坏：{}", label())));
+            }
+            let count = row.get_i64("count").filter(|v| (0..=MAX_COUNT).contains(v))
+                .ok_or_else(|| RuleError::internal(format!("消耗品实例数量非法：{}", label())))?;
+            let expiry = row.get_i64("ts")
+                .ok_or_else(|| RuleError::internal(format!("消耗品实例有效期非法：{}", label())))?;
+            Ok(Stock { count, expiry: Some(expiry) })
+        }
+
+        fn check_source(
+            self, source: &Stock, item: &str, instance: Option<&str>, count: i64, now: i64,
+        ) -> RuleResult {
+            if let Some(id) = instance {
+                let ts = source.expiry.ok_or_else(|| RuleError::bad_request(match self {
+                    Self::Bag => format!("消耗品实例不存在：{item}#{id}"),
+                    Self::Vault => format!("保险库内无该实例：{item}#{id}"),
+                }))?;
+                assert_active(ts, now)?;
+            }
+            if source.count < count {
+                let name = instance.map_or_else(|| item.to_owned(), |id| format!("{item}#{id}"));
+                let available = source.count;
+                return Err(RuleError::bad_request(match self {
+                    Self::Bag => format!("物品不足：{name} 持有 {available} < 需要 {count}"),
+                    Self::Vault => format!("保险库内物品不足：{name} 存有 {available} < 需要 {count}"),
+                }));
+            }
+            Ok(())
         }
     }
 
     fn add_count(owned: i64, count: i64) -> RuleResult<i64> {
         owned.checked_add(count).filter(|v| *v <= MAX_COUNT).or_bad_request("保险库转移后数量超出 int32")
-    }
-
-    fn inventory_count(state: &mut PlayerState, item_id: &str) -> RuleResult<i64> {
-        let inventory = object(partition(state, "inventory")?, "inventory")?;
-        stored_count(inventory.get(item_id), &format!("inventory.{item_id}"))
-    }
-
-    fn live_instance(
-        state: &mut PlayerState,
-        item_id: &str,
-        inst: &str,
-    ) -> RuleResult<Option<Map<String, Value>>> {
-        let consumable = object(partition(state, "consumable")?, "consumable")?;
-        let item = object(
-            consumable.get(item_id).cloned(),
-            &format!("consumable.{item_id}"),
-        )?;
-        item.get(inst)
-            .cloned()
-            .map(|value| object(Some(value), &format!("consumable.{item_id}.{inst}")))
-            .transpose()
-    }
-
-    fn locked_instances(
-        container: &mut Map<String, Value>,
-        item_id: &str,
-    ) -> RuleResult<Map<String, Value>> {
-        object(
-            bucket(container, "consumable").get(item_id).cloned(),
-            &format!("reslock.consumable.{item_id}"),
-        )
-    }
-
-    fn instance_fields(entry: &Map<String, Value>, label: &str) -> RuleResult<(i64, i64)> {
-        let count = entry.field_i64("count")
-            .filter(|v| (0..=MAX_COUNT).contains(v))
-            .ok_or_else(|| RuleError::internal(format!("消耗品实例数量非法：{label}")))?;
-        let ts = entry.field_i64("ts")
-            .ok_or_else(|| RuleError::internal(format!("消耗品实例有效期非法：{label}")))?;
-        Ok((count, ts))
     }
 
     fn assert_active(ts: i64, now: i64) -> RuleResult {
@@ -347,143 +334,62 @@ pub mod reslock {
         Ok(())
     }
 
-    pub fn lock_inventory(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        item_id: &str,
-        count: i64,
-    ) -> RuleResult<i64> {
-        validate_count(count)?;
-        assert_reslockable(package, item_id)?;
-        assert_bucket(package, item_id, false)?;
-        let owned = inventory_count(state, item_id)?;
-        if owned < count {
-            return Err(RuleError::bad_request(format!(
-                "物品不足：{item_id} 持有 {owned} < 需要 {count}"
-            )));
-        }
-        let mut container = read_reslock(state)?;
-        let locked = stored_count(
-            bucket(&mut container, "inventory").get(item_id),
-            &format!("reslock.inventory.{item_id}"),
-        )?;
-        let next = add_count(locked, count)?;
-        bucket(&mut container, "inventory").insert(item_id.to_string(), json!(next));
-        state.inventory_set(item_id, owned - count)?;
-        state.set_value(&["reslock"], Value::Object(container))?;
-        Ok(count)
+    struct Transfer {
+        bag: i64,
+        vault: i64,
+        expiry: Option<i64>,
     }
 
-    pub fn unlock_inventory(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        item_id: &str,
-        count: i64,
-    ) -> RuleResult<i64> {
-        validate_count(count)?;
-        assert_bucket(package, item_id, false)?;
-        let mut container = read_reslock(state)?;
-        let locked = stored_count(
-            bucket(&mut container, "inventory").get(item_id),
-            &format!("reslock.inventory.{item_id}"),
-        )?;
-        if locked < count {
-            return Err(RuleError::bad_request(format!(
-                "保险库内物品不足：{item_id} 存有 {locked} < 需要 {count}"
-            )));
+    impl Transfer {
+        fn plan(
+            state: &mut PlayerState, kind: ReslockKind, item: &str, instance: Option<&str>, count: i64, now: i64,
+        ) -> RuleResult<Self> {
+            let (from, to) = if kind.depositing() {
+                (Location::Bag, Location::Vault)
+            } else {
+                (Location::Vault, Location::Bag)
+            };
+            let source = from.read(state, item, instance)?;
+            from.check_source(&source, item, instance, count, now)?;
+            let target = to.read(state, item, instance)?;
+            RuleError::reject_if(
+                target.expiry.is_some() && target.expiry != source.expiry,
+                "消耗品实例有效期冲突",
+            )?;
+            let left = source.count - count;
+            let added = add_count(target.count, count)?;
+            let (bag, vault) = if kind.depositing() { (left, added) } else { (added, left) };
+            Ok(Self { bag, vault, expiry: source.expiry })
         }
-        let owned = inventory_count(state, item_id)?;
-        let next = add_count(owned, count)?;
-        bucket(&mut container, "inventory").insert(item_id.to_string(), json!(locked - count));
-        state.inventory_set(item_id, next)?;
-        state.set_value(&["reslock"], Value::Object(container))?;
-        Ok(count)
-    }
 
-    /// 消耗品实例存入；相同实例两侧必须保存同一有效期，不能借合并延长时效。
-    pub fn lock_consumable(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        inst_id: &str,
-        item_id: &str,
-        count: i64,
-        now: i64,
-    ) -> RuleResult<i64> {
-        validate_count(count)?;
-        assert_reslockable(package, item_id)?;
-        assert_bucket(package, item_id, true)?;
-        let inst = parse_inst(inst_id)?;
-        let mut source = live_instance(state, item_id, &inst)?
-            .ok_or_else(|| RuleError::bad_request(format!("消耗品实例不存在：{item_id}#{inst}")))?;
-        let (owned, ts) = instance_fields(&source, &format!("consumable.{item_id}.{inst}"))?;
-        assert_active(ts, now)?;
-        if owned < count {
-            return Err(RuleError::bad_request(format!(
-                "物品不足：{item_id}#{inst} 持有 {owned} < 需要 {count}"
-            )));
+        fn apply(self, state: &mut PlayerState, item: &str, instance: Option<&str>) -> RuleResult {
+            for bucket in ["inventory", "consumable"] {
+                if !state.contains(&["reslock", bucket]) {
+                    state.set_value_with_delta_root(&["reslock"], &[bucket], json!({}))?;
+                }
+            }
+            if let Some(id) = instance {
+                let bag = ["consumable", item, id];
+                let vault = ["reslock", "consumable", item, id];
+                // 只补建缺席的一侧，已有实例的扩展字段和原始期限均保留。
+                if state.contains(&bag) {
+                    state.set_value_with_delta_root(&bag, &["count"], json!(self.bag))?;
+                } else {
+                    state.set_value(&bag, json!({"count": self.bag, "ts": self.expiry}))?;
+                }
+                if state.contains(&vault) {
+                    state.set_value_with_delta_root(&["reslock"], &["consumable", item, id, "count"], json!(self.vault))?;
+                } else {
+                    state.set_value_with_delta_root(
+                        &["reslock"], &vault[1..], json!({"count": self.vault, "ts": self.expiry}),
+                    )?;
+                }
+            } else {
+                state.inventory_set(item, self.bag)?;
+                state.set_value_with_delta_root(&["reslock"], &["inventory", item], json!(self.vault))?;
+            }
+            Ok(())
         }
-        let mut container = read_reslock(state)?;
-        let mut instances = locked_instances(&mut container, item_id)?;
-        let mut destination = match instances.get(&inst) {
-            None => json!({"count":0,"ts":ts}).as_object().unwrap().clone(),
-            Some(value) => object(
-                Some(value.clone()),
-                &format!("reslock.consumable.{item_id}.{inst}"),
-            )?,
-        };
-        let (locked, locked_ts) = instance_fields(
-            &destination,
-            &format!("reslock.consumable.{item_id}.{inst}"),
-        )?;
-        RuleError::reject_if(locked_ts != ts, "消耗品实例有效期冲突")?;
-        let next = add_count(locked, count)?;
-        destination.insert("count".to_string(), json!(next));
-        source.insert("count".to_string(), json!(owned - count));
-        instances.insert(inst.clone(), Value::Object(destination));
-        bucket(&mut container, "consumable").insert(item_id.to_string(), Value::Object(instances));
-        state.set_value(&["consumable", item_id, &inst], Value::Object(source))?;
-        state.set_value(&["reslock"], Value::Object(container))?;
-        Ok(count)
-    }
-
-    /// 消耗品实例取出；缺失实例按保险库中的原始 ts 重建，已过期物品不能复活。
-    pub fn unlock_consumable(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        inst_id: &str,
-        item_id: &str,
-        count: i64,
-        now: i64,
-    ) -> RuleResult<i64> {
-        validate_count(count)?;
-        assert_bucket(package, item_id, true)?;
-        let inst = parse_inst(inst_id)?;
-        let mut container = read_reslock(state)?;
-        let mut instances = locked_instances(&mut container, item_id)?;
-        let value = instances
-            .get(&inst)
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request(format!("保险库内无该实例：{item_id}#{inst}")))?;
-        let mut source = object(Some(value), &format!("reslock.consumable.{item_id}.{inst}"))?;
-        let (locked, ts) = instance_fields(&source, &format!("reslock.consumable.{item_id}.{inst}"))?;
-        assert_active(ts, now)?;
-        if locked < count {
-            return Err(RuleError::bad_request(format!(
-                "保险库内物品不足：{item_id}#{inst} 存有 {locked} < 需要 {count}"
-            )));
-        }
-        let mut destination = live_instance(state, item_id, &inst)?
-            .unwrap_or_else(|| json!({"count":0,"ts":ts}).as_object().unwrap().clone());
-        let (owned, owned_ts) = instance_fields(&destination, &format!("consumable.{item_id}.{inst}"))?;
-        RuleError::reject_if(owned_ts != ts, "消耗品实例有效期冲突")?;
-        let next = add_count(owned, count)?;
-        source.insert("count".to_string(), json!(locked - count));
-        destination.insert("count".to_string(), json!(next));
-        instances.insert(inst.clone(), Value::Object(source));
-        bucket(&mut container, "consumable").insert(item_id.to_string(), Value::Object(instances));
-        state.set_value(&["consumable", item_id, &inst], Value::Object(destination))?;
-        state.set_value(&["reslock"], Value::Object(container))?;
-        Ok(count)
     }
 
     pub fn apply_reslock(
@@ -495,15 +401,13 @@ pub mod reslock {
         count: i64,
         now: i64,
     ) -> RuleResult<i64> {
-        match kind {
-            ReslockKind::LockInventory => lock_inventory(state, package, item_id, count),
-            ReslockKind::UnlockInventory => unlock_inventory(state, package, item_id, count),
-            ReslockKind::LockConsumable => {
-                lock_consumable(state, package, inst_id.unwrap_or(""), item_id, count, now)
-            }
-            ReslockKind::UnlockConsumable => {
-                unlock_consumable(state, package, inst_id.unwrap_or(""), item_id, count, now)
-            }
-        }
+        validate_count(count)?;
+        kind.check_item(package, item_id)?;
+        let instance = kind.consumable().then(|| parse_inst(inst_id.unwrap_or_default())).transpose()?;
+        state.try_update(|candidate| {
+            let transfer = Transfer::plan(candidate, kind, item_id, instance, count, now)?;
+            transfer.apply(candidate, item_id, instance)?;
+            Ok(count)
+        })
     }
 }

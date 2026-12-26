@@ -1,5 +1,6 @@
 pub mod boss_rush;
 pub mod crisis;
+mod progress;
 pub mod recal_rune;
 pub mod rune;
 mod sandbox;

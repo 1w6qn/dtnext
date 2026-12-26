@@ -570,9 +570,8 @@ pub(crate) mod mission_rules {
             .filter_map(|slot| slot.get("charInstId")?.as_i64().filter(|id| *id > 0))
             .any(|id| {
                 state
-                    .get(&["troop", "chars", &id.to_string(), "charId"])
-                    .as_ref()
-                    .and_then(Value::as_str)
+                    .object_row(&["troop", "chars", &id.to_string()])
+                    .and_then(|row| row.get_str("charId")).as_deref()
                     == Some(char_id)
             });
         if own { deployment } else { 0 }

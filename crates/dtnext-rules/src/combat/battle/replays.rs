@@ -388,29 +388,17 @@ pub mod archive {
         pub encoded: &'a str,
     }
 
-    pub fn recordings<'a>(
-        dungeon: &'a Value,
-        battle: &'a Value,
-        scope: &str,
-        uid: &str,
-        selected: Option<&str>,
-    ) -> Vec<Recording<'a>> {
-        let mut stages = BTreeSet::new();
-        for map in [
-            &battle[BATTLE_REPLAYS],
-            &dungeon["battleReplays"],
-            &battle[HISTORY],
-            &dungeon["stages"],
-        ] {
-            if let Some(map) = map.as_object() {
-                stages.extend(
-                    map.keys()
-                        .filter(|id| valid_stage(id) && selected.is_none_or(|s| s == *id)),
-                );
-            }
-        }
-        let mut result = Vec::new();
-        for stage in stages {
+    struct StageReplays<'a> {
+        active: bool,
+        current: Option<&'a str>,
+        legacy: Option<&'a str>,
+        source: &'a Value,
+        history: &'a Value,
+    }
+
+    impl<'a> StageReplays<'a> {
+        fn records(self, scope: &str, uid: &str, stage: &str) -> Vec<Recording<'a>> {
+            let mut result = Vec::new();
             let mut seen = BTreeSet::new();
             let mut add = |encoded: &'a str, source: &Value, current: bool, stored: Option<&str>| {
                 let hash = digest(stage, encoded, source);
@@ -436,15 +424,11 @@ pub mod archive {
                 row["status"] = json!(status);
                 result.push(Recording { row, encoded });
             };
-            if dungeon["stages"][stage]["hasBattleReplay"].as_i64() == Some(1) {
-                let current = battle[BATTLE_REPLAYS][stage]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty());
-                let legacy = dungeon["battleReplays"][stage]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty());
+            if self.active {
+                let current = self.current.filter(|s| !s.trim().is_empty());
+                let legacy = self.legacy.filter(|s| !s.trim().is_empty());
                 if let Some(encoded) = current {
-                    add(encoded, &battle[SOURCE][stage], true, None);
+                    add(encoded, self.source, true, None);
                 }
                 if let Some(encoded) = legacy.filter(|s| Some(*s) != current) {
                     add(encoded, &Value::Null, current.is_none(), None);
@@ -453,7 +437,7 @@ pub mod archive {
                     add("", &Value::Null, true, None);
                 }
             }
-            if let Some(rows) = battle[HISTORY][stage].as_object() {
+            if let Some(rows) = self.history.as_object() {
                 for (key, value) in rows {
                     add(
                         value["encoded"].str_or_empty(),
@@ -463,16 +447,97 @@ pub mod archive {
                     );
                 }
             }
+            result.sort_by(|a, b| {
+                let key = |v: &Value| (v["current"].as_bool(), v["startedAt"].as_i64());
+                key(&b.row).cmp(&key(&a.row))
+                    .then_with(|| a.row["recordId"].as_str().cmp(&b.row["recordId"].as_str()))
+            });
+            result
         }
-        result.sort_by(|a, b| {
-            let key = |v: &Value| (v["current"].as_bool(), v["startedAt"].as_i64());
-            a.row["stageId"]
-                .as_str()
-                .cmp(&b.row["stageId"].as_str())
-                .then_with(|| key(&b.row).cmp(&key(&a.row)))
-                .then_with(|| a.row["recordId"].as_str().cmp(&b.row["recordId"].as_str()))
-        });
-        result
+    }
+
+    pub fn recordings<'a>(
+        dungeon: &'a Value,
+        battle: &'a Value,
+        scope: &str,
+        uid: &str,
+        selected: Option<&str>,
+    ) -> Vec<Recording<'a>> {
+        let mut stages = BTreeSet::new();
+        if let Some(stage) = selected {
+            if valid_stage(stage) {
+                stages.insert(stage);
+            }
+        } else {
+            stages.extend(dungeon["stages"].object_entries()
+                .filter(|(_, row)| row["hasBattleReplay"].as_i64() == Some(1))
+                .map(|(id, _)| id.as_str()).filter(|id| valid_stage(id)));
+            stages.extend(battle[HISTORY].object_entries().map(|(id, _)| id.as_str()).filter(|id| valid_stage(id)));
+        }
+        stages.into_iter().flat_map(|stage| StageReplays {
+            active: dungeon["stages"][stage]["hasBattleReplay"].as_i64() == Some(1),
+            current: battle[BATTLE_REPLAYS][stage].as_str(),
+            legacy: dungeon["battleReplays"][stage].as_str(),
+            source: &battle[SOURCE][stage],
+            history: &battle[HISTORY][stage],
+        }.records(scope, uid, stage)).collect()
+    }
+
+    fn with_live_stage<T>(
+        state: &mut PlayerState,
+        uid: &str,
+        stage: &str,
+        project: impl FnOnce(Vec<Recording<'_>>) -> T,
+    ) -> T {
+        let active = state.get_i64(&["dungeon", "stages", stage, "hasBattleReplay"]) == Some(1);
+        let legacy = active.then(|| state.get_str(&["dungeon", "battleReplays", stage])).flatten();
+        let battle = state.object_row(&[EXT, "battle"]);
+        let field = |key: &str| battle?.member(key)?.member(stage);
+        let current = field(BATTLE_REPLAYS).and_then(|row| row.as_str());
+        let source = field(SOURCE).map(|row| row.to_value()).unwrap_or_default();
+        let history = field(HISTORY).map(|row| row.to_value()).unwrap_or_default();
+        let replays = StageReplays {
+            active, current: current.as_deref(), legacy: legacy.as_deref(),
+            source: &source, history: &history,
+        };
+        project(replays.records("live", uid, stage))
+    }
+
+    pub fn live_index(state: &mut PlayerState, uid: &str) -> Vec<Value> {
+        let mut stages = BTreeSet::new();
+        for (id, row) in state.object_rows(&["dungeon", "stages"]).into_iter().flatten() {
+            if row.get_i64("hasBattleReplay") == Some(1) && valid_stage(id) {
+                stages.insert(id.clone());
+            }
+        }
+        for (id, _) in state.object_rows(&[EXT, "battle", HISTORY]).into_iter().flatten() {
+            if valid_stage(id) {
+                stages.insert(id.clone());
+            }
+        }
+        let mut rows = Vec::new();
+        for stage in stages {
+            with_live_stage(state, uid, &stage, |records| {
+                rows.extend(records.into_iter().map(|item| item.row));
+            });
+        }
+        rows
+    }
+
+    pub fn live_recording(
+        state: &mut PlayerState,
+        uid: &str,
+        stage: &str,
+        record: Option<&str>,
+    ) -> Result<Option<String>> {
+        with_live_stage(state, uid, stage, |records| {
+            if records.is_empty() {
+                return Ok(None);
+            }
+            let selected = select(records, record)?;
+            decode(selected.encoded, Some(stage))?;
+            Ok(Some(selected.encoded.to_owned()))
+        })
     }
 
     pub fn select<'a>(records: Vec<Recording<'a>>, record: Option<&str>) -> Result<Recording<'a>> {

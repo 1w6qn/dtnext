@@ -9,8 +9,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
     state.try_update(|draft| {
         seed_hologram(draft, package, now)?;
         seed_campaign(draft, package, now)?;
-        tower::seed_maxed_unlocks(draft, package, now)?;
-        tower::seed_template_milestones(draft, package, now)?;
+        tower::seed_template(draft, package, now)?;
         seed_stronghold_access(draft, package, now)?;
         Ok(())
     })
@@ -52,47 +51,7 @@ fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
             state.set_i64(&status, 1)?;
         }
     }
-    for season in tables.playable_seasons(state, now) {
-        for (kind, senior, required) in [
-            (0, false, tables.junior_reward_medals()),
-            (1, true, tables.senior_reward_medals()),
-        ] {
-            if required <= 0 || season.reward(senior).is_none() {
-                continue;
-            }
-            let earned = season
-                .stages()
-                .filter(|(id, stage)| {
-                    let threshold = if senior {
-                        stage.senior_medal_score
-                    } else {
-                        stage.junior_medal_score
-                    };
-                    threshold > 0
-                        && state
-                            .get_i64_or_zero(&[
-                                recal_rune::ROOT,
-                                "seasons",
-                                &season.season_id,
-                                "stage",
-                                id,
-                                "record",
-                            ])
-                            >= threshold
-                })
-                .count();
-            if i64::try_from(earned).is_ok_and(|earned| earned >= required) {
-                recal_rune::gain_season_reward(
-                    state,
-                    &tables,
-                    Some(package),
-                    now,
-                    &season.season_id,
-                    kind,
-                )?;
-            }
-        }
-    }
+    tables.settle_earned_rewards(state, package, now)?;
     Ok(())
 }
 

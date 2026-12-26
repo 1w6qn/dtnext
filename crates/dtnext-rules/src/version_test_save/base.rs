@@ -16,8 +16,7 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
     let layout = state.get_str(&["building", "layout"]).ok_or_else(|| fail("layout"))?;
     let expected = package.record(construction::BUILDING_TABLE, "Layouts", &layout)
         .and_then(|record| record.list("Slots")).ok_or_else(|| fail("authored slots"))?;
-    let slots = state.get(&["building", "roomSlots"]).ok_or_else(|| fail("room slots"))?;
-    let slots = slots.as_object().ok_or_else(|| fail("room slots"))?;
+    let slots = state.object_snapshot(&["building", "roomSlots"]).ok_or_else(|| fail("room slots"))?;
     let dorm_capacity = construction::maxed_dorm_capacity(package, &layout)
         .filter(|count| *count > 0).ok_or_else(|| fail("dormitory layout capacity"))?;
     let mut dorms = 0;
@@ -26,11 +25,12 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
         let id = expected.table(i).and_then(|entry| entry.table("Value"))
             .and_then(|entry| entry.str("Id")).ok_or_else(|| fail("authored slot identity"))?;
         let slot = slots.get(id).ok_or_else(|| fail("missing authored slot"))?;
-        let room = slot["roomId"].as_str().filter(|room| *room != "NONE")
+        let room = slot.get_str("roomId");
+        let room = room.as_deref().filter(|room| *room != "NONE")
             .ok_or_else(|| fail("empty authored slot"))?;
-        let level = slot["level"].as_i64().filter(|level| *level > 0)
+        let level = slot.get_i64("level").filter(|level| *level > 0)
             .ok_or_else(|| fail("room level"))?;
-        if slot["state"] != 2 { return Err(fail("unfinished room")); }
+        if slot.get_i64("state") != Some(2) { return Err(fail("unfinished room")); }
         if room == "DORMITORY" { dorms += 1; }
         let phase = construction::room_phase(package, room, level).ok_or_else(|| fail("room phase"))?;
         net_power = net_power.checked_add(phase.electricity).ok_or_else(|| fail("power overflow"))?;
@@ -40,9 +40,12 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
             "TRADING" => state.get_str(&["building", "rooms", room, id, "strategy"]).as_deref()==Some("O_GOLD"),
             "MANUFACTURE" => crate::manufacture::manufact_capacity(package, level)
                 .is_some_and(|capacity|capacity>0 && state.get_i64(&["building", "rooms", room, id, "capacity"])==Some(capacity)),
-            "TRAINING" => state.get(&["building", "rooms", room, id]).is_some_and(|runtime|
-                runtime["trainer"].is_object() && runtime["trainee"].is_object()
-                    && runtime["buff"]["reduceTimeBd"].is_object()),
+            "TRAINING" => state.object_row(&["building", "rooms", room, id]).is_some_and(|runtime| {
+                runtime.member("trainer").is_some_and(|row| row.is_object())
+                    && runtime.member("trainee").is_some_and(|row| row.is_object())
+                    && runtime.member("buff").and_then(|buff| buff.member("reduceTimeBd"))
+                        .is_some_and(|row| row.is_object())
+            }),
             _ => true,
         };
         if !valid { return Err(fail("room runtime")); }

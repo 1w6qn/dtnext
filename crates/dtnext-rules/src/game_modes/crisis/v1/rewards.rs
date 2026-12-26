@@ -140,7 +140,7 @@ pub fn v1_claim_live(
     };
     let group =
         group.or_bad_request("危机合约 V1 缺少当前关卡的挑战目录")?;
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, false);
     refresh_root(&mut root, tables, data, season, season_id, now);
     let challenge = &mut root["season"][season_id][record]["challenge"];
     let score = challenge["topPoint"].as_i64().unwrap_or(-1);
@@ -269,7 +269,7 @@ pub fn v1_unlock_map_rank_live(
         .flat_map(|stages| stages.values())
         .any(|stage| stage["mapId"].as_str() == Some(map_id));
     RuleError::reject_if(!known || map_id.is_empty(), "危机合约 V1 地图不属于当前目录")?;
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, season_id, false);
     let map = &root["map"][map_id];
     let rank = map["rank"]
         .as_i64().filter(|rank| (0..=3).contains(rank)).or_bad_request("危机合约 V1 地图等级尚未解锁")?;
@@ -364,7 +364,7 @@ pub fn v1_get_all_items_live(
     now: i64,
 ) -> RuleResult<(Vec<GrantedItem>, Value, Value)> {
     check_entry(state)?;
-    let mut root = read_crisis(state);
+    let mut root = read_crisis(state, "", package.is_some());
     queue_season_boxes(package, tables, &mut root, now)?;
     let boxes = root["box"].as_array().or_internal("危机合约 V1 物资箱存档非法")?;
     let mut rewards = Vec::with_capacity(boxes.len());
@@ -390,6 +390,6 @@ pub fn v1_get_all_items_live(
         }
         root["box"] = json!([]);
         store_crisis(next, &root)?;
-        Ok((items, root["shop"].clone(), root["box"].clone()))
+        Ok((items, root["shop"].take(), root["box"].take()))
     })
 }

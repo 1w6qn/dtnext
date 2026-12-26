@@ -87,8 +87,8 @@ pub struct SetAssistOutcome {
 }
 
 pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
-    let keys = some_or!(state.object_keys(&["troop", "chars"]), return false);
-    keys.iter().any(|key| key.parse::<i64>() == Ok(inst_id))
+    state.object_rows(&["troop", "chars"])
+        .is_some_and(|mut rows| rows.any(|(key, _)| key.parse::<i64>() == Ok(inst_id)))
 }
 
 pub fn set_building_assist(
@@ -115,30 +115,45 @@ const ASSIST_PATH: &[&str] = &["building", "assist"];
 const EMPTY_ASSIST_SLOTS: [i64; 5] = [-1; 5];
 
 // 仅修复旧档的两种空值，已有槽位即使无效也不能导致其他副手错位。
-fn building_assist_slots(state: &mut PlayerState) -> Option<([i64; 5], bool)> {
-    let Some(value) = state.get(ASSIST_PATH) else {
-        state.object_keys(&["building"])?;
-        return Some((EMPTY_ASSIST_SLOTS, true));
-    };
-    let items = value.as_array()?;
-    if items.is_empty() {
-        return Some((EMPTY_ASSIST_SLOTS, true));
+enum AssistSlots {
+    Empty,
+    Assigned([i64; 5]),
+}
+
+impl AssistSlots {
+    fn read(state: &mut PlayerState) -> Option<Self> {
+        let Some(items) = state.get(ASSIST_PATH) else {
+            state.object_len(&["building"])?;
+            return Some(Self::Empty);
+        };
+        let items = items.as_array()?;
+        if items.is_empty() {
+            return Some(Self::Empty);
+        }
+        let mut slots = EMPTY_ASSIST_SLOTS;
+        if items.len() != slots.len() {
+            return None;
+        }
+        for (i, item) in items.iter().enumerate() {
+            let id = item.as_i64().filter(|&id| id == -1 || id > 0)?;
+            if id > 0 && slots[..i].contains(&id) {
+                return None;
+            }
+            slots[i] = id;
+        }
+        Some(Self::Assigned(slots))
     }
-    let mut slots = EMPTY_ASSIST_SLOTS;
-    if items.len() != slots.len() {
-        return None;
+
+    fn values(self) -> [i64; 5] {
+        match self {
+            Self::Empty => EMPTY_ASSIST_SLOTS,
+            Self::Assigned(slots) => slots,
+        }
     }
-    for (slot, item) in slots.iter_mut().zip(items) {
-        *slot = item.as_i64().filter(|&id| id == -1 || id > 0)?;
-    }
-    if slots.iter().enumerate().any(|(index, id)| *id > 0 && slots[..index].contains(id)) {
-        return None;
-    }
-    Some((slots, false))
 }
 
 pub fn initialize_building_assist_slots(state: &mut PlayerState) -> RuleResult<bool> {
-    if !matches!(building_assist_slots(state), Some((_, true))) {
+    if !matches!(AssistSlots::read(state), Some(AssistSlots::Empty)) {
         return Ok(false);
     }
     Ok(state.set_value(ASSIST_PATH, serde_json::json!(EMPTY_ASSIST_SLOTS))?)
@@ -152,16 +167,13 @@ fn building_assist_slot_unlocked(state: &mut PlayerState, package: Option<&Packa
         .and_then(|levels| levels.i64(slot))
         .filter(|level| *level > 0);
     let required = some_or!(required, return false);
-    state.get(&["building", "roomSlots"]).and_then(|rooms| {
-        let mut controls = rooms.as_object()?.values().filter(|room| room["roomId"] == "CONTROL");
-        let control = controls.next()?;
-        if controls.next().is_some() {
-            return None;
-        }
-        Some(dtnext_rules_base::construction::completed_slot_level(
-            control["state"].as_i64()?, control["level"].as_i64()?,
-        ))
-    }).is_some_and(|level| level >= required)
+    let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return false };
+    let mut controls = rows.filter(|(_, room)| room.get_str("roomId").as_deref() == Some("CONTROL"));
+    let Some((_, control)) = controls.next() else { return false };
+    let (Some(status), Some(level)) = (control.get_i64("state"), control.get_i64("level")) else {
+        return false;
+    };
+    controls.next().is_none() && dtnext_rules_base::construction::completed_slot_level(status, level) >= required
 }
 
 fn set_building_assist_inner(
@@ -178,7 +190,7 @@ fn set_building_assist_inner(
             settled_at: None,
         });
     }
-    let Some((mut assist, _)) = building_assist_slots(state) else {
+    let Some(mut assist) = AssistSlots::read(state).map(AssistSlots::values) else {
         return Ok(SetAssistOutcome { changed: false, reject: None, settled_at: None });
     };
     let Ok(slot) = usize::try_from(slot_type) else {

@@ -1,5 +1,6 @@
 use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
+use dtnext_state::{ObjectRow, ObjectSnapshot as Slots};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -112,8 +113,6 @@ pub fn room_phase(package: &Package, room_id: &str, level: i64) -> Option<RoomPh
     })
 }
 
-type Slots = Map<String, Value>;
-
 enum PhaseReject {
     Locked(String),
     Shortage { id: String, need: i64, have: i64 },
@@ -191,7 +190,7 @@ construction_result!(UpgradeOutcome { upgraded, level }, UpgradeReject {
 });
 
 fn shortage_balance(slots: &Slots, package: &Package, old: i64, new: i64) -> Option<i64> {
-    let balance = power_balance(slots, package);
+    let balance = power_balance(Layout::all(slots), package);
     (balance - old + new < 0).then_some(balance)
 }
 
@@ -205,7 +204,7 @@ impl RoomPhase {
         previous_room: &str,
         level: i64,
     ) -> Option<PhaseReject> {
-        if !unlock_satisfied(slots, package, &self.unlock_cond_id, count) {
+        if !unlock_satisfied(Layout::all(slots), package, &self.unlock_cond_id, count) {
             return Some(PhaseReject::Locked(self.unlock_cond_id.clone()));
         }
         if let Some(shortage) = self.build_cost.first_shortage(state) {
@@ -228,12 +227,13 @@ pub fn build_room(
     RuleError::reject_if(slots.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
     let room_count_before = occupied_count(&slots);
     let rejected = |reason| BuildRoomOutcome::new(room_count_before, Some(reason));
-    let Some(slot) = slots.field_object(room_slot_id) else {
+    let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {
         tracing::warn!(slot = room_slot_id, "buildRoom: unknown room slot");
         return rejected(BuildReject::UnknownRoomSlot);
     };
-    let old_room_id = slot.field_str("roomId").unwrap_or_default();
-    let old_level = slot.field_i64("level").unwrap_or(1);
+    let old_room_id = slot.get_str("roomId").unwrap_or_default();
+    let old_room_id = old_room_id.as_ref();
+    let old_level = slot.get_i64("level").unwrap_or(1);
 
     let Some(package) = package else {
         tracing::warn!(room = room_id, "buildRoom: no content package, rejecting");
@@ -244,7 +244,7 @@ pub fn build_room(
         return rejected(BuildReject::UnknownRoom);
     };
 
-    if slot["state"].as_i64() != Some(0) || !matches!(old_room_id, "" | "NONE") {
+    if slot.get_i64("state") != Some(0) || !matches!(old_room_id, "" | "NONE") {
         return rejected(BuildReject::SlotNotEmpty);
     }
     if !blueprint_allows(state, package, room_slot_id, room_id) {
@@ -418,7 +418,7 @@ fn clean_room_plan(
     let slots = layout.list("Slots").ok_or(MissingLayoutData)?;
     let target = layout.dict_record("Slots", room_slot_id)
         .ok_or(UnknownRoomSlot)?;
-    if existing.contains_key(room_slot_id) {
+    if existing.get(room_slot_id).is_some() {
         return Err(AlreadyClean);
     }
     let storey_id = target.str("StoreyId").ok_or(MissingLayoutData)?;
@@ -437,7 +437,7 @@ fn clean_room_plan(
     };
     let control_id = root.str("ControlSlotId").ok_or(MissingLayoutData)?;
     let level = existing.get(control_id).map_or(0, |slot| {
-        completed_slot_level(slot["state"].i64_or_zero(), slot["level"].i64_or_zero())
+        completed_slot_level(slot.get_i64_or_zero("state"), slot.get_i64_or_zero("level"))
     });
     if floor_level.is_some_and(|required| level < required) {
         return Err(FloorLocked);
@@ -449,7 +449,7 @@ fn clean_room_plan(
     let mut connected = Vec::new();
     let mut unvisited = Vec::new();
     for (id, slot) in key_values(Some(slots)) {
-        if !existing.contains_key(id) {
+        if existing.get(id).is_none() {
             continue;
         }
         if slot.str("CleanCostId") == Some(cost_id) {
@@ -641,9 +641,9 @@ fn plan_maxed_base_layout(
     package: &Package,
     meeting: &str,
 ) -> RuleResult<Vec<(&'static str, String)>> {
-    let mut empty: Vec<_> = slots(state).into_iter().filter_map(|(id, slot)| {
-        (slot["state"].as_i64() == Some(0) && slot["roomId"].as_str() == Some("NONE"))
-            .then_some(id)
+    let mut empty: Vec<_> = slots(state).entries().filter_map(|(id, slot)| {
+        (slot.get_i64("state") == Some(0) && slot.get_str("roomId").as_deref() == Some("NONE"))
+            .then(|| id.to_owned())
     }).collect();
     let layout_id = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
     let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id)
@@ -706,21 +706,34 @@ fn plan_maxed_base_layout(
 }
 
 fn slots(state: &mut PlayerState) -> Slots {
-    match state.get(&["building", "roomSlots"]) {
-        Some(Value::Object(slots)) => slots,
-        _ => Default::default(),
+    state.object_snapshot(&["building", "roomSlots"]).unwrap_or_default()
+}
+
+#[derive(Clone, Copy)]
+struct Layout<'a> {
+    slots: &'a Slots,
+    excluded: Option<&'a str>,
+}
+
+impl<'a> Layout<'a> {
+    fn all(slots: &'a Slots) -> Self {
+        Self { slots, excluded: None }
+    }
+
+    fn entries(self) -> impl Iterator<Item = (&'a str, ObjectRow<'a>)> {
+        self.slots.entries().filter(move |(id, _)| Some(*id) != self.excluded)
+    }
+
+    fn placed_rooms(self) -> impl Iterator<Item = (std::borrow::Cow<'a, str>, ObjectRow<'a>)> {
+        self.entries().filter_map(|(_, slot)| {
+            let room = slot.get_str("roomId")?;
+            (!room.is_empty()).then_some((room, slot))
+        })
     }
 }
 
-fn placed_rooms(slots: &Slots) -> impl Iterator<Item = (&str, &Value)> {
-    slots.values().filter_map(|slot| {
-        let room = slot.field_str("roomId")?;
-        (!room.is_empty()).then_some((room, slot))
-    })
-}
-
 fn occupied_count(slots: &Slots) -> i64 {
-    placed_rooms(slots).filter(|(room, _)| *room != "NONE").count() as i64
+    Layout::all(slots).placed_rooms().filter(|(room, _)| room != "NONE").count() as i64
 }
 
 // 电梯和走廊等房型以负数表示不限数量。
@@ -732,30 +745,30 @@ fn room_max_count(package: &Package, room_id: &str) -> Option<i64> {
 }
 
 fn count_room_id(slots: &Slots, room_id: &str, exclude: Option<&str>) -> i64 {
-    slots.iter().filter(|(key, slot)| {
-        exclude != Some(key.as_str()) && slot.field_str("roomId") == Some(room_id)
+    slots.entries().filter(|(key, slot)| {
+        exclude != Some(*key) && slot.get_str("roomId").as_deref() == Some(room_id)
     }).count() as i64
 }
 
-fn power_balance(slots: &Slots, package: &Package) -> i64 {
-    placed_rooms(slots).map(|(room, slot)| {
-        electricity(package, room, slot["level"].i64_or_zero().max(1))
+fn power_balance(layout: Layout<'_>, package: &Package) -> i64 {
+    layout.placed_rooms().map(|(room, slot)| {
+        electricity(package, &room, slot.get_i64_or_zero("level").max(1))
     }).sum()
 }
 
-fn count_of_type(slots: &Slots, ty: i64, need_level: i64) -> i64 {
-    placed_rooms(slots)
-        .filter(|(room, _)| room_type_flag(room).is_some_and(|flag| flag & ty != 0))
+fn count_of_type(layout: Layout<'_>, ty: i64, need_level: i64) -> i64 {
+    layout.placed_rooms()
+        .filter(|(room, _)| room_type_flag(room.as_ref()).is_some_and(|flag| flag & ty != 0))
         .filter(|(_, slot)| {
-            let level = slot.field_i64("level").unwrap_or(1);
-            completed_slot_level(slot["state"].i64_or_zero(), level) >= need_level.max(1)
+            let level = slot.get_i64("level").unwrap_or(1);
+            completed_slot_level(slot.get_i64_or_zero("state"), level) >= need_level.max(1)
         })
         .count() as i64
 }
 
 // Number 按房间数匹配门槛。Type 是 RoomType 组合位掩码，例如 CONTROL#2 的 11902。
 fn unlock_satisfied(
-    slots: &Slots,
+    layout: Layout<'_>,
     package: &Package,
     cond_id: &str,
     room_count: i64,
@@ -769,7 +782,7 @@ fn unlock_satisfied(
         .filter(|entry| entry.i64("Key") == Some(room_count))
         .find_map(|entry| entry.table("Value"))
         .is_some_and(|item| {
-            count_of_type(slots, item.i64_or_zero("Type"), item.i64_or_zero("Level"))
+            count_of_type(layout, item.i64_or_zero("Type"), item.i64_or_zero("Level"))
                 >= item.i64_or_zero("Count")
         })
 }
@@ -794,15 +807,16 @@ fn empty_training_runtime() -> Value {
 
 pub fn repair_empty_training_room(state: &mut PlayerState) -> RuleResult<bool> {
     let layout = slots(state);
-    let mut matches = layout.iter().filter(|(_, room)| room["roomId"] == "TRAINING");
+    let mut matches = layout.entries().filter(|(_, room)| room.get_str("roomId").as_deref() == Some("TRAINING"));
     let Some((slot, row)) = matches.next() else { return Ok(false) };
-    if matches.next().is_some() || row["state"] != 2
-        || !row["level"].as_i64().is_some_and(|level| level > 0)
-        || !row["charInstIds"].as_array().is_some_and(|ids| ids.iter().all(|id| id.as_i64() == Some(-1)))
+    if matches.next().is_some() || row.get_i64("state") != Some(2)
+        || row.get_i64_or_zero("level") <= 0
+        || !row.get_value("charInstIds").as_ref().and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().all(|id| id.as_i64() == Some(-1)))
     {
         return Ok(false);
     }
-    let path = ["building", "rooms", "TRAINING", slot.as_str()];
+    let path = ["building", "rooms", "TRAINING", slot];
     let Some(Value::Object(mut runtime)) = state.get(&path) else { return Ok(false) };
     if runtime.field_i64("state") != Some(1)
         || runtime.keys().any(|key| !matches!(key.as_str(), "state" | "trainer" | "trainee" | "buff"))
@@ -889,14 +903,15 @@ pub fn upgrade_room(
     target_level: i64,
 ) -> RuleResult<UpgradeOutcome> {
     let slots = slots(state);
-    let Some(slot) = slots.field_object(room_slot_id) else {
+    let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {
         tracing::warn!(slot = room_slot_id, "upgradeRoom: unknown room slot");
         return UpgradeOutcome::new(0, Some(UpgradeReject::UnknownRoomSlot));
     };
-    let room_id = slot.field_str("roomId").unwrap_or_default();
-    let current_level = slot.field_i64("level").unwrap_or(1).max(1);
+    let room_id = slot.get_str("roomId").unwrap_or_default();
+    let room_id = room_id.as_ref();
+    let current_level = slot.get_i64("level").unwrap_or(1).max(1);
     let rejected = |reason| UpgradeOutcome::new(current_level, Some(reason));
-    if slot["state"].as_i64() != Some(2) {
+    if slot.get_i64("state") != Some(2) {
         return rejected(UpgradeReject::NotBuilt);
     }
     if room_id.is_empty() {
@@ -949,24 +964,25 @@ pub struct CompleteOutcome {
     pub event_building: i64,
 }
 
-fn construction_due(slot: &Value, now: i64) -> bool {
-    slot.field_i64("state") == Some(1)
-        && slot.field_i64("completeConstructTime").is_some_and(|finish| finish <= now)
+fn construction_due(slot: ObjectRow<'_>, now: i64) -> bool {
+    slot.get_i64("state") == Some(1)
+        && slot.get_i64("completeConstructTime").is_some_and(|finish| finish <= now)
 }
 
 fn finish_rooms<'a>(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    rooms: impl IntoIterator<Item = (&'a str, &'a Value)>,
+    rooms: impl IntoIterator<Item = (&'a str, ObjectRow<'a>)>,
     targeted: bool,
 ) -> RuleResult<CompleteOutcome> {
     let mut completed = Vec::new();
     for (id, slot) in rooms {
         state.set_i64(&["building", "roomSlots", id, "state"], 2)?;
         completed.push(id.to_owned());
-        let room = some_or!(slot.field_str("roomId"), continue);
-        let level = slot.field_i64("level").unwrap_or(1);
+        let room = some_or!(slot.get_str("roomId"), continue);
+        let room = room.as_ref();
+        let level = slot.get_i64("level").unwrap_or(1);
         if targeted {
             touch_max_level(state, room, level)?;
         }
@@ -986,8 +1002,8 @@ pub fn complete_upgrade_room(
     now: i64,
 ) -> RuleResult<CompleteOutcome> {
     let slots = slots(state);
-    let mut due: Vec<_> = slots.iter()
-        .filter_map(|(id, slot)| construction_due(slot, now).then_some((id.as_str(), slot)))
+    let mut due: Vec<_> = slots.entries()
+        .filter(|(_, slot)| construction_due(*slot, now))
         .collect();
     due.sort_unstable_by_key(|&(id, _)| id);
     let outcome = finish_rooms(state, package, now, due, false)?;
@@ -1010,15 +1026,16 @@ pub fn complete_upgrade_room_targeted(
         completed: Vec::new(),
         event_building: state.get_i64_or_zero(&["event", "building"]),
     };
-    let slot = some_or!(state.get(&["building", "roomSlots", room_slot_id]), return Ok(unchanged));
-    let room_id = some_or!(slot.field_str("roomId").filter(|id| !id.is_empty()), return Ok(unchanged));
-    let level = some_or!(slot.field_i64("level").filter(|n| *n > 0), return Ok(unchanged));
-    if (target_level != level && Some(target_level) != level.checked_add(1)) || !construction_due(&slot, now) {
+    let layout = slots(state);
+    let slot = some_or!(layout.get(room_slot_id), return Ok(unchanged));
+    let room_id = some_or!(slot.get_str("roomId").filter(|id| !id.is_empty()), return Ok(unchanged));
+    let level = some_or!(slot.get_i64("level").filter(|n| *n > 0), return Ok(unchanged));
+    if (target_level != level && Some(target_level) != level.checked_add(1)) || !construction_due(slot, now) {
         return Ok(unchanged);
     }
-    let outcome = finish_rooms(state, package, now, [(room_slot_id, &slot)], true)?;
+    let outcome = finish_rooms(state, package, now, [(room_slot_id, slot)], true)?;
     tracing::info!(
-        slot = room_slot_id, room = room_id, target_level,
+        slot = room_slot_id, room = %room_id, target_level,
         event_building = outcome.event_building, "completeUpgradeRoom: completed target"
     );
     Ok(outcome)
@@ -1044,8 +1061,8 @@ pub struct DegradeOutcome {
     pub level: i64,
 }
 
-fn seats_available_from(slot: &Value, from: usize) -> bool {
-    slot["charInstIds"].array_items().skip(from).all(|id| id.as_i64().is_some_and(|id| id <= 0))
+fn seats_available_from(slot: ObjectRow<'_>, from: usize) -> bool {
+    slot.get_value("charInstIds").unwrap_or_default().array_items().skip(from).all(|id| id.as_i64().is_some_and(|id| id <= 0))
 }
 
 pub fn degrade_room_with_refund(
@@ -1054,17 +1071,19 @@ pub fn degrade_room_with_refund(
 ) -> RuleResult<(bool, Vec<crate::GrantedItem>)> {
     let rejected = || Ok((false, Vec::new()));
     let package = some_or!(package, return rejected());
-    let slot = some_or!(state.get(&["building", "roomSlots", room_slot_id]), return rejected());
+    let layout = slots(state);
+    let slot = some_or!(layout.get(room_slot_id), return rejected());
     // 2.7.91 的 targetLevel 实际携带当前等级，用它拒绝过期或重复的降级请求。
-    let level = some_or!(slot.field_i64("level"), return rejected());
-    if Some(level) != expected_level || level <= 1 || slot.field_i64("state") != Some(2) {
+    let level = some_or!(slot.get_i64("level"), return rejected());
+    if Some(level) != expected_level || level <= 1 || slot.get_i64("state") != Some(2) {
         return rejected();
     }
-    let room_id = some_or!(slot.field_str("roomId"), return rejected());
+    let room_id = some_or!(slot.get_str("roomId"), return rejected());
+    let room_id = room_id.as_ref();
     let phase = some_or!(room_phase(package, room_id, level), return rejected());
     // FlatBuffers 会省略零席位字段。降级允许尾部空位，不能自动撤下越界干员。
     let capacity = crate::room::room_capacity(package, room_id, level - 1).unwrap_or(0);
-    if !seats_available_from(&slot, capacity.max(0) as usize) {
+    if !seats_available_from(slot, capacity.max(0) as usize) {
         return rejected();
     }
     if !degrade_room(state, Some(package), room_slot_id)?.degraded {
@@ -1086,12 +1105,13 @@ pub fn degrade_room(
 ) -> RuleResult<DegradeOutcome> {
     let slots = slots(state);
     let rejected = |level, reason| Ok(DegradeOutcome { degraded: false, reject: Some(reason), level });
-    let Some(slot) = slots.field_object(room_slot_id) else {
+    let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {
         tracing::warn!(slot = room_slot_id, "degradeRoom: unknown room slot");
         return rejected(0, DegradeReject::UnknownRoomSlot);
     };
-    let room_id = slot.field_str("roomId").unwrap_or_default();
-    let level = slot.field_i64("level").unwrap_or(1).max(1);
+    let room_id = slot.get_str("roomId").unwrap_or_default();
+    let room_id = room_id.as_ref();
+    let level = slot.get_i64("level").unwrap_or(1).max(1);
     if room_id.is_empty() {
         return rejected(level, DegradeReject::NoRoom);
     }
@@ -1143,20 +1163,20 @@ pub fn demolish_empty_room(
     id: &str,
 ) -> RuleResult<bool> {
     let Some(package) = package else { return Ok(false); };
-    let mut layout = slots(state);
-    let Some(slot) = layout.get(id) else { return Ok(false); };
-    let Some(room) = slot["roomId"].as_str().filter(|room| super::inspection::REMOVABLE.contains(room)) else {
+    let slots = slots(state);
+    let Some(slot) = slots.get(id) else { return Ok(false); };
+    let room = slot.get_str("roomId");
+    let Some(room) = room.as_deref().filter(|room| super::inspection::REMOVABLE.contains(room)) else {
         return Ok(false);
     };
-    if slot["state"].as_i64() != Some(2) || slot["level"].as_i64() != Some(1)
+    if slot.get_i64("state") != Some(2) || slot.get_i64("level") != Some(1)
         || !seats_available_from(slot, 0)
         || !room_can_level_down(package, room)
         || !blueprint_allows(state, package, id, room)
     {
         return Ok(false);
     }
-    let room = room.to_owned();
-    let path = ["building", "rooms", room.as_str(), id];
+    let path = ["building", "rooms", room, id];
     let contents = state.get(&path).unwrap_or_default();
     if (room == "MANUFACTURE" && (
         super::manufacture::has_manufacture_reservation(state, id)
@@ -1169,20 +1189,21 @@ pub fn demolish_empty_room(
     )) {
         return Ok(false);
     }
-    let before_power = power_balance(&layout, package);
-    layout.remove(id);
-    if power_balance(&layout, package) < before_power.min(0) {
+    let before = Layout::all(&slots);
+    let after = Layout { excluded: Some(id), ..before };
+    let before_power = power_balance(before, package);
+    if power_balance(after, package) < before_power.min(0) {
         return Ok(false);
     }
     // 拆除不能让其他房间原先已满足的解锁条件失效。
-    let before = slots(state);
-    for slot in layout.values() {
-        let Some(kind) = slot["roomId"].as_str() else { continue };
-        let Some(phase) = slot["level"].as_i64().and_then(|level| room_phase(package, kind, level))
+    for (_, slot) in after.entries() {
+        let Some(kind) = slot.get_str("roomId") else { continue };
+        let kind = kind.as_ref();
+        let Some(phase) = slot.get_i64("level").and_then(|level| room_phase(package, kind, level))
             else { continue };
-        let count = count_room_id(&before, kind, None);
-        if unlock_satisfied(&before, package, &phase.unlock_cond_id, count)
-            && !unlock_satisfied(&layout, package, &phase.unlock_cond_id, count)
+        let count = count_room_id(&slots, kind, None);
+        if unlock_satisfied(before, package, &phase.unlock_cond_id, count)
+            && !unlock_satisfied(after, package, &phase.unlock_cond_id, count)
         {
             return Ok(false);
         }

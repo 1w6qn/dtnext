@@ -165,7 +165,7 @@ fn child<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|child| child.is_object())
 }
 
-pub(super) fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
+fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
     if !parent.is_object() {
         *parent = json!({});
     }
@@ -176,19 +176,35 @@ pub(super) fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut 
     child
 }
 
-pub(super) fn ensure_season<'a>(root: &'a mut Value, field: &str, season_id: &str) -> &'a mut Value {
-    ensure_obj_child(ensure_obj_child(root, field), season_id)
-}
-
 fn empty_shop() -> Value {
     json!({ "coin": 0, "info": [], "progressInfo": {} })
 }
 
-fn ensure_crisis_root(mut root: Value) -> Value {
-    if !root.is_object() {
-        root = json!({});
+fn read_crisis(state: &mut PlayerState, season_id: &str, collect_boxes: bool) -> Value {
+    let mut map = Map::new();
+    for key in ["current", "lst", "nst", "map", "shop", "box", "training"] {
+        if let Some(value) = state.get(&["crisis", key]) {
+            map.insert(key.into(), value);
+        }
     }
-    let map = root.as_object_mut().expect("object");
+    if let Some(seasons) = state.object_row(&["crisis", "season"]) {
+        let selected = if !seasons.is_object() {
+            seasons.to_value()
+        } else if collect_boxes {
+            // 补发物资按原存档顺序入箱，零余额的往期赛季无需展开。
+            seasons.entries()
+                .filter(|(id, row)| *id == season_id || row.get_i64_or_zero("tCoin") > 0)
+                .map(|(id, row)| (id.to_owned(), row.to_value()))
+                .collect()
+        } else {
+            let mut selected = Map::new();
+            if let Some(value) = seasons.get_value(season_id) {
+                selected.insert(season_id.to_owned(), value);
+            }
+            Value::Object(selected)
+        };
+        map.insert("season".into(), selected);
+    }
     map.entry("current").or_insert_with(|| json!(""));
     map.entry("lst").or_insert_with(|| json!(0));
     map.entry("nst").or_insert_with(|| json!(0));
@@ -198,19 +214,25 @@ fn ensure_crisis_root(mut root: Value) -> Value {
     map.entry("box").or_insert_with(|| json!([]));
     map.entry("training")
         .or_insert_with(|| json!({ "nst": 0, "currentStage": [], "stage": {} }));
-    root
-}
-
-fn read_crisis(state: &mut PlayerState) -> Value {
-    ensure_crisis_root(state.get(&["crisis"]).unwrap_or_else(|| json!({})))
+    Value::Object(map)
 }
 
 fn store_crisis(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
-    Ok(state.set_value(&["crisis"], root)?)
+    let mut changed = false;
+    for (key, value) in root.object_entries() {
+        if key == "season" && value.is_object() && state.object_len(&["crisis", key]).is_some() {
+            for (id, season) in value.object_entries() {
+                changed |= super::progress::write(state, &["crisis", key, id], season)?;
+            }
+        } else {
+            changed |= super::progress::write(state, &["crisis", key], value)?;
+        }
+    }
+    Ok(changed)
 }
 
 fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
-    let season = ensure_season(root, "season", season_id);
+    let season = ensure_obj_child(ensure_obj_child(root, "season"), season_id);
     let map = season.as_object_mut().expect("season");
     map.entry("coin").or_insert_with(|| json!(0));
     map.entry("tCoin").or_insert_with(|| json!(0));

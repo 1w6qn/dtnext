@@ -4,7 +4,7 @@ use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::{
     CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
-    json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
+    json_str, map_stage_type, prepare_root, progress, v2_check_entry, ROOT,
 };
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::grant::grant_rewards;
@@ -275,7 +275,7 @@ pub fn v2_confirm_missions(
     let map_id = map_id.unwrap_or("").trim();
     let list = some_or!(missions.as_array().filter(|list| !list.is_empty()), return Ok(outcome));
     let info = some_or!(tables.v2_info(), return Ok(outcome));
-    let season_id = tables.v2_season_id();
+    let season_id = json_str(info, "seasonId");
     if season_id.is_empty() || map_id.is_empty() {
         return Ok(outcome);
     }
@@ -298,21 +298,13 @@ pub fn v2_confirm_missions(
     };
     let detail = some_or!(child(info, "mapDetailDataMap").and_then(|map| child(map, map_id)), return Ok(outcome));
     let mut next = state.fork();
-    let mut root = read_crisis_v2(&mut next);
-    let Some(season) = root
-        .get_mut("seasons")
-        .and_then(|seasons| seasons.get_mut(&season_id))
-    else {
-        return Ok(outcome);
-    };
-    let record = if permanent {
-        season.get_mut("permanent")
+    let record: &[&str] = if permanent {
+        &[ROOT, "seasons", season_id, "permanent"]
     } else {
-        season
-            .get_mut("temporary")
-            .and_then(|temporary| temporary.get_mut(map_id))
+        &[ROOT, "seasons", season_id, "temporary", map_id]
     };
-    let record = some_or!(record, return Ok(outcome));
+    let mut path = Vec::with_capacity(record.len() + 3);
+    path.extend_from_slice(record);
     let mut seen = BTreeSet::new();
     let mut rewards = Vec::new();
     for mission in list {
@@ -326,21 +318,16 @@ pub fn v2_confirm_missions(
         }
         // 存档中的 READY 不是静态节点存在的凭证，不能先迁移状态再尝试找奖励。
         let node = some_or!(child(detail, kind.definition_key()).and_then(|nodes| nodes.get(id)), continue);
-        let entry = some_or!(record.get_mut(kind.state_key()).and_then(|entries| entries.get_mut(id)), continue);
-        let ready = if kind == MissionKind::Treasure {
-            entry.field_i64("state") == Some(CRISIS_V2_STATE_READY)
-        } else {
-            entry.as_i64() == Some(CRISIS_V2_STATE_READY)
-        };
-        if !ready {
+        path.truncate(record.len());
+        path.extend([kind.state_key(), id]);
+        if kind == MissionKind::Treasure {
+            path.push("state");
+        }
+        if next.get_i64(&path) != Some(CRISIS_V2_STATE_READY) {
             continue;
         }
         rewards.extend(node_rewards(kind, node, package, limited_open)?);
-        if kind == MissionKind::Treasure {
-            entry["state"] = json!(CRISIS_V2_STATE_CLAIMED);
-        } else {
-            *entry = json!(CRISIS_V2_STATE_CLAIMED);
-        }
+        progress::write(&mut next, &path, json!(CRISIS_V2_STATE_CLAIMED))?;
         outcome.changed = true;
     }
     if !outcome.changed {
@@ -357,25 +344,23 @@ pub fn v2_confirm_missions(
             others.push(reward);
         }
     }
+    prepare_root(&mut next, None)?;
     if coin > 0 {
-        let current = root
-            .get("shop").filter(|shop| shop.is_object()).or_internal("危机合约 V2 商店状态无效")?
-            .get("coin");
-        let current = match current {
+        let shop = next.object_row(&[ROOT, "shop"])
+            .filter(|row| row.is_object()).or_internal("危机合约 V2 商店状态无效")?;
+        let current = match shop.member("coin") {
             None => 0,
             Some(value) => value
                 .as_i64().filter(|count| *count >= 0).or_internal("危机合约 V2 商店币余额无效")?,
         };
-        root["shop"]["coin"] = json!(
-            current.checked_add(coin).or_internal("危机合约 V2 商店币余额溢出")?
-        );
+        let total = current.checked_add(coin).or_internal("危机合约 V2 商店币余额溢出")?;
+        progress::write(&mut next, &[ROOT, "shop", "coin"], json!(total))?;
         outcome.items.push(GrantedItem {
             id: COIN_ID.to_string(),
             count: coin,
             ty: COIN_TYPE.to_string(),
         });
     }
-    store_crisis_v2(&mut next, &root)?;
     for reward in others {
         if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             let expiry = consumable_expiry(package, &reward)?;

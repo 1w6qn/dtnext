@@ -85,8 +85,7 @@ pub(crate) fn cumulative_battle_delta(
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
             }
-            let excluded = split_stat_list(param.get(3).map(String::as_str).unwrap_or(""));
-            if excluded.iter().any(|id| id == stats.stage_id) {
+            if param.get(3).is_some_and(|spec| stat_ids(spec).any(|id| id == stats.stage_id)) {
                 return None;
             }
             let stat = param.get(1).map(String::as_str).unwrap_or("");
@@ -122,8 +121,7 @@ pub(crate) fn cumulative_battle_delta(
             if stats.complete_state < param_num(param, 0, 2) {
                 return None;
             }
-            let list = split_stat_list(param.get(1).map(String::as_str).unwrap_or(""));
-            if !list.iter().any(|id| id == stats.stage_id) {
+            if !stat_ids(param.get(1)?).any(|id| id == stats.stage_id) {
                 return None;
             }
             let stat = param.get(2).map(String::as_str).unwrap_or("");

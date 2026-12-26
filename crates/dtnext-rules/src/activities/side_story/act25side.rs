@@ -567,12 +567,15 @@ pub(crate) fn settle_battle(
 pub(crate) fn completed_areas(state: &mut PlayerState, package: &Package, edition: &str) -> i64 {
     let tables = tables(package);
     let data = some_or!(tables.0.get(edition), return 0);
-    let progress = some_or!(state.get(&saved_path(edition)), return 0);
+    let areas = some_or!(state.object_row(&["activity", KIND, edition, "areas"]), return 0);
     data.areas
         .iter()
         .filter(|(id, area)| {
             area.missions.last().is_some_and(|last| {
-                progress["areas"][id.as_str()]["missions"][last.id.as_str()]["state"] == CLAIMED
+                areas.member(id)
+                    .and_then(|row| row.member("missions"))
+                    .and_then(|missions| missions.member(&last.id))
+                    .and_then(|mission| mission.get_i64("state")) == Some(CLAIMED)
             })
         })
         .count() as i64

@@ -29,7 +29,7 @@ fn day_path<'a>(id: &'a str, day: &'a str) -> [&'a str; 5] {
     ["dnExt", "floatParade", id, "signedDays", day]
 }
 
-fn advance_day(state: &mut PlayerState, id: &str, day: i64) -> RuleResult<Map<String, Value>> {
+fn advance_day(state: &mut PlayerState, id: &str, day: i64) -> RuleResult<(Map<String, Value>, bool)> {
     let mut activity = activity_state(state, KIND, id)?;
     let signed = signed_day(&activity);
     let available = activity
@@ -37,7 +37,7 @@ fn advance_day(state: &mut PlayerState, id: &str, day: i64) -> RuleResult<Map<St
         .filter(|value| value.as_bool() == Some(true))
         .and_then(|_| activity.get("day")?.as_i64());
     if signed.or(available).is_some_and(|stored| stored >= day) {
-        return Ok(activity);
+        return Ok((activity, false));
     }
     // 官服导入档只公开最近一次结果。推进前保留这次实际签约。
     if let Some(signed) = signed {
@@ -50,8 +50,7 @@ fn advance_day(state: &mut PlayerState, id: &str, day: i64) -> RuleResult<Map<St
     activity.insert("day".into(), Value::from(day));
     activity.insert("canRaffle".into(), Value::Bool(true));
     activity.insert("result".into(), Value::Null);
-    write_activity(state, KIND, id, activity.clone())?;
-    Ok(activity)
+    Ok((activity, true))
 }
 
 fn today(basic: Record<'_>, now: i64) -> Option<i64> {
@@ -76,7 +75,10 @@ pub fn has_active(package: &Package, now: i64) -> bool {
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for (id, day, content) in active(package, now) {
         schedule(content, id, day)?;
-        advance_day(state, id, day)?;
+        let (activity, changed) = advance_day(state, id, day)?;
+        if changed {
+            write_activity(state, KIND, id, activity)?;
+        }
     }
     Ok(())
 }
@@ -162,7 +164,7 @@ pub(super) fn raffle(
     let daily = schedule(content, id, day)?;
     let tactics = content.list("TacticList").or_internal("洽谈会缺少谈判策略配置")?;
     let tactic = tactics.find_by_i64("Id", strategy).or_bad_request("未知谈判策略")?;
-    let mut activity = advance_day(state, id, day)?;
+    let (mut activity, _) = advance_day(state, id, day)?;
     let day_key = day.to_string();
     let receipt_path = day_path(id, &day_key);
     if signed_day(&activity) == Some(day) {

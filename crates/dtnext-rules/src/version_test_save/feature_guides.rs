@@ -23,23 +23,22 @@ struct Capabilities {
 
 impl Capabilities {
     fn read(state: &mut PlayerState, package: &Package, now: i64) -> Self {
-        let mut rooms = std::collections::BTreeMap::<String, i64>::new();
-        if let Some(slots) = state.get(&["building", "roomSlots"]) {
-            for slot in slots.object_values() {
-                if slot["state"].as_i64() != Some(2) { continue; }
-                let Some(room) = slot["roomId"].as_str() else { continue; };
-                let Some(level) = slot["level"].as_i64().filter(|&n| n > 0) else { continue; };
-                rooms.entry(room.to_owned()).and_modify(|n| *n = (*n).max(level)).or_insert(level);
-            }
+        let mut rooms = BTreeMap::<String, i64>::new();
+        for (_, slot) in state.object_rows(&["building", "roomSlots"]).into_iter().flatten() {
+            if slot.get_i64("state") != Some(2) { continue; }
+            let Some(room) = slot.get_str("roomId") else { continue };
+            let Some(level) = slot.get_i64("level").filter(|&n| n > 0) else { continue };
+            rooms.entry(room.into_owned()).and_modify(|n| *n = (*n).max(level)).or_insert(level);
         }
         let mut advanced_module = false;
         let mut upgraded_module = false;
-        if let Some(roster) = state.get(&["troop", "chars"]) {
-            for operator in roster.object_values() {
-                for (id, owned) in operator["equip"].object_entries() {
-                    let (Some(level), Some(row)) = (owned["level"].as_i64(),
+        if let Some(roster) = state.object_rows(&["troop", "chars"]) {
+            for (_, operator) in roster {
+                let Some(equipment) = operator.member("equip") else { continue };
+                for (id, owned) in equipment.entries() {
+                    let (Some(level), Some(row)) = (owned.get_i64("level"),
                         package.record(UNIEQUIP_TABLE, "EquipDict", id)) else { continue; };
-                    if level < 1 || owned["hide"].as_i64() != Some(0) || owned["locked"].as_i64() != Some(0)
+                    if level < 1 || owned.get_i64("hide") != Some(0) || owned.get_i64("locked") != Some(0)
                         || row.bool("IsSpecialEquip") == Some(true)
                         || row.i64("Type").and_then(|n| package.enum_name("enum__Torappu_UniEquipType", n))
                             != Some("ADVANCED")

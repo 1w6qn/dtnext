@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::MissionDef;
-use dtnext_state::EXT_PARTITION;
-use super::{Content, EXT, ID, SAVE, entries};
+use dtnext_state::{EXT_PARTITION, ObjectRow, ObjectSnapshot};
+use std::borrow::Cow;
+use super::{Content, EXT, ID, SAVE, TYPE, entries};
 
 const PROGRESS: &str = "missionProgress";
 const BOSS_KILLED: i64 = 2;
@@ -57,41 +58,30 @@ fn add_counts(state: &mut PlayerState, category: &str, counts: &BTreeMap<String,
     Ok(())
 }
 
-pub(crate) struct Progress {
-    client: Value,
-    recorded: Value,
+pub(super) struct MissionProgress {
     initial_baselines: Option<BTreeMap<String, i64>>,
 }
 
-impl Progress {
-    pub(crate) fn read(state: &mut PlayerState) -> Self {
-        let client = state.get(&SAVE).unwrap_or_default();
-        let recorded = state
-            .get(&[EXT_PARTITION, EXT, PROGRESS])
-            .unwrap_or_default();
-        let initial_baselines = recorded.get("baselines").is_none().then(BTreeMap::new);
-        Self {
-            client,
-            recorded,
-            initial_baselines,
-        }
+impl MissionProgress {
+    pub(super) fn read(state: &mut PlayerState) -> Self {
+        let known = state.contains(&[EXT_PARTITION, EXT, PROGRESS, "baselines"]);
+        Self { initial_baselines: (!known).then(BTreeMap::new) }
     }
 
-    pub(crate) fn save_baselines(&self, state: &mut PlayerState) -> RuleResult {
-        if let Some(baselines) = &self.initial_baselines {
-            state.set_value(
-                &[EXT_PARTITION, EXT, PROGRESS, "baselines"],
-                json!(baselines),
-            )?;
-            for (id, phase) in self.roster_elites() {
-                evolve(state, id, phase)?;
+    pub(super) fn save_baselines(self, state: &mut PlayerState) -> RuleResult {
+        if let Some(baselines) = self.initial_baselines {
+            state.set_value(&[EXT_PARTITION, EXT, PROGRESS, "baselines"], json!(baselines))?;
+            let roster = roster(state);
+            for (id, phase) in roster_elites(&roster) {
+                evolve(state, &id, phase)?;
             }
         }
         Ok(())
     }
 
-    pub(crate) fn task(
+    pub(super) fn task(
         &mut self,
+        state: &mut PlayerState,
         pkg: &Package,
         meta: &MissionDef,
         previous: i64,
@@ -103,22 +93,22 @@ impl Progress {
         match meta.template.as_str() {
             "Act1HalfidleFinishStageWithConditions" => {
                 let minimum = param(2).parse().ok()?;
-                let progress = self.stage_progress(param(1), !param(3).is_empty());
+                let progress = stage_progress(state, param(1), !param(3).is_empty());
                 Some((1, i64::from(progress >= minimum)))
             }
             "Act1halfidleAchieveMaxRate" => {
                 let minimum = param(2).parse().ok()?;
-                Some((1, i64::from(self.max_rate_count(pkg, param(1))? >= minimum)))
+                Some((1, i64::from(max_rate_count(state, pkg, param(1))? >= minimum)))
             }
             "Act1HalfidleUpgradeChar" => Some((
                 param(1).parse().ok()?,
-                self.elite_count(param(3).parse().ok()?),
+                elite_count(state, param(3).parse().ok()?),
             )),
             "Act1HalfidleGainItems" => {
-                let total = count(&self.recorded["items"][param(2)]);
+                let total = recorded(state, "items", param(2));
                 Some((
                     param(1).parse().ok()?,
-                    self.with_baseline(meta, previous, total),
+                    self.with_baseline(state, meta, previous, total),
                 ))
             }
             "Act1halfidleFinishStageWithCharAction" => {
@@ -130,18 +120,24 @@ impl Progress {
                 let wanted: BTreeSet<_> = param(1).split(',').map(str::trim).collect();
                 let total = wanted
                     .into_iter()
-                    .map(|profession| count(&self.recorded[category][profession]))
+                    .map(|profession| recorded(state, category, profession))
                     .fold(0, i64::saturating_add);
                 Some((
                     param(2).parse().ok()?,
-                    self.with_baseline(meta, previous, total),
+                    self.with_baseline(state, meta, previous, total),
                 ))
             }
             _ => None,
         }
     }
 
-    fn with_baseline(&mut self, meta: &MissionDef, previous: i64, total: i64) -> i64 {
+    fn with_baseline(
+        &mut self,
+        state: &mut PlayerState,
+        meta: &MissionDef,
+        previous: i64,
+        total: i64,
+    ) -> i64 {
         // 官服导入档保留任务节点，但不会携带分职业、分物品的私服累计计数。
         let baseline = if let Some(baselines) = &mut self.initial_baselines {
             if previous > 0 {
@@ -149,66 +145,72 @@ impl Progress {
             }
             baselines.get(&meta.id).copied().unwrap_or(0)
         } else {
-            count(&self.recorded["baselines"][&meta.id])
+            recorded(state, "baselines", &meta.id)
         };
         baseline.saturating_add(total)
     }
+}
 
-    fn stage_progress(&self, stage_id: &str, needs_boss: bool) -> i64 {
-        let category = if needs_boss { "boss" } else { "stage" };
-        let best = count(&self.recorded[category][stage_id]);
-        let latest = &self.client["settleInfo"];
-        if latest["stageId"].as_str() == Some(stage_id)
-            && (!needs_boss || count(&latest["bossState"]) == BOSS_KILLED)
-        {
-            best.max(count(&latest["progress"]))
-        } else {
-            best
+fn recorded(state: &mut PlayerState, category: &str, key: &str) -> i64 {
+    state.get_i64_or_zero(&[EXT_PARTITION, EXT, PROGRESS, category, key])
+}
+
+fn settlement<'a>(state: &'a mut PlayerState, stage_id: &str) -> Option<ObjectRow<'a>> {
+    state.object_row(&["activity", TYPE, ID, "settleInfo"])
+        .filter(|row| row.get_str("stageId").as_deref() == Some(stage_id))
+}
+
+fn stage_progress(state: &mut PlayerState, stage_id: &str, needs_boss: bool) -> i64 {
+    let category = if needs_boss { "boss" } else { "stage" };
+    let best = recorded(state, category, stage_id);
+    match settlement(state, stage_id) {
+        Some(latest) if !needs_boss || latest.get_i64("bossState") == Some(BOSS_KILLED) => {
+            best.max(latest.get_i64_or_zero("progress"))
         }
-    }
-
-    pub(crate) fn elite_count(&self, phase: i64) -> i64 {
-        let mut reached: BTreeSet<&str> = self.recorded["elite"].object_entries()
-            .filter_map(|(id, value)| (count(value) >= phase).then_some(id.as_str()))
-            .collect();
-        reached.extend(
-            self.roster_elites()
-                .filter_map(|(id, elite)| (elite >= phase).then_some(id)),
-        );
-        reached.len() as i64
-    }
-
-    fn roster_elites(&self) -> impl Iterator<Item = (&str, i64)> {
-        self.client["troop"]["char"].object_values()
-            .filter_map(|member| {
-                Some((member["charId"].as_str()?, member["evolvePhase"].as_i64()?))
-            })
-    }
-
-    pub(crate) fn killed_boss(&self, stage_id: &str) -> bool {
-        count(&self.client["stage"][stage_id]["bossState"]) == BOSS_KILLED
-    }
-
-    fn max_rate_count(&self, pkg: &Package, stage_id: &str) -> Option<i64> {
-        let stage = Content::load(pkg)?.stage(stage_id)?;
-        let production = stage.list("ProductionData");
-        let reached = |rate: &Value| {
-            entries(production)
-                .filter_map(|(id, row)| Some((id, row.i64("EfficiencyMax")?)))
-                .filter(|(id, maximum)| *maximum > 0 && count(&rate[*id]) >= *maximum)
-                .count() as i64
-        };
-        let installed = reached(&self.client["stage"][stage_id]["rate"]);
-        let latest = &self.client["settleInfo"];
-        let candidate = if latest["stageId"].as_str() == Some(stage_id) {
-            reached(&latest["rate"])
-        } else {
-            0
-        };
-        Some(installed.max(candidate))
+        _ => best,
     }
 }
 
-fn count(value: &Value) -> i64 {
-    value.i64_or_zero()
+pub(crate) fn elite_count(state: &mut PlayerState, phase: i64) -> i64 {
+    let roster = roster(state);
+    let mut reached: BTreeSet<_> = state.object_rows(&[EXT_PARTITION, EXT, PROGRESS, "elite"])
+        .into_iter().flatten()
+        .filter(|(_, value)| value.as_i64().unwrap_or_default() >= phase)
+        .map(|(id, _)| Cow::Borrowed(id.as_ref()))
+        .collect();
+    reached.extend(roster_elites(&roster)
+        .filter_map(|(id, elite)| (elite >= phase).then_some(id)));
+    reached.len() as i64
+}
+
+fn roster(state: &mut PlayerState) -> ObjectSnapshot {
+    state.object_snapshot(&["activity", TYPE, ID, "troop", "char"]).unwrap_or_default()
+}
+
+fn roster_elites(roster: &ObjectSnapshot) -> impl Iterator<Item = (Cow<'_, str>, i64)> {
+    roster.entries()
+        .filter_map(|(_, member)| Some((member.get_str("charId")?, member.get_i64("evolvePhase")?)))
+}
+
+pub(crate) fn killed_boss_count(state: &mut PlayerState, wanted: &[String]) -> i64 {
+    let stages = state.object_row(&["activity", TYPE, ID, "stage"]);
+    wanted.iter().filter(|id| {
+        stages.and_then(|rows| rows.member(id))
+            .and_then(|stage| stage.get_i64("bossState")) == Some(BOSS_KILLED)
+    }).count() as i64
+}
+
+fn max_rate_count(state: &mut PlayerState, pkg: &Package, stage_id: &str) -> Option<i64> {
+    let stage = Content::load(pkg)?.stage(stage_id)?;
+    let production = stage.list("ProductionData");
+    let reached = |rate: Option<ObjectRow<'_>>| {
+        let Some(rate) = rate else { return 0 };
+        entries(production)
+            .filter_map(|(id, row)| Some((id, row.i64("EfficiencyMax")?)))
+            .filter(|(id, maximum)| *maximum > 0 && rate.get_i64_or_zero(id) >= *maximum)
+            .count() as i64
+    };
+    let installed = reached(state.object_row(&["activity", TYPE, ID, "stage", stage_id, "rate"]));
+    let candidate = reached(settlement(state, stage_id).and_then(|latest| latest.member("rate")));
+    Some(installed.max(candidate))
 }

@@ -477,41 +477,41 @@ fn apply_percentages(base: f64, bonuses: &[i64]) -> f64 {
 }
 
 pub(in crate::rlv2) fn battle_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    snapshot: &Value,
-    effects: &BattleEffects,
-    node_type: i64,
-    zone_end: bool,
-    now: i64,
+    p: &mut crate::rlv2::battle::rewards::RewardPhase<'_, '_, '_>,
 ) -> RuleResult<Vec<Value>> {
+    let state = &mut *p.state;
+    let pkg = p.pkg;
+    let detail = p.detail;
+    let current = &p.current;
+    let snapshot = p.battle.snapshot;
+    let node_type = p.battle.kind;
+    let zone_end = p.battle.zone_end;
+    let now = p.battle.now;
     let stage = snapshot["stage"].str_or_empty();
     let battle_id = snapshot["battleId"].str_or_empty();
     let zone = snapshot["zone"].as_i64().unwrap_or(1);
     let zone_key = zone.to_string();
-    let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let elite = node_type == 2;
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-reward|{battle_id}")));
     let mut rewards = Vec::new();
     if let Some((_, base_gold)) = base_rewards(stage, zone, node_type, false) {
-        let mut bonuses = relic_modifiers(pkg, &current, "up_reward", GOLD);
-        if effects.capsule == 2 {
+        let mut bonuses = relic_modifiers(pkg, current, "up_reward", GOLD);
+        if p.result.capsule == 2 {
             bonuses.push(50);
         }
         let gold = apply_percentages(base_gold as f64, &bonuses).round().max(0.0) as i64;
-        reward(&mut rewards, GOLD, award_gold_in_zone(detail, &current, &zone_key, gold), false);
-        if effects.boxes > 0 {
-            let box_value = if effects.capsule == 15 { 6 } else { 1 };
+        reward(&mut rewards, GOLD, award_gold_in_zone(detail, current, &zone_key, gold), false);
+        if p.result.boxes > 0 {
+            let box_value = if p.result.capsule == 15 { 6 } else { 1 };
             reward(
                 &mut rewards,
                 GOLD,
-                award_gold_in_zone(detail, &current, &zone_key, effects.boxes.saturating_mul(box_value)),
+                award_gold_in_zone(detail, current, &zone_key, p.result.boxes.saturating_mul(box_value)),
                 true,
             );
         }
-        if !zone_end && !zone_has(&current, &zone_key, "variation_2") {
-            if let Some((id, scarlet)) = roll_capsule(pkg, detail, &current, snapshot, stage, elite, &mut rng) {
+        if !zone_end && !zone_has(current, &zone_key, "variation_2") {
+            if let Some((id, scarlet)) = roll_capsule(pkg, detail, current, snapshot, stage, elite, &mut rng) {
                 // 领取前用同类占位图标隐藏实际剧目，实际 ID 只保存在服务端。
                 let public_id = if scarlet {
                     "rogue_1_capsule_14"
@@ -526,30 +526,24 @@ pub(in crate::rlv2) fn battle_rewards(
             }
         }
         for _ in 0..(i64::from(elite || node_type == 4)
-            + i64::from(effects.capsule == 20 || (effects.capsule == 16 && effects.hp_loss > 0)))
+            + i64::from(p.result.capsule == 20 || (p.result.capsule == 16 && p.result.damage.hp > 0)))
         {
-            let pool = relic_candidates(state, detail, &current, false);
+            let pool = relic_candidates(state, detail, current, false);
             if let Some(&id) = pool.get(rng_below(&mut rng, pool.len())) {
                 let index = rewards.len();
                 let mut items = vec![json!({"id":id,"count":1,"sub":0})];
                 let mut extras = SeededRng::new(seed(now, THEME, &format!("clover|{battle_id}|{index}")));
-                crate::rlv2::battle::extend_collectible_choices(pkg, &current, &mut items, pool, None, &mut extras);
+                crate::rlv2::battle::extend_collectible_choices(pkg, current, &mut items, pool, None, &mut extras);
                 rewards.push(json!({"index":index,"done":0,"items":items}));
             }
         }
         if node_type & 7 != 0 {
             super::super::battle_reward::append_recruit_ticket_rewards(
-                state,
-                pkg,
-                detail,
-                THEME,
-                now,
-                battle_id,
-                &mut rewards,
+                state, pkg, detail, current, p.battle, &mut rewards,
             )?;
         }
     }
-    super::super::rogue_1_endings::battle_rewards(&current, stage, zone, &mut rewards);
+    super::super::rogue_1_endings::battle_rewards(current, stage, zone, &mut rewards);
     Ok(rewards)
 }
 

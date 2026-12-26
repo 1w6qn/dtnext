@@ -214,17 +214,10 @@ pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
             continue;
         }
         content.restore_shop_toolkits(player, topic)?;
-        if !player.contains(&path) {
-            player.set_value(&path, Value::Null)?;
-        }
+        player.set_if_missing(&path, || Value::Null)?;
         let summary_path = [PARTITION, "summary", TEMPLATE, topic];
-        if !player.contains(&summary_path) {
-            let save = player.get(&path).unwrap_or_default();
-            player.set_value(&summary_path, summary(&save))?;
-        }
-        let level = player
-            .get_i64(&[PARTITION, "template", TEMPLATE, topic, "base", "level"])
-            .unwrap_or_default();
+        let (level, in_current) = saved_status(player, topic);
+        player.set_if_missing(&summary_path, || summary(level, in_current))?;
         if map_music_available(data, level) {
             let path = [
                 PARTITION, "template", TEMPLATE, topic, "collect", "complete", "music",
@@ -252,22 +245,24 @@ pub fn select_topic(
     );
     root_defaults(player)?;
     content.restore_shop_toolkits(player, topic)?;
-    let mut save = player.get(&path).unwrap_or_default();
     let data = &content.topics[topic];
     let mut response = if pin { json!({}) } else { json!({"result": 0}) };
-    if save.is_null() && !pin {
-        save = world::initial(data)?;
+    let initialize = !pin && player.object_row(&path).is_none_or(|save| save.is_null());
+    if initialize {
+        let mut save = world::initial(data)?;
         world::record_zone_achievements(&mut save, data)?;
         let notices = super::sandbox_push::v3_achievements(topic, &Value::Null, &save);
         super::sandbox_push::merge(&mut response, notices);
-        player.set_value(&path, &save)?;
-    } else if !pin
-        && map_music_available(data, number(&save["base"]["level"]))
-        && archive_map_music(&mut save["collect"]["complete"]["music"])?
-    {
-        player.set_value(&path, &save)?;
+        player.set_value(&path, save)?;
     }
-    player.set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&save))?;
+    let (level, in_current) = saved_status(player, topic);
+    if !pin && !initialize && map_music_available(data, level) {
+        let mut collect = player.get(&[PARTITION, "template", TEMPLATE, topic, "collect"]).unwrap_or_default();
+        if archive_map_music(&mut collect["complete"]["music"])? {
+            player.set_value_with_delta_root(&path, &["collect"], collect)?;
+        }
+    }
+    player.set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(level, in_current))?;
     player.set_value(
         &[PARTITION, if pin { "pin" } else { "topic" }],
         json!(topic),
@@ -275,8 +270,15 @@ pub fn select_topic(
     Ok(response)
 }
 
-fn summary(save: &Value) -> Value {
-    json!({"baseLv": number(&save["base"]["level"]).max(1), "inCurrent": save["current"].is_object()})
+fn saved_status(player: &mut PlayerState, topic: &str) -> (i64, bool) {
+    let save = player.object_row(&[PARTITION, "template", TEMPLATE, topic]);
+    let level = save.and_then(|row| row.member("base")).and_then(|base| base.get_i64("level"));
+    let current = save.and_then(|row| row.member("current")).is_some_and(|run| run.is_object());
+    (level.unwrap_or_default(), current)
+}
+
+fn summary(level: i64, in_current: bool) -> Value {
+    json!({"baseLv": level.max(1), "inCurrent": in_current})
 }
 
 #[derive(Debug)]
@@ -343,8 +345,8 @@ pub fn apply(
     );
     super::sandbox_push::merge(&mut response, notices);
     if ctx.save != previous {
-        ctx.player
-            .set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&ctx.save))?;
+        let status = summary(number(&ctx.save["base"]["level"]), ctx.save["current"].is_object());
+        ctx.player.set_value(&[PARTITION, "summary", TEMPLATE, topic], status)?;
         ctx.player.set_value(&path, ctx.save.take())?;
     }
     ctx.finish_private("sandboxV3", previous_private)?;

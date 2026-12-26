@@ -8,7 +8,7 @@ use dtnext_rules_core::medal::{
 use crate::activities::shared::battle::MedalEvent;
 use crate::BattleMedalStats;
 use dtnext_rules_core::activity::window::in_activity_window;
-use super::split_stat_list;
+use super::{split_stat_list, stat_ids};
 
 mod cumulative;
 mod single;
@@ -129,8 +129,8 @@ fn activity_cumulative_gate(
 }
 
 fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
-    let list = split_stat_list(spec);
-    list.is_empty() || list.iter().any(|want| want == stage_id)
+    let mut ids = stat_ids(spec).peekable();
+    ids.peek().is_none() || ids.any(|id| id == stage_id)
 }
 
 fn exact_battle_stat(stats: &Value, event: &str) -> i64 {

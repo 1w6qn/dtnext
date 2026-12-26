@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use crate::activities::missions::StageMissionActivity;
+use crate::activities::shared::sidestory::ActivityEntry;
 use crate::ext::{ext_get, ext_remove, ext_write};
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
@@ -80,10 +81,10 @@ pub fn refresh(
     {
         return Ok(None);
     }
-    let opened = refresh_activity(state, &activity, now, cleared_stage.is_none())?;
+    let entry = refresh_activity(state, &activity, now, cleared_stage.is_none())?;
     currency::sync(state, id)?;
     StageMissionActivity::Rebuild.refresh(state, package, now)?;
-    Ok(opened.then_some(activity.id))
+    Ok((cleared_stage.is_some() && entry.newly_opened()).then_some(activity.id))
 }
 
 fn refresh_activity(
@@ -91,46 +92,37 @@ fn refresh_activity(
     activity: &Activity,
     now: i64,
     defer_entry: bool,
-) -> RuleResult<bool> {
+) -> RuleResult<ActivityEntry> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
-    let previous = state.get(&["activity", TYPE, id, "outerOpen"]);
-    let was_open = previous == Some(Value::Bool(true));
-    let entry_passed = [MAIN_ENTRY, &activity.entry_requirement]
-        .iter()
-        .all(|stage| stage_cleared(state, stage));
-    let open = was_open || entry_passed;
-    match state.get(&base) {
-        None | Some(Value::Null) => {
-            state.set_value(
-                &base,
-                json!({"coin":0,"favorList":FAVOR_CHARACTERS,"outerOpen":open,"game":null,"monoStages":{}}),
-            )?;
-        }
-        Some(Value::Object(saved)) => {
-            for (field, value) in [("coin", json!(0)), ("game", Value::Null)] {
-                if !saved.contains_key(field) {
-                    state.set_value(&["activity", TYPE, id, field], value)?;
-                }
-            }
-            state.set_value(
-                &["activity", TYPE, id, "favorList"],
-                json!(FAVOR_CHARACTERS),
-            )?;
-            state.set_value(&["activity", TYPE, id, "outerOpen"], json!(open))?;
-        }
-        Some(_) => return Err(RuleError::internal("研发部活动存档结构无效")),
+    let saved = state.object_row(&base).filter(|row| !row.is_null());
+    RuleError::internal_if(saved.is_some_and(|row| !row.is_object()), "研发部活动存档结构无效")?;
+    let missing = saved.is_none();
+    let previous = saved.and_then(|row| row.get_bool("outerOpen"));
+    let entry = ActivityEntry::resolve(previous, || {
+        stage_cleared(state, MAIN_ENTRY) && stage_cleared(state, &activity.entry_requirement)
+    });
+    if missing {
+        state.set_value(
+            &base,
+            json!({"coin":0,"favorList":FAVOR_CHARACTERS,"outerOpen":entry.open,"game":null,"monoStages":{}}),
+        )?;
+    } else {
+        state.set_if_missing(&["activity", TYPE, id, "coin"], || json!(0))?;
+        state.set_if_missing(&["activity", TYPE, id, "game"], || Value::Null)?;
+        state.set_value(&["activity", TYPE, id, "favorList"], json!(FAVOR_CHARACTERS))?;
+        state.set_value(&["activity", TYPE, id, "outerOpen"], json!(entry.open))?;
     }
-    let stage = unlock_stages(state, activity, now, open)?;
-    if was_open {
+    let stage = unlock_stages(state, activity, now, entry.open)?;
+    if previous == Some(true) {
         if let Some(stage) = stage {
             crate::system_push::enqueue(state, "act46sideMonoStageUnlock",
                 json!({"actId":id,"stageId":stage}))?;
         }
-    } else if defer_entry && open && previous == Some(Value::Bool(false)) {
-        crate::system_push::enqueue(state, "act46sideOuterOpen", json!({"actId":id}))?;
+    } else if defer_entry {
+        entry.notify(state, id, "act46sideOuterOpen")?;
     }
-    Ok(open && !was_open && !defer_entry)
+    Ok(entry)
 }
 
 fn unlock_stages(
@@ -143,17 +135,19 @@ fn unlock_stages(
     let mut newly_unlocked = None;
     for stage in &activity.stages {
         let path = ["activity", TYPE, &activity.id, "monoStages", &stage.id];
-        let mut row = state
-            .get(&path)
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({"state":LOCKED,"highScore":0}));
-        let status = row.field_i64("state").unwrap_or(LOCKED);
-        if status == LOCKED && previous_passed && now >= stage.start_ts {
-            row["state"] = json!(UNLOCKED);
+        let saved = state.object_row(&path).filter(|row| row.is_object());
+        let status = saved.and_then(|row| row.get_i64("state")).unwrap_or(LOCKED);
+        let unlock = status == LOCKED && previous_passed && now >= stage.start_ts;
+        if unlock {
             newly_unlocked = Some(stage.id.clone());
         }
         previous_passed &= status == PASSED;
-        state.set_value(&path, row)?;
+        if saved.is_none() {
+            let next = if unlock { UNLOCKED } else { LOCKED };
+            state.set_value(&path, json!({"state":next,"highScore":0}))?;
+        } else if unlock {
+            state.set_value_with_delta_root(&path, &["state"], json!(UNLOCKED))?;
+        }
     }
     Ok(newly_unlocked)
 }
@@ -173,19 +167,17 @@ pub fn apply(
         activity.end_ts
     };
     RuleError::reject_if(now < activity.start_ts || now > deadline, "研发部当前未开放")?;
-    refresh_activity(state, &activity, now, true)?;
-    if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
+    if !refresh_activity(state, &activity, now, true)?.open {
         return Err(RuleError::bad_request("请先通关研发部的前置关卡"));
     }
 
     let game_path = ["activity", TYPE, activity_id, "game"];
     let private_path = ["act46side", activity_id];
-    let saved = state.get(&game_path).filter(|value| !value.is_null());
     if let Action::Start(stage_id) = action {
         let stage = activity.stage(stage_id).or_bad_request("未知的重建场地")?;
         RuleError::reject_if(stage.start_ts > now || !stage_available(state, &activity, stage), "重建场地尚未解锁")?;
-        if let Some(game) = saved {
-            if game.field_str("stageId") == Some(stage_id) {
+        if let Some(game) = state.object_row(&game_path).filter(|row| !row.is_null()) {
+            if game.get_str("stageId").as_deref() == Some(stage_id) {
                 return Ok(Outcome::Started);
             }
             return Err(RuleError::bad_request("请先结算正在进行的重建"));
@@ -196,8 +188,8 @@ pub fn apply(
         return Ok(Outcome::Started);
     }
 
-    let mut game: Game =
-        decode(saved.or_bad_request("没有正在进行的重建")?)?;
+    let saved = state.get(&game_path).filter(|value| !value.is_null()).or_bad_request("没有正在进行的重建")?;
+    let mut game: Game = decode(saved)?;
     let stage = activity.stage(&game.stage_id).or_internal("进行中的场地缺少配置")?;
     if matches!(action, Action::Settle) {
         let run = ext_get(state, &private_path).map(decode).transpose()?;

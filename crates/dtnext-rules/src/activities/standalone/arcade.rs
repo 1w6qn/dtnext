@@ -4,6 +4,7 @@ mod report;
 use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::hash::{Hash, Hasher};
 use dtnext_rules_core::prelude::*;
+use dtnext_state::ObjectRow;
 use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
@@ -56,12 +57,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
         return Ok(());
     }
     for (id, _) in content::details(package) {
-        if content::schedule(package, id)
-            .is_some_and(|schedule| schedule.rewarding(now))
-            && state
-                .get(&["activity", TYPE, id])
-                .is_none_or(|value| value.is_null())
-        {
+        if content::schedule(package, id).is_some_and(|schedule| schedule.rewarding(now)) {
             initialize(state, id)?;
         }
     }
@@ -130,8 +126,7 @@ fn validate_squad(
     for slot in dtnext_rules_core::squad::parse_slots(slots)?.into_iter().flatten() {
         let instance = slot.char_inst_id;
         let character = state
-            .get(&["troop", "chars", &instance.to_string(), "charId"])
-            .and_then(|value| value.as_str().map(str::to_owned))
+            .get_str(&["troop", "chars", &instance.to_string(), "charId"])
             .or_bad_request("视相博物馆编队包含未拥有的干员")?;
         RuleError::reject_if(instance <= 0 || !instances.insert(instance), "视相博物馆编队包含重复槽位")?;
         operators.insert(character);
@@ -255,31 +250,29 @@ fn settle_badges(
     activity: &Activity,
     stats: &BattleStats,
 ) -> RuleResult<Vec<String>> {
-    let total = activity
-        .stages
-        .iter()
-        .map(|(id, stage)| {
-            high_score(state, activity_id, &stage.zone_id, id).clamp(0, activity.score_limit)
-        })
-        .sum::<i64>();
+    let mut total = None;
     let mut unlocked = Vec::new();
     for badge in &activity.badges {
         for tier in &badge.tiers {
             let path = ["activity", TYPE, activity_id, "badge", &tier.id];
-            let previous = state.get(&path);
-            if previous.as_ref().is_some_and(badge_unlocked) {
+            let previous = state.object_row(&path);
+            if previous.is_some_and(badge_unlocked) {
                 continue;
             }
-            let before = previous
-                .as_ref()
-                .and_then(|value| value.pointer("/missionProgress/0"))
-                .and_then(Value::as_i64)
+            let before = previous.and_then(|row| row.get_value("missionProgress"))
+                .and_then(|values| values.pointer("/0")?.as_i64())
                 .unwrap_or_default();
             let (progress, target) = match tier.goal {
                 BadgeGoal::Token(target) => {
                     (before.saturating_add(stats.badge_events(&badge.id)), target)
                 }
-                BadgeGoal::TotalScore(target) => (total, target),
+                BadgeGoal::TotalScore(target) => {
+                    let score = total.get_or_insert_with(|| activity.stages.iter()
+                        .map(|(id, stage)| high_score(state, activity_id, &stage.zone_id, id)
+                            .clamp(0, activity.score_limit))
+                        .sum::<i64>());
+                    (*score, target)
+                }
                 BadgeGoal::FirstStage(rank) | BadgeGoal::AllStages(rank) => {
                     let zone_id = badge
                         .zone_id
@@ -320,10 +313,8 @@ fn settle_badges(
     Ok(unlocked)
 }
 
-fn badge_unlocked(value: &Value) -> bool {
-    value.get("status").is_some_and(|status| {
-        status.as_i64() == Some(UNLOCKED) || status.as_str() == Some("Unlocked")
-    })
+fn badge_unlocked(row: ObjectRow<'_>) -> bool {
+    row.get_i64("status") == Some(UNLOCKED) || row.get_str("status").as_deref() == Some("Unlocked")
 }
 
 pub(crate) fn has_all_badges(
@@ -344,8 +335,8 @@ pub(crate) fn has_all_badges(
             .flat_map(|badge| &badge.tiers)
             .all(|tier| {
                 state
-                    .get(&["activity", TYPE, activity_id, "badge", &tier.id])
-                    .is_some_and(|value| badge_unlocked(&value))
+                    .object_row(&["activity", TYPE, activity_id, "badge", &tier.id])
+                    .is_some_and(badge_unlocked)
             }),
     )
 }

@@ -17,6 +17,18 @@ pub(crate) struct Contract {
     token: String,
     progress: String,
 }
+
+impl Contract {
+    fn paths(&self) -> [[&str; 4]; 4] {
+        [
+            ["shop", "HS", "progressInfo", &self.cert],
+            ["shop", "CLASSIC", "progressInfo", &self.cert],
+            ["crisis", "shop", "progressInfo", &self.progress],
+            ["crisisV2", "shop", "progressInfo", &self.progress],
+        ]
+    }
+}
+
 fn contracts(pkg: &Package) -> impl Iterator<Item = Contract> + '_ {
     let rows = [
         ("OLD1", "char_252_bibeak"),
@@ -52,23 +64,13 @@ pub(crate) fn contract_order(state: &mut PlayerState, c: &Contract) -> i64 {
         .filter(|row| row.get_str("charId").as_deref() == Some(c.id.as_str()))
         .map(|row| row.get_i64("potentialRank").unwrap_or(0));
     let mut order = potential.map_or(1, |rank| 2 + (rank + state.inventory_count(&c.token)).clamp(0, 5));
-    for (root, id) in [
-        ("HS", &c.cert),
-        ("CLASSIC", &c.cert),
-        ("crisis", &c.progress),
-        ("crisisV2", &c.progress),
-    ] {
-        let progress = if root.starts_with("crisis") {
-            state.get(&[root, "shop", "progressInfo", id])
-        } else {
-            state.get(&["shop", root, "progressInfo", id])
-        };
-        if let Some(p) = progress {
-            order = order.max(if p["count"].i64_or_zero() > 0 {
+    for path in c.paths() {
+        if let Some(progress) = state.object_row(&path) {
+            order = order.max(if progress.get_i64_or_zero("count") > 0 {
                 7
             } else {
-                p["order"].i64_or_zero().clamp(1, 6)
-            })
+                progress.get_i64_or_zero("order").clamp(1, 6)
+            });
         }
     }
     if c.cert == "OLD4" {
@@ -83,16 +85,19 @@ pub fn refresh_contracts(state: &mut PlayerState, pkg: Option<&Package>) -> Rule
         if n <= 1 {
             continue;
         }
-        let value = json!({"order":n.min(6),"count":i64::from(n>6)});
-        for path in [
-            vec!["shop", "HS", "progressInfo", c.cert.as_str()],
-            vec!["shop", "CLASSIC", "progressInfo", c.cert.as_str()],
-            vec!["crisis", "shop", "progressInfo", c.progress.as_str()],
-            vec!["crisisV2", "shop", "progressInfo", c.progress.as_str()],
-        ] {
-            if state.get(&path).as_ref() != Some(&value) {
-                state.set_value(&path, value.clone())?;
+        let order = n.min(6);
+        let count = i64::from(n > 6);
+        let mut value = None;
+        for path in c.paths() {
+            if state.object_row(&path).is_some_and(|row| {
+                row.field_count() == Some(2)
+                    && row.get_i64("order") == Some(order)
+                    && row.get_i64("count") == Some(count)
+            }) {
+                continue;
             }
+            let progress = value.get_or_insert_with(|| json!({"order": order, "count": count}));
+            state.set_value(&path, &*progress)?;
         }
     }
     crate::template_shop::refresh_firework_exchange(state)?;
@@ -111,8 +116,8 @@ pub fn refresh(state: &mut PlayerState, pkg: Option<&Package>, now: i64, v2: boo
                 .checked_add(old)
                 .filter(|n| *n <= i64::from(i32::MAX))
                 .or_internal("危机合约赏金转换溢出")?;
-            state.set_value(&["crisis", "shop", "coin"], json!(0))?;
-            state.set_value(&["crisisV2", "shop", "coin"], json!(after))?;
+            state.set_i64(&["crisis", "shop", "coin"], 0)?;
+            state.set_i64(&["crisisV2", "shop", "coin"], after)?;
         }
         crate::ext::ext_set(state, &["crisis", "currencyTransfer"], json!(true))?;
     }
@@ -134,46 +139,53 @@ struct Quote {
     shared: bool,
     tiers: Option<(Contract, Vec<i64>)>,
 }
+
+struct Ledger {
+    root: &'static str,
+    rows: Value,
+    counts: BTreeMap<String, i64>,
+}
+
+impl Ledger {
+    fn load(state: &mut PlayerState, v2: bool) -> Self {
+        let root = if v2 { "crisisV2" } else { "crisis" };
+        let rows = state.get(&[root, "shop", "info"]).unwrap_or_else(|| json!([]));
+        let mut counts = BTreeMap::<String, i64>::new();
+        for row in rows.array_items() {
+            let Some(id) = row.field_str("id") else { continue };
+            let count = row["count"].i64_or_zero();
+            counts.entry(id.to_owned()).and_modify(|n| *n = (*n).max(count)).or_insert(count);
+        }
+        Self { root, rows, counts }
+    }
+
+    fn count(&self, id: &str) -> i64 {
+        self.counts.get(id).copied().unwrap_or_default()
+    }
+
+    fn record(mut self, state: &mut PlayerState, id: &str, total: i64) -> RuleResult {
+        let rows = self.rows.as_array_mut().or_internal("危机合约商店库存记录无效")?;
+        if let Some(row) = rows.iter_mut().find(|row| row["id"] == id) {
+            row["count"] = json!(total);
+        } else {
+            rows.push(json!({"id": id, "count": total}));
+        }
+        state.set_value(&[self.root, "shop", "info"], self.rows)?;
+        Ok(())
+    }
+}
+
 impl Quote {
-    fn root(v2: bool) -> &'static str {
-        if v2 {
-            "crisisV2"
-        } else {
-            "crisis"
-        }
+    fn purchases(&self, current: &Ledger, shared: Option<&Ledger>) -> i64 {
+        let own = current.count(&self.good);
+        shared.map_or(own, |other| own.max(other.count(&self.good)))
     }
-    fn hist(&self, state: &mut PlayerState, v2: bool) -> i64 {
-        state
-            .get(&[Self::root(v2), "shop", "info"])
-            .as_ref()
-            .map_or(0, |rows| {
-                rows.array_items()
-                    .filter(|r| r["id"] == self.good)
-                    .map(|r| r["count"].i64_or_zero())
-                    .max()
-                    .unwrap_or(0)
-            })
-    }
-    fn purchased(&self, state: &mut PlayerState, v2: bool, now: i64) -> i64 {
-        let own = self.hist(state, v2);
-        if self.shared && now >= SHARED_FROM {
-            own.max(self.hist(state, !v2))
-        } else {
-            own
-        }
-    }
-    fn wire(
-        &self,
-        state: &mut PlayerState,
-        v2: bool,
-        now: i64,
-    ) -> (Value, Option<(String, Value)>) {
-        let own = self.hist(state, v2);
-        let audited = self.purchased(state, v2, now);
+
+    fn wire(&self, elsewhere: i64) -> (Value, Option<(String, Value)>) {
         let limit = if self.limit < 0 {
             -1
         } else {
-            (self.limit - (audited - own)).max(0)
+            (self.limit - elsewhere).max(0)
         };
         let mut row = json!({"goodId":self.good,"displayName":null,"item":&self.item,"progressGoodId":null,"price":self.price,"availCount":limit,"itemSupplyTime":self.supply});
         if self.perm {
@@ -186,27 +198,18 @@ impl Quote {
             row["slotId"] = json!(self.slot);
             row["rarity"] = json!(self.rarity);
         }
-        let tiers=self.tiers.as_ref().map(|(c,prices)|{
-            let l=prices.iter().enumerate().map(|(i,p)|json!({"item":{"id":if i==0{&c.id}else{&c.token},"type":if i==0{"CHAR"}else{"MATERIAL"},"count":1},
-            "displayName":null,"order":i+1,"price":p})).collect::<Vec<_>>();
-            row["progressGoodId"]=json!(c.progress);(c.progress.clone(),json!(l))
+        let tiers = self.tiers.as_ref().map(|(contract, prices)| {
+            let items = prices.iter().enumerate().map(|(index, price)| {
+                let (id, ty) = if index == 0 { (&contract.id, "CHAR") } else { (&contract.token, "MATERIAL") };
+                json!({
+                    "item": {"id": id, "type": ty, "count": 1},
+                    "displayName": null, "order": index + 1, "price": price,
+                })
+            }).collect();
+            row["progressGoodId"] = json!(contract.progress);
+            (contract.progress.clone(), Value::Array(items))
         });
         (row, tiers)
-    }
-    fn record(&self, state: &mut PlayerState, v2: bool, total: i64) -> RuleResult {
-        let mut rows = state
-            .get(&[Self::root(v2), "shop", "info"])
-            .unwrap_or_else(|| json!([]));
-        let array = rows
-            .as_array_mut()
-            .or_internal("危机合约商店库存记录无效")?;
-        if let Some(row) = array.iter_mut().find(|r| r["id"] == self.good) {
-            row["count"] = json!(total)
-        } else {
-            array.push(json!({"id":self.good,"count":total}))
-        }
-        state.set_value(&[Self::root(v2), "shop", "info"], rows)?;
-        Ok(())
     }
 }
 
@@ -395,8 +398,17 @@ pub fn list(
     let mut permanent = Vec::new();
     let mut season = Vec::new();
     let mut tiers = Map::new();
+    let mut current = None;
+    let mut shared = None;
     for q in active(&b, tables, now, v2) {
-        let (row, t) = q.wire(state, v2, now);
+        let elsewhere = if q.limit >= 0 && q.shared && now >= SHARED_FROM {
+            let own = current.get_or_insert_with(|| Ledger::load(state, v2));
+            let other = shared.get_or_insert_with(|| Ledger::load(state, !v2));
+            q.purchases(own, Some(other)) - own.count(&q.good)
+        } else {
+            0
+        };
+        let (row, t) = q.wire(elsewhere);
         if let Some((key, items)) = t {
             tiers.insert(key, items);
         }
@@ -430,28 +442,56 @@ pub fn buy(
         .find(|q| q.good == good && perm.is_none_or(|p| p == i64::from(q.perm)))
         .or_bad_request("当前危机合约商店没有此商品")?;
     RuleError::reject_if(count <= 0 || count > i64::from(i32::MAX), "购买数量无效")?;
-    state.try_update(|s|{
-        refresh(s,Some(pkg),now,v2)?;
-        let mut bundle=q.item.clone();let mut price=q.price;
-        let stage=q.tiers.as_ref().map(|(c,prices)|(c,prices,contract_order(s,c)));
-        if let Some((c,prices,order))=stage{RuleError::reject_if(count!=1||order>prices.len() as i64,"阶梯商品已兑完或数量错误")?;
-            price=prices[(order-1) as usize];if order>1{bundle=RewardBundle::new(&c.token,1,"MATERIAL");}
-        }else{
-            RuleError::reject_if(q.limit>=0&&q.purchased(s,v2,now).checked_add(count).is_none_or(|n|n>q.limit),"超过兑换上限")?;
-            RuleError::reject_if(bundle.item_type=="CHAR_SKIN"&&s.get_i64_or_zero(&["skin","characterSkins",&bundle.id])>0,"时装已经持有")?;
+    state.try_update(|draft| {
+        refresh(draft, Some(pkg), now, v2)?;
+        let mut bundle = q.item.clone();
+        let mut price = q.price;
+        let stage = q.tiers.as_ref().map(|(c, prices)| (c, prices, contract_order(draft, c)));
+        let stock = if let Some((contract, prices, order)) = stage {
+            RuleError::reject_if(count != 1 || order > prices.len() as i64, "阶梯商品已兑完或数量错误")?;
+            price = prices[(order - 1) as usize];
+            if order > 1 {
+                bundle = RewardBundle::new(&contract.token, 1, "MATERIAL");
+            }
+            None
+        } else {
+            let current = Ledger::load(draft, v2);
+            let shared = (q.shared && now >= SHARED_FROM).then(|| Ledger::load(draft, !v2));
+            let purchased = q.purchases(&current, shared.as_ref()).checked_add(count);
+            RuleError::reject_if(q.limit >= 0 && purchased.is_none_or(|n| n > q.limit), "超过兑换上限")?;
+            RuleError::reject_if(
+                bundle.item_type == "CHAR_SKIN" && draft.get_i64_or_zero(&["skin", "characterSkins", &bundle.id]) > 0,
+                "时装已经持有",
+            )?;
+            Some((current, shared, purchased))
+        };
+        let root = if v2 { "crisisV2" } else { "crisis" };
+        let total = price.checked_mul(count).or_bad_request("兑换金额溢出")?;
+        let balance = draft.get_i64_or_zero(&[root, "shop", "coin"]);
+        RuleError::reject_if(total > balance, "合约赏金不足")?;
+        bundle.count = bundle.count.checked_mul(count).filter(|n| *n <= i64::from(i32::MAX))
+            .or_bad_request("兑换数量溢出")?;
+        let grant = crate::shop_buy::grant_single_shop_reward(draft, Some(pkg), None, now, bundle, false)?;
+        draft.set_i64(&[root, "shop", "coin"], balance - total)?;
+        if let Some((contract, prices, order)) = stage {
+            let last = prices.len() as i64;
+            draft.set_value(
+                &[root, "shop", "progressInfo", &contract.progress],
+                json!({"order": (order + 1).min(last), "count": i64::from(order == last)}),
+            )?;
+            refresh_contracts(draft, Some(pkg))?;
         }
-        let root=Quote::root(v2);let total=price.checked_mul(count).or_bad_request("兑换金额溢出")?;
-        let balance=s.get_i64_or_zero(&[root,"shop","coin"]);RuleError::reject_if(total>balance,"合约赏金不足")?;
-        bundle.count=bundle.count.checked_mul(count).filter(|n|*n<=i64::from(i32::MAX)).or_bad_request("兑换数量溢出")?;
-        let o=crate::shop_buy::grant_single_shop_reward(s,Some(pkg),None,now,bundle,false)?;
-        s.set_value(&[root,"shop","coin"],json!(balance-total))?;
-        if let Some((c,prices,n))=stage {
-            s.set_value(&[root,"shop","progressInfo",&c.progress],json!({"order":(n+1).min(prices.len() as i64),"count":i64::from(n==prices.len() as i64)}))?;
-            refresh_contracts(s,Some(pkg))?;
-        }else{
-            let n=q.purchased(s,v2,now).checked_add(count).or_bad_request("累计数量溢出")?;
-            q.record(s,v2,n)?;if q.shared&&now>=SHARED_FROM{q.record(s,!v2,n)?;}
+        if let Some((current, shared, purchased)) = stock {
+            let purchased = purchased.or_bad_request("累计数量溢出")?;
+            current.record(draft, &q.good, purchased)?;
+            if let Some(other) = shared {
+                other.record(draft, &q.good, purchased)?;
+            }
         }
-        Ok(if o.reward_items.is_empty(){o.items.iter().map(GrantedItem::to_json).collect()}else{o.reward_items})
+        Ok(if grant.reward_items.is_empty() {
+            grant.items.iter().map(GrantedItem::to_json).collect()
+        } else {
+            grant.reward_items
+        })
     })
 }

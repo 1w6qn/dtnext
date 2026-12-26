@@ -108,16 +108,11 @@ fn stage_open(
 
 fn initialize(state: &mut PlayerState, season: &Season<'_>) -> RuleResult {
     let id = season.id;
-    if state.get(&["activity", TYPE, id]).is_none() {
-        state.set_value(
-            &["activity", TYPE, id],
-            json!({
-                "milestone": {"point": 0, "got": []},
-                "relic": {"token": {"current": 0, "total": 0}, "level": {}, "select": ""},
-                "best": {},
-            }),
-        )?;
-    }
+    state.set_if_missing(&["activity", TYPE, id], || json!({
+        "milestone": {"point": 0, "got": []},
+        "relic": {"token": {"current": 0, "total": 0}, "level": {}, "select": ""},
+        "best": {},
+    }))?;
     let defaults = season
         .constants()
         .and_then(|row| row.list("DefaultRelictList"));
@@ -137,7 +132,7 @@ fn unlock_stages(
     if (season.start..=season.end).contains(&now) {
         for stage in season.stage_ids() {
             let path = ["dungeon", "stages", stage];
-            if state.get(&path).is_none() && stage_open(state, package, season, stage, now) {
+            if !state.contains(&path) && stage_open(state, package, season, stage, now) {
                 state.seed_dungeon_stage(stage)?;
                 stages.push(stage.to_owned());
             }
@@ -484,10 +479,10 @@ pub fn claim(
     let season = active_season(state, package, id, now)?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let mut got = state
-        .get(&path)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    let mut got = match state.get(&path) {
+        Some(Value::Array(got)) => got,
+        _ => Vec::new(),
+    };
     let available: Vec<_> = season
         .milestones()
         .filter(|(key, need, _)| *need <= point && milestone_id.is_none_or(|id| id == *key))

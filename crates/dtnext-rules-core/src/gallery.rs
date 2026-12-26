@@ -19,27 +19,28 @@ pub fn flag(value: &Value) -> Option<bool> {
 }
 
 pub fn initialize(state: &mut PlayerState) -> RuleResult {
-    let defaults = json!({
-        "firstRewards": false, "leafMap": {}, "magazineSquad": [],
-        "collectionRewards": {}, "stickerMap": {}, "offlineList": {},
-    });
-    let Some(mut gallery) = state.get(&["gallery"]) else {
-        state.set_value(&["gallery"], defaults)?;
-        return Ok(());
-    };
-    let object = gallery.as_object_mut().or_internal("gallery 存档必须是对象")?;
-    for (name, value) in defaults.as_object().expect("literal object") {
-        object.entry(name.clone()).or_insert_with(|| value.clone());
+    const KEYS: [&str; 6] = ["firstRewards", "leafMap", "magazineSquad", "collectionRewards", "stickerMap", "offlineList"];
+    let mut missing = Vec::new();
+    for key in KEYS {
+        let Some(row) = state.object_row(&["gallery", key]) else {
+            missing.push(key);
+            continue;
+        };
+        let valid = match key {
+            "firstRewards" => row.as_bool().is_some() || matches!(row.as_i64(), Some(0 | 1)),
+            "magazineSquad" => row.is_array(),
+            _ => row.is_object(),
+        };
+        RuleError::internal_if(!valid, "gallery 存档字段形状无效")?;
     }
-    if object.get("firstRewards").and_then(flag).is_none()
-        || !object.get("magazineSquad").is_some_and(Value::is_array)
-        || ["leafMap", "collectionRewards", "stickerMap", "offlineList"]
-            .iter()
-            .any(|name| !object.get(*name).is_some_and(Value::is_object))
-    {
-        return Err(RuleError::internal("gallery 存档字段形状无效"));
+    for key in missing {
+        let default = match key {
+            "firstRewards" => Value::Bool(false),
+            "magazineSquad" => json!([]),
+            _ => json!({}),
+        };
+        state.set_value_with_delta_root(&["gallery"], &[key], default)?;
     }
-    state.set_value(&["gallery"], gallery)?;
     Ok(())
 }
 

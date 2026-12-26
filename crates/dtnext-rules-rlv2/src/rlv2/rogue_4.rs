@@ -78,15 +78,14 @@ pub(in crate::rlv2) mod battle_start {
 }
 
 pub(in crate::rlv2) mod battle_finish {
-    use crate::rlv2::battle::rewards::{RewardRequest, RewardRules};
+    use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{content::RogueTables, rogue_4::{challenge, era, mechanics, relics, rescue, story}};
 
     pub(in crate::rlv2) struct Rogue4;
     impl FinishRules for Rogue4 {
         fn describe(&self, state: &mut PlayerState, _pkg: &Package, b: &FinishInput<'_>) -> RuleResult<Verdict> {
-            let ending = state.get(&["rlv2", "current"])
-                .and_then(|current| story::stage_ending(&current, b.zone, b.stage)).map(str::to_owned);
+            let ending = story::stage_ending(&relic_context(state), b.zone, b.stage).map(str::to_owned);
             let terminal_defeat = b.stage == rescue::TERMINAL_STAGE
                 && state.get(&["rlv2", "current", "map", "zones", &b.zone.to_string(), "id"]).is_some_and(|zone| zone == rescue::TERMINAL_ZONE);
             let mut verdict = Verdict { final_battle: terminal_defeat || ending.is_some(), ending, terminal_defeat, ..Verdict::default() };
@@ -130,47 +129,6 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok(0)
         }
-        fn experience(&self, p: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _perfect: bool) -> RuleResult<Experience> {
-            let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            let inspiration_node = if p.battle.outcome.played_out() { p.battle.kind } else { 0 };
-            let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &current, inspiration_node)];
-            bonuses.extend(relics::battle_exp_bonus(p.pkg, &current));
-            Ok(Experience { base: Some(mechanics::battle_exp(p.battle.stage)), bonuses })
-        }
-        fn record_gain(&self, p: &mut BattlePhase<'_, '_, '_>, property: &Value, _earn: &Value, before: i64) -> RuleResult {
-            track_level_ups(p.state, property, before);
-            Ok(())
-        }
-        fn reward_effects(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution, detail: &Record<'_>, _earn: &mut Value, before: i64, perfect: bool) -> RuleResult<RewardExtras> {
-            let b = p.battle;
-            let mut current = mechanics::current(p.state)?;
-            let level = p.player["property"]["level"].as_i64().unwrap_or(before);
-            let battle_id = b.snapshot["battleId"].str_or_empty();
-            let draw = r.verdict.special.is_draw(b.outcome);
-            let groups = if r.victory || draw {
-                let bonus = if perfect && !draw {
-                    use crate::rlv2::development::effects::{self, Effect};
-                    effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
-                } else { 0 };
-                mechanics::battle_rewards(p.pkg, &current, b.now, battle_id, b.kind, b.outcome, draw, perfect, bonus)?
-            } else { Vec::new() };
-            relics::battle_finished(p.state, p.pkg, detail, &mut current, p.player, b.stage, b.kind, r.victory, perfect, b.outcome, before, level, b.now)?;
-            mechanics::finish_battle(p.pkg, &mut current, before, level);
-            // This is the continuing reward path, including a played-out rescued defeat.
-            if b.outcome.played_out() {
-                era::extend(&mut current, b.outcome.rogue_4().map_or(0, |f| f.maze_exits));
-            }
-            if r.victory {
-                if b.outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
-                    p.pushes.extend(era::start_prosperity(p.state, p.pkg, &mut current, b.now)?);
-                }
-                p.pushes.extend(story::battle_story(p.state, p.pkg, &mut current, detail, p.player, b.stage, b.outcome, b.now)?);
-            }
-            for section in ["inventory", "module", "troop", "buff", "map"] {
-                if !current[section].is_null() { p.state.set_value(&["rlv2", "current", section], current[section].take())?; }
-            }
-            Ok(RewardExtras { groups, ..RewardExtras::default() })
-        }
         fn summary_mission(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult<bool> {
             if p.state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("CHALLENGE") {
                 // The current final encounter supplies the ending; the previous brief is stale.
@@ -195,14 +153,47 @@ pub(in crate::rlv2) mod battle_finish {
     }
 
     impl RewardRules for Rogue4 {
-        fn won(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> {
-            let mut groups = p.extras.groups;
-            let b = p.battle;
-            crate::rlv2::battle_reward::append_recruit_ticket_rewards(
-                p.state, p.pkg, p.detail, b.theme, b.now, b.snapshot["battleId"].str_or_empty(), &mut groups,
-            )?;
-            Ok(groups)
+        fn experience(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> {
+            let inspiration_node = if p.battle.outcome.played_out() { p.battle.kind } else { 0 };
+            let mut bonuses = vec![mechanics::battle_exp_bonus(p.state, p.pkg, &p.current, inspiration_node)];
+            bonuses.extend(relics::battle_exp_bonus(p.pkg, &p.current));
+            Ok(Experience { base: Some(mechanics::battle_exp(p.battle.stage)), bonuses })
         }
-        fn drawn(&self, p: RewardRequest<'_, '_, '_>) -> RuleResult<Vec<Value>> { Ok(p.extras.groups) }
+        fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, _earn: &Value) -> RuleResult {
+            track_level_ups(p.state, property, p.before_level);
+            Ok(())
+        }
+        fn reward_effects(&self, p: &mut RewardPhase<'_, '_, '_>, _earn: &mut Value) -> RuleResult {
+            let b = p.battle;
+            let before = p.before_level;
+            let level = p.player["property"]["level"].as_i64().unwrap_or(before);
+            let battle_id = b.snapshot["battleId"].str_or_empty();
+            let draw = p.result.verdict.special.is_draw(b.outcome);
+            p.groups = if p.result.victory || draw {
+                let bonus = if p.perfect && !draw {
+                    use crate::rlv2::development::effects::{self, Effect};
+                    effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
+                } else { 0 };
+                mechanics::battle_rewards(p.pkg, &p.current, b.now, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
+            } else { Vec::new() };
+            relics::battle_finished(p.state, p.pkg, p.detail, &mut p.current, p.player, b.stage, b.kind, p.result.victory, p.perfect, b.outcome, before, level, b.now)?;
+            mechanics::finish_battle(p.pkg, &mut p.current, before, level);
+            // This is the continuing reward path, including a played-out rescued defeat.
+            if b.outcome.played_out() {
+                era::extend(&mut p.current, b.outcome.rogue_4().map_or(0, |f| f.maze_exits));
+            }
+            if p.result.victory {
+                if b.outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
+                    p.pushes.extend(era::start_prosperity(p.state, p.pkg, &mut p.current, b.now)?);
+                }
+                p.pushes.extend(story::battle_story(p.state, p.pkg, &mut p.current, p.detail, p.player, b.stage, b.outcome, b.now)?);
+            }
+            for section in ["inventory", "module", "troop", "buff", "map"] {
+                if !p.current[section].is_null() {
+                    p.state.save_part(section, &p.current[section])?;
+                }
+            }
+            Ok(())
+        }
     }
 }

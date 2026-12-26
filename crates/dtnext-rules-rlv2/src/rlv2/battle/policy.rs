@@ -88,6 +88,20 @@ pub(in crate::rlv2) mod finish {
     use crate::rlv2::rogue_6::battle_finish as rogue_6;
     pub(in crate::rlv2) use {rogue_1::Rogue1, rogue_2::Rogue2, rogue_3::Rogue3, rogue_4::Rogue4, rogue_5::Rogue5, rogue_6::Rogue6};
 
+    pub(in crate::rlv2) fn relic_context(state: &mut PlayerState) -> Value {
+        let mut current = Value::Null;
+        current["game"] = state.run_part("game").unwrap_or_default();
+        current["inventory"]["relic"] = state.get(&["rlv2", "current", "inventory", "relic"]).unwrap_or_default();
+        current
+    }
+
+    pub(in crate::rlv2) fn save_inventory_relics(state: &mut PlayerState, current: &Value) -> RuleResult {
+        state.set_value_with_delta_root(
+            &["rlv2", "current", "inventory"], &["relic"], &current["inventory"]["relic"],
+        )?;
+        Ok(())
+    }
+
     #[derive(Clone, Copy, Default, PartialEq, Eq)]
     pub(in crate::rlv2) enum Encounter {
         #[default]
@@ -169,6 +183,22 @@ pub(in crate::rlv2) mod finish {
     }
 
     impl BattlePhase<'_, '_, '_> {
+        pub fn apply_failure_protection(&mut self, result: &mut Resolution, exclude_leaders: bool) -> RuleResult {
+            use crate::rlv2::{battle::setup::FailureProtection, content::RogueTables};
+            let b = self.battle;
+            if result.victory || result.protected || result.verdict.final_battle || !b.outcome.played_out() {
+                return Ok(());
+            }
+            if let Some(detail) = self.pkg.rogue_detail(b.theme) {
+                let current = relic_context(self.state);
+                if let Some(effect) = FailureProtection::at(self.pkg, &detail, &current, b.theme, b.stage, b.node, exclude_leaders) {
+                    result.hp_gain = result.hp_gain.saturating_add(effect.consume(self.state, self.player)?);
+                    result.protected = true;
+                }
+            }
+            Ok(())
+        }
+
         pub fn discard_shop_loot(&mut self) {
             if matches!(self.battle.kind, EV_BATTLE_SHOP | EV_SHOP) {
                 if let Some(pending) = self.player["pending"].as_array_mut() {
@@ -244,13 +274,6 @@ pub(in crate::rlv2) mod finish {
         }
     }
 
-    #[derive(Default)]
-    pub(in crate::rlv2) struct RewardExtras {
-        pub groups: Vec<Value>,
-        pub currency: i64,
-        pub loot: (i64, i64),
-    }
-
     pub(in crate::rlv2) trait FinishRules: Sync {
         fn describe(&self, _state: &mut PlayerState, _pkg: &Package, _b: &FinishInput<'_>) -> RuleResult<Verdict> { Ok(Verdict::default()) }
         fn early_damage(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &mut Resolution) -> RuleResult { Ok(()) }
@@ -262,13 +285,6 @@ pub(in crate::rlv2) mod finish {
         fn owns_defeat_shop_cleanup(&self) -> bool { false }
 
         fn prepare_award(&self, _b: &FinishInput<'_>, _r: &mut Resolution) -> RuleResult { Ok(()) }
-        fn level_rows(&self, _state: &mut PlayerState, detail: &Record<'_>) -> Vec<LevelRow> { super::super::player_level_table(detail) }
-        fn draws_earn_experience(&self) -> bool { false }
-        fn experience(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _perfect: bool) -> RuleResult<Experience> { Ok(Experience::default()) }
-        fn record_gain(&self, _phase: &mut BattlePhase<'_, '_, '_>, _property: &Value, _earn: &Value, _before: i64) -> RuleResult { Ok(()) }
-        fn apply_gain(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _property: &mut Value, _earn: &mut Value, _perfect: bool) -> RuleResult { Ok(()) }
-        fn reward_effects(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &Resolution, _detail: &Record<'_>, _earn: &mut Value, _before: i64, _perfect: bool) -> RuleResult<RewardExtras> { Ok(RewardExtras::default()) }
-        fn reward_currency(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &Resolution) -> i64 { 0 }
         fn record_trace(&self) -> bool { true }
         fn reward_ready(&self, _phase: &mut BattlePhase<'_, '_, '_>) {}
         fn ending_verified(&self, _phase: &mut BattlePhase<'_, '_, '_>, _ending: &str) -> RuleResult { Ok(()) }

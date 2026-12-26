@@ -46,12 +46,12 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     if !pending(state) {
         return Ok(());
     }
-    // A client that already played through a different entry must not be reset.
-    let stages = state.get(&["dungeon", "stages"]).unwrap_or_default();
-    let progressed = stages.object_entries().any(|(_, stage)| {
-        ["state", "startTimes", "completeTimes"]
-            .iter()
-            .any(|key| stage[*key].as_i64().is_some_and(|value| value > 0))
+    // 玩家已从其他入口推进过关卡时，保留现有进度。
+    let progressed = state.object_rows(&["dungeon", "stages"]).is_some_and(|mut stages| {
+        stages.any(|(_, stage)| {
+            ["state", "startTimes", "completeTimes"].iter()
+                .any(|key| stage.get_i64_or_zero(key) > 0)
+        })
     });
     if progressed
         || state.get_i64(&["status", "level"]) != Some(1)
