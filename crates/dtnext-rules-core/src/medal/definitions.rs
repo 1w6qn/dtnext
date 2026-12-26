@@ -1,5 +1,8 @@
-use crate::some_or;
+mod editions;
+
 use super::*;
+use crate::some_or;
+use editions::MedalEditions;
 
 pub struct StageList {
     pub ids: Vec<String>,
@@ -9,15 +12,23 @@ pub struct StageList {
 
 impl StageList {
     pub fn parse(pkg: &Package, raw: &str) -> Self {
-        let ids: Vec<_> = raw.split(';')
+        let ids: Vec<_> = raw
+            .split(';')
             .filter(|id| !id.trim().is_empty())
             .map(str::to_owned)
             .collect();
-        let halfidle = ids.iter().all(|id| crate::activity::halfidle_stage_belongs(id));
-        let activity_owned = !halfidle && ids.iter().any(|id| {
-            stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some()
-        });
-        Self { ids, halfidle, activity_owned }
+        let halfidle = ids
+            .iter()
+            .all(|id| crate::activity::halfidle_stage_belongs(id));
+        let activity_owned = !halfidle
+            && ids
+                .iter()
+                .any(|id| stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some());
+        Self {
+            ids,
+            halfidle,
+            activity_owned,
+        }
     }
 }
 
@@ -25,7 +36,8 @@ pub fn story_ids(pkg: &Package, group: &str) -> Option<HashSet<String>> {
     let review = pkg.record("story_review_table", "StoryReviews", group)?;
     let stories = review.list("InfoUnlockDatas")?;
     Some(
-        stories.records()
+        stories
+            .records()
             .filter_map(|story| story.str("StoryId"))
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
@@ -89,6 +101,57 @@ pub struct MedalDef {
     pub has_reward_group: bool,
 }
 
+impl MedalDef {
+    fn from_record(
+        package: &Package,
+        id: &str,
+        record: Record<'_>,
+        editions: &MedalEditions,
+        roster_count: &mut usize,
+    ) -> Self {
+        let mut params = str_list(&record, "UnlockParam");
+        let template = record.str("Template").unwrap_or("");
+        editions.apply_params(package, id, template, &mut params);
+
+        let stages = match (template, params.get(1)) {
+            ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
+            _ => None,
+        };
+        let roster_slot = allocate_roster_slot(template, roster_count);
+        let story_ids = match (template, params.first()) {
+            ("UnlockStoryGroup", Some(group)) => story_ids(package, group).map(Box::new),
+            _ => None,
+        };
+        Self {
+            activity: MedalActivity::of(id),
+            roster_slot,
+            counter_key: counter_key(template, &params),
+            stages,
+            story_ids,
+            id: id.to_owned(),
+            template: template.to_owned(),
+            params,
+            pre: str_list(&record, "PreMedalIdList"),
+            has_reward_group: record
+                .list("MedalRewardGroup")
+                .is_some_and(|groups| groups.len() > 0),
+        }
+    }
+}
+
+// 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
+fn allocate_roster_slot(template: &str, count: &mut usize) -> Option<usize> {
+    match template {
+        "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount" | "CharEvolvePhase"
+        | "CharPotential" | "CharSkillCount" | "CharSkillSpecCount" | "CharFavorCount" => {
+            let slot = *count;
+            *count += 1;
+            Some(slot)
+        }
+        _ => None,
+    }
+}
+
 pub struct MedalDefs {
     pub roster_count: usize,
     pub rows: Vec<MedalDef>,
@@ -106,6 +169,34 @@ pub enum SavedMedal {
 }
 
 impl MedalDefs {
+    fn build(package: &Package, editions: &MedalEditions) -> Self {
+        let mut rows = Vec::new();
+        let mut roster_count = 0;
+        for (id, record) in package.records(MEDAL_TABLE, MEDAL_CONTAINER) {
+            rows.push(MedalDef::from_record(
+                package,
+                id,
+                record,
+                editions,
+                &mut roster_count,
+            ));
+        }
+        let baseline_keys =
+            baseline_keys(&rows, &activity_consumption::Targets::for_package(package));
+        Self {
+            roster_count,
+            tower_levels: load_tower_levels(package),
+            crisis_perm_maps: crisis_v2_permanent_maps(&rows),
+            positions: rows
+                .iter()
+                .enumerate()
+                .map(|(i, def)| (def.id.clone(), i))
+                .collect(),
+            rows,
+            baseline_keys,
+        }
+    }
+
     pub fn saved_entries(&self, state: &mut PlayerState) -> Vec<SavedMedal> {
         // 重复定义会在同一轮观察先前的写入，保留逐条读取。
         if self.positions.len() != self.rows.len() {
@@ -136,155 +227,22 @@ impl std::ops::Deref for MedalDefs {
     }
 }
 
-type MedalDefsKey = (bool, bool, Option<&'static str>, bool, bool, bool, bool);
-
-type MedalCache = Mutex<Option<(MedalDefsKey, Arc<MedalDefs>)>>;
+type MedalCache = Mutex<Option<(MedalEditions, Arc<MedalDefs>)>>;
 
 pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
-    let original_casimir =
-        crate::activity::act13d5::edition_at(package, now, true) == Some(crate::activity::act13d5::ORIGINAL);
-    let original_lone_trail =
-        crate::activity::act25side::edition_at(package, now, true) == Some(crate::activity::act25side::ORIGINAL);
-    let firework_edition = crate::activity::act38side::edition_at(package, now, true);
-    let original_gunsmith = crate::activity::act42side::edition_at(package, now, true)
-        == Some(crate::activity::act42side::ORIGINAL);
-    let original_ruin =
-        crate::activity::act44side::active_id(package, now, true) == Some(crate::activity::act44side::ORIGINAL);
-    let original_snow =
-        crate::activity::act46side::edition_at(package, now, true) == Some(crate::activity::act46side::ORIGINAL);
-    let original_taichi = crate::activity::act9d0::rewarding(package, "act16d5", now);
-    let key = (
-        original_casimir,
-        original_lone_trail,
-        firework_edition,
-        original_gunsmith,
-        original_ruin,
-        original_snow,
-        original_taichi,
-    );
+    let editions = MedalEditions::at(package, now);
     let cache = package.cached_projection(MedalCache::default);
     if let Ok(guard) = cache.lock() {
-        if let Some((cached, defs)) = guard.as_ref() {
-            if *cached == key {
-                return Arc::clone(defs);
-            }
+        if let Some((_, defs)) = guard.as_ref().filter(|(key, _)| key == &editions) {
+            return Arc::clone(defs);
         }
     }
-    let mut defs = Vec::new();
-    let mut roster_count = 0;
-    for (id, rec) in package.records(MEDAL_TABLE, MEDAL_CONTAINER) {
-        let mut params = str_list(&rec, "UnlockParam");
-        let template = rec.str("Template").unwrap_or("");
-        if original_casimir && template != "ActivityCoinCost" {
-            crate::activity::act13d5::original_medal_params(id, &mut params);
-        }
-        if original_lone_trail {
-            lone_trail_original_params(package, id, &mut params);
-        }
-        if let Some(edition) = firework_edition {
-            act38side::edition_params(package, edition, id, &mut params);
-        }
-        if original_gunsmith {
-            gunsmith_original_params(package, id, &mut params);
-        }
-        if original_ruin {
-            act44side::original_params(package, id, &mut params);
-        }
-        if original_snow {
-            act46side::original_params(package, id, &mut params);
-        }
-        if original_taichi && id == "medal_activity_16d5_02" {
-            params = vec!["act16d5".into(), "300".into()];
-        }
-        let stages = match (template, params.get(1)) {
-            ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
-            _ => None,
-        };
-        // 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
-        let roster_slot = match template {
-            "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount"
-            | "CharEvolvePhase" | "CharPotential" | "CharSkillCount"
-            | "CharSkillSpecCount" | "CharFavorCount" => {
-                let slot = roster_count;
-                roster_count += 1;
-                Some(slot)
-            }
-            _ => None,
-        };
-        defs.push(MedalDef {
-            activity: MedalActivity::of(id),
-            roster_slot,
-            id: id.to_owned(),
-            stages,
-            story_ids: if template == "UnlockStoryGroup" {
-                params.first().and_then(|group| story_ids(package, group)).map(Box::new)
-            } else {
-                None
-            },
-            counter_key: counter_key(template, &params),
-            template: template.to_string(),
-            params,
-            pre: str_list(&rec, "PreMedalIdList"),
-            has_reward_group: rec
-                .list("MedalRewardGroup").is_some_and(|groups| groups.len() > 0),
-        });
-    }
-    let baseline_keys = baseline_keys(&defs, &activity_consumption::Targets::for_package(package));
-    let defs = Arc::new(MedalDefs {
-        roster_count,
-        tower_levels: load_tower_levels(package),
-        crisis_perm_maps: crisis_v2_permanent_maps(&defs),
-        positions: defs.iter().enumerate().map(|(i, def)| (def.id.clone(), i)).collect(),
-        rows: defs,
-        baseline_keys,
-    });
+
+    let defs = Arc::new(MedalDefs::build(package, &editions));
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((key, Arc::clone(&defs)));
+        *guard = Some((editions, Arc::clone(&defs)));
     }
     defs
-}
-
-fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>) {
-    use crate::activity::act25side::ORIGINAL;
-
-    match id {
-        "medal_activity_25side_02" => {
-            if let Some(end) = edition_params::reward_deadline(pkg, ORIGINAL) {
-                if let Some(deadline) = params.get_mut(1) {
-                    *deadline = end;
-                }
-            }
-        }
-        "medal_activity_25side_05" => {
-            if let Some(ids) = params.first_mut() {
-                *ids = ids.replace("25sreActivity_", "25sideActivity_");
-            }
-        }
-        "medal_activity_25side_07" => {
-            if let Some(edition) = params.first_mut() {
-                *edition = ORIGINAL.into();
-            }
-        }
-        _ => {}
-    }
-}
-
-fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
-    use crate::activity::act42side::{ORIGINAL, schedule};
-    match (id, params) {
-        ("medal_activity_42side_02", [_, deadline, ..]) => {
-            if let Some(window) = schedule(pkg, ORIGINAL) {
-                *deadline = window.reward_end.to_string();
-            }
-        }
-        ("medal_activity_42side_05", [missions, ..]) => {
-            *missions = missions.replace("42sreActivity_", "42sideActivity_");
-        }
-        ("medal_activity_42side_06" | "medal_activity_42side_10" | "medal_activity_42side_105", [edition, ..]) => {
-            *edition = ORIGINAL.to_owned();
-        }
-        _ => {}
-    }
 }
 
 /// pack_ 和 reward_ 节点只出现在主测试地，可用其前缀辨认地图。
@@ -314,7 +272,10 @@ fn load_tower_levels(pkg: &Package) -> HashMap<String, (i64, i64)> {
     let mut out = HashMap::new();
     let tower_ids = some_or!(pkg.keys(TOWER_TABLE, TOWER_CONTAINER), return out);
     for tower_id in tower_ids {
-        let record = some_or!(pkg.record(TOWER_TABLE, TOWER_CONTAINER, &tower_id), continue);
+        let record = some_or!(
+            pkg.record(TOWER_TABLE, TOWER_CONTAINER, &tower_id),
+            continue
+        );
         let normal = record
             .list("Levels")
             .map(|list| list.len() as i64)
