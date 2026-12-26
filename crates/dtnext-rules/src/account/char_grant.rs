@@ -1,7 +1,7 @@
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
 use dtnext_rules_core::character::{
-    char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
+    char_key, char_row, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_rules_core::prelude::*;
@@ -98,12 +98,10 @@ fn create_char(
 }
 
 fn resolve_inst_id(state: &mut PlayerState, char_id: &str, dex_inst: i64) -> RuleResult<i64> {
-    let matched = char_object(state, dex_inst)
-        .as_ref()
-        .and_then(char_id_of)
-        .as_deref()
-        == Some(char_id);
-    if matched {
+    let matches = |state: &mut PlayerState, inst| {
+        char_row(state, inst).and_then(|row| row.get_str("charId")).as_deref() == Some(char_id)
+    };
+    if matches(state, dex_inst) {
         return Ok(dex_inst);
     }
     let keys = some_or!(state.object_keys(&["troop", "chars"]), return Ok(dex_inst));
@@ -111,12 +109,7 @@ fn resolve_inst_id(state: &mut PlayerState, char_id: &str, dex_inst: i64) -> Rul
         let Ok(inst) = raw_key.parse::<i64>() else {
             continue;
         };
-        let matched = char_object(state, inst)
-            .as_ref()
-            .and_then(char_id_of)
-            .as_deref()
-            == Some(char_id);
-        if matched {
+        if matches(state, inst) {
             state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst)?;
             return Ok(inst);
         }
@@ -315,10 +308,7 @@ fn grant_char_inner(
             credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
         if let Some(max_potential) = max_potential {
-            let current_rank = char_object(state, inst_id)
-                .as_ref()
-                .and_then(|char| char_i64(char, "potentialRank"))
-                .unwrap_or(0);
+            let current_rank = state.get_i64_or_zero(&["troop", "chars", &char_key(inst_id), "potentialRank"]);
             if current_rank < max_potential {
                 let next = current_rank + 1;
                 potent = Some(CharPotent {

@@ -293,9 +293,7 @@ pub(super) mod elapsed {
                         trainee["charInstId"].as_i64(),
                         trainee["targetSkill"].as_i64(),
                     ) {
-                        if let Some(at) = crate::specialization::read_skill(state, inst, skill)
-                            .and_then(|skill| skill["completeUpgradeTime"].as_i64())
-                        {
+                        if let Some(at) = crate::specialization::training_deadline(state, inst, skill) {
                             include(at);
                         }
                     }

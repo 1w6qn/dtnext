@@ -4,6 +4,7 @@ mod references;
 
 use std::sync::OnceLock;
 use anyhow::{bail, Context, Result};
+use dtnext_rules_core::character::{clear_skill_training, ProfileRef, ProfileSlot};
 use dtnext_rules_core::prelude::*;
 use dtnext_state::{STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
 
@@ -232,6 +233,13 @@ fn repair_birthday(status: &mut Map<String, Value>) {
 }
 
 fn repair_completed_training(root: &mut Map<String, Value>) {
+    struct CompletedTraining {
+        slot: String,
+        inst: String,
+        profile: ProfileSlot<String>,
+        skill: usize,
+    }
+
     let rooms = some_or!(root["building"].pointer("/rooms/TRAINING").and_then(Value::as_object), return);
     let candidates: Vec<_> = rooms.iter().filter_map(|(slot, room)| {
         let trainee = &room["trainee"];
@@ -241,20 +249,18 @@ fn repair_completed_training(root: &mut Map<String, Value>) {
         let inst = trainee["charInstId"].as_i64().filter(|id| *id > 0)?.to_string();
         let skill = usize::try_from(trainee["targetSkill"].as_i64()?).ok()?;
         let character = root["troop"]["chars"][&inst].as_object()?;
-        let (_, template, profile) = dtnext_rules_core::character::active_profile(character)?;
-        let level = profile.get("skills")?.get(skill)?.get("specializeLevel")?.as_i64()?;
-        (level == 3).then(|| (slot.clone(), inst, template, skill))
+        let profile = ProfileRef::active(character)?;
+        let level = profile.skills()?.get(skill)?.field_i64("specializeLevel")?;
+        (level == 3).then(|| CompletedTraining {
+            slot: slot.clone(), inst, profile: profile.slot.to_owned_slot(), skill,
+        })
     }).collect();
-    for (slot, inst, template, skill_index) in candidates {
-        let Some(troop) = root.get_mut("troop") else { continue };
-        let character = &mut troop["chars"][&inst];
-        let profile = match template {
-            Some(template) => &mut character["tmpl"][&template],
-            None => character,
+    for CompletedTraining { slot, inst, profile, skill } in candidates {
+        let Some(operator) = root.get_mut("troop").and_then(|troop| troop["chars"][&inst].as_object_mut()) else {
+            continue;
         };
-        let skill = &mut profile["skills"][skill_index];
-        skill["state"] = json!(0);
-        skill["completeUpgradeTime"] = json!(-1);
+        let Some(data) = profile.data_mut(operator) else { continue };
+        clear_skill_training(&mut data["skills"][skill]);
 
         let room = &mut root.get_mut("building").unwrap()["rooms"]["TRAINING"][&slot];
         room["trainee"]["state"] = json!(3);

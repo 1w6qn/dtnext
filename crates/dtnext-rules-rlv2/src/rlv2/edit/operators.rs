@@ -1,37 +1,37 @@
 use super::*;
 use crate::rlv2::{common, mercenary, recruit, rogue_4_mechanics, starting_character};
 use dtnext_rules_core::character::{
-    self, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    self, ProfileRef, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use std::collections::BTreeSet;
 
-fn recruitable<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
-    let row = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
-    (id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true)).then_some(row)
+fn recruitable(id: &str, row: &Record<'_>) -> bool {
+    id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true)
 }
 
 pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> Value {
-    let roster = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned: BTreeSet<_> = roster.object_values().filter_map(|op| op["charId"].as_str()).collect();
+    let owned: BTreeSet<_> = state.object_rows(&["troop", "chars"]).into_iter().flatten()
+        .filter_map(|(_, op)| op.get_str("charId")).collect();
     let mut rows = Map::new();
-    for id in pkg.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default() {
-        let Some(row) = recruitable(pkg, &id) else { continue };
+    for (id, row) in pkg.records(CHARACTER_TABLE, CHARS_CONTAINER) {
+        if !recruitable(id, &row) { continue }
         let Some(phases) = row.list("Phases") else { continue };
-        rows.insert(id.clone(), json!({
-            "name": row.nonempty_str("Name").unwrap_or(&id),
-            "owned": owned.contains(id.as_str()),
+        rows.insert(id.to_owned(), json!({
+            "name": row.nonempty_str("Name").unwrap_or(id),
+            "owned": owned.contains(id),
             "phase": phases.len().saturating_sub(1),
         }));
     }
-    if let Some(chars) = state.get(&["rlv2", "current", "troop", "chars"]) {
-        for op in chars.object_values() {
-            let Some(id) = op["charId"].as_str() else { continue };
-            let Some((_, _, profile)) = op.as_object().and_then(character::active_profile_ref) else { continue };
+    if let Some(chars) = state.object_rows(&["rlv2", "current", "troop", "chars"]) {
+        for (_, op) in chars {
+            let Some(profile) = ProfileRow::active(op) else { continue };
+            let id = profile.base_id.as_ref();
             let Some(row) = rows.get_mut(id) else { continue };
             if let Some(definition) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id) {
-                row["skillCap"] = json!(skill_cap(&definition, op["evolvePhase"].i64_or_zero(), op["level"].i64_or_zero()));
+                row["skillCap"] = json!(skill_cap(&definition,
+                    op.get_i64("evolvePhase").unwrap_or(0), op.get_i64("level").unwrap_or(0)));
             }
-            for skill in profile.field_array("skills").into_iter().flatten() {
+            for skill in profile.skills().into_iter().flatten() {
                 let Some(key) = skill["skillId"].as_str() else { continue };
                 if let Some(name) = pkg.record("skill_table", "Skills", key)
                     .and_then(|s| s.list("Levels")?.table(0)?.nonempty_str("Name"))
@@ -46,7 +46,8 @@ pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> V
 
 fn add(state: &mut PlayerState, pkg: &Package, current: &Value, action: &Value) -> RuleResult {
     let id = action["charId"].as_str().or_bad_request("请选择干员")?;
-    let row = recruitable(pkg, id).or_bad_request("找不到可招募的干员")?;
+    let row = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+        .filter(|row| recruitable(id, row)).or_bad_request("找不到可招募的干员")?;
     RuleError::reject_if(mercenary::in_troop(current, id, false), "该干员已在本局队伍中")?;
     let chars = current["troop"]["chars"].as_object().or_bad_request("本局尚无队伍")?;
     let inst = recruit::next_troop_inst(state, chars)?;
@@ -150,29 +151,26 @@ fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target
         return Ok(());
     }
     let index = action["index"].as_u64().or_bad_request("请选择技能")? as usize;
-    let (form, template, profile) = op.as_object().and_then(character::active_profile_ref)
+    let profile = op.as_object().and_then(ProfileRef::active)
         .or_bad_request("干员当前形态无效")?;
-    let selected = profile.field_array("skills").and_then(|rows| rows.get(index))
+    let selected = profile.skills().and_then(|rows| rows.get(index))
         .filter(|s| s["unlock"] == 1 || s["unlock"] == true).or_bad_request("技能尚未解锁")?;
     let mastery = action["op"] == "mastery";
     if mastery {
-        let definition = if op["charId"] == form { *row } else {
-            pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, form).or_bad_request("缺少升变资料")?
+        let definition = if profile.base_id == profile.id() { *row } else {
+            pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, profile.id()).or_bad_request("缺少升变资料")?
         };
         let max = definition.records("Skills").find(|s| s.str("SkillId") == selected["skillId"].as_str())
             .and_then(|s| s.list("SpecializeLevelUpData")).map_or(0, |list| list.len() as i64);
         RuleError::reject_if(!(0..=max).contains(&target), "该技能不支持此专精等级")?;
         RuleError::reject_if(target > 0 && (phase < 2 || op["mainSkillLvl"] != cap), "专精需要精二及满级技能")?;
     }
-    let template = template.map(str::to_owned);
-    let profile = match template {
-        Some(key) => &mut op["tmpl"][key],
-        None => op,
-    };
+    let slot = profile.slot.to_owned_slot();
+    let profile = op.as_object_mut().and_then(|op| slot.data_mut(op)).or_bad_request("干员当前形态无效")?;
     if mastery {
         profile["skills"][index]["specializeLevel"] = json!(target);
     } else {
-        profile["defaultSkillIndex"] = json!(index);
+        profile.insert("defaultSkillIndex".into(), json!(index));
     }
     Ok(())
 }

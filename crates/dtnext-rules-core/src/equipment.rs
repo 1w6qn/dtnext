@@ -35,10 +35,18 @@ pub fn lookup<'a>(package: &'a Package, id: &str) -> Option<(EquipInfo<'a>, Reco
 }
 
 pub fn char_equips<'a>(package: &'a Package, char_id: &str) -> Vec<EquipInfo<'a>> {
+    equip_records(package, char_id).map(|(info, _)| info).collect()
+}
+
+pub fn equip_records<'a, 'b>(
+    package: &'a Package, char_id: &'b str,
+) -> impl Iterator<Item = (EquipInfo<'a>, Record<'a>)> + 'b
+where
+    'a: 'b,
+{
     package.records(TABLE, EQUIPS)
-        .filter_map(|(id, row)| {
+        .filter_map(move |(id, row)| {
             let owner = row.str("CharId").filter(|owner| *owner == char_id)?;
-            Some(EquipInfo::from_record(id.to_owned(), owner, row))
+            Some((EquipInfo::from_record(id.to_owned(), owner, row), row))
         })
-        .collect()
 }

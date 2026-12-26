@@ -3,7 +3,7 @@
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    char_row, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_rules_core::prelude::*;
@@ -385,29 +385,20 @@ fn training_target(
             "charInstId",
         ])
         .filter(|inst| members.contains(inst))?;
-    let char = dtnext_rules_core::character::char_object(state, trainee)?;
-    let (char_id, _, profile) = dtnext_rules_core::character::active_profile(&char)?;
+    let target = state.get_i64(&crate::specialization::seat_path(slot, "trainee", "targetSkill"))
+        .and_then(|index| usize::try_from(index).ok());
+    let profile = ProfileRow::active(char_row(state, trainee)?)?;
     let record = package
-        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id));
+        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, profile.id())
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, profile.id()));
     let profession = record
         .and_then(|row| dtnext_rules_core::character::record_profession(package, &row))
         .map(str::to_owned);
     let branch = record
         .and_then(|record| record.str("SubProfessionId"))
         .and_then(|id| sub_profession_name(package, id));
-    let specialization_level = state
-        .get_i64(&[
-            "building",
-            "rooms",
-            "TRAINING",
-            slot,
-            "trainee",
-            "targetSkill",
-        ])
-        .and_then(|skill| usize::try_from(skill).ok())
-        .and_then(|skill| profile.get("skills")?.as_array()?.get(skill))
-        .and_then(|skill| skill.get("specializeLevel")?.as_i64())
+    let specialization_level = target
+        .and_then(|index| profile.skills()?.get(index)?.field_i64("specializeLevel"))
         .filter(|level| (0..3).contains(level))
         .map(|level| level + 1);
     Some(TrainingTarget {

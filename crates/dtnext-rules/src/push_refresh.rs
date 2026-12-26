@@ -191,14 +191,15 @@ fn collect_unlocks(
         }
     }
     if let Some(package) = package.filter(|_| changed("dungeon") || changed("troop")) {
-        for (inst, char_id, template, changed) in
-            crate::char_ops::eligible_template_notices(state, package)
-        {
-            let key = format!("{inst}:{template}");
+        for notice in crate::char_ops::eligible_template_notices(state, package) {
+            let key = format!("{}:{}", notice.inst, notice.template);
             if !seen.take("templates", [key]).is_empty() {
                 out.push(message(
                     "unlockCharTemplate",
-                    json!({"instId":inst,"charId":char_id,"templateId":template,"changed":changed}),
+                    json!({
+                        "instId": notice.inst, "charId": notice.char_id,
+                        "templateId": notice.template, "changed": notice.changed,
+                    }),
                 ));
             }
         }

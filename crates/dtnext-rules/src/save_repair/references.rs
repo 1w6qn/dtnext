@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, SKIN_TABLE, SKINS_CONTAINER as SKINS,
-    CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    ProfileRef, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
@@ -99,37 +99,22 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         {
             continue;
         }
-        let (target, _, profile) = some_or!(dtnext_rules_core::character::active_profile_ref(character), continue);
-        if target != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
+        let Some(profile) = ProfileRef::active(character) else { continue };
+        if profile.id() != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
             continue;
         }
-        let skills = some_or!(profile.field_array("skills"), continue);
-        repair_skill_index(entry, "skillIndex", skills);
+        let Some(skills) = profile.skills() else { continue };
+        let index = repaired_skill_index(entry.get("skillIndex"), skills);
+        entry.insert("skillIndex".into(), index.into());
     }
 }
 
 fn repair_character(character: &mut Map<String, Value>, base: &str, package: Option<&Package>) {
-    let target = character.field_str("currentTmpl")
-        .filter(|id| !id.is_empty())
-        .unwrap_or(base)
-        .to_string();
-    let templated = character.field_object("tmpl")
-        .is_some_and(|map| map.contains_key(&target));
-    if target != base && !templated {
-        return;
-    }
-    let phase = character.field_i64("evolvePhase")
-        .unwrap_or(0);
-    let profile = if templated {
-        character
-            .get_mut("tmpl")
-            .and_then(Value::as_object_mut)
-            .and_then(|map| map.get_mut(&target))
-            .and_then(Value::as_object_mut)
-    } else {
-        Some(character)
-    };
-    let Some(profile) = profile else { return };
+    let phase = character.field_i64("evolvePhase").unwrap_or(0);
+    let Some(profile) = ProfileRef::active(character) else { return };
+    let slot = profile.slot.to_owned_slot();
+    let target = slot.id(base);
+    let Some(profile) = slot.data_mut(character) else { return };
     // PlayerCharacter 和 PlayerCharPatch 的 skills 都是数组，null 也不是合法技能数组。
     if !profile.get("skills").is_some_and(Value::is_array) {
         profile.insert("skills".into(), Value::Array(Vec::new()));
@@ -139,16 +124,17 @@ fn repair_character(character: &mut Map<String, Value>, base: &str, package: Opt
         package.record(CHARACTER_TABLE, CHARACTERS, base).is_some()
     } else {
         package
-            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &target)
+            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, target)
             .is_some()
     };
     if !known {
         return;
     }
-    if let Some(skills) = profile.field_array("skills").cloned() {
-        repair_skill_index(profile, "defaultSkillIndex", &skills);
+    if let Some(skills) = profile.field_array("skills") {
+        let index = repaired_skill_index(profile.get("defaultSkillIndex"), skills);
+        profile.insert("defaultSkillIndex".into(), index.into());
     }
-    let key = if templated { "skinId" } else { "skin" };
+    let key = slot.skin_field();
     // 只修不存在/错误归属的外观引用；合法 null 留给模型约束，不推导商业拥有权。
     if profile.get(key).is_some_and(Value::is_null) {
         return;
@@ -156,9 +142,9 @@ fn repair_character(character: &mut Map<String, Value>, base: &str, package: Opt
     let current_valid = profile
         .get(key)
         .and_then(Value::as_str)
-        .is_some_and(|skin| skin_matches(package, skin, base, &target));
+        .is_some_and(|skin| skin_matches(package, skin, base, target));
     if !current_valid {
-        if let Some(default) = default_skin(package, base, &target, phase) {
+        if let Some(default) = default_skin(package, base, target, phase) {
             profile.insert(key.into(), Value::String(default));
         }
     }
@@ -172,32 +158,13 @@ fn is_unlocked(skill: &Value) -> bool {
             .is_some_and(|id| !id.is_empty())
 }
 
-fn repair_skill_index(object: &mut Map<String, Value>, key: &str, skills: &[Value]) {
-    let index = object.get(key).and_then(|value| {
-        value.as_i64().or_else(|| {
-            value
-                .as_str()
-                .and_then(|text| text.trim().parse::<i64>().ok())
-        })
-    });
-    if index == Some(-1) {
-        object.insert(key.into(), Value::from(-1));
-        return;
+fn repaired_skill_index(value: Option<&Value>, skills: &[Value]) -> i64 {
+    if let Some(index) = value.and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
+        if index == -1 || usize::try_from(index).ok().and_then(|i| skills.get(i)).is_some_and(is_unlocked) {
+            return index;
+        }
     }
-    if index
-        .and_then(|index| usize::try_from(index).ok())
-        .and_then(|index| skills.get(index))
-        .is_some_and(is_unlocked)
-    {
-        object.insert(key.into(), Value::from(index.unwrap()));
-        return;
-    }
-    let fallback = skills
-        .iter()
-        .position(is_unlocked)
-        .map(|index| index as i64)
-        .unwrap_or(-1);
-    object.insert(key.into(), Value::from(fallback));
+    skills.iter().position(is_unlocked).map(|index| index as i64).unwrap_or(-1)
 }
 
 fn skin_matches(package: &Package, skin_id: &str, base: &str, target: &str) -> bool {

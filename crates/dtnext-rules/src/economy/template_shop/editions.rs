@@ -233,7 +233,7 @@ pub(crate) mod act38side {
     //! 狂欢夜集市使用既有目录。首开返场商品与其他获取渠道共享持有状态。
 
     use crate::act38side::{shop_currency, ORIGINAL, RERUN};
-    use dtnext_rules_core::character::char_object;
+    use dtnext_rules_core::character::char_row;
     use dtnext_rules_core::prelude::*;
 
     pub(crate) const ERATO_PROGRESS: &str = "char_erato_progress";
@@ -261,9 +261,9 @@ pub(crate) mod act38side {
         else {
             return 1;
         };
-        let potential = char_object(state, inst)
-            .filter(|char| char.field_str("charId") == Some(ERATO))
-            .and_then(|char| char.field_i64("potentialRank"))
+        let potential = char_row(state, inst)
+            .filter(|row| row.get_str("charId").as_deref() == Some(ERATO))
+            .and_then(|row| row.get_i64("potentialRank"))
             .unwrap_or(0);
         let tokens = state.inventory_count(ERATO_TOKEN);
         2 + potential.saturating_add(tokens).clamp(0, LAST_ORDER - 1)

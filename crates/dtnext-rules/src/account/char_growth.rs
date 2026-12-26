@@ -2,10 +2,11 @@
 use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{
-    official_skills, char_i64, char_id_of, char_object, cost_items, costs_affordable, pay_costs,
+    char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow, SkillEdit,
     set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_state::ObjectRow;
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::progression::account::{record_char_growth, CharGrowth};
 use crate::char_ops::merge_costs;
@@ -153,104 +154,60 @@ pub(crate) fn reconcile_skills(
     char_inst_id: i64,
     char_id: &str,
 ) -> RuleResult<bool> {
-    let char = some_or!(char_object(state, char_inst_id), return Ok(false));
-    let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+    let Some(operator) = char_row(state, char_inst_id) else { return Ok(false) };
+    let evolve = operator.get_i64("evolvePhase").unwrap_or(0);
+    let current_default = operator.get_i64("defaultSkillIndex");
+    let existing = operator.get_value("skills").unwrap_or_default();
     let official = official_skills(package, char_id);
-    let existing: Vec<Map<String, Value>> = char.field_array("skills")
-        .map(|list| {
-            list.iter()
-                .filter_map(|entry| entry.as_object().cloned())
-                .collect()
-        })
-        .unwrap_or_default();
-    let official_ids: Vec<&str> = official.iter().map(|(id, _)| id.as_str()).collect();
-    let mut kept: Vec<Map<String, Value>> = existing
-        .iter()
-        .filter(|entry| {
-            let id = entry.field_str("skillId").unwrap_or("");
-            let specialized = entry.field_i64("specializeLevel")
-                .unwrap_or(0);
-            let training = entry.field_i64("state").unwrap_or(0);
-            official_ids.contains(&id) || specialized > 0 || training == 1
-        })
-        .cloned()
-        .collect();
-    let mut ordered: Vec<Map<String, Value>> = Vec::with_capacity(official.len());
-    for (skill_id, phase) in &official {
-        let mut entry = kept
-            .iter()
-            .position(|item| item.field_str("skillId") == Some(skill_id))
-            .map(|index| kept.remove(index))
-            .unwrap_or_else(|| {
-                json!({
-                    "skillId": skill_id,
-                    "unlock": 0,
-                    "state": 0,
-                    "specializeLevel": 0,
-                    "completeUpgradeTime": -1
-                })
-                .as_object()
-                .cloned()
-                .unwrap_or_default()
-            });
-        let expected = if *phase <= evolve { 1 } else { 0 };
-        if entry.field_i64("unlock") != Some(expected) {
-            entry.insert("unlock".to_string(), json!(expected));
-        }
+    let mut kept: Vec<_> = existing.array_items().filter(|entry| entry.is_object()).filter(|entry| {
+        let id = entry.field_str("skillId").unwrap_or_default();
+        official.iter().any(|(skill_id, _)| skill_id == id)
+            || entry.field_i64("specializeLevel").unwrap_or(0) > 0
+            || entry.field_i64("state") == Some(1)
+    }).collect();
+    let mut ordered = Vec::with_capacity(official.len());
+    for (id, phase) in official {
+        let unlocked = i64::from(phase <= evolve);
+        let entry = match kept.iter().position(|item| item.field_str("skillId") == Some(&id)) {
+            Some(index) => {
+                let mut entry = kept.remove(index).clone();
+                entry["unlock"] = unlocked.into();
+                entry
+            }
+            None => json!({
+                "skillId": id, "unlock": unlocked, "state": 0,
+                "specializeLevel": 0, "completeUpgradeTime": -1,
+            }),
+        };
         ordered.push(entry);
     }
-    ordered.extend(kept);
-    let new_skills = Value::Array(
-        ordered
-            .iter()
-            .map(|item| Value::Object(item.clone()))
-            .collect(),
-    );
-    let old_skills = char.get("skills").cloned().unwrap_or(Value::Null);
+    ordered.extend(kept.into_iter().cloned());
+    let unlocked = |skill: &Value| skill.field_i64("unlock") == Some(1);
+    let next_default = if ordered.is_empty() {
+        current_default.filter(|&index| index != -1).map(|_| -1)
+    } else if current_default.and_then(|i| ordered.get(i as usize)).is_some_and(unlocked) {
+        None
+    } else {
+        Some(ordered.iter().position(unlocked).unwrap_or(0) as i64)
+    };
     let mut changed = false;
-    if new_skills != old_skills {
-        changed |= set_char_value(state, char_inst_id, "skills", new_skills)?;
+    let skills = Value::Array(ordered);
+    if skills != existing {
+        changed = set_char_value(state, char_inst_id, "skills", skills)?;
     }
-    let current_default = char_i64(&char, "defaultSkillIndex");
-    if ordered.is_empty() {
-        if current_default.is_some_and(|value| value != -1) {
-            changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", json!(-1))?;
-        }
-        return Ok(changed);
-    }
-    let first_unlocked = ordered
-        .iter()
-        .position(|item| item.field_i64("unlock") == Some(1))
-        .unwrap_or(0) as i64;
-    let valid_default = current_default.is_some_and(|value| {
-        value >= 0
-            && (value as usize) < ordered.len()
-            && ordered[value as usize].field_i64("unlock")
-                == Some(1)
-    });
-    if !valid_default {
-        changed |= set_char_value(
-            state,
-            char_inst_id,
-            "defaultSkillIndex",
-            json!(first_unlocked),
-        )?;
+    if let Some(index) = next_default {
+        changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", index.into())?;
     }
     Ok(changed)
 }
 
 /// 术师阿米娅的基础模组随精二开放；在本体和首次升变的术师模板上应用同一条规则。
-pub(crate) fn reconcile_amiya_caster_profile(
-    profile: &mut Map<String, Value>,
-    previous_selection: Option<&Value>,
+pub(crate) fn reconcile_caster_equips(
+    equips: &mut Map<String, Value>,
+    previous: Option<&str>,
     evolve: i64,
     infos: &[EquipInfo<'_>],
-) -> bool {
-    let mut equips = match profile.get("equip") {
-        Some(Value::Object(saved)) => saved.clone(),
-        None | Some(Value::Null) => Map::new(),
-        _ => return false,
-    };
+) -> Option<String> {
     let is_clear = |value: Option<&Value>| {
         matches!(value, Some(value) if value.as_i64() == Some(0) || value.as_bool() == Some(false))
     };
@@ -258,12 +215,7 @@ pub(crate) fn reconcile_amiya_caster_profile(
         info.char_id == AMIYA_CASTER && info.template_id == AMIYA_CASTER
     };
     let mut basic = None;
-    let mut had_visible_equip = false;
-    for info in infos.iter().filter(|info| is_caster(info)) {
-        if evolve < info.show_phase {
-            continue;
-        }
-        had_visible_equip = true;
+    for info in infos.iter().filter(|info| is_caster(info) && evolve >= info.show_phase) {
         let free = info.free_unlock();
         let Some(entry) = equips
             .entry(info.id.clone())
@@ -282,31 +234,12 @@ pub(crate) fn reconcile_amiya_caster_profile(
             basic.get_or_insert(info.id.as_str());
         }
     }
-    if !had_visible_equip {
-        return false;
-    }
-
-    let mut changed = false;
-    if let Some(basic) = basic {
-        let selected = previous_selection
-            .and_then(Value::as_str)
-            .filter(|id| {
-                infos.iter().any(|info| {
-                    is_caster(info) && info.id == *id && evolve >= info.show_phase
-                }) && is_clear(equips.get(*id).and_then(|entry| entry.get("locked")))
-            })
-            .unwrap_or(basic);
-        if profile.field_str("currentEquip") != Some(selected) {
-            profile.insert("currentEquip".to_owned(), json!(selected));
-            changed = true;
-        }
-    }
-    let equips = Value::Object(equips);
-    if profile.get("equip") != Some(&equips) {
-        profile.insert("equip".to_owned(), equips);
-        changed = true;
-    }
-    changed
+    let basic = basic?;
+    let selected = previous.filter(|id| {
+        infos.iter().any(|info| is_caster(info) && info.id == *id && evolve >= info.show_phase)
+            && is_clear(equips.get(*id).and_then(|entry| entry.get("locked")))
+    });
+    Some(selected.unwrap_or(basic).to_owned())
 }
 
 pub(crate) fn reconcile_equips(
@@ -315,44 +248,32 @@ pub(crate) fn reconcile_equips(
     char_id: &str,
     infos: &[EquipInfo<'_>],
 ) -> RuleResult<bool> {
-    let char = some_or!(char_object(state, char_inst_id), return Ok(false));
-    let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+    let Some(operator) = char_row(state, char_inst_id) else { return Ok(false) };
+    let evolve = operator.get_i64("evolvePhase").unwrap_or(0);
     if char_id == AMIYA_CASTER {
-        if let Some(mut templates) = char.field_object("tmpl").cloned() {
-            if let Some(base) = templates.get_mut(AMIYA_CASTER) {
-                let profile = some_or!(base.as_object_mut(), return Ok(false));
-                let previous_selection = profile.get("currentEquip").cloned();
-                if !reconcile_amiya_caster_profile(
-                    profile,
-                    previous_selection.as_ref(),
-                    evolve,
-                    infos,
-                ) {
-                    return Ok(false);
-                }
-                return set_char_value(state, char_inst_id, "tmpl", Value::Object(templates));
-            }
-        }
-        let mut profile = char.clone();
-        if !reconcile_amiya_caster_profile(&mut profile, char.get("currentEquip"), evolve, infos) {
-            return Ok(false);
-        }
-        let mut changed = false;
-        for key in ["equip", "currentEquip"] {
-            if let Some(value) = profile.remove(key) {
-                if char.get(key) != Some(&value) {
-                    changed |= set_char_value(state, char_inst_id, key, value)?;
-                }
-            }
+        let Some(base) = ProfileRow::base(operator) else { return Ok(false) };
+        let mut equips = match base.data.get_value("equip") {
+            Some(Value::Object(entries)) => entries,
+            None | Some(Value::Null) => Map::new(),
+            _ => return Ok(false),
+        };
+        let previous = base.data.get_str("currentEquip");
+        let selected = reconcile_caster_equips(&mut equips, previous.as_deref(), evolve, infos)
+            .filter(|id| Some(id.as_str()) != previous.as_deref());
+        let slot = base.slot.to_owned_slot();
+        let mut changed = !equips.is_empty() && slot.set_equips(state, char_inst_id, equips)?;
+        if let Some(id) = selected {
+            changed |= slot.select_equip(state, char_inst_id, &id)?;
         }
         return Ok(changed);
     }
     if infos.is_empty() {
         return Ok(false);
     }
-    let mut equip: Map<String, Value> = char.field_object("equip")
-        .cloned()
-        .unwrap_or_default();
+    let mut equip = match operator.get_value("equip") {
+        Some(Value::Object(equip)) => equip,
+        _ => Map::new(),
+    };
     let mut changed = false;
     for info in infos {
         let entry = equip
@@ -372,28 +293,20 @@ pub(crate) fn reconcile_equips(
             changed = true;
         }
     }
+    let selected = operator.get_str("currentEquip").is_some_and(|id| {
+        equip.get(id.as_ref()).and_then(|entry| entry.field_i64("locked")) == Some(0)
+    });
+    let fallback = if evolve >= 2 && !selected {
+        equip.iter().find(|(_, entry)| entry.field_i64("locked") == Some(0))
+            .map(|(id, _)| id.clone())
+    } else {
+        None
+    };
     if changed {
-        changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip.clone()))?;
+        set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
     }
-    if evolve >= 2 {
-        let unlocked = equip
-            .iter()
-            .find(|(_, value)| value.field_i64("locked") == Some(0))
-            .map(|(uid, _)| uid.clone());
-        if let Some(uid) = unlocked {
-            let current = char.field_str("currentEquip")
-                .map(str::to_string);
-            let current_ok = current.as_deref().is_some_and(|value| {
-                equip
-                    .get(value)
-                    .and_then(|entry| entry.get("locked"))
-                    .and_then(Value::as_i64)
-                    == Some(0)
-            });
-            if !current_ok {
-                changed |= set_char_value(state, char_inst_id, "currentEquip", json!(uid))?;
-            }
-        }
+    if let Some(id) = fallback {
+        changed |= set_char_value(state, char_inst_id, "currentEquip", id.into())?;
     }
     Ok(changed)
 }
@@ -427,12 +340,17 @@ impl UpgradeGoldQuote {
     }
 }
 
-pub(crate) fn trainable_char(
-    state: &mut PlayerState, package: &Package, inst: i64,
-) -> Option<(Map<String, Value>, String)> {
-    let char = char_object(state, inst)?;
-    let id = char_id_of(&char)?;
-    (!is_special_operator(package, &id)).then_some((char, id))
+pub(crate) struct TrainableChar<'a> {
+    pub id: String,
+    pub row: ObjectRow<'a>,
+}
+
+pub(crate) fn trainable_char<'a>(
+    state: &'a mut PlayerState, package: &Package, inst: i64,
+) -> Option<TrainableChar<'a>> {
+    let row = char_row(state, inst)?;
+    let id = row.get_str("charId")?;
+    (!is_special_operator(package, &id)).then(|| TrainableChar { id: id.into_owned(), row })
 }
 
 struct TrainingPlan {
@@ -449,8 +367,8 @@ struct TrainingPlan {
 fn training_plan(
     state: &mut PlayerState, package: &Package, inst: i64, exp_mats: &[(String, i64)],
 ) -> Option<TrainingPlan> {
-    let (char, char_id) = trainable_char(state, package, inst)?;
-    let phase = char.field_i64("evolvePhase").unwrap_or(0).max(0);
+    let TrainableChar { id: char_id, row } = trainable_char(state, package, inst)?;
+    let phase = row.get_i64("evolvePhase").unwrap_or(0).max(0);
     let max_level = phase_max_level(package, &char_id, phase)?;
     let maps = const_maps(package)?;
     let mut cards: Vec<(String, i64)> = Vec::new();
@@ -467,8 +385,8 @@ fn training_plan(
             cards.push((item_id.clone(), *count));
         }
     }
-    let previous_level = char.field_i64("level").unwrap_or(0);
-    let previous_exp = char.field_i64("exp").unwrap_or(0);
+    let previous_level = row.get_i64("level").unwrap_or(0);
+    let previous_exp = row.get_i64("exp").unwrap_or(0);
     let mut level = previous_level.max(1);
     if exp_total == 0 || level >= max_level {
         return None;
@@ -567,8 +485,8 @@ impl Evolution {
 fn evolution_plan(
     state: &mut PlayerState, package: &Package, inst: i64, phase: i64,
 ) -> Option<(Evolution, Vec<CharCostItem>)> {
-    let (char, char_id) = trainable_char(state, package, inst)?;
-    let previous = char.field_i64("evolvePhase").unwrap_or(0).max(0);
+    let TrainableChar { id: char_id, row } = trainable_char(state, package, inst)?;
+    let previous = row.get_i64("evolvePhase").unwrap_or(0).max(0);
     // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
     if previous.checked_add(1)? != phase {
         return None;
@@ -578,7 +496,7 @@ fn evolution_plan(
         return None;
     }
     let cap = phases.table(previous as usize)?.i64("MaxLevel").filter(|level| *level > 0)?;
-    if char.field_i64("level").unwrap_or(1) < cap {
+    if row.get_i64("level").unwrap_or(1) < cap {
         return None;
     }
     let mut costs = Vec::new();
@@ -617,24 +535,10 @@ enum Voucher {
 enum VoucherEffect {
     Evolve(Evolution),
     Level { previous: i64, level: i64 },
-    Skill { char: Map<String, Value>, template: Option<String>, skills: Vec<Value> },
+    Skill(SkillEdit),
 }
 
-fn voucher_effect(
-    state: &mut PlayerState, package: &Package, now: i64, char_inst_id: i64,
-    item_id: &str, item_inst_id: &str, voucher: Voucher,
-) -> Option<(String, VoucherEffect)> {
-    let (char, char_id) = trainable_char(state, package, char_inst_id)?;
-    let rarity = rarity_index(package, &char_id)?;
-    let family = match voucher {
-        Voucher::Elite => VOUCHER_ELITE_II,
-        Voucher::MaxLevel => VOUCHER_LEVELMAX,
-        Voucher::Specialize(_) => VOUCHER_SPECIALLEVELMAX,
-    };
-    if !voucher_matches(package, item_id, family, rarity) {
-        return None;
-    }
-    let raw = item_inst_id;
+fn voucher_instance(state: &mut PlayerState, now: i64, item_id: &str, raw: &str) -> Option<String> {
     let mut inst_id = if raw.is_empty() {
         String::new()
     } else {
@@ -654,14 +558,30 @@ fn voucher_effect(
     if count < 1 || (expire_at > 0 && expire_at <= now) {
         return None;
     }
-    let phase = char.field_i64("evolvePhase").unwrap_or(0);
+    Some(inst_id)
+}
+
+fn voucher_effect(
+    state: &mut PlayerState, package: &Package, char_inst_id: i64, item_id: &str, voucher: Voucher,
+) -> Option<VoucherEffect> {
+    let TrainableChar { id: char_id, row } = trainable_char(state, package, char_inst_id)?;
+    let rarity = rarity_index(package, &char_id)?;
+    let family = match voucher {
+        Voucher::Elite => VOUCHER_ELITE_II,
+        Voucher::MaxLevel => VOUCHER_LEVELMAX,
+        Voucher::Specialize(_) => VOUCHER_SPECIALLEVELMAX,
+    };
+    if !voucher_matches(package, item_id, family, rarity) {
+        return None;
+    }
+    let phase = row.get_i64("evolvePhase").unwrap_or(0);
     let effect = match voucher {
         Voucher::Elite if phase < 2 => VoucherEffect::Evolve(Evolution {
             char_id, previous: phase, phase: 2, gold: None,
         }),
         Voucher::MaxLevel => {
             let level = phase_max_level(package, &char_id, phase.max(0))?;
-            let previous = char.field_i64("level").unwrap_or(1);
+            let previous = row.get_i64("level").unwrap_or(1);
             // 满级时客户端隐藏入口，重复请求也不能扣券。
             if previous >= level {
                 return None;
@@ -669,24 +589,20 @@ fn voucher_effect(
             VoucherEffect::Level { previous, level }
         }
         Voucher::Specialize(skill_index) => {
-            let (_, template, profile) = dtnext_rules_core::character::active_profile_ref(&char)?;
-            let template = template.map(str::to_owned);
-            let mut skills = profile.field_array("skills")?.clone();
-            let skill = skills.get_mut(usize::try_from(skill_index).ok()?)?.as_object_mut()?;
+            let mut edit = ProfileRow::active(row)?.edit_skill(skill_index)?;
+            let skill = edit.skill();
             if skill.field_i64("unlock") != Some(1) || skill.field_i64("state").unwrap_or(0) != 0
                 || skill.field_i64("completeUpgradeTime").unwrap_or(-1) > 0
                 || skill.field_i64("specializeLevel").unwrap_or(0) >= 3
             {
                 return None;
             }
-            skill.insert("specializeLevel".into(), json!(3));
-            skill.insert("state".into(), json!(0));
-            skill.insert("completeUpgradeTime".into(), json!(-1));
-            VoucherEffect::Skill { char, template, skills }
+            edit.complete(3);
+            VoucherEffect::Skill(edit)
         }
         Voucher::Elite => return None,
     };
-    Some((inst_id, effect))
+    Some(effect)
 }
 
 fn use_voucher(
@@ -694,7 +610,10 @@ fn use_voucher(
     item_id: &str, item_inst_id: &str, voucher: Voucher,
 ) -> RuleResult<GrowthOutcome> {
     let package = package.or_internal("内容包缺失，无法校验证书")?;
-    let Some((key, effect)) = voucher_effect(state, package, now, inst, item_id, item_inst_id, voucher) else {
+    let Some(key) = voucher_instance(state, now, item_id, item_inst_id) else {
+        return Ok(GrowthOutcome::empty(inst));
+    };
+    let Some(effect) = voucher_effect(state, package, inst, item_id, voucher) else {
         return Ok(GrowthOutcome::empty(inst));
     };
     dtnext_rules_core::item::Resource::Consumable(item_id, &key).debit(state, None, item_id, 1)?;
@@ -705,10 +624,8 @@ fn use_voucher(
             set_char_value(state, inst, "exp", json!(0))?;
             record_char_growth(state, package, now, inst, CharGrowth::MaxLevelVoucher { previous })?;
         }
-        VoucherEffect::Skill { char, template, skills } => {
-            dtnext_rules_core::character::set_profile_value(
-                state, inst, &char, template.as_deref(), "skills", Value::Array(skills),
-            )?;
+        VoucherEffect::Skill(edit) => {
+            edit.save(state, inst)?;
             dtnext_rules_core::mission::on_upgrade_specialization(state, package, 3)?;
         }
     }

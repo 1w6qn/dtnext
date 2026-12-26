@@ -209,9 +209,7 @@ fn accrue_training_with_package(
         let target_skill = trainee.field_i64("targetSkill")
             .unwrap_or(-1);
         let complete_at = if trainee_inst > 0 && target_skill >= 0 {
-            crate::specialization::read_skill(player, trainee_inst, target_skill)
-                .and_then(|skill| skill.field_i64("completeUpgradeTime"))
-                .unwrap_or(-1)
+            crate::specialization::training_deadline(player, trainee_inst, target_skill).unwrap_or(-1)
         } else {
             -1
         };

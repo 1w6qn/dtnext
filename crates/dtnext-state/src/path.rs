@@ -11,14 +11,15 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
 }
 
 /// 对象成员的只读视图。非对象成员保留键，各字段按缺失处理。
+#[derive(Clone, Copy)]
 pub struct ObjectRow<'a>(pub(super) &'a Val);
 
-impl ObjectRow<'_> {
+impl<'a> ObjectRow<'a> {
     pub fn to_value(&self) -> Value {
         self.0.to_value()
     }
 
-    pub fn member(&self, name: &str) -> Option<ObjectRow<'_>> {
+    pub fn member(&self, name: &str) -> Option<ObjectRow<'a>> {
         self.field(name).map(ObjectRow)
     }
 
@@ -45,7 +46,7 @@ impl ObjectRow<'_> {
         self.field(name).map(Val::to_value)
     }
 
-    fn field(&self, name: &str) -> Option<&Val> {
+    fn field(&self, name: &str) -> Option<&'a Val> {
         self.0.as_object()?.get(name)
     }
 
@@ -70,7 +71,7 @@ impl ObjectRow<'_> {
         self.0.as_object().map_or(Ok(None), |row| row.leaf_f64(name))
     }
 
-    pub fn get_str(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn get_str(&self, name: &str) -> Option<std::borrow::Cow<'a, str>> {
         self.field(name)?.string_value()
     }
 }
@@ -267,12 +268,29 @@ impl PlayerState {
         self.set_leaf(path, Val::from_json(value)?)
     }
 
+    /// 只改子字段，客户端仍按父对象整体接收增量。
+    pub fn set_value_with_delta_root(
+        &mut self,
+        delta_root: &[&str],
+        relative_path: &[&str],
+        value: impl std::borrow::Borrow<Value>,
+    ) -> Result<bool> {
+        anyhow::ensure!(!delta_root.is_empty(), "empty delta root");
+        let path = [delta_root, relative_path].concat();
+        ensure_unowned_write(&path)?;
+        self.set_leaf_with_delta_root(&path, Val::from_json(value.borrow())?, delta_root)
+    }
+
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_f64(value)?)
     }
 
     pub(crate) fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
+        self.set_leaf_with_delta_root(path, next, path)
+    }
+
+    fn set_leaf_with_delta_root(&mut self, path: &[&str], next: Val, delta_root: &[&str]) -> Result<bool> {
         let (head, rest) = path
             .split_first()
             .ok_or_else(|| anyhow!("empty state path"))?;
@@ -289,7 +307,11 @@ impl PlayerState {
         }
         part.tree_mut()?.set_at(parents, key, next)?;
         if let Some(modified) = self.record_write(idx) {
-            modified.extend(std::iter::once_with(|| rest.iter().map(|key| (*key).to_owned()).collect()));
+            if delta_root.len() == 1 {
+                *modified = PendingModification::Whole;
+            } else {
+                modified.extend(std::iter::once_with(|| delta_root[1..].iter().map(|s| (*s).to_owned()).collect()));
+            }
         }
         Ok(true)
     }

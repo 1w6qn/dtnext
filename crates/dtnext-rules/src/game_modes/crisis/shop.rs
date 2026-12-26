@@ -1,6 +1,6 @@
 //! Both generations use the same shop protocol, with separate currencies and period ledgers.
 use super::CrisisTables;
-use dtnext_rules_core::character::{char_object, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{char_row, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::item_type_name;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
@@ -46,14 +46,12 @@ pub(crate) fn shared_key(pkg: &Package, key: &str, tiers: &[Value]) -> Option<Co
     })
 }
 pub(crate) fn contract_order(state: &mut PlayerState, c: &Contract) -> i64 {
-    let mut order = state
+    let potential = state
         .get_i64(&["dexNav", "character", &c.id, "charInstId"])
-        .and_then(|i| char_object(state, i))
-        .filter(|r| r.field_str("charId") == Some(c.id.as_str()))
-        .map_or(1, |r| {
-            2 + (r.field_i64("potentialRank").unwrap_or(0) + state.inventory_count(&c.token))
-                .clamp(0, 5)
-        });
+        .and_then(|i| char_row(state, i))
+        .filter(|row| row.get_str("charId").as_deref() == Some(c.id.as_str()))
+        .map(|row| row.get_i64("potentialRank").unwrap_or(0));
+    let mut order = potential.map_or(1, |rank| 2 + (rank + state.inventory_count(&c.token)).clamp(0, 5));
     for (root, id) in [
         ("HS", &c.cert),
         ("CLASSIC", &c.cert),

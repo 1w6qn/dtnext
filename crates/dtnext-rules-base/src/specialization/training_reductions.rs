@@ -4,7 +4,7 @@ pub(super) mod assistance {
     use crate::building_timeline::ActivationFlag;
     use super::super::{is_dispersed, room_chars, trainee_inst, trainer_inst, TRAINING_ROOM_TYPE};
     use crate::building_skills::Operator;
-    use dtnext_rules_core::character::{active_profile_ref, char_key, char_object, char_profession};
+    use dtnext_rules_core::character::{char_key, char_profession, char_row, ProfileRow};
     use crate::ext::{ext_read, ext_remove, ext_write};
     use dtnext_rules_core::prelude::*;
     use serde::{Deserialize, Serialize};
@@ -39,8 +39,8 @@ pub(super) mod assistance {
         let buffs = operator.buffs(package, TRAINING_ROOM_TYPE, false, crate::accrue::building_clock(state).is_some());
         let mut candidates = buffs.iter().filter(|buff| buff.family().is("train_spd_reduceTime")).peekable();
         candidates.peek()?;
-        let student = char_object(state, trainee)?;
-        let profession = char_profession(package, active_profile_ref(&student)?.0)?;
+        let student = ProfileRow::active(char_row(state, trainee)?)?;
+        let profession = char_profession(package, student.id())?;
         let mut eligible = candidates.filter(|buff| buff.targets.is_empty() || buff.targets.contains(&profession))
             .map(|buff| parse_reduction(&buff.description));
         let rule = eligible.next()??;

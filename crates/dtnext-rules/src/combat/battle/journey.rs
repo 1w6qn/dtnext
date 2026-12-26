@@ -6,7 +6,8 @@ mod materials {
     use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use dtnext_rules_core::character;
-    use crate::{char_ops, CharCostItem, WorkshopFormula};
+    use crate::char_ops::{self, UpgradeTarget};
+    use crate::{equip, CharCostItem, WorkshopFormula};
     use crate::battle::{self, GOLD_ID};
 
     struct Sources(BTreeMap<String,Vec<String>>);
@@ -142,52 +143,63 @@ mod materials {
         state: &mut PlayerState, package: &Package, now: i64, instance: i64,
         formulas: &HashMap<String,WorkshopFormula>,
     ) -> Option<Value> {
-        let operator = character::char_object(state,instance)?;
-        let base = character::char_id_of(&operator)?;
-        let (active,_,profile) = character::active_profile_ref(&operator)?;
+        let operator = character::char_row(state, instance)?;
+        let profile = character::ProfileRow::active(operator)?;
+        let base = profile.base_id.to_string();
+        let active = profile.id().to_owned();
         let mut choices = Vec::new();
-        if !crate::special_operator::is_special_operator(package,&base) {
-            let phase = character::char_i64(&operator,"evolvePhase").unwrap_or(0);
-            let current = character::char_i64(&operator,"mainSkillLvl").unwrap_or(1).max(1);
-            let limit = package.record(CHARACTER_TABLE,CHARS_CONTAINER,&base)
+        if !crate::special_operator::is_special_operator(package, &base) {
+            let phase = operator.get_i64("evolvePhase").unwrap_or(0);
+            let current = operator.get_i64("mainSkillLvl").unwrap_or(1).max(1);
+            let limit = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &base)
                 .and_then(|r| r.list("AllSkillLvlup")).map(|v| v.len() as i64 + 1).unwrap_or(1);
-            let mut prior = vec![];
-            for to in current.saturating_add(1)..=limit.min(20) {
-                let Some(plan) = char_ops::skill_upgrade_plan(package,&base,current,to) else {continue};
-                let need = plan.required_phase;
-                let mut blockers = vec![];
-                if phase < need {blockers.push(format!("需精英 {need}"));}
-                if to == limit {prior = plan.costs.clone();}
-                choices.push(("level",String::new(),to,plan.costs,blockers));
+            let mut prior = Vec::new();
+            for level in current.saturating_add(1)..=limit.min(20) {
+                let Some(plan) = char_ops::skill_upgrade_plan(package, &base, current, level) else { continue };
+                let mut blockers = Vec::new();
+                if phase < plan.required_phase {
+                    blockers.push(format!("需精英 {}", plan.required_phase));
+                }
+                if level == limit {
+                    prior.clone_from(&plan.costs);
+                }
+                choices.push(("level", UpgradeTarget {
+                    id: String::new(), level, costs: plan.costs, blockers,
+                }));
             }
-            let training = state.get(&["building","roomSlots"]).and_then(|v| {
-                v.as_object()?.values().filter(|v| v["roomId"] == "TRAINING")
-                    .filter_map(|v| v["level"].as_i64()).max()
-            }).unwrap_or_default();
-            for (i,skill) in profile.field_array("skills").into_iter().flatten().enumerate() {
-                let Some(id) = skill["skillId"].as_str() else {continue};
-                let current_spec = skill["specializeLevel"].i64_or_zero().clamp(0,3);
+            let skills = profile.skills().unwrap_or_default();
+            let equipment = equip::Equipment::read(operator, &profile);
+            let training = state.object_rows(&["building", "roomSlots"]).into_iter().flatten()
+                .filter(|(_, room)| room.get_str("roomId").as_deref() == Some("TRAINING"))
+                .filter_map(|(_, room)| room.get_i64("level"))
+                .max().unwrap_or_default();
+            for (index, skill) in skills.iter().enumerate() {
+                let Some(id) = skill["skillId"].as_str() else { continue };
+                let current_spec = skill["specializeLevel"].i64_or_zero().clamp(0, 3);
                 let mut sum = prior.clone();
-                for to in (current_spec+1)..=3 {
-                    let Some(spec) = crate::spec_cond(package,active,i as i64,to) else {break};
-                    char_ops::merge_costs(&mut sum,spec.costs.into_iter());
-                    let mut blockers = vec![];
-                    if current < limit {blockers.push(format!("含普通技能升至 {limit} 级所需材料"));}
-                    if phase < spec.phase_need {blockers.push(format!("需精英 {}",spec.phase_need));}
-                    if skill["unlock"] == 0 {blockers.push("技能未解锁".into());}
-                    if training < to {blockers.push(format!("需 {to} 级训练室"));}
-                    choices.push(("mastery",id.to_owned(),to,sum.clone(),blockers));
+                for level in (current_spec + 1)..=3 {
+                    let Some(spec) = crate::spec_cond(package, &active, index as i64, level) else { break };
+                    char_ops::merge_costs(&mut sum, spec.costs);
+                    let mut blockers = Vec::new();
+                    if current < limit { blockers.push(format!("含普通技能升至 {limit} 级所需材料")); }
+                    if phase < spec.phase_need { blockers.push(format!("需精英 {}", spec.phase_need)); }
+                    if skill["unlock"] == 0 { blockers.push("技能未解锁".into()); }
+                    if training < level { blockers.push(format!("需 {level} 级训练室")); }
+                    choices.push(("mastery", UpgradeTarget {
+                        id: id.to_owned(), level, costs: sum.clone(), blockers,
+                    }));
                 }
             }
-            for (id,to,costs,blockers) in crate::equip::upgrade_targets(state,package,&operator,active) {
-                choices.push(("module",id,to,costs,blockers));
-            }
+            let modules = equip::upgrade_targets(state, package, &base, &active, &equipment);
+            choices.extend(modules.into_iter().map(|target| ("module", target)));
         }
-        let mut goals = vec![];
-        let mut plan = Goal{state,package,now,formulas,sources:BTreeMap::new()};
-        for (kind,id,to,costs,blockers) in choices.into_iter().take(48) {
-            goals.push(json!({"kind":kind,"id":id,"to":to,"blockers":blockers,"costs":plan.cost(&costs)}));
-        }
+        let mut plan = Goal { state, package, now, formulas, sources: BTreeMap::new() };
+        let goals: Vec<_> = choices.into_iter().take(48).map(|(kind, target)| {
+            json!({
+                "kind": kind, "id": target.id, "to": target.level,
+                "blockers": target.blockers, "costs": plan.cost(&target.costs),
+            })
+        }).collect();
         Some(json!({"serverTime":now,"contentHash":package.content_hash,"instance":instance,
             "base":base,"active":active,"goals":goals}))
     }

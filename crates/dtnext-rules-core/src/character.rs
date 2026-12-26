@@ -6,6 +6,9 @@ use crate::stage::required_state;
 use crate::favor::FAVOR_TABLE;
 use crate::reward::ITEM_TYPE_ENUM;
 
+mod profile;
+pub use profile::{char_row, clear_skill_training, ProfileRef, ProfileRow, ProfileSlot, SkillEdit};
+
 pub const CHARS_CONTAINER: &str = "Characters";
 pub const SKINS_CONTAINER: &str = "CharSkins";
 pub const PATCH_CHARS_CONTAINER: &str = "PatchChars";
@@ -87,54 +90,23 @@ pub fn char_object(
     }
 }
 
-pub fn char_id_of(char: &Map<String, Value>) -> Option<String> {
-    char.field_str("charId")
-        .map(str::to_string)
-}
-
-pub fn char_i64(char: &Map<String, Value>, name: &str) -> Option<i64> {
-    char.get(name).and_then(Value::as_i64)
-}
-
-/// 基础职业也可能保存在 tmpl[charId]，此时写本体字段不会生效。
-pub fn active_profile_ref(char: &Map<String, Value>) -> Option<(&str, Option<&str>, &Map<String, Value>)> {
-    let base = char.get("charId")?.as_str()?;
-    let target = char.field_str("currentTmpl")
-        .filter(|id| !id.is_empty())
-        .unwrap_or(base);
-    if let Some(profile) = char.field_object("tmpl").and_then(|map| map.get(target)) {
-        return Some((target, Some(target), profile.as_object()?));
-    }
-    (target == base).then_some((base, None, char))
-}
-
-pub fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
-    let (target, template, profile) = active_profile_ref(char)?;
-    Some((target.to_owned(), template.map(str::to_owned), profile.clone()))
-}
-
-/// Buildin*Map 是嵌套的 list_dict，record_list 只支持带类元数据的容器，须从根记录读取。
 fn built_in_skin_entries<'a>(
     package: &'a Package,
     field: &str,
     base: &str,
 ) -> Option<dtnext_data::List<'a>> {
-    let root = package.root(SKIN_TABLE)?;
-    let rows = root.list(field)?;
-    (0..rows.len()).find_map(|index| {
-        let row = rows.table(index)?;
-        (row.str("Key") == Some(base)).then(|| row.list("Value"))?
-    })
+    package.root(SKIN_TABLE)?.records(field)
+        .filter(|row| row.str("Key") == Some(base))
+        .find_map(|row| row.list("Value"))
 }
 
 pub fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
     if let Some(skin) = built_in_skin_entries(package, "BuildinPatchMap", base).and_then(|entries| {
-        (0..entries.len()).find_map(|index| {
-            let entry = entries.table(index)?;
-            (entry.str("Key") == Some(template)).then(|| entry.str("Value").map(str::to_string))?
-        })
+        entries.records()
+            .filter(|entry| entry.str("Key") == Some(template))
+            .find_map(|entry| entry.str("Value"))
     }) {
-        return Some(skin);
+        return Some(skin.to_owned());
     }
 
     // 部分内容包不带内置皮肤映射，退回到实际皮肤表中的同模板立绘。
@@ -159,11 +131,9 @@ pub fn built_in_skin_allowed(
         return true;
     }
     built_in_skin_entries(package, "BuildinEvolveMap", base).is_some_and(|entries| {
-        (0..entries.len()).any(|index| {
-            entries.table(index).is_some_and(|entry| {
-                entry.i64("Key").is_some_and(|required| required <= phase)
-                    && entry.str("Value") == Some(skin_id)
-            })
+        entries.records().any(|entry| {
+            entry.i64("Key").is_some_and(|required| required <= phase)
+                && entry.str("Value") == Some(skin_id)
         })
     })
 }
@@ -180,8 +150,8 @@ pub fn initial_template_profile(
     } else {
         package.record(CHAR_PATCH_TABLE, "PatchChars", template)?
     };
-    let phase = char_i64(char, "evolvePhase").unwrap_or(0);
-    let level = char_i64(char, "level").unwrap_or(1);
+    let phase = char.field_i64("evolvePhase").unwrap_or(0);
+    let level = char.field_i64("level").unwrap_or(1);
     let skills = definition.list("Skills")?;
     let mut initial_skills = Vec::with_capacity(skills.len());
     for index in 0..skills.len() {
@@ -244,7 +214,7 @@ pub fn initial_template_profile(
         .position(|skill| skill.field_i64("unlock") == Some(1))
         .map(|index| index as i64).unwrap_or(-1);
     if template == base {
-        if let Some(saved) = char_i64(char, "defaultSkillIndex").filter(|index| *index >= 0) {
+        if let Some(saved) = char.field_i64("defaultSkillIndex").filter(|index| *index >= 0) {
             if initial_skills.get(saved as usize)
                 .is_some_and(|skill| skill.field_i64("unlock") == Some(1)) {
                 default_skill = saved;
@@ -298,8 +268,7 @@ pub fn cost_items<'a>(
     package: &'a Package,
     list: List<'a>,
 ) -> impl Iterator<Item = CharCostItem> + 'a {
-    (0..list.len()).filter_map(move |index| {
-        let item = list.table(index)?;
+    list.records().filter_map(move |item| {
         let count = item.i64_or_zero("Count");
         (count > 0).then(|| CharCostItem {
             id: item.str("Id").unwrap_or_default().to_owned(),
@@ -320,21 +289,6 @@ pub fn set_char_value(
 ) -> RuleResult<bool> {
     let key = char_key(char_inst_id);
     Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
-}
-
-pub fn set_profile_value(
-    state: &mut PlayerState,
-    char_inst_id: i64,
-    char: &Map<String, Value>,
-    template: Option<&str>,
-    name: &str,
-    value: Value,
-) -> RuleResult<bool> {
-    let template = some_or!(template, return set_char_value(state, char_inst_id, name, value));
-    let mut templates = some_or!(char.field_object("tmpl").cloned(), return Ok(false));
-    let profile = some_or!(templates.get_mut(template).and_then(Value::as_object_mut), return Ok(false));
-    profile.insert(name.to_string(), value);
-    set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
 }
 
 pub fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
