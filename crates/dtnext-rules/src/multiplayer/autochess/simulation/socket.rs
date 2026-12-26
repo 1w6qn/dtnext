@@ -104,10 +104,7 @@ impl Run {
                 self.phase,
                 Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle
             )
-            && self
-                .rounds
-                .get(&self.round)
-                .is_some_and(|round| !round.boss_id.is_empty())
+            && self.rounds.get(&self.round).is_some_and(Round::is_boss)
             && set_round_board(self, true, false)
     }
 

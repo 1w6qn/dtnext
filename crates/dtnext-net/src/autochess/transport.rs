@@ -6,6 +6,7 @@ use std::{
 };
 
 use dtnext_config::clock::Clock;
+use dtnext_rules::autochess::simulation::BOSS_STEP_MS;
 use dtnext_shard::player_ops::autochess::AutoChess;
 use serde_json::{json, Value};
 use tokio::{
@@ -34,7 +35,6 @@ const LOG_TARGET: &str = module_path!();
 const MAX_PAYLOAD: usize = 64 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-const BOSS_STEP_MS: u64 = 100;
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let address = listener.local_addr()?;

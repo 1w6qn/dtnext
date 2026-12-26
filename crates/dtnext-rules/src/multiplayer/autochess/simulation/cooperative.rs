@@ -1157,7 +1157,8 @@ impl Room {
                 .rounds
                 .iter()
                 .map(|(&index, round)| {
-                    regulation_battle_seconds(index, !round.boss_id.is_empty())
+                    round
+                        .regulation_battle_seconds(index)
                         .map(|seconds| (index, seconds))
                         .or_internal("unsupported Regulation combat round timing")
                 })
@@ -1728,13 +1729,13 @@ impl Room {
                 }
             }
             let round = &seat.run.rounds[&seat.run.round];
-            if reconstruct && round.boss_id.is_empty() {
+            if reconstruct && !round.is_boss() {
                 seat.reconnect_checkpoint = Some(ReconnectCheckpoint {
                     economy: seat.run.economy.clone(),
                     effects: seat.run.effects.clone(),
                 });
             }
-            if !round.boss_id.is_empty() {
+            if round.is_boss() {
                 // 本服只认定确实帮助队友活到常规领袖战的转血。隐秘回合已重新分配生命。
                 if seat.run.boss_record.is_empty() && seat.run.hp > 0 {
                     if let Some(history) = &mut seat.title_history {
@@ -1797,7 +1798,7 @@ impl Room {
                     if !run.is_regulation() {
                         return None;
                     }
-                    regulation_battle_seconds(round, !run.rounds.get(&round)?.boss_id.is_empty())
+                    run.rounds.get(&round)?.regulation_battle_seconds(round)
                 })
             })
             .unwrap_or_else(|| data.match_seconds())
@@ -2488,21 +2489,14 @@ impl Room {
             view["sceneLost"] = json!(true);
         }
         view["deadline"] = json!(self.deadline);
-        if !team && self.phase == RoomPhase::Battle && own.is_regulation() {
-            if let Some(end) = self
-                .boss
-                .as_ref()
-                .and_then(|_| regulation_battle_seconds(view_round, true))
-                .filter(|_| self.boss_started_at > 0)
-                .and_then(|seconds| {
-                    boss_force_end_ts(
-                        data,
-                        &own.mode_id,
-                        view_round,
-                        self.boss_started_at.saturating_add(seconds),
-                    )
-                })
-            {
+        if !team
+            && self.phase == RoomPhase::Battle
+            && own.is_regulation()
+            && self.boss.is_some()
+            && self.boss_started_at > 0
+        {
+            let normal_end = self.boss_started_at.saturating_add(REGULATION_BOSS_SECONDS);
+            if let Some(end) = boss_force_end_ts(data, &own.mode_id, view_round, normal_end) {
                 view["bossForceEndTs"] = json!(end);
             }
         }
@@ -2571,10 +2565,7 @@ impl Room {
         if matches!(
             self.phase,
             RoomPhase::Preparation | RoomPhase::SpecialPreparation
-        ) && own
-            .rounds
-            .get(&view_round)
-            .is_some_and(|round| !round.boss_id.is_empty())
+        ) && own.rounds.get(&view_round).is_some_and(Round::is_boss)
         {
             let hp = active_seats(&self.seats)
                 .map(|(i, seat)| {

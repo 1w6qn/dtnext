@@ -27,6 +27,8 @@ pub mod cooperative;
 
 pub mod solo_coin_preview;
 
+pub const BOSS_STEP_MS: u64 = super::boss::STEP_DURATION_MS as u64;
+const REGULATION_BOSS_SECONDS: i64 = 120;
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
@@ -421,7 +423,7 @@ impl Run {
         let hidden_boss = self
             .rounds
             .values()
-            .filter(|row| !row.boss_id.is_empty())
+            .filter(|row| row.is_boss())
             .nth(1)
             .map_or("", |row| row.boss_id.as_str());
         let promotion_progress = season.filter(|_| !data.is_legacy()).and_then(|season| {
@@ -1141,7 +1143,7 @@ fn prepare_round_economy(run: &mut Run, data: &AutoChessData, season: &Value) ->
     let income = run
         .effects
         .begin_round(season, &run.band_id, run.round, base_income)?;
-    let boss = !round.boss_id.is_empty();
+    let boss = round.is_boss();
     set_round_board(run, boss, data.is_legacy());
     run.economy.begin_round(
         data,
@@ -1248,22 +1250,6 @@ fn enter_preparation(run: &mut Run, special: Option<SpecialPreparation>, now: i6
     run.purchases.clear();
 }
 
-// PRTS Regulation combat limits (not the original package's preparation timer).
-// The boss round is identified by the native schedule, including the quick and hidden rounds.
-fn regulation_battle_seconds(round: u8, boss: bool) -> Option<i64> {
-    if boss {
-        return Some(120);
-    }
-    Some(match round {
-        1..=2 => 45,
-        3..=5 => 55,
-        6 => 70,
-        7..=8 => 85,
-        9..=10 => 95,
-        11..=13 => 115,
-        _ => return None,
-    })
-}
 fn boss_force_end_ts(data: &AutoChessData, mode: &str, round: u8, normal_end: i64) -> Option<i64> {
     let decay_seconds = data.shared["turnInfoDataDict"][mode][round.to_string()]
         ["bossTurnHpReduceTime"]
@@ -1283,6 +1269,26 @@ fn begin_battle(run: &mut Run, season: &Value, now: i64) -> RuleResult {
 }
 
 impl Round {
+    fn is_boss(&self) -> bool {
+        !self.boss_id.is_empty()
+    }
+
+    // 规程战斗时限取自 PRTS。快速模式和隐秘领袖的回合号不同，按排程识别领袖战。
+    fn regulation_battle_seconds(&self, index: u8) -> Option<i64> {
+        if self.is_boss() {
+            return Some(REGULATION_BOSS_SECONDS);
+        }
+        Some(match index {
+            1..=2 => 45,
+            3..=5 => 55,
+            6 => 70,
+            7..=8 => 85,
+            9..=10 => 95,
+            11..=13 => 115,
+            _ => return None,
+        })
+    }
+
     fn health(&self, season: &Value, mode: &str) -> i64 {
         season["bossInfoDict"][&self.boss_id]["bloodDataDict"][mode].i64_or_zero()
     }
@@ -1302,7 +1308,8 @@ fn start_combat(run: &mut Run, season: &Value, now: i64) -> RuleResult {
         .or_internal("missing AutoChess round")?;
     let regulation = run.is_regulation();
     let battle_seconds = if regulation {
-        regulation_battle_seconds(run.round, !round.boss_id.is_empty())
+        round
+            .regulation_battle_seconds(run.round)
             .or_internal("unsupported Regulation combat round timing")?
     } else {
         round.preparation_seconds
@@ -1314,7 +1321,7 @@ fn start_combat(run: &mut Run, season: &Value, now: i64) -> RuleResult {
             bond_peaks: Some(run.economy.bond_peaks.clone()),
         });
     }
-    run.boss = if round.boss_id.is_empty() {
+    run.boss = if !round.is_boss() {
         None
     } else {
         let hp = round.boss_health(season, &run.mode_id, "missing AutoChess boss health")?;
@@ -1344,7 +1351,7 @@ fn apply_mystery_customer(run: &mut Run, customer: Option<MysteryCustomer<'_>>) 
         return Ok(());
     };
     let round = run.round;
-    if !run.rounds[&round].boss_id.is_empty()
+    if run.rounds[&round].is_boss()
         || run
             .enemy_plan
             .iter()
