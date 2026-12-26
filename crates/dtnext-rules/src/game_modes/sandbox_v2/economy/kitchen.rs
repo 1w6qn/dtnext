@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use super::{
     accumulate, add_count, change_item, members, multiply, number, quantity, spend_items, string,
     values, Context,
@@ -8,10 +9,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub(in super::super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
-    let cost = number(&ctx.data["basicConst"]["drinkCostOnce"]);
-    let bottles = number(&ctx.data["basicConst"]["drinkMakeLimit"]);
+    let cost = ctx.data["basicConst"].config_positive("drinkCostOnce")?;
+    let bottles = ctx.data["basicConst"].config_count("drinkMakeLimit")?;
     let limit = multiply(cost, bottles)?;
-    ensure!(cost > 0, "sandbox V2 drink cost is missing");
     let stamina = string(&ctx.data["basicConst"], "staminaItemId")?;
     let mut materials = BTreeMap::new();
     let mut foods = BTreeMap::new();
@@ -25,7 +25,7 @@ pub(in super::super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Va
         );
         let count = quantity(item, limit)?;
         accumulate(&mut materials, id, count)?;
-        energy = add_count(energy, multiply(number(&config["count"]), count)?)?;
+        energy = add_count(energy, multiply(config.config_count("count")?, count)?)?;
     }
     for item in values(&req["food"]) {
         let instance = string(item, "id")?;
@@ -37,7 +37,7 @@ pub(in super::super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Va
         );
         let count = quantity(item, limit)?;
         accumulate(&mut foods, instance, count)?;
-        energy = add_count(energy, multiply(number(&config["count"]), count)?)?;
+        energy = add_count(energy, multiply(config.config_count("count")?, count)?)?;
     }
     let rate = ctx.save["cook"]["extraDrink"].as_i64().unwrap_or(100);
     energy = multiply(energy, rate)? / 100;
@@ -62,7 +62,7 @@ pub(in super::super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Va
 }
 
 pub(in super::super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
-    let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
+    let count = quantity(req, ctx.data["basicConst"].config_count("workbenchMakeLimit")?)?;
     let mut main = ingredients(ctx, &req["main"], "MAIN", 3)?;
     ensure!(
         main.len() == 3,
@@ -235,12 +235,12 @@ pub(in super::super) fn eat(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
         .collect::<Vec<_>>();
     let bonus: i64 = sub
         .iter()
-        .map(|ingredient| number(&ctx.data["foodMatData"][ingredient]["bonusDuration"]))
-        .sum();
+        .map(|ingredient| ctx.data["foodMatData"][ingredient].config_count("bonusDuration"))
+        .sum::<Result<i64>>()?;
     let day = if base_duration < 0 {
         -1
     } else {
-        (base_duration + bonus).min(number(&ctx.data["basicConst"]["maxFoodDuration"]))
+        (base_duration + bonus).min(ctx.data["basicConst"].config_count("maxFoodDuration")?)
     };
     let runes = food_runes(ctx, id, &sub);
     spend_food(ctx, instance, 1)?;

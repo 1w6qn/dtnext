@@ -195,8 +195,8 @@ pub fn upgrade_node(
     RuleError::reject_if(active.iter().any(|value| value.as_str() == Some(id)), "本次探索已完成该节点印象加深")?;
     rogue_4_mechanics::consume_item(
         &mut current,
-        option.str("CostItemId").unwrap_or(rogue_4_mechanics::IDEA),
-        option.i64_or_zero("CostItemCount"),
+        option.nonempty_str("CostItemId").or_internal("印象重建消耗物品配置缺失")?,
+        option.require_i64("CostItemCount")?,
     )?;
     active.push(json!(id));
     if is_permanent {

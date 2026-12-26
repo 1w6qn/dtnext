@@ -88,12 +88,8 @@ fn stage_open(
     if package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id)
         .is_some_and(|row| {
-            now < row.i64("StartTs").unwrap_or(season.start)
-                || now
-                    > row
-                        .i64("EndTs")
-                        .filter(|end| *end > 0)
-                        .unwrap_or(season.end)
+            row.i64("StartTs").is_none_or(|start| now < start)
+                || row.i64("EndTs").is_none_or(|end| end > 0 && now > end)
         })
     {
         return false;
@@ -102,7 +98,7 @@ fn stage_open(
     let zone = rows(season.detail.list("ZoneAdditionDataMap"))
         .find(|row| row.str("Key") == Some(stage.zone_id.as_str()))
         .and_then(|row| row.table("Value"));
-    zone.is_some_and(|row| now >= row.i64("DisplayStartTime").unwrap_or(season.start))
+    zone.is_some_and(|row| row.i64("DisplayStartTime").is_some_and(|start| now >= start))
         && stage_conditions_satisfied(state, &stage.unlock_conditions)
 }
 
@@ -228,7 +224,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     } else {
         let team = season
             .team(team_id).filter(|_| allowed.contains(&team_id)).or_bad_request("试炼关卡不可使用该小队")?;
-        (Some(team), team.i64_or_zero("MaxCharNum"))
+        (Some(team), team.require_i64("MaxCharNum")?)
     };
     let fixed: BTreeSet<String> = fixed_team_chars(team)
         .map(|id| char_identity(id).to_owned())
@@ -334,9 +330,9 @@ pub fn finish(
     let mut rewards = Vec::new();
     let mut first_rewards = Vec::new();
     if let Some((_, drop)) = season.drops(&battle.stage).find(|(key, _)| *key == wave) {
-        rewards = wave_rewards(package, drop, false);
+        rewards = wave_rewards(package, drop, false)?;
         if first {
-            first_rewards = wave_rewards(package, drop, true);
+            first_rewards = wave_rewards(package, drop, true)?;
         }
     }
     let mut outcome = grant_battle_rewards(state, package, &season, now, rewards, first_rewards)?;
@@ -494,7 +490,7 @@ pub fn claim(
         if !got.iter().any(|value| value.as_str() == Some(key)) {
             got.push(json!(key));
             milestones.push(key.to_owned());
-            bundles.push(RewardBundle::from_record(package, reward));
+            bundles.push(RewardBundle::from_record(package, reward)?);
         }
     }
     let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;

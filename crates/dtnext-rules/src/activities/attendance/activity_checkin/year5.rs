@@ -186,7 +186,7 @@ fn reward_cycle(package: &Package, config: dtnext_data::Record<'_>) -> RuleResul
             .and_then(|index| rewards.get_mut((index - 1) as usize))
             .filter(|slot| slot.is_none()).or_internal("战备物资奖励档索引无效")?;
         let item = row.table("RewardItem").or_internal("战备物资奖励缺失")?;
-        let reward = RewardBundle::from_record(package, item);
+        let reward = RewardBundle::from_record(package, item)?;
         if reward.id.is_empty()
             || reward.count <= 0
             || item

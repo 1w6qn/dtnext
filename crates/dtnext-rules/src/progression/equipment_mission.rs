@@ -1,13 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use dtnext_rules_core::medal::param_num;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, CHAR_PATCH_TABLE,
     PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-use super::str_list;
 
 const MISSION_CONTAINER: &str = "MissionList";
 const EQUIP_CONTAINER: &str = "EquipDict";
@@ -49,18 +47,22 @@ struct MissionIndex {
     by_owner: HashMap<String, Vec<usize>>,
 }
 
-fn mission_index(package: &Package) -> Arc<MissionIndex> {
-    package.cached_projection(|| {
+fn mission_index(package: &Package) -> RuleResult<Arc<MissionIndex>> {
+    package.cached_projection(|| -> RuleResult<Arc<MissionIndex>> {
         let mut index = MissionIndex::default();
-        for id in package.keys(UNIEQUIP_TABLE, MISSION_CONTAINER).unwrap_or_default() {
-            let Some(rec) = package.record(UNIEQUIP_TABLE, MISSION_CONTAINER, &id) else { continue };
-            let Some(template) = rec.nonempty_str("Template") else { continue };
-            let equip_id = rec.str("UniEquipId").unwrap_or_default();
-            let Some(equip) = package.record(UNIEQUIP_TABLE, EQUIP_CONTAINER, equip_id) else { continue };
-            let Some(owner) = equip.nonempty_str("CharId") else { continue };
+        let ids = package.keys(UNIEQUIP_TABLE, MISSION_CONTAINER).or_internal("缺少模组任务清单")?;
+        for id in ids {
+            let rec = package.record(UNIEQUIP_TABLE, MISSION_CONTAINER, &id).or_internal("模组任务记录无效")?;
+            let template = rec.nonempty_str("Template").or_internal("模组任务缺少模板")?;
+            let equip_id = rec.require_str("UniEquipId")?;
+            let equip = package.record(UNIEQUIP_TABLE, EQUIP_CONTAINER, equip_id).or_internal("模组任务缺少对应模组")?;
+            let owner = equip.nonempty_str("CharId").or_internal("模组缺少所属干员")?;
             let char_id = equip.nonempty_str("TmplId").unwrap_or(owner);
-            let params = str_list(&rec, "ParamList");
-            let (kind, target) = mission_goal(template, &params);
+            let list = rec.list("ParamList").or_internal("模组任务缺少参数")?;
+            let params = (0..list.len())
+                .map(|i| list.str(i).map(str::to_owned))
+                .collect::<Option<Vec<_>>>().or_internal("模组任务参数无效")?;
+            let (kind, target) = mission_goal(template, &params).or_internal("模组任务目标无效")?;
             let slot = index.defs.len();
             index.by_owner.entry(owner.to_owned()).or_default().push(slot);
             index.by_char.entry(char_id.to_owned()).or_default().push(slot);
@@ -70,17 +72,13 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
                 params,
                 equip_id: equip_id.to_owned(),
                 char_id: char_id.to_owned(),
-                show_phase: equip.i64("ShowEvolvePhase").unwrap_or(2),
+                show_phase: equip.require_enum_value("ShowEvolvePhase")?,
                 kind,
                 target,
             });
         }
-        index
-    })
-}
-
-fn param_text(params: &[String], index: usize) -> &str {
-    params.get(index).map_or("", String::as_str)
+        Ok(Arc::new(index))
+    }).as_ref().clone()
 }
 
 fn split_list(text: &str) -> impl Iterator<Item = &str> {
@@ -380,7 +378,7 @@ enum Kind {
     Once,
 }
 
-fn mission_goal(template: &str, params: &[String]) -> (Kind, i64) {
+fn mission_goal(template: &str, params: &[String]) -> Option<(Kind, i64)> {
     let (kind, index) = match template {
         "EquipmentDeployTotal" => (Kind::Sum, 0),
         "EquipmentDamageTotal" | "EquipmentDamageTotalWithToken" | "EquipmentDamageTypeTotal"
@@ -389,9 +387,10 @@ fn mission_goal(template: &str, params: &[String]) -> (Kind, i64) {
         "EquipmentBattleCharDamage" | "EquipmentBattleCharKilled" | "EquipmentSkillCastBattle"
         | "EquipmentDeployStage" | "EquipmentEventBattleMore" | "EquipmentSquadProStage"
         | "EquipmentSquadStarStage" | "EquipmentDeployCharAndKillCnt" | "EquipmentDeployCharOrder" => (Kind::Field, 0),
-        _ => return (Kind::Once, 1),
+        _ => return Some((Kind::Once, 1)),
     };
-    (kind, param_num(params, index, 1).max(1))
+    let target = params.get(index)?.parse::<i64>().ok()?;
+    (target > 0).then_some((kind, target))
 }
 
 // ParamList 末项按分号分组。SquadNum 只给人数上限，SquadProEx 列出禁用职业，其他模板用「上限,约束」。
@@ -403,11 +402,11 @@ fn squad_rule_hit(
     ctx: &BattleCtx,
     spec_index: usize,
 ) -> Option<bool> {
-    let spec = param_text(params, spec_index);
+    let spec = params.get(spec_index)?.as_str();
     if template == "EquipmentSquadProEx" {
         let banned: HashSet<_> = split_list(spec).collect();
         if banned.is_empty() {
-            return Some(true);
+            return None;
         }
         for id in ctx.other_char_ids(char_id)? {
             if banned.contains(char_profession(package, id)?.as_str()) {
@@ -417,29 +416,24 @@ fn squad_rule_hit(
         return Some(true);
     }
     if template == "EquipmentSquadNum" {
-        let max = param_num(params, spec_index, i64::MAX);
+        let max = spec.trim().parse::<i64>().ok()?;
         return Some(ctx.other_members(char_id) as i64 <= max);
     }
     // 多组「上限,约束」：上限取各组最大值，约束取并集逐人校验。
     let mut max_others: Option<i64> = None;
     let mut constraints = Vec::new();
     for group in split_list(spec) {
-        let (max_raw, constraint) = match group.split_once(',') {
-            Some((max, constraint)) => (max.trim(), constraint.trim()),
-            None => (group, ""),
-        };
-        if let Ok(max) = max_raw.parse::<i64>() {
-            max_others = Some(max_others.map_or(max, |current| current.max(max)));
+        let (max_raw, constraint) = group.split_once(',')?;
+        let max = max_raw.trim().parse::<i64>().ok()?;
+        max_others = max_others.max(Some(max));
+        let constraint = constraint.trim();
+        if constraint.is_empty() {
+            return None;
         }
-        if !constraint.is_empty() {
-            constraints.push(constraint);
-        }
+        constraints.push(constraint);
     }
-    if max_others.is_some_and(|max| ctx.other_members(char_id) as i64 > max) {
+    if ctx.other_members(char_id) as i64 > max_others? {
         return Some(false);
-    }
-    if constraints.is_empty() {
-        return Some(true);
     }
     let others = ctx.other_char_ids(char_id)?;
     for id in others {
@@ -475,27 +469,27 @@ fn next_progress(
 ) -> Option<i64> {
     let template = def.template.as_str();
     let id = def.char_id.as_str();
-    let text = |index| param_text(&def.params, index);
-    let num = |index, default| param_num(&def.params, index, default);
+    let text = |index: usize| def.params.get(index).map(String::as_str);
+    let num = |index| text(index)?.parse::<i64>().ok();
     let damage = stats.damage.get(id);
     if def.kind == Kind::Sum {
         let delta = match template {
-            "EquipmentDamageTotal" => damage?.amount(num(2, 0))?,
-            "EquipmentDamageTotalWithToken" if split_ids(text(0)).next().is_none() => stats.damage.get(text(2))?.total?,
-            "EquipmentDamageTotalWithToken" => stats.damage_sum(text(0))?,
-            "EquipmentDamageTypeTotal" => damage?.typed(num(2, 0))?,
-            "EquipmentElementBurst" => damage?.burst(num(2, 0))?,
-            "EquipmentSkillCast" => stats.skill_casts(id, text(1))?,
-            "EquipmentDeployTotal" => stats.deploy_sum(text(1))?,
-            "EquipmentCharKilled" => stats.kill_sum(text(0))?,
-            "EquipmentEventTotal" => stats.extra_sum(text(1))?,
+            "EquipmentDamageTotal" => damage?.amount(num(2)?)?,
+            "EquipmentDamageTotalWithToken" if split_ids(text(0)?).next().is_none() => stats.damage.get(text(2)?)?.total?,
+            "EquipmentDamageTotalWithToken" => stats.damage_sum(text(0)?)?,
+            "EquipmentDamageTypeTotal" => damage?.typed(num(2)?)?,
+            "EquipmentElementBurst" => damage?.burst(num(2)?)?,
+            "EquipmentSkillCast" => stats.skill_casts(id, text(1)?)?,
+            "EquipmentDeployTotal" => stats.deploy_sum(text(1)?)?,
+            "EquipmentCharKilled" => stats.kill_sum(text(0)?)?,
+            "EquipmentEventTotal" => stats.extra_sum(text(1)?)?,
             _ => return None,
         };
         return (delta > 0).then(|| current.saturating_add(delta).min(target));
     }
 
     if def.kind == Kind::Once {
-        let stage = text(1);
+        let stage = text(1)?;
         let matches = if stage.contains(';') {
             split_list(stage).any(|id| id == ctx.stage_id)
         } else {
@@ -507,8 +501,8 @@ fn next_progress(
     }
     let deploy = stats.deploy.get(id).copied().unwrap_or(0);
     let require_deploy = match template {
-        "EquipmentEventStageMore" => !fall_down_event(text(3)),
-        "EquipmentEventBattleMore" => !fall_down_event(text(2)),
+        "EquipmentEventStageMore" => !fall_down_event(text(3)?),
+        "EquipmentEventBattleMore" => !fall_down_event(text(2)?),
         "EquipmentDeployCharAndKillCnt" | "EquipmentDeployCharOrder" => false,
         _ => true,
     };
@@ -517,20 +511,20 @@ fn next_progress(
     }
     let first = stats.first_deployed.as_deref() == Some(id);
     let hit = match template {
-        "EquipmentBattleCharDamage" => stats.damage_sum(text(1))? >= num(2, 0),
-        "EquipmentBattleCharKilled" => stats.kill_sum(text(1))? >= num(2, 0),
-        "EquipmentSkillCastBattle" => stats.skill_casts(text(3), text(1))? >= num(2, 0),
-        "EquipmentDeployStage" => stats.deploy_sum(text(2))? >= num(1, 1),
-        "EquipmentEventBattleMore" => stats.extra_sum(text(2))? >= num(3, 1),
+        "EquipmentBattleCharDamage" => stats.damage_sum(text(1)?)? >= num(2)?,
+        "EquipmentBattleCharKilled" => stats.kill_sum(text(1)?)? >= num(2)?,
+        "EquipmentSkillCastBattle" => stats.skill_casts(text(3)?, text(1)?)? >= num(2)?,
+        "EquipmentDeployStage" => stats.deploy_sum(text(2)?)? >= num(1)?,
+        "EquipmentEventBattleMore" => stats.extra_sum(text(2)?)? >= num(3)?,
         "EquipmentSquadProStage" | "EquipmentSquadStarStage" => {
             squad_rule_hit(package, template, &def.params, id, ctx, 2)?
         }
         "EquipmentDeployCharAndKillCnt" => {
-            stats.has_char_stats && deploy >= num(1, 1) && stats.kill_count(id)? >= num(4, 0)
+            stats.has_char_stats && deploy >= num(1)? && stats.kill_count(id)? >= num(4)?
         }
-        "EquipmentDeployCharOrder" => num(1, 0) == 1 && first,
+        "EquipmentDeployCharOrder" => num(1)? == 1 && first,
         "EquipmentDeployOneNoEvac" => {
-            num(3, 0) == 1 && first && stats.dead.get(id).copied().unwrap_or(0) == 0
+            num(3)? == 1 && first && stats.dead.get(id).copied().unwrap_or(0) == 0
                 && stats.withdrawn.get(id).copied().unwrap_or(0) == 0
         }
         "EquipmentSquadPro" | "EquipmentSquadPos" | "EquipmentSquadStar"
@@ -538,18 +532,18 @@ fn next_progress(
             squad_rule_hit(package, template, &def.params, id, ctx, 3)?
         }
         "EquipmentSquadNoAnyDead" => !stats.dead.iter().any(|(id, count)| id.starts_with("char_") && *count > 0),
-        "EquipmentCharKilledStage" => stats.kill_sum(text(2))? >= num(3, 1),
-        "EquipmentEventStageMore" => stats.extra_sum(text(3))? >= num(4, 1),
-        "EquipmentEventStageKill" => stats.kill_count(id)? >= num(3, 1) && stats.extra_sum(text(4))? >= num(5, 1),
-        "EquipmentSkillCastStage" => stats.skill_casts(id, text(2))? >= num(3, 1),
-        "EquipmentDamageStage" => damage?.amount(num(4, 0))? >= num(3, 0),
-        "EquipmentDamageTypeStage" => damage?.typed(num(4, 0))? >= num(3, 0),
-        "EquipmentElementBurstStage" => damage?.burst(num(4, 0))? >= num(3, 1),
+        "EquipmentCharKilledStage" => stats.kill_sum(text(2)?)? >= num(3)?,
+        "EquipmentEventStageMore" => stats.extra_sum(text(3)?)? >= num(4)?,
+        "EquipmentEventStageKill" => stats.kill_count(id)? >= num(3)? && stats.extra_sum(text(4)?)? >= num(5)?,
+        "EquipmentSkillCastStage" => stats.skill_casts(id, text(2)?)? >= num(3)?,
+        "EquipmentDamageStage" => damage?.amount(num(4)?)? >= num(3)?,
+        "EquipmentDamageTypeStage" => damage?.typed(num(4)?)? >= num(3)?,
+        "EquipmentElementBurstStage" => damage?.burst(num(4)?)? >= num(3)?,
         "EquipmentStageDeployCntAndSpec" => {
             let others = stats.deploy.iter()
                 .filter(|(char_id, count)| **count > 0 && char_id.starts_with("char_") && char_id.as_str() != id)
                 .count() as i64;
-            others <= num(3, 0)
+            others <= num(3)?
         }
         _ => false,
     };
@@ -590,7 +584,7 @@ pub fn apply_advances(state: &mut PlayerState, advances: &[EquipMissionAdvance])
 /// 为客户端可见的未解锁模组任务补齐初始进度，否则客户端找不到任务条目时不会设置本地描述文本。
 pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleResult<usize> {
     let rows = some_or!(state.object_rows(&["troop", "chars"]), return Ok(0));
-    let index = mission_index(package);
+    let index = mission_index(package)?;
     let mut visible = vec![false; index.defs.len()];
     for (_, row) in rows {
         let Some(owner) = row.get_str("charId") else { continue };
@@ -656,7 +650,7 @@ pub fn record_battle_progress(
     if input.complete_state < 2 {
         return Ok(Vec::new());
     }
-    let index = mission_index(package);
+    let index = mission_index(package)?;
     let ctx = BattleCtx::build(state, package, input);
     if ctx.inst_by_char.is_empty() {
         return Ok(Vec::new());

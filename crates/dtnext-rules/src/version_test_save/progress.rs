@@ -33,12 +33,11 @@ pub(super) fn seed_stage_access(
             if stage.str("StageId") != Some(id.as_str())
                 || package
                     .record(table, STAGE_VALID_INFO_CONTAINER, &id)
-                    .and_then(|window| window.i64("StartTs"))
-                    .is_some_and(|start| start > now)
+                    .is_some_and(|window| window.i64("StartTs").is_none_or(|start| start > now))
             {
                 continue;
             }
-            let progress = stage.i64_or_zero("SlProgress");
+            let progress = stage.require_i64("SlProgress")?;
             if table == STAGE_TABLE && progress > 0 {
                 let candidate = (progress, id.clone());
                 if latest_main

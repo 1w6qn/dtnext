@@ -48,7 +48,7 @@ pub fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> RuleResu
     let leaf = magazine_data(package)?
         .dict_record("LeafMap", id)
         .ok_or_else(|| RuleError::bad_request(format!("未知特辑封面：{id}")))?;
-    RuleError::reject_if(leaf.i64_or_zero("StartTime") > now, "特辑封面尚未开放")?;
+    RuleError::reject_if(leaf.require_i64("StartTime")? > now, "特辑封面尚未开放")?;
     Ok(leaf)
 }
 

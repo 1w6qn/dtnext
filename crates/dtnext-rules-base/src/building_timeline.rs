@@ -407,13 +407,12 @@ pub fn refresh_events(
         player.set_i64(&["building", "rooms", &room, &slot, "completeWorkTime"], value)?;
     }
 
-    if let Some(next) = crate::accrue::next_skill_boundary(player, ts, package) {
+    if let Some(next) = crate::accrue::next_skill_boundary(player, ts, package)? {
         target = target.min(next);
     }
     if crate::clue::ELAPSED_IDLE.enabled(player) {
-        if let Some((package, constants)) = package.and_then(|pkg| {
-            crate::clue::load_clue_constants(pkg).ok().map(|constants| (pkg, constants))
-        }) {
+        if let Some(package) = package {
+            let constants = crate::clue::load_clue_constants(package)?;
             if let Some(next) =
                 crate::clue::next_clue_completion(player, package, &constants, ts)?
             {

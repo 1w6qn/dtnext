@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context as _, Result};
@@ -167,7 +168,7 @@ pub(super) fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     }
     let troop = &ctx.save["current"]["troop"];
     ensure!(list(&troop["slots"]).is_empty(), "初始招募已经完成");
-    let required = usize::try_from(number(&stage(ctx)?.1["initialRecruitNum"]))?;
+    let required = usize::try_from(stage(ctx)?.1.config_count("initialRecruitNum")?)?;
     let slots = parse_slots(&req["ownChars"])?
         .into_iter()
         .flatten()
@@ -344,7 +345,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let Some(profession) = row.i64("Profession") else {
+        let Some(profession) = row.enum_value("Profession") else {
             continue;
         };
         let Some(branch) = row.nonempty_str("SubProfessionId") else {
@@ -363,8 +364,8 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
     }
     let tag = format!("daily-recruit:{day}:{refresh}");
     let mut rng = seed(ctx.uid, ctx.topic, number(&ctx.private["run"]), &tag);
-    let class_count = number(&constants["dayPassRecruitProfessionCount"]).max(0) as usize;
-    let branch_count = number(&constants["dayPassRecruitSubProfessionCount"]).max(0) as usize;
+    let class_count = constants.config_count("dayPassRecruitProfessionCount")? as usize;
+    let branch_count = constants.config_count("dayPassRecruitSubProfessionCount")? as usize;
     let mut professions: Vec<_> = groups.into_values().collect();
     let mut choices = Vec::new();
     let mut remaining = Vec::new();
@@ -479,7 +480,7 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
             let id = string(&char, "charId")?;
             unavailable.insert(id.to_owned());
             if zone == zone_id {
-                grade += defend_grade(ctx, id, &char);
+                grade += defend_grade(ctx, id, &char)?;
             }
         }
     }
@@ -498,23 +499,24 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
     Ok(())
 }
 
-fn defend_grade(ctx: &Context<'_>, id: &str, char: &Value) -> i64 {
+fn defend_grade(ctx: &Context<'_>, id: &str, char: &Value) -> Result<i64> {
     let rarity = character(ctx.package, id)
-        .and_then(|row| row.i64("Rarity"))
-        .unwrap_or(0)
-        + 1;
+        .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+        .context("驻防干员稀有度无效")? + 1;
     let phase = number(&char["evolvePhase"]);
     let level = number(&char["level"]);
-    list(&ctx.data["defendScoreData"])
-        .iter()
-        .filter(|entry| number(&entry["rarity"]) == rarity)
-        .filter(|entry| {
-            let required = number(&entry["evolvePhase"]);
-            phase > required || phase == required && level >= number(&entry["level"])
-        })
-        .map(|entry| number(&entry["grade"]))
-        .max()
-        .unwrap_or(0)
+    let mut best = None;
+    for row in ctx.data["defendScoreData"].as_array().context("驻防评分表缺失")? {
+        if row["rarity"].as_i64().context("驻防评分稀有度无效")? != rarity {
+            continue;
+        }
+        let required = row["evolvePhase"].as_i64().context("驻防评分精英阶段无效")?;
+        if phase > required || phase == required && level >= row["level"].as_i64().context("驻防评分等级无效")? {
+            let grade = row["grade"].as_i64().context("驻防评分值无效")?;
+            best = Some(best.map_or(grade, |current: i64| current.max(grade)));
+        }
+    }
+    best.context("找不到对应的驻防评分档位")
 }
 
 pub(super) fn total_defend_grade(ctx: &mut Context<'_>) -> Result<i64> {
@@ -529,7 +531,7 @@ pub(super) fn total_defend_grade(ctx: &mut Context<'_>) -> Result<i64> {
         let Ok(char) = owned(ctx.player, id) else {
             continue;
         };
-        grade += defend_grade(ctx, string(&char, "charId")?, &char);
+        grade += defend_grade(ctx, string(&char, "charId")?, &char)?;
     }
     Ok(grade)
 }
@@ -546,10 +548,10 @@ pub(super) fn validate_expedition(
     let expedition = ctx.data["eventExpeditionData"]
         .get(id)
         .context("缺少外勤派遣条件")?;
-    let required_count = usize::try_from(number(&expedition["charCount"]))?;
+    let required_count = usize::try_from(expedition.config_count("charCount")?)?;
     ensure!(chars.len() == required_count, "外勤派遣人数与要求不符");
-    let phase = number(&expedition["minEliteRank"]);
-    let mask = number(&expedition["requiredProfession"]);
+    let phase = expedition.config_count("minEliteRank")?;
+    let mask = expedition.config_count("requiredProfession")?;
     let mut selected = BTreeSet::new();
     for inst_id in chars {
         let char = owned(ctx.player, inst_id.as_i64().context("无效派遣干员编号")?)?;
@@ -562,7 +564,7 @@ pub(super) fn validate_expedition(
         ensure!(selected.insert(id.to_owned()), "同一干员不能重复派遣");
         if mask != 0 {
             let profession = character(ctx.package, id)
-                .and_then(|row| row.i64("Profession"))
+                .and_then(|row| row.enum_value("Profession"))
                 .context("缺少派遣干员职业")?;
             ensure!(profession & mask != 0, "干员职业不符合外勤派遣要求");
         }

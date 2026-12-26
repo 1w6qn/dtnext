@@ -15,6 +15,48 @@ macro_rules! some_or {
 
 pub use crate::some_or;
 
+pub trait RequiredField<'a> {
+    fn require_i64(&self, name: &str) -> RuleResult<i64>;
+    fn require_enum_value(&self, name: &str) -> RuleResult<i64>;
+    fn require_bool(&self, name: &str) -> RuleResult<bool>;
+    fn require_f32(&self, name: &str) -> RuleResult<f32>;
+    fn require_str(&self, name: &str) -> RuleResult<&'a str>;
+    fn require_enum(&self, name: &str, enumeration: &str) -> RuleResult<&'a str>;
+}
+
+fn field_error(row: &Record<'_>, name: &str, expected: &str) -> RuleError {
+    let actual = row.class().field(name).map_or("未声明", |field| field.ty.as_str());
+    RuleError::internal(format!(
+        "内容包字段 {}.{name} 无法按 {expected} 读取（{actual}）", row.class_name()
+    ))
+}
+
+impl<'a> RequiredField<'a> for Record<'a> {
+    fn require_i64(&self, name: &str) -> RuleResult<i64> {
+        self.int_value(name).ok_or_else(|| field_error(self, name, "整数"))
+    }
+
+    fn require_enum_value(&self, name: &str) -> RuleResult<i64> {
+        self.enum_value(name).ok_or_else(|| field_error(self, name, "枚举"))
+    }
+
+    fn require_bool(&self, name: &str) -> RuleResult<bool> {
+        self.bool(name).ok_or_else(|| field_error(self, name, "布尔值"))
+    }
+
+    fn require_f32(&self, name: &str) -> RuleResult<f32> {
+        self.f32(name).ok_or_else(|| field_error(self, name, "float"))
+    }
+
+    fn require_str(&self, name: &str) -> RuleResult<&'a str> {
+        self.str(name).ok_or_else(|| field_error(self, name, "字符串"))
+    }
+
+    fn require_enum(&self, name: &str, enumeration: &str) -> RuleResult<&'a str> {
+        self.enum_name(name, enumeration).ok_or_else(|| field_error(self, name, enumeration))
+    }
+}
+
 pub trait JsonFields {
     fn field(&self, key: &str) -> Option<&Value>;
 

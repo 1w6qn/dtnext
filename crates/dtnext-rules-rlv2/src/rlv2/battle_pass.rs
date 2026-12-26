@@ -1,40 +1,51 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::reward::item_type_name;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
-fn milestones<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail.records("Milestones")
+#[derive(Clone, Copy)]
+struct Milestone<'a> {
+    row: Record<'a>,
+    id: &'a str,
+    level: i64,
+    threshold: i64,
 }
 
-fn cap(detail: &Record<'_>, now: i64) -> Option<i64> {
-    let max = milestones(detail)
-        .filter_map(|row| row.i64("TokenNum"))
-        .max()?;
-    let Some(rows) = detail
-        .list("MilestoneUpdates")
-        .filter(|rows| !rows.is_empty())
-    else {
+fn milestones<'a>(detail: &Record<'a>) -> Option<Vec<Milestone<'a>>> {
+    let rows = detail.list("Milestones")?;
+    (0..rows.len()).map(|i| {
+        let row = rows.table(i)?;
+        Some(Milestone {
+            row,
+            id: row.nonempty_str("Id")?,
+            level: row.i64("Level")?,
+            threshold: row.i64("TokenNum")?,
+        })
+    }).collect()
+}
+
+fn cap(detail: &Record<'_>, rows: &[Milestone<'_>], now: i64) -> Option<i64> {
+    let max = rows.iter().map(|row| row.threshold).max()?;
+    let updates = detail.list("MilestoneUpdates")?;
+    if updates.is_empty() {
         return Some(max);
-    };
-    // 首档内容包用负数哨兵为 UpdateTime；结束时间只是下一档的展示周期边界。
-    Some(
-        rows.records()
-            .filter(|row| row.i64("UpdateTime").unwrap_or(i64::MIN) <= now)
-            .filter_map(|row| row.i64("MaxBpCount"))
-            .max()
-            .unwrap_or(0)
-            .min(max),
-    )
+    }
+    // 首档以负数标记立即开放，结束时间只是下一档的展示周期边界。
+    let mut available = 0;
+    for i in 0..updates.len() {
+        let row = updates.table(i)?;
+        if row.i64("UpdateTime")? <= now {
+            available = available.max(row.i64("MaxBpCount")?);
+        }
+    }
+    Some(available.min(max))
 }
 
 pub fn sample_cap(pkg: &Package, theme: &str, now: i64) -> Option<i64> {
-    if pkg.rogue_topic(theme)
-        .and_then(|topic| topic.i64("StartTime"))
-        .is_some_and(|start| now < start)
-    {
+    if now < pkg.rogue_topic(theme)?.i64("StartTime")? {
         return Some(0);
     }
-    cap(&pkg.rogue_detail(theme)?, now)
+    let detail = pkg.rogue_detail(theme)?;
+    cap(&detail, &milestones(&detail)?, now)
 }
 
 fn deliver<'a>(
@@ -43,26 +54,22 @@ fn deliver<'a>(
     now: i64,
     theme: &str,
     mut bp: Value,
-    rows: impl IntoIterator<Item = Record<'a>>,
+    rows: impl IntoIterator<Item = Milestone<'a>>,
 ) -> RuleResult<Vec<Value>> {
     let mut rewards = Vec::new();
     let mut changed = false;
     let mut claimed = bp["reward"].as_object().cloned().unwrap_or_default();
-    for row in rows {
-        let id = row.str("Id").or_internal("里程碑缺少 ID")?;
+    for Milestone { row, id, .. } in rows {
         if claimed
             .get(id)
             .is_some_and(|value| value.as_i64() == Some(1) || value.as_bool() == Some(true))
         {
             continue;
         }
-        let count = row.i64_or_zero("ItemCount");
+        let count = row.require_i64("ItemCount")?;
         if count > 0 {
-            let item = row
-                .str("ItemID")
-                .or_else(|| row.str("ItemId"))
-                .filter(|id| !id.is_empty()).or_internal("里程碑缺少奖励物品")?;
-            let kind = item_type_name(pkg, row.i64_or_zero("ItemType"));
+            let item = row.nonempty_str("ItemID").or_internal("里程碑缺少奖励物品")?;
+            let kind = row.require_enum("ItemType", ITEM_TYPE_ENUM)?;
             RuleError::internal_if(kind == "NONE", "里程碑奖励类型无效")?;
             rewards.push(RewardBundle::new(item, count, kind));
         }
@@ -84,13 +91,15 @@ pub fn claim_samples(
     theme: &str,
     rewards: &[String],
 ) -> RuleResult<Vec<Value>> {
-    let detail = some_or!(pkg.rogue_detail(theme), return Ok(Vec::new()));
+    let detail = pkg.rogue_detail(theme).or_bad_request("未知集成战略主题")?;
     let bp = some_or!(state.get(&["rlv2", "outer", theme, "bp"]).filter(Value::is_object), return Ok(Vec::new()));
-    let eligible = bp["point"].i64_or_zero()
-        .min(sample_cap(pkg, theme, now).unwrap_or(0));
-    let rows: std::collections::BTreeMap<_, _> = milestones(&detail)
-        .filter(|row| row.i64("TokenNum").is_some_and(|token| token <= eligible))
-        .filter_map(|row| Some((row.str("Id")?, row)))
+    let rows = milestones(&detail).or_internal("里程碑配置无效")?;
+    let start = pkg.rogue_topic(theme).or_internal("缺少集成战略主题")?.require_i64("StartTime")?;
+    let limit = if now < start { 0 } else { cap(&detail, &rows, now).or_internal("里程碑上限配置无效")? };
+    let eligible = bp["point"].i64_or_zero().min(limit);
+    let rows: std::collections::BTreeMap<_, _> = rows.into_iter()
+        .filter(|row| row.threshold <= eligible)
+        .map(|row| (row.id, row))
         .collect();
     state.try_update(|candidate| {
         let items = deliver(
@@ -117,9 +126,8 @@ pub fn purchase_levels(
 ) -> RuleResult<Vec<Value>> {
     let topic = pkg.rogue_topic(theme).or_bad_request("未知集成战略主题")?;
     let detail = pkg.rogue_detail(theme).or_bad_request("未知集成战略主题")?;
-    let stored = topic
-        .i64("FullStoredTime")
-        .is_some_and(|start| start > 0 && now >= start);
+    let start = topic.require_i64("FullStoredTime")?;
+    let stored = start > 0 && now >= start;
     let enrolled = detail
         .table("DetailConst")
         .and_then(|constants| constants.str("BpPurchaseActiveEnroll"))
@@ -133,18 +141,13 @@ pub fn purchase_levels(
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({"point":0,"reward":{}}));
     let point = bp["point"].i64_or_zero();
-    let rows: Vec<_> = milestones(&detail).collect();
-    let active_cap = cap(&detail, now).unwrap_or(0);
-    let (level, base) = rows
-        .iter()
-        .filter_map(|row| Some((row.i64("Level")?, row.i64("TokenNum")?)))
-        .filter(|(_, token)| *token <= point)
-        .max()
-        .unwrap_or((0, 0));
-    let row = rows.iter().find(|row| row.str("Id") == Some(target)).or_bad_request("无效的目标等级")?;
-    let wanted = row.i64_or_zero("Level");
-    let threshold = row
-        .i64("TokenNum").filter(|&n| n > base || wanted <= level).or_internal("里程碑缺少有效积分阈值")?;
+    let rows = milestones(&detail).or_internal("里程碑配置无效")?;
+    let active_cap = cap(&detail, &rows, now).or_internal("里程碑上限配置无效")?;
+    let (level, base) = rows.iter().filter(|row| row.threshold <= point)
+        .map(|row| (row.level, row.threshold)).max().unwrap_or((0, 0));
+    let row = rows.iter().find(|row| row.id == target).or_bad_request("无效的目标等级")?;
+    let (wanted, threshold) = (row.level, row.threshold);
+    RuleError::internal_if(wanted > level && threshold <= base, "里程碑缺少有效积分阈值")?;
     if wanted <= level {
         return Ok(Vec::new());
     }
@@ -163,7 +166,7 @@ pub fn purchase_levels(
             theme,
             bp,
             rows.into_iter()
-                .filter(|row| row.i64("Level").is_some_and(|n| n > level && n <= wanted)),
+                .filter(|row| row.level > level && row.level <= wanted),
         )?;
         Ok(items)
     })

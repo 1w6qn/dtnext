@@ -87,7 +87,7 @@ fn quote_midday_merchant(pkg: &Package, detail: &Record<'_>, current: &Value, go
             (row.nonempty_str("Group") == Some("rogue_5_wrath_3")).then_some(row)
         });
     let Some(row) = active.filter(|row| {
-        row.i64("Level") == Some(2) && row.bool("IsPacified") != Some(true)
+        row.i64("Level") == Some(2) && row.bool("IsPacified") == Some(false)
     }) else { return; };
     let Some(percent) = row.nonempty_str("FunctionDesc")
         .and_then(|s| s.strip_prefix("诡意行商商品售价提升"))
@@ -247,7 +247,7 @@ impl MerchantRules {
             ShelfArchive::None=>false,
             ShelfArchive::LegacyRarity=>!super::rogue_1_battle::relic_unlocked(
                     archive[id]["state"].as_i64(),item.str("UnlockCondDesc"))
-                || !(2..=4).contains(&item.i64_or_zero("Rarity")),
+                || !matches!(item.enum_value("Rarity"), Some(2..=4)),
             ShelfArchive::Conditions=>item.i64("Type")==Some(9)
                 && super::rogue_4_mechanics::relic_upgrade(id).is_none()
                 && item.str("UnlockCondDesc").is_some_and(|desc|!desc.trim().is_empty())
@@ -374,7 +374,7 @@ fn merchant_dice(pkg: &Package) -> RuleResult<MerchantDice> {
         let id = row.nonempty_str("DiceGroupId").or_bad_request("诡意行商原包骰子分组为空")?;
         RuleError::reject_if(group.replace(id).is_some_and(|old| old != id), "诡意行商原包骰子分组不唯一")?;
         let bound = row.i64("DicePointMax").filter(|n| *n > 0).or_bad_request("原包商店骰点范围无效")?;
-        let text = row.str("ResultDesc").unwrap_or_default();
+        let text = row.require_str("ResultDesc")?;
         let outcome = if let Some(n) = text.strip_prefix("坎诺特拿出了").and_then(|s| s.strip_suffix("件新的货物")) {
             let count = match n {
                 "一" => Some(1), "二" | "两" => Some(2), "三" => Some(3), "四" => Some(4), "五" => Some(5),
@@ -728,9 +728,10 @@ pub(super) fn build_shop_content(
             } else {
                 item_id.clone()
             };
-            let base=if merchant.rarity_price && (item_id.contains("_relic_") || item_id.contains("_totem_")) {
-                detail.dict_record("Items",&item_id).and_then(|row|row.i64("Rarity"))
-                    .filter(|r|(2..=4).contains(r)).map_or(*cost,|r|rules.rarity_price_step*r)
+            let base = if merchant.rarity_price && (item_id.contains("_relic_") || item_id.contains("_totem_")) {
+                let rarity = detail.dict_record("Items", &item_id).and_then(|row| row.enum_value("Rarity"))
+                    .or_internal("商店物品稀有度缺失")?;
+                if (2..=4).contains(&rarity) { rules.rarity_price_step * rarity } else { *cost }
             } else if merchant.double_ticket_price && item_id.contains("_recruit_ticket_double_") {
                 rules.double_ticket_price
             } else if merchant.temporary_ticket==Some(item_id.as_str()) {rules.rogue_4_temp_ticket_price}
@@ -744,7 +745,7 @@ pub(super) fn build_shop_content(
             };
             let display = price != base;
             let retain = if sale || (half && !(merchant.individual_regions || tiered)) { json!(rules.sale_ratio) } else { json!(1) };
-            json!({
+            Ok(json!({
                 "index": index.to_string(),
                 "itemId": content::effective_relic_id(pkg, current, &item_id),
                 "count": 1,
@@ -753,9 +754,9 @@ pub(super) fn build_shop_content(
                 "origCost": base,
                 "displayPriceChg": display,
                 "_retainDiscount": retain,
-            })
+            }))
         })
-        .collect();
+        .collect::<RuleResult<_>>()?;
     if let Some(present)=merchant.present_stock {present(pkg,detail,current,node,rules,&has,&mut goods,&mut rng);}
     // 首笔投资发生在解锁任何银行奖励之前，傀影首次开通另行判定。
     let mode = current["game"]["mode"].as_str();
@@ -1083,7 +1084,7 @@ fn rogue_6_gold_quote(pkg: &Package, detail: &Record<'_>, current: &Value, good:
     let price = if rogue_6_loot_good(good) {
         0 // 商店战清零的货架；开打至领奖结束仍由 pending 门禁保护。
     } else {
-        relics::shop_price(pkg, detail, current, id, base)
+        relics::shop_price(pkg, detail, current, id, base)?
     };
     Some((base, price))
 }
@@ -2035,7 +2036,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 0,
                 Vec::new(),
                 pool_config.as_ref(),
-            ),
+            )?,
         });
         let mut shop = shop;
         shop["refreshCnt"] = json!(refresh_cnt - 1);

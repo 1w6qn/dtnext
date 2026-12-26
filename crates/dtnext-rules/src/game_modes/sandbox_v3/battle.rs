@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use anyhow::{ensure, Context as _, Result};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -23,14 +24,14 @@ pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
         matches!(state, INIT_GAP | NORM_GAP | IN_BATTLE),
         "当前阶段无法开始建设"
     );
-    ensure!((1..=number(&config["maxDay"])).contains(&day), "建设日无效");
+    ensure!((1..=config.config_count("maxDay")?).contains(&day), "建设日无效");
     if state == INIT_GAP {
         ensure!(
             list(&current["troop"]["slots"])
                 .iter()
                 .filter(|slot| !slot.is_null())
                 .count() as i64
-                >= number(&config["initialRecruitNum"]),
+                >= config.config_count("initialRecruitNum")?,
             "初始招募未完成"
         );
     }
@@ -125,7 +126,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let tasks_completed = step(completed_tasks(ctx.data, &current["save"], &mut save), "completed_tasks")?;
     let npc = step(npc_dialogues(ctx, &output["npcOutput"]), "npc_dialogues")?;
     let box_count = optional_int(output, "boxDrop")?;
-    let box_max = number(&ctx.data["gameConst"]["luckyRewardMax"]).max(0);
+    let box_max = ctx.data["gameConst"].config_count("luckyRewardMax")?;
     ensure!(box_count <= box_max, "幸运掉落数量无效");
     let box_total = number(&ctx.private["boxDrop"])
         .saturating_add(box_count)

@@ -36,7 +36,7 @@ fn stage(package: &Package, id: &str, window: (i64, i64)) -> Option<OriginalStag
         return None;
     }
     let conditions = row.list("UnlockCondition")?;
-    let prerequisites: Vec<_> = prerequisites(package, &row)
+    let prerequisites: Vec<_> = prerequisites(package, &row)?
         .map(|(id, rank)| (id.to_owned(), rank))
         .collect();
     if prerequisites.is_empty() || prerequisites.len() != conditions.len() {

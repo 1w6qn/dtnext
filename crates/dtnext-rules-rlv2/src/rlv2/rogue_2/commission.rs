@@ -119,7 +119,7 @@ pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq:
     let busy = matches!(player["nodeMission"]["state"].as_i64(), Some(0 | 1));
     for (choice, rarity) in [(1, 2), (2, 1), (3, 0)] {
         let mut eligible = tasks(detail)
-            .filter(|row| row.i64_or_zero("TaskRarity") == rarity)
+            .filter(|row| row.enum_value("TaskRarity") == Some(rarity))
             .filter_map(|row| {
                 let id = row.str("TaskId")?;
                 objective(task_number(id)?, row.str("TaskDesc")?)?;

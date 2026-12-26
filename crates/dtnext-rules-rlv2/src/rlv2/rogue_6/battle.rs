@@ -108,7 +108,7 @@ pub(in crate::rlv2) fn close_shop(
     Ok(())
 }
 
-fn battle_runes(pkg: &Package, main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
+fn battle_runes(pkg: &Package, main: Option<&str>, utopia: Option<&str>) -> RuleResult<Vec<Value>> {
     let enemy = "enemy_attribute_mul";
     let ally = "char_attribute_mul";
     let mut runes = Runes::new(THEME);
@@ -142,13 +142,11 @@ fn battle_runes(pkg: &Package, main: Option<&str>, utopia: Option<&str>) -> Vec<
         ),
         _ => {}
     }
-    let row = some_or!(
-        main.and_then(|id| super::effects::weather_row(pkg, "MainWeatherData", id)),
-        return runes.entries
-    );
-    let family = row.nonempty_str("Type").unwrap_or_default();
-    let level = row.i64_or_zero("Level");
-    let text = row.str("FunctionDesc").unwrap_or_default().replace('％', "%");
+    let Some(main) = main else { return Ok(runes.entries); };
+    let row = super::effects::weather_row(pkg, "MainWeatherData", main).or_internal("主理念配置缺失")?;
+    let family = row.nonempty_str("Type").or_internal("主理念类型缺失")?;
+    let level = row.require_i64("Level")?;
+    let text = row.require_str("FunctionDesc")?.replace('％', "%");
     let n = |label, unit| super::super::difficulty_effects::decimal_after(&text,label,unit);
     let pct = |label| n(label, "%").map(|value| value / 100.0);
     match family {
@@ -204,7 +202,7 @@ fn battle_runes(pkg: &Package, main: Option<&str>, utopia: Option<&str>) -> Vec<
         }
         _ => {}
     }
-    runes.entries
+    Ok(runes.entries)
 }
 
 fn disable_marker(pkg: &Package) -> Option<&str> {
@@ -241,7 +239,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     let weather = super::super::rogue_6_mechanics::active_weather(&current, zone);
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
-    let mut runes = battle_runes(pkg, main, utopia);
+    let mut runes = battle_runes(pkg, main, utopia)?;
     runes.extend(super::super::rogue_6_relics::triggers::floor_entry_runes(state, pkg));
     let stage = snapshot["stage"].str_or_empty();
     let island = !hunt && super::super::rogue_6_story::is_island(state, &zone.to_string(), node);

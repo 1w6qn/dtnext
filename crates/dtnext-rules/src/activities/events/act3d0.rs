@@ -164,7 +164,7 @@ pub fn claim_milestone(
     RuleError::reject_if(points < target, "汐斯塔的黑曜石数量不足")?;
     let bundle = content::milestone_item(milestone, &faction(state, id))
         .and_then(|row| content::reward(package, row)).or_bad_request("该里程碑的奖励不可领取")?;
-    let rewards = convert_reward(state, package, id, &bundle, 0);
+    let rewards = convert_reward(state, package, id, &bundle, 0)?;
     RuleError::internal_if(rewards.len() != 1, "火蓝之心里程碑奖励不能分批转换")?;
     init(state, detail, id)?;
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
@@ -292,7 +292,7 @@ pub fn draw(
         match &good.reward {
             GoodReward::Item(item) => {
                 let previous = drawn_counts.entry(item.id.as_str()).or_insert(0);
-                rewards.extend(convert_reward(state, package, id, item, *previous));
+                rewards.extend(convert_reward(state, package, id, item, *previous)?);
                 *previous += item.count;
             }
             GoodReward::Clue(clue) => {
@@ -333,36 +333,35 @@ pub fn draw(
     Ok(outcome)
 }
 
-fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -> i64 {
-    let detail = some_or!(content::detail(package, id), return 0);
+fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -> RuleResult<i64> {
+    let Some(detail) = content::detail(package, id) else { return Ok(0) };
     let selection = faction(state, id);
-    let milestones: i64 = content::milestones(detail)
-        .filter_map(|row| {
-            let mark = row.str("MileStoneId")?;
-            if !state.contains(&["activity", TYPE, id, "milestone", "rewards", mark]) {
-                return None;
+    let mut earned = 0;
+    for row in content::milestones(detail) {
+        let mark = row.require_str("MileStoneId")?;
+        if !state.contains(&["activity", TYPE, id, "milestone", "rewards", mark]) {
+            continue;
+        }
+        let item = content::milestone_item(row, &selection).or_internal("火蓝之心里程碑奖励缺失")?;
+        if item.require_str("Id")? == item_id {
+            earned += item.require_i64("Count")?;
+        }
+    }
+    for (pool, row) in content::dict(detail, "LimitedPoolList") {
+        let goods = row.list("PoolItemInfo").or_internal("火蓝之心扭蛋池内容不完整")?;
+        for good in goods.records() {
+            if good.require_enum("GoodType", "enum__Torappu_Act3D0Data_GoodType")? == "SPECIAL" {
+                continue;
             }
-            let item = content::milestone_item(row, &selection)?;
-            (item.str("Id") == Some(item_id)).then(|| item.i64_or_zero("Count"))
-        })
-        .sum();
-    let lottery: i64 = content::dict(detail, "LimitedPoolList")
-        .filter_map(|(pool, row)| {
-            let stock: i64 = row.list("PoolItemInfo")?.records()
-                .filter_map(|good| {
-                    let item = good.table("ItemInfo")?;
-                    if item.str("Id") != Some(item_id) {
-                        return None;
-                    }
-                    let total = good.i64("TotalCount")?;
-                    let left = remaining(state, id, pool, good.str("GoodId")?, total);
-                    Some((total - left).saturating_mul(item.i64("Count")?))
-                })
-                .sum();
-            Some(stock)
-        })
-        .sum();
-    milestones + lottery
+            let item = good.table("ItemInfo").or_internal("火蓝之心扭蛋池缺少物品")?;
+            if item.require_str("Id")? == item_id {
+                let total = good.require_i64("TotalCount")?;
+                let left = remaining(state, id, pool, good.require_str("GoodId")?, total);
+                earned += (total - left).saturating_mul(item.require_i64("Count")?);
+            }
+        }
+    }
+    Ok(earned)
 }
 
 fn convert_reward(
@@ -371,13 +370,13 @@ fn convert_reward(
     id: &str,
     reward: &RewardBundle,
     drawn_so_far: i64,
-) -> Vec<RewardBundle> {
+) -> RuleResult<Vec<RewardBundle>> {
     if id != RERUN {
-        return vec![reward.clone()];
+        return Ok(vec![reward.clone()]);
     }
-    let (cap, mut token) = some_or!(content::replication(package, &reward.id), return vec![reward.clone()]);
-    let earned_in_original = earned(state, package, ORIGINAL, &reward.id).min(cap);
-    let earned_in_rerun = earned(state, package, RERUN, &reward.id) + drawn_so_far;
+    let (cap, mut token) = some_or!(content::replication(package, &reward.id), return Ok(vec![reward.clone()]));
+    let earned_in_original = earned(state, package, ORIGINAL, &reward.id)?.min(cap);
+    let earned_in_rerun = earned(state, package, RERUN, &reward.id)? + drawn_so_far;
     let convertible = (earned_in_original - earned_in_rerun).clamp(0, reward.count);
     let mut items = Vec::with_capacity(2);
     if convertible > 0 {
@@ -389,7 +388,7 @@ fn convert_reward(
         item.count -= convertible;
         items.push(item);
     }
-    items
+    Ok(items)
 }
 
 pub(crate) fn ticket(state: &mut PlayerState, activity_id: &str) -> i64 {

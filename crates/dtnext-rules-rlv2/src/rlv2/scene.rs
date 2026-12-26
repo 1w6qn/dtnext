@@ -27,23 +27,26 @@ pub(super) struct ChoiceRow {
     pub(super) description: String,
 }
 
-fn choice_row(id: &str, value: Record<'_>) -> ChoiceRow {
-    let display = value.table("DisplayData");
-    ChoiceRow {
+fn choice_row(id: &str, value: Record<'_>) -> Option<ChoiceRow> {
+    let display = value.table("DisplayData")?;
+    Some(ChoiceRow {
         id: id.to_owned(),
-        ty: value.i64_or_zero("Type"),
+        ty: value.enum_value("Type")?,
         next_scene: value.str("NextSceneId").unwrap_or_default().to_owned(),
-        func_icon: display.and_then(|row| row.str("FuncIconId")).unwrap_or_default().to_owned(),
-        item_id: display.and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
+        func_icon: display.str("FuncIconId").unwrap_or_default().to_owned(),
+        item_id: display.str("ItemId").unwrap_or_default().to_owned(),
         locked: value.str("LockedCoverDesc").unwrap_or_default().to_owned(),
         description: value.str("Description").unwrap_or_default().to_owned(),
-    }
+    })
 }
 
-pub(super) fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
-    dtnext_data::record::key_values(detail.list("Choices"))
-        .map(|(id, value)| choice_row(id, value))
-        .collect()
+pub(super) fn detail_choices(detail: &Record<'_>) -> RuleResult<Vec<ChoiceRow>> {
+    let choices = detail.list("Choices").or_internal("缺少场景选项配置")?;
+    (0..choices.len()).map(|i| {
+        let row = choices.table(i).or_internal("场景选项记录无效")?;
+        let value = row.table("Value").or_internal("场景选项内容缺失")?;
+        choice_row(row.require_str("Key")?, value).or_internal("场景选项类型或显示配置无效")
+    }).collect()
 }
 
 fn garden_rest_omen_choice(choice: &ChoiceRow) -> bool {
@@ -369,9 +372,7 @@ pub(super) fn scene_choice_available_id_native(
 }
 
 pub(super) fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceRow> {
-    dtnext_data::record::key_values(detail.list("Choices"))
-        .find(|(key, _)| *key == id)
-        .map(|(_, value)| choice_row(id, value))
+    choice_row(id, detail.dict_record("Choices", id)?)
 }
 
 pub(super) fn theme_number(theme: &str) -> i64 {
@@ -389,12 +390,11 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
         if !key.starts_with(&prefix) {
             continue;
         }
-        let ty = value.i64_or_zero("Type");
-        let rarity = value.i64_or_zero("Rarity");
+        let Some(ty) = super::content::item_type_name(&value) else { continue; };
         let matched = match kind {
             "relic" => {
-                ty == 9
-                    && rarity >= 2
+                ty == "RELIC"
+                    && value.enum_value("Rarity").is_some_and(|rarity| rarity >= 2)
                     && !key.contains("_boss_")
                     && !style.excludes_relic(detail, key)
                     && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
@@ -404,13 +404,13 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                             .is_some_and(|id| id.starts_with("relic_final_")))
             }
             "totem" => {
-                ty == 25
+                ty == "TOTEM"
                     && !(theme == "rogue_3" && key.contains("_boss"))
             }
-            "ticket" => ty == 7,
-            "tool" => ty == 13,
-            "vision" => ty == 28 && (theme != "rogue_3" || key == "rogue_3_vision_item"),
-            "fragment" => ty == 33,
+            "ticket" => ty == "RECRUIT_TICKET",
+            "tool" => ty == "ACTIVE_TOOL",
+            "vision" => ty == "VISION" && (theme != "rogue_3" || key == "rogue_3_vision_item"),
+            "fragment" => ty == "FRAGMENT",
             _ => false,
         };
         if matched {
@@ -608,7 +608,7 @@ pub(super) fn build_scene_content(
         .unwrap_or("")
         .to_string();
     let family_prefix = format!("choice_{stem}_");
-    let all_choices = detail_choices(detail);
+    let all_choices = detail_choices(detail)?;
     let exact = encounter::scene_choices(crate::rlv2::catalog::loaded(pkg)?.menus(), detail, &scene_id, &all_choices)?;
     let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
         let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));

@@ -6,17 +6,19 @@ pub fn campaign_root(package: &Package) -> Option<Record<'_>> {
 }
 
 pub fn in_period(entry: Record<'_>, now: i64) -> bool {
-    let start = entry.i64_or_zero("StartTs");
-    let end = entry.i64_or_zero("EndTs");
+    let Some((start, end)) = entry.i64("StartTs").zip(entry.i64("EndTs")) else { return false };
     start <= now && (end <= 0 || now <= end)
 }
 
 pub fn active_period<'a>(root: Record<'a>, field: &str, now: i64) -> Option<Record<'a>> {
     let list = root.list(field)?;
     list.records()
-        .map(|entry| entry.table("Value").unwrap_or(entry))
+        .filter_map(|entry| match field {
+            "CampaignGroups" => entry.table("Value"),
+            _ => Some(entry),
+        })
         .filter(|entry| in_period(*entry, now))
-        .max_by_key(|entry| entry.i64_or_zero("StartTs"))
+        .max_by_key(|entry| entry.i64("StartTs"))
 }
 
 pub(super) fn training_publicly_open(package: &Package, now: i64) -> bool {

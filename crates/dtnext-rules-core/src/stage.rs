@@ -66,16 +66,13 @@ mod unlock {
         };
         let Some(rows) = package.record_entries(STAGE_TABLE, STAGES_CONTAINER) else { return index };
         for (key, row) in rows {
-            let mut conditions = Vec::new();
-            let mut progress = 0;
-            if let Some(record) = row {
-                progress = record.i64_or_zero("SlProgress");
-                conditions = prerequisites(package, &record)
-                    .map(|(stage, need)| (stage.trim().to_owned(), need))
-                    .collect();
-            }
+            let Some(record) = row else { continue };
+            let Some(conditions) = prerequisites(package, &record) else { continue };
+            let conditions: Vec<_> = conditions
+                .map(|(stage, need)| (stage.trim().to_owned(), need))
+                .collect();
             let position = index.ids.len();
-            if progress > 0 {
+            if let Some(progress) = record.i64("SlProgress").filter(|&n| n > 0) {
                 index.progress_by_stage.insert(key.to_owned(), progress);
                 index
                     .stages_by_progress
@@ -237,11 +234,12 @@ pub fn unlock_activity_stages<'a>(
 pub const UNLOCK_RANK_ENUM: &str = dtnext_data::enums::PLAYER_BATTLE_RANK;
 
 /// PlayerBattleRank 与关卡 state 同尺度，PRTS 的 1-2 前置为二星通关 1-1，对应 PASS(2)。
-pub(crate) fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
-    match package.enum_name(UNLOCK_RANK_ENUM, complete_state) {
-        Some("PASS") | Some("COMPLETE") => Some(complete_state),
-        Some(_) => None,
-        None => (complete_state > 0).then_some(complete_state),
+pub(crate) fn required_state(package: &Package, condition: &Record<'_>) -> Option<i64> {
+    let rank = condition.enum_value("CompleteState")?;
+    match package.enum_name(UNLOCK_RANK_ENUM, rank)? {
+        "PASS" | "COMPLETE" => Some(rank),
+        "FAIL" => Some(0),
+        _ => None,
     }
 }
 
@@ -254,18 +252,18 @@ pub fn stage_conditions_satisfied(state: &mut PlayerState, conditions: &[(String
 pub fn prerequisites<'a>(
     package: &'a Package,
     record: &Record<'a>,
-) -> impl Iterator<Item = (&'a str, i64)> + 'a {
-    record
-        .list("UnlockCondition")
-        .into_iter()
-        .flat_map(move |list| {
-            (0..list.len()).filter_map(move |position| {
-                let entry = list.table(position)?;
-                let stage = entry.str("StageId").filter(|id| !id.trim().is_empty())?;
-                let need = required_state(package, entry.enum_value("CompleteState")?)?;
-                Some((stage, need))
-            })
-        })
+) -> Option<impl Iterator<Item = (&'a str, i64)> + 'a> {
+    let list = record.table_list_or_empty("UnlockCondition")?;
+    let mut conditions = Vec::with_capacity(list.len());
+    for index in 0..list.len() {
+        let entry = list.table(index)?;
+        let stage = entry.str("StageId").filter(|id| !id.trim().is_empty())?;
+        let need = required_state(package, &entry)?;
+        if need > 0 {
+            conditions.push((stage, need));
+        }
+    }
+    Some(conditions.into_iter())
 }
 
 pub fn has_milestone_access(
@@ -348,12 +346,12 @@ pub fn is_paradox_stage(package: &Package, id: &str) -> bool {
 
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
     match package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) {
-        Some(row) => Some(stage_from_record(
+        Some(row) => stage_from_record(
             package,
             stage_id,
             &row,
             row.table("StageDropInfo"),
-        )),
+        ),
         None => paradox_stage(package, stage_id),
     }
 }
@@ -387,16 +385,18 @@ pub fn stage_from_record(
     stage_id: &str,
     record: &Record<'_>,
     drop_info: Option<Record<'_>>,
-) -> StandardBattleStage {
-    let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
-    let zone_id = record.str("ZoneId").unwrap_or("").to_string();
-    let ap_cost = record.i64_or_zero("ApCost").max(0);
-    let ap_fail_return = record.i64_or_zero("ApFailReturn").max(0);
-    let exp_gain = record.i64_or_zero("ExpGain").max(0);
-    let gold_gain = record.i64_or_zero("GoldGain").max(0);
-    let pass_favor = record.i64_or_zero("PassFavor").max(0);
-    let complete_favor = record.i64_or_zero("CompleteFavor").max(0);
-    let practice_ticket_cost = record.i64_or_zero("PracticeTicketCost").max(0);
+) -> Option<StandardBattleStage> {
+    let stage_id = record.nonempty_str("StageId").filter(|&id| id == stage_id)?.to_owned();
+    let zone_id = record.nonempty_str("ZoneId")?.to_owned();
+    // 部分关卡以 -1 表示不适用，只有成功解码后才归一化为零。
+    let amount = |field| record.int_value(field).map(|n| n.max(0));
+    let ap_cost = amount("ApCost")?;
+    let ap_fail_return = amount("ApFailReturn")?;
+    let exp_gain = amount("ExpGain")?;
+    let gold_gain = amount("GoldGain")?;
+    let pass_favor = amount("PassFavor")?;
+    let complete_favor = amount("CompleteFavor")?;
+    let practice_ticket_cost = amount("PracticeTicketCost")?;
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
     let mut first_pass_rewards = Vec::new();
@@ -406,12 +406,7 @@ pub fn stage_from_record(
             ("FirstPassRewards", &mut first_pass_rewards),
             ("FirstCompleteRewards", &mut first_rewards),
         ] {
-            target.extend(
-                drop_info
-                    .records(field)
-                    .map(|row| RewardBundle::from_record(package, row))
-                    .filter(|bundle| bundle.count > 0 && !bundle.id.is_empty()),
-            );
+            *target = RewardBundle::try_from_list(package, drop_info.table_list_or_empty(field)?).ok()?;
         }
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for entry in list.records() {
@@ -428,7 +423,7 @@ pub fn stage_from_record(
                     {
                         let count = if item_id == "4002" && item_type == "DIAMOND" && drop_type == 8
                         {
-                            record.i64_or_zero("DiamondOnceDrop").max(0)
+                            amount("DiamondOnceDrop")?
                         } else {
                             0
                         };
@@ -448,13 +443,13 @@ pub fn stage_from_record(
             }
         }
     }
-    let unlock_conditions = prerequisites(package, record)
+    let unlock_conditions = prerequisites(package, record)?
         .map(|(stage, need)| (stage.to_owned(), need))
         .collect();
-    StandardBattleStage {
+    Some(StandardBattleStage {
         stage_id,
         zone_id,
-        campaign: record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE) == Some("CAMPAIGN"),
+        campaign: record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)? == "CAMPAIGN",
         ap_cost,
         ap_fail_return,
         exp_gain,
@@ -469,7 +464,7 @@ pub fn stage_from_record(
         complete_drops: NativeDropGroups::read(package, drop_info, "CompleteRewards"),
         drop_entries,
         unlock_conditions,
-    }
+    })
 }
 
 pub fn write_dex_enemy(state: &mut PlayerState, stage_id: &str, enemies: Vec<Value>) -> RuleResult {

@@ -204,10 +204,10 @@ fn configured_goods(package: &Package) -> Option<Vec<ShopGood>> {
             let row = list.table(index)?;
             Some(ShopGood {
                 good_id: row.str("GoodId")?.to_owned(),
-                slot: row.i64_or_zero("SlotId"),
-                reward: RewardBundle::from_record(package, row.table("Item")?),
-                limit: row.i64_or_zero("AvailCount"),
-                price: row.i64_or_zero("Price"),
+                slot: row.i64("SlotId")?,
+                reward: RewardBundle::from_record(package, row.table("Item")?).ok()?,
+                limit: row.i64("AvailCount")?,
+                price: row.i64("Price")?,
                 override_name: row.str("OverrideName").unwrap_or_default().to_owned(),
             })
         })

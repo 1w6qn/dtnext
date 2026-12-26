@@ -480,7 +480,7 @@ fn grant_reward_item(
                 run_counter_add(state, &["expEarned"], count);
             }
             let before = player["property"]["level"].as_i64().unwrap_or(1);
-            let rows = super::battle::player_level_table(detail);
+            let rows = super::battle::player_level_table(detail)?;
             add_property_i64(player, "exp", count);
             if player["property"].is_object() {
                 let mut property = player["property"].clone();
@@ -747,7 +747,7 @@ fn grant_reward_item(
                 "CHAOS" => super::rogue_3_chaos::change(current, pkg, count),
                 "CHAOS_PURIFY" => super::rogue_3_chaos::change(current, pkg, count.saturating_neg()),
                 _ => super::rogue_3_chaos::change_level(current, pkg, count),
-            }
+            }?;
             super::rogue_3_chaos::growth_reward(state, pkg, current, player, before);
             super::rogue_3_chaos::record_changes(state, pkg, current, now)?;
         }
@@ -865,7 +865,7 @@ fn grant_reward_item(
         "BP_POINT" => {
             let path = ["rlv2", "outer", theme, "bp", "point"];
             let cur = state.get_i64_or_zero(&path);
-            let cap = sample_cap(pkg, theme, now).unwrap_or(i64::MAX);
+            let cap = sample_cap(pkg, theme, now).or_internal("里程碑上限配置无效")?;
             state.set_i64(&path, cur.saturating_add(count).min(cap).max(cur))?;
         }
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}

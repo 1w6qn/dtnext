@@ -158,11 +158,11 @@ fn tower_levels(package: Option<&Package>, tower_id: &str, is_hard: bool) -> Vec
     str_list(&record, field)
 }
 
-fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
+fn level_sort(package: Option<&Package>, level_id: &str) -> RuleResult<i64> {
     package
         .and_then(|pkg| pkg.record(TOWER_TABLE, LEVELS, level_id))
         .and_then(|record| record.i64("LayerNum"))
-        .unwrap_or(0)
+        .or_internal("保全派驻关卡层数无效")
 }
 
 fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a str> {
@@ -183,7 +183,7 @@ fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
 
 fn is_training_tower(package: Option<&Package>, tower_id: &str) -> bool {
     // TRAINING 是 FlatBuffer 枚举的默认值，零值字段可以省略。
-    tower_record(package, tower_id).is_some_and(|record| record.i64_or_zero("TowerType") == 0)
+    tower_record(package, tower_id).is_some_and(|record| record.enum_name("TowerType", "enum__Torappu_ClimbTowerTowerType") == Some("TRAINING"))
 }
 
 #[derive(Debug, Clone)]
@@ -217,10 +217,11 @@ fn season_infos(package: &Package) -> TowerSeasons {
                 Some((id.to_owned(), def))
             })
             .collect();
+        let Some((start, end)) = record.i64("StartTs").zip(record.i64("EndTs")) else { continue };
         out.push(Arc::new(SeasonInfo {
             id: key,
-            start: record.i64_or_zero("StartTs"),
-            end: record.i64_or_zero("EndTs"),
+            start,
+            end,
             towers: str_list(&record, "Towers"),
             replicated_towers: str_list(&record, "ReplicatedTowers"),
             cards: str_list(&record, "SeasonCards"),
@@ -305,17 +306,11 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> RuleResult<Vec<Leve
     let drop_info = some_or!(level.table("DropInfo"), return Ok(Vec::new()));
     let list = some_or!(drop_info.list("DisplayDropInfo"), return Ok(Vec::new()));
     let mut out = Vec::new();
-    for entry in list.records() {
-        let value = some_or!(entry.table("Value"), continue);
-        let item_id = value
-            .str("ItemId")
-            .or_else(|| entry.str("Key"))
-            .unwrap_or_default()
-            .to_string();
-        if item_id.is_empty() {
-            continue;
-        }
-        let count=value.i64_or_zero("MinCount");
+    for index in 0..list.len() {
+        let entry = list.table(index).or_internal("保全掉落条目无效")?;
+        let value = entry.table("Value").or_internal("保全掉落内容缺失")?;
+        let item_id = value.nonempty_str("ItemId").or_internal("保全掉落物品编号无效")?.to_owned();
+        let count = value.require_i64("MinCount")?;
         RuleError::internal_if(count<0 || Some(count)!=value.i64("MaxCount"),
             "保全奖励只列数量区间，不能由上下限推断分布")?;
         out.push(LevelDrop { item_id, count });
@@ -983,7 +978,7 @@ pub fn battle_finish(
         } else {
             let detail = detail_const(package);
             let next_id = at_str(&current["layer"][next], "id");
-            if level_sort(package, next_id) == detail.positive("SubcardStageSort").or_internal("保全派驻缺少导能配件甄选层数")? {
+            if level_sort(package, next_id)? == detail.positive("SubcardStageSort").or_internal("保全派驻缺少导能配件甄选层数")? {
                 current["status"]["state"] = json!("SUB_GOD_CARD_RECRUIT");
                 if detail.positive("SweepStartTime").is_some_and(|start| now < start) {
                     outcome.trap = parse_trap(&report);

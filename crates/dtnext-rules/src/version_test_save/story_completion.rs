@@ -154,7 +154,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
                 }
                 Some("MAINLINE") => {
                     plot.i64("StoryCanEnter") == Some(1)
-                        && (plot.i64_or_zero("StageCount") > 0
+                        && (plot.i64("StageCount").is_some_and(|count| count > 0)
                             && plot.records("RequiredStages").any(|stage| {
                                 stage
                                     .nonempty_str("StageId")

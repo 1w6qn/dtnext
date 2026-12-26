@@ -453,7 +453,7 @@ fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
             .records("Rewards")
             .filter(|item| item.str("Id") == Some(point_id))
         {
-            total = total.saturating_add(reward.i64_or_zero("Count").max(0));
+            total = total.saturating_add(reward.require_i64("Count")?.max(0));
         }
     }
     if total > point {
@@ -742,7 +742,7 @@ pub fn check_in_reward(
         &mut prepared,
         package,
         now,
-        RewardBundle::from_list(package, rewards),
+        RewardBundle::from_list(package, rewards)?,
     )?;
     history[index] = Value::from(0);
     prepared.set_value(CHECK_IN_HISTORY, Value::Array(history))?;
@@ -790,7 +790,7 @@ pub fn milestone_reward(
         let reward = item
             .table("Reward")
             .or_internal("见习任务里程碑奖励配置缺失")?;
-        rewards.push(RewardBundle::from_record(package, reward));
+        rewards.push(RewardBundle::from_record(package, reward)?);
         got.push(Value::from(level));
     }
     if rewards.is_empty() {

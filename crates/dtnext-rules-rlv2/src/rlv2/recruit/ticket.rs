@@ -115,7 +115,7 @@ pub(in crate::rlv2) mod activation {
         let max_levels = pkg
             .root(GAME_DATA_TABLE)
             .and_then(|record| record.int_lists("MaxLevel"))
-            .unwrap_or_default();
+            .or_internal("干员等级上限配置缺失")?;
         let mut rows: Vec<(i64, Value)> = Vec::new();
         let mut once_slots_by_option = BTreeMap::new();
         let mut limited_direct_options = Vec::new();
@@ -151,6 +151,7 @@ pub(in crate::rlv2) mod activation {
             || (temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up"));
         let mut temporary_chars = Vec::new();
         if !upgrade_only {
+            let elite_count = info.require_i64("ExtraEliteNum")?;
             if let Some(rarity) = guaranteed {
                 let picked = temporary_recruit_char(
                     pkg, current, rarity, &professions, seed(run_seed, &theme, &format!("recruit-temp|{id}")),
@@ -160,7 +161,7 @@ pub(in crate::rlv2) mod activation {
                 } else if temporary {
                     return Err(RuleError::bad_request("没有符合条件的临时干员"));
                 }
-            } else if info.i64_or_zero("ExtraEliteNum") == 0 {
+            } else if elite_count == 0 {
                 let mut candidates=rules.artifice_rarities.filter(|_|!initial).map_or_else(BTreeSet::new,|pick|pick(pkg,current));
                 if candidates.is_empty() {
                     let start = current["game"]["start"].as_i64().unwrap_or(run_seed);
@@ -182,7 +183,7 @@ pub(in crate::rlv2) mod activation {
                     temporary_chars.push(candidate.clone());
                 }
             }
-            let elite_count = info.i64_or_zero("ExtraEliteNum").max(0) as usize;
+            let elite_count = elite_count.max(0) as usize;
             if elite_count > 0 {
                 let pool = temporary_pool(pkg, current, &professions, None);
                 for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
@@ -295,7 +296,7 @@ pub(in crate::rlv2) mod activation {
                             rarity,
                             cost.saturating_sub(candle_discount).max(0),
                             &max_levels,
-                        );
+                        ).or_internal("干员精一等级上限缺失")?;
                         for field in ["evolvePhase", "level", "exp"] {
                             result[field] = source[field].clone();
                         }
@@ -354,7 +355,7 @@ pub(in crate::rlv2) mod activation {
                     rarity,
                     population.saturating_sub(candle_discount).max(0),
                     &max_levels,
-                );
+                ).or_internal("干员精一等级上限缺失")?;
                 crate::rlv2::training_effects::project_char(state, &theme, char_id, &mut result);
                 let tactical_upgrade = source["evolvePhase"].as_i64() == Some(2)
                     && result["upgradeLimited"].as_bool() == Some(true)
@@ -406,7 +407,7 @@ pub(in crate::rlv2) mod activation {
                 };
                 let source = some_or!(crate::rlv2::mercenary::character(pkg, char_id, 0), continue);
                 let mut candidate =
-                    build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
+                    build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels).or_internal("干员精一等级上限缺失")?;
                 candidate["type"] = json!("THIRD_LOW");
                 candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg).or_internal("内容包缺少干员信赖上限")?);
                 candidate["mainSkillLvl"] = json!(7);
@@ -596,7 +597,8 @@ pub(in crate::rlv2) mod stash {
             let limit = if matches!(theme, "rogue_5" | "rogue_6") {
                 crate::rlv2::training_effects::stash_limit(&detail, inventory, 0)?
             } else {
-                detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum")).unwrap_or(0)
+                detail.table("GameConst").or_internal("缺少探索常量")?
+                    .require_i64("RecruitStashMaxNum")?
             };
             if stashed_ticket_count(current) >= limit.max(0) as usize {
                 return Ok(false);

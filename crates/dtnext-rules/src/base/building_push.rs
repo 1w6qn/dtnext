@@ -37,15 +37,17 @@ fn refresh_music(
     let rows = some_or!(music.list("MusicDatas"), return Ok(()));
     let mut defaults = Vec::new();
     let mut backgrounds = Vec::new();
-    let order = package.cached_projection(|| {
-        let mut entries = (0..rows.len()).filter_map(|i| {
-            let entry = rows.table(i)?;
-            let sort = entry.table("Value")?.i64("BgmSortId").unwrap_or(i64::MAX);
-            Some((sort, entry.str("Key")?, i))
-        }).collect::<Vec<_>>();
+    let order = package.cached_projection(|| -> RuleResult<MusicOrder> {
+        let mut entries = Vec::with_capacity(rows.len());
+        for i in 0..rows.len() {
+            let entry = rows.table(i).or_internal("基建音乐记录无效")?;
+            let sort = entry.table("Value").or_internal("基建音乐缺少配置")?.require_i64("BgmSortId")?;
+            entries.push((sort, entry.require_str("Key")?, i));
+        }
         entries.sort_unstable_by_key(|&(sort, id, _)| (sort, id));
-        MusicOrder(entries.into_iter().map(|(_, _, i)| i).collect())
+        Ok(MusicOrder(entries.into_iter().map(|(_, _, i)| i).collect()))
     });
+    let order = order.as_ref().as_ref().map_err(Clone::clone)?;
     for &index in &order.0 {
         let Some(entry) = rows.table(index) else { continue };
         let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };

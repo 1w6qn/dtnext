@@ -70,9 +70,10 @@ fn require_type(package: &Package, activity_id: &str, expected: &str) -> RuleRes
 
 fn reward_window(row: Record<'_>) -> Option<std::ops::RangeInclusive<i64>> {
     let start = row.i64("StartTime").filter(|start| *start > 0)?;
-    let end = row.i64("RewardEndTime")
-        .filter(|end| *end >= start)
-        .or_else(|| row.i64("EndTime").filter(|end| *end >= start))?;
+    let reward_end = row.i64("RewardEndTime")?;
+    let end = if reward_end >= start { reward_end } else {
+        row.i64("EndTime").filter(|end| *end >= start)?
+    };
     Some(start..=end)
 }
 
@@ -595,20 +596,23 @@ pub fn refresh(
     let rows = some_or!(root.list("BasicInfo"), return Ok(()));
     // 保留内容包顺序和重复行，时间判定仍使用本次请求的业务时间。
     let windows = package.cached_projection(|| {
-        (0..rows.len()).filter_map(|index| {
-            let row = rows.table(index)?.table("Value")?;
-            let start = row.i64("StartTime").filter(|&start| start > 0)?;
-            let end = row.i64_or_zero("EndTime");
-            let reward_end = row.i64("RewardEndTime").unwrap_or(end).max(end);
-            Some(LoginWindow { index, start, end, reward_end })
-        }).collect::<Vec<_>>()
+        (0..rows.len()).map(|index| {
+            let row = rows.table(index).and_then(|entry| entry.table("Value"))
+                .or_internal("活动基础配置条目无效")?;
+            let start = row.require_i64("StartTime")?;
+            let end = row.require_i64("EndTime")?;
+            let reward_end = row.require_i64("RewardEndTime")?.max(end);
+            Ok(LoginWindow { index, start, end, reward_end })
+        }).collect::<RuleResult<Vec<_>>>()
     });
+    let windows = windows.as_ref().as_ref().map_err(Clone::clone)?;
     for &LoginWindow { index, start, end, reward_end } in windows.iter() {
-        if now < start || now > reward_end {
+        if start <= 0 || now < start || now > reward_end {
             continue;
         }
-        let row = some_or!(rows.table(index).and_then(|row| row.table("Value")), continue);
-        let Some(id) = row.str("Id") else { continue };
+        let row = rows.table(index).and_then(|row| row.table("Value"))
+            .or_internal("活动基础配置条目无效")?;
+        let id = row.require_str("Id")?;
         let result = match activity_row_type(package, row) {
             Some("LOGIN_ONLY") => {
                 let path = ["activity", "LOGIN_ONLY", id, "reward"];

@@ -132,13 +132,6 @@ impl GrantedItem {
     }
 }
 
-pub fn item_type_name(package: &Package, value: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, value)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct RewardBundle {
     pub id: String,
@@ -164,15 +157,30 @@ impl RewardBundle {
         }
     }
 
-    /// 解码官方 ItemBundle；缺字段保留原有缺省，不在转换时过滤奖励。
-    pub fn from_record(package: &Package, bundle: Record<'_>) -> Self {
-        Self {
-            id: bundle.str("Id").unwrap_or("").to_string(),
-            count: bundle.i64_or_zero("Count"),
-            item_type: bundle.enum_value("Type")
-                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                .unwrap_or("NONE").to_owned(),
-        }
+    // 活动道具模板和旧任务展示行允许零数量或 NONE。实际发放和扣费另行约束。
+    pub fn from_record(package: &Package, record: Record<'_>) -> RuleResult<Self> {
+        Self::decode(package, record, |id| !id.is_empty()).map_err(|error| {
+            let field = match error {
+                RewardDecodeError::MissingId => "Id",
+                RewardDecodeError::InvalidCount => "Count",
+                RewardDecodeError::InvalidType => "Type",
+                RewardDecodeError::InvalidRecord => "ItemBundle",
+            };
+            RuleError::internal(format!("内容包奖励 {}.{field} 无效", record.class_name()))
+        })
+    }
+
+    fn decode(
+        package: &Package,
+        record: Record<'_>,
+        valid_id: impl FnOnce(&str) -> bool,
+    ) -> Result<Self, RewardDecodeError> {
+        let id = record.str("Id").filter(|id| valid_id(id)).ok_or(RewardDecodeError::MissingId)?;
+        let count = record.int_value("Count").filter(|&n| n >= 0).ok_or(RewardDecodeError::InvalidCount)?;
+        let ty = record.enum_value("Type")
+            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
+            .ok_or(RewardDecodeError::InvalidType)?;
+        Ok(Self::new(id, count, ty))
     }
 
     pub fn try_from_record(
@@ -180,20 +188,14 @@ impl RewardBundle {
         record: Record<'_>,
         valid_id: impl FnOnce(&str) -> bool,
     ) -> Result<Self, RewardDecodeError> {
-        let id = record
-            .str("Id")
-            .filter(|id| valid_id(id))
-            .ok_or(RewardDecodeError::MissingId)?;
-        let count = record
-            .i64("Count")
-            .filter(|&count| count > 0)
-            .ok_or(RewardDecodeError::InvalidCount)?;
-        let ty = record
-            .enum_value("Type")
-            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-            .filter(|&ty| ty != "NONE")
-            .ok_or(RewardDecodeError::InvalidType)?;
-        Ok(Self::new(id, count, ty))
+        let bundle = Self::decode(package, record, valid_id)?;
+        if bundle.count == 0 {
+            return Err(RewardDecodeError::InvalidCount);
+        }
+        if bundle.item_type == "NONE" {
+            return Err(RewardDecodeError::InvalidType);
+        }
+        Ok(bundle)
     }
 
     /// 首个无效条目即失败；列表是否允许为空由业务决定。
@@ -209,14 +211,13 @@ impl RewardBundle {
         Ok(out)
     }
 
-    pub fn from_list(package: &Package, list: List<'_>) -> Vec<Self> {
-        let mut out = Vec::with_capacity(list.len());
-        for index in 0..list.len() {
-            if let Some(bundle) = list.table(index) {
-                out.push(Self::from_record(package, bundle));
-            }
-        }
-        out
+    pub fn from_list(package: &Package, list: List<'_>) -> RuleResult<Vec<Self>> {
+        (0..list.len())
+            .map(|index| {
+                let row = list.table(index).or_internal("内容包奖励列表含无效记录")?;
+                Self::from_record(package, row)
+            })
+            .collect()
     }
 }
 

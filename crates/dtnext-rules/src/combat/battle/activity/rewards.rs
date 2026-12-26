@@ -323,9 +323,9 @@ pub mod favor {
             let activities = &self.activities;
             let (package, started_at) = (activities.package, activities.started_at);
             let stage = self.stage;
-            let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id);
+            let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id)?;
             let collection_boost = if !outcome.campaign && crate::story_collection::entered(state) {
-                crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)
+                crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)?
             } else {
                 Vec::new()
             };
@@ -353,7 +353,7 @@ pub mod favor {
             };
             let stage_activity_boost = match activities.shared {
                 SharedStage::DefaultActivity => crate::default_activity::battle_favor(package, &stage.stage_id, started_at),
-                SharedStage::Act9d0 => crate::act9d0::battle_favor(package, &stage.stage_id, started_at),
+                SharedStage::Act9d0 => crate::act9d0::battle_favor(package, &stage.stage_id, started_at)?,
                 _ => Vec::new(),
             };
             let boosts = [boosted_chars, &collection_boost, &stage_activity_boost];

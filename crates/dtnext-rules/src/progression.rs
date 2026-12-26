@@ -17,7 +17,6 @@ pub mod special_operator;
 pub mod story_collection;
 pub mod story_review;
 
-use dtnext_rules_core::str_list;
 
 fn highest_specialization(row: &dtnext_state::ObjectRow<'_>) -> Option<i64> {
     #[derive(serde::Deserialize)]

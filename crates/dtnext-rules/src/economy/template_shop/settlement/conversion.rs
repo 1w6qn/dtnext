@@ -125,17 +125,13 @@ impl Purchase<'_> {
             && rewards.iter().any(|reward| reward.item_type == "FURN")
         {
             let package = package.or_internal("苦鳞酒馆的复刻家具需要内容包")?;
-            rewards = rewards
-                .iter()
-                .flat_map(|reward| {
-                    crate::act17side::convert_repeat_reward(
-                        state,
-                        package,
-                        crate::act17side::REISSUE,
-                        reward,
-                    )
-                })
-                .collect();
+            let mut converted = Vec::new();
+            for reward in &rewards {
+                converted.extend(crate::act17side::convert_repeat_reward(
+                    state, package, crate::act17side::REISSUE, reward,
+                )?);
+            }
+            rewards = converted;
         }
         Ok(rewards)
     }

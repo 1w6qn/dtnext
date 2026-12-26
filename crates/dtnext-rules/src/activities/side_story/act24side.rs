@@ -421,7 +421,7 @@ fn convert_repeat(
             }
             Some((
                 item.i64("Count")?,
-                RewardBundle::from_record(package, row.table("ReplicateTokenItem")?),
+                RewardBundle::from_record(package, row.table("ReplicateTokenItem")?).ok()?,
             ))
         })
     else {

@@ -1,5 +1,6 @@
 mod construct;
 mod daily {
+    use crate::game_modes::sandbox::ConfigValue;
     use dtnext_rules_core::character::{char_row, CHARACTER_TABLE, CHARS_CONTAINER};
     use super::super::{
         array_mut, change_item, contains, item_count, members, multiply, number, quantity, string,
@@ -16,7 +17,7 @@ mod daily {
             if remaining > 1 {
                 ctx.save["shop"]["day"] = json!(remaining - 1);
             } else {
-                refresh_shop(ctx);
+                refresh_shop(ctx)?;
             }
         }
         let day = number(&ctx.save["main"]["game"]["day"]);
@@ -140,12 +141,12 @@ mod daily {
             _ => anyhow::bail!("unknown sandbox V2 shop currency"),
         };
         let id = string(good, "itemId")?;
-        let unit_price = slot["price"]
-            .as_i64()
-            .filter(|price| *price > 0)
-            .unwrap_or_else(|| number(&good["value"]));
+        let unit_price = match slot.get("price") {
+            None | Some(Value::Null) => good.config_count("value")?,
+            Some(_) => slot.config_count("price")?,
+        };
         let price = multiply(unit_price, count)?;
-        let received = multiply(number(&good["count"]), count)?;
+        let received = multiply(good.config_count("count")?, count)?;
         ensure!(received > 0, "invalid sandbox V2 shop goods");
         change_item(ctx, coin, -price)?;
         change_item(ctx, id, received)?;
@@ -157,9 +158,9 @@ mod daily {
         Ok(json!({"item":{"id":id,"count":received}}))
     }
 
-    pub(super) fn refresh_shop(ctx: &mut Context<'_>) {
+    pub(super) fn refresh_shop(ctx: &mut Context<'_>) -> Result<()> {
         let day = number(&ctx.save["main"]["game"]["day"]);
-        let period = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
+        let period = ctx.data["gameConst"].config_positive("daysBetweenAssessment")?;
         let tier = if has_tech(ctx, 33) {
             "xlarge"
         } else if has_tech(ctx, 32) {
@@ -199,19 +200,20 @@ mod daily {
                 members(&ctx.data["shopGoodData"])
                     .filter(|(_, row)| row["itemPoolId"].as_str() == Some(pool.as_str()))
             };
-            let total: i64 = goods().map(|(_, row)| number(&row["weight"])).sum();
+            let total = goods().map(|(_, row)| row.config_count("weight")).sum::<Result<i64>>()?;
+            ensure!(total > 0, "生息演算商店商品池 {pool} 缺失或权重无效");
             let mut remaining = draw(ctx, day, &pool, total);
             for (id, row) in goods() {
-                remaining -= number(&row["weight"]);
+                remaining -= row.config_count("weight")?;
                 if remaining >= 0 {
                     continue;
                 }
-                let mut slot = json!({"id":id,"count":row["stock"]});
+                let mut slot = json!({"id":id,"count":row.config_count("stock")?});
                 if has_tech(ctx, 34) {
                     let discount = draw(ctx, day, &format!("{id}:discount"), 100);
                     if discount < 20 {
                         let rate = if discount < 10 { 80 } else { 90 };
-                        slot["price"] = json!(number(&row["value"]) * rate / 100);
+                        slot["price"] = json!(row.config_count("value")? * rate / 100);
                     }
                 }
                 slots.push(slot);
@@ -221,15 +223,16 @@ mod daily {
         ctx.save["shop"]["slots"] = json!(slots);
         ctx.save["shop"]["day"] = json!(period);
         ctx.mode.shop_refreshed = true;
+        Ok(())
     }
 
     pub(in crate::game_modes::sandbox_v2) fn settle_supply(ctx: &mut Context<'_>) -> Result<()> {
-        if !super::starts_supply_week(ctx) {
+        if !super::starts_supply_week(ctx)? {
             return Ok(());
         }
         let slots = values(&ctx.save["supply"]["char"]).count() as i64;
-        let step = number(&ctx.data["basicConst"]["logisticsDrinkCost"]).max(1);
-        let cost = (slots + step - 1) / step * number(&ctx.data["basicConst"]["drinkCostOnce"]);
+        let step = ctx.data["basicConst"].config_positive("logisticsDrinkCost")?;
+        let cost = (slots + step - 1) / step * ctx.data["basicConst"].config_positive("drinkCostOnce")?;
         let stamina = string(&ctx.data["basicConst"], "staminaItemId")?;
         let enabled = ctx.save["supply"]["unlock"].as_bool() == Some(true)
             && cost > 0
@@ -240,18 +243,18 @@ mod daily {
             super::super::achievement::record(ctx, "achieve_2_10", slots, 12);
         }
         ctx.save["supply"]["enable"] = json!(enabled);
-        refresh_logistics_runes(ctx);
+        refresh_logistics_runes(ctx)?;
         Ok(())
     }
 
-    pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
+    pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) -> Result<()> {
         let mut professions = BTreeMap::<String, i64>::new();
         if ctx.save["supply"]["enable"].as_bool() == Some(true) {
             for inst in values(&ctx.save["supply"]["char"]) {
                 let char = some_or!(char_row(ctx.player, number(inst)), continue);
                 let id = some_or!(char.get_str("charId"), continue);
                 let record = some_or!(ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
-                let profession = some_or!(record.i64("Profession"), continue);
+                let profession = record.enum_value("Profession").context("后勤干员职业无效")?;
                 let Some(suffix) = values(&ctx.data["logisticsData"])
                     .find(|row| row["profession"].as_i64() == Some(profession))
                     .and_then(|row| row["id"].as_str()?.strip_prefix("entry"))
@@ -260,11 +263,13 @@ mod daily {
                 };
                 let phase = char.get_i64_or_zero("evolvePhase");
                 let level = char.get_i64_or_zero("level");
-                let rarity = record.i64_or_zero("Rarity").to_string();
+                let rarity = dtnext_rules_core::character::character_rarity(&record)
+                    .context("后勤干员稀有度无效")?.to_string();
                 let thresholds = &ctx.data["logisticsCharMapping"][&rarity][&phase.to_string()];
                 let points = values(thresholds)
-                    .find(|row| level <= number(&row["levelUpperLimit"]))
-                    .map_or(1, |row| number(&row["charUpperLimit"]));
+                    .find(|row| row["levelUpperLimit"].as_i64().is_some_and(|limit| level <= limit))
+                    .and_then(|row| row["charUpperLimit"].as_i64())
+                    .context("后勤干员等级档位无效")?;
                 *professions.entry(suffix.to_ascii_lowercase()).or_default() += points;
             }
         }
@@ -276,9 +281,11 @@ mod daily {
                 global.push(json!(rune));
             }
         }
+        Ok(())
     }
 }
 
+use crate::game_modes::sandbox::ConfigValue;
 use super::{
     array_mut, contains, members, number, push_unique, spend_items, string, values, Context,
 };
@@ -299,7 +306,7 @@ fn livestock<'a>(data: &'a Value, item: &str) -> Result<(&'a str, &'a Value)> {
         .with_context(|| format!("unknown sandbox V2 livestock {item}"))
 }
 
-pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
+pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) -> Result<()> {
     let level = number(&ctx.save["base"]["baseLv"]);
     for (id, row) in members(&ctx.data["craftItemData"]) {
         if row["isHidden"].as_bool() == Some(true) || ctx.save["build"]["book"][id].is_number() {
@@ -314,21 +321,23 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
             ctx.save["build"]["book"][id] = json!(0);
         }
     }
-    if let Some(row) = level_config(ctx.data, level) {
-        ctx.save["supply"]["slotCnt"] = row["entryCount"].clone();
+    if level > 0 {
+        let row = level_config(ctx.data, level).context("缺少生息演算基地等级配置")?;
+        ctx.save["supply"]["slotCnt"] = json!(row.config_count("entryCount")?);
     }
     let basic = &ctx.data["basicConst"];
     let game = &ctx.data["gameConst"];
-    ctx.save["supply"]["unlock"] = json!(level >= number(&basic["logisticsUnlockLevel"]));
+    ctx.save["supply"]["unlock"] = json!(level >= basic.config_count("logisticsUnlockLevel")?);
     ctx.save["base"]["portableUnlock"] =
-        json!(level >= number(&game["portableConstructUnlockLevel"]));
+        json!(level >= game.config_count("portableConstructUnlockLevel")?);
     ctx.save["base"]["outpostUnlock"] =
-        json!(level >= number(&game["outpostConstructUnlockLevel"]));
+        json!(level >= game.config_count("outpostConstructUnlockLevel")?);
     if level >= 2 && ctx.save["shop"]["unlock"].as_bool() != Some(true) {
         ctx.save["shop"]["unlock"] = json!(true);
-        daily::refresh_shop(ctx);
+        daily::refresh_shop(ctx)?;
     }
     construct::refresh_alchemy(ctx);
+    Ok(())
 }
 
 pub(in super::super) fn upgrade(ctx: &mut Context<'_>) -> Result<Value> {
@@ -348,7 +357,7 @@ pub(in super::super) fn upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     spend_items(ctx, &costs)?;
     ctx.save["base"]["baseLv"] = json!(level);
     set_trap_limits(ctx, level);
-    sync_unlocks(ctx);
+    sync_unlocks(ctx)?;
     refresh_upgrade_progress(ctx)?;
     for (id, threshold) in [("achieve_2_1", 3), ("achieve_2_2", 6), ("achieve_2_20", 7)] {
         super::achievement::record(ctx, id, level, threshold);
@@ -434,26 +443,23 @@ fn set_trap_limits(ctx: &mut Context<'_>, level: i64) {
 
 pub(in super::super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let id = string(req, "techId")?;
-    let row = &ctx.data["developmentData"][id];
-    ensure!(row.is_object(), "unknown sandbox V2 technology");
+    let node = ctx.technology(id)?;
     let unlock = &ctx.save["tech"]["unlock"];
     if contains(unlock, id) {
         return Ok(json!({}));
     }
-    let cost = number(&row["tokenCost"]);
+    let cost = node.cost;
     let available = number(&ctx.save["tech"]["token"]);
     ensure!(
         available >= cost,
         "insufficient sandbox V2 technology points"
     );
     ensure!(
-        number(&ctx.save["base"]["baseLv"]) >= number(&row["limitBaseLevel"]),
+        number(&ctx.save["base"]["baseLv"]) >= node.base_level,
         "sandbox V2 technology requires a higher base level"
     );
     ensure!(
-        row["frontNodeId"]
-            .as_str()
-            .is_none_or(|id| id.is_empty() || contains(unlock, id)),
+        node.prerequisite.is_none_or(|id| contains(unlock, id)),
         "sandbox V2 technology prerequisite is locked"
     );
     ctx.save["tech"]["token"] = json!(available - cost);
@@ -532,13 +538,12 @@ fn tech_rune(index: usize) -> Option<&'static str> {
     })
 }
 
-fn starts_supply_week(ctx: &Context<'_>) -> bool {
-    let period = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
+fn starts_supply_week(ctx: &Context<'_>) -> Result<bool> {
+    let period = ctx.data["gameConst"].config_positive("daysBetweenAssessment")?;
     let day = number(&ctx.save["main"]["game"]["day"]);
-    ctx.save["status"]["isRift"].as_bool() != Some(true)
-        && period > 0
+    Ok(ctx.save["status"]["isRift"].as_bool() != Some(true)
         && day > 0
-        && (day - 1) % period == 0
+        && (day - 1) % period == 0)
 }
 
 pub(in super::super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
@@ -550,7 +555,7 @@ pub(in super::super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result
         "sandbox V2 logistics is locked"
     );
     ensure!(
-        ctx.save["status"]["state"].as_i64() == Some(2) && starts_supply_week(ctx),
+        ctx.save["status"]["state"].as_i64() == Some(2) && starts_supply_week(ctx)?,
         "sandbox V2 logistics can only be assigned before a new week"
     );
     ensure!(
@@ -583,7 +588,7 @@ pub(in super::super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Res
     let id = req["charInstId"].as_i64().filter(|id| *id > 0)
         .context("invalid sandbox V2 logistics operator")?;
     array_mut(&mut ctx.save["supply"]["char"]).retain(|char| char.as_i64() != Some(id));
-    daily::refresh_logistics_runes(ctx);
+    daily::refresh_logistics_runes(ctx)?;
     Ok(json!({}))
 }
 

@@ -28,15 +28,15 @@ pub struct GroupDef {
 }
 
 impl GroupDef {
-    pub(super) fn from_record(pkg: &Package, rec: &Record<'_>, ty: &str) -> Self {
-        Self {
+    pub(super) fn from_record(pkg: &Package, rec: &Record<'_>, ty: &str) -> Option<Self> {
+        Some(Self {
             ty: ty.to_owned(),
             pre_mission_group: rec.str("PreMissionGroup").unwrap_or_default().to_owned(),
             mission_ids: str_list(rec, "MissionIds"),
-            rewards: rewards_of(pkg, rec),
-            start_ts: rec.i64("StartTs").unwrap_or(-1),
-            end_ts: rec.i64("EndTs").unwrap_or(-1),
-        }
+            rewards: rewards_of(pkg, rec).ok()?,
+            start_ts: rec.i64("StartTs")?,
+            end_ts: rec.i64("EndTs")?,
+        })
     }
 
     pub fn is_open(&self, now: i64) -> bool {
@@ -54,34 +54,30 @@ pub struct PeriodRewardDef {
     pub rewards: Vec<RewardBundle>,
 }
 
-pub(super) fn mission_type<'a>(rec: &Record<'a>) -> &'a str {
-    rec.enum_name("Type", MISSION_TYPE_ENUM).unwrap_or("UNKNOWN")
+pub(super) fn mission_type<'a>(rec: &Record<'a>) -> Option<&'a str> {
+    rec.enum_name("Type", MISSION_TYPE_ENUM)
 }
 
-pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
-    rec.records("Rewards")
-        .filter_map(|item| {
-            let id = item.nonempty_str("Id")?;
-            let count = item.i64("Count").filter(|&count| count > 0)?;
-            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.enum_value("Type")?)?;
-            Some(RewardBundle::new(id, count, ty))
-        })
-        .collect()
+pub(super) fn rewards_of(pkg: &Package, rec: &Record<'_>) -> RuleResult<Vec<RewardBundle>> {
+    let rows = rec.table_list_or_empty("Rewards").or_internal("任务奖励列表无效")?;
+    let mut rewards = RewardBundle::from_list(pkg, rows)?;
+    rewards.retain(|item| item.count > 0);
+    Ok(rewards)
 }
 
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let row = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
-    Some(meta_from_record(mission_id, &row, None))
+    meta_from_record(mission_id, &row, None)
 }
 
 pub fn meta_from_record(
     mission_id: &str,
     rec: &Record<'_>,
     bucket: Option<&str>,
-) -> MissionDef {
-    MissionDef {
+) -> Option<MissionDef> {
+    Some(MissionDef {
         id: mission_id.to_string(),
-        ty: bucket.unwrap_or_else(|| mission_type(rec)).to_owned(),
+        ty: bucket.or_else(|| mission_type(rec))?.to_owned(),
         template: rec.str("Template").unwrap_or("").to_string(),
         template_type: rec.str("TemplateType").unwrap_or("").to_string(),
         param: str_list(rec, "Param"),
@@ -89,43 +85,43 @@ pub fn meta_from_record(
         unlock_condition: rec.str("UnlockCondition").unwrap_or("").to_string(),
         unlock_param: str_list(rec, "UnlockParam"),
         mission_group: rec.str("MissionGroup").unwrap_or("").to_string(),
-        periodical_point: rec.i64_or_zero("PeriodicalPoint"),
-        have_sub_mission_to_unlock: rec.bool("HaveSubMissionToUnlock").unwrap_or(false),
-        count_end_ts: rec.i64("CountEndTs").unwrap_or(-1),
+        periodical_point: rec.i64("PeriodicalPoint")?,
+        have_sub_mission_to_unlock: rec.bool("HaveSubMissionToUnlock")?,
+        count_end_ts: rec.i64("CountEndTs")?,
         rewards: Vec::new(),
-    }
+    })
 }
 
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
-    let mut meta = meta_from_record(mission_id, &rec, None);
-    meta.rewards = rewards_of(pkg, &rec);
+    let mut meta = meta_from_record(mission_id, &rec, None)?;
+    meta.rewards = rewards_of(pkg, &rec).ok()?;
     Some(meta)
 }
 
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let rec = pkg.record(MISSION_TABLE, "MissionGroups", group_id)?;
-    Some(GroupDef::from_record(pkg, &rec, mission_type(&rec)))
+    GroupDef::from_record(pkg, &rec, mission_type(&rec)?)
 }
 
 impl PeriodRewardDef {
-    fn from_record(pkg: &Package, rec: &Record<'_>, id: String, is_weekly: bool) -> Self {
-        Self {
+    fn from_record(pkg: &Package, rec: &Record<'_>, id: String, is_weekly: bool) -> RuleResult<Self> {
+        Ok(Self {
             id,
             is_weekly,
-            cost: rec.i64_or_zero("PeriodicalPointCost"),
-            group_id: rec.str("GroupId").unwrap_or_default().to_owned(),
-            rewards: rewards_of(pkg, rec),
-        }
+            cost: rec.require_i64("PeriodicalPointCost")?,
+            group_id: rec.require_str("GroupId")?.to_owned(),
+            rewards: rewards_of(pkg, rec)?,
+        })
     }
 }
 
 pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodRewardDef> {
     if let Some(rec) = pkg.record(MISSION_TABLE, "PeriodicalRewards", reward_id) {
-        return Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), false));
+        return PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), false).ok();
     }
     let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", reward_id)?;
-    Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), true))
+    PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), true).ok()
 }
 
 /// Period 以周一为 1，任务组和奖励组使用不同的 ID。
@@ -134,8 +130,10 @@ fn daily_period_groups(pkg: &Package, now: i64) -> Option<(&str, &str)> {
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
     let weekday = weekday_from_game_day(game_day_key(now));
     root.records("DailyMissionPeriodInfo")
-        .filter(|period| (period.i64_or_zero("StartTime")..=period.i64_or_zero("EndTime")).contains(&now))
-        .find_map(|period| daily_groups_for_weekday(period, weekday))
+        .find_map(|period| {
+            let window = period.i64("StartTime")?..=period.i64("EndTime")?;
+            window.contains(&now).then(|| daily_groups_for_weekday(period, weekday))?
+        })
 }
 
 fn daily_groups_for_weekday(period: Record<'_>, weekday: i64) -> Option<(&str, &str)> {
@@ -208,8 +206,8 @@ pub fn period_rewards_for_group(
     is_weekly: bool,
     group: &str,
     _now: i64,
-) -> Vec<(i64, PeriodRewardDef)> {
-    if group.is_empty() { return Vec::new(); }
+) -> RuleResult<Vec<(i64, PeriodRewardDef)>> {
+    if group.is_empty() { return Ok(Vec::new()); }
     let container = if is_weekly {
         "WeeklyRewards"
     } else {
@@ -220,12 +218,12 @@ pub fn period_rewards_for_group(
         if rec.str("GroupId") != Some(group) {
             continue;
         }
-        let def = PeriodRewardDef::from_record(pkg, &rec, key.to_owned(), is_weekly);
-        let sort = rec.i64_or_zero("SortIndex");
+        let def = PeriodRewardDef::from_record(pkg, &rec, key.to_owned(), is_weekly)?;
+        let sort = rec.require_i64("SortIndex")?;
         out.push((sort, def));
     }
     out.sort_by_key(|(sort, _)| *sort);
-    out
+    Ok(out)
 }
 
 pub fn param_at(meta: &MissionDef, index: usize) -> &str {

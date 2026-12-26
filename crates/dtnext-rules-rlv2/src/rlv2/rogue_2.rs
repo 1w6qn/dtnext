@@ -33,8 +33,7 @@ pub(in crate::rlv2) mod battle_start {
                 Ok(Some(story::boss_stage(detail, current, zone).or_bad_request("尚未解锁该层结局关卡")?.to_owned()))
             } else { Ok(None) }
         }
-        fn spent_route_item(&self, pkg: &Package, detail: &Record<'_>, current: &Value, player: &mut Value) {
-            let cost = detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
+        fn spent_route_item(&self, pkg: &Package, cost: i64, current: &Value, player: &mut Value) {
             modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", cost);
         }
         fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {

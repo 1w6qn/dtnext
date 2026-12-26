@@ -29,10 +29,13 @@ fn detail(package: &Package) -> Option<Record<'_>> {
 
 fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {
     let mut rows = (0..list.len())
-        .map(|index| list.table(index)?.table("Value"))
+        .map(|index| {
+            let row = list.table(index)?.table("Value")?;
+            Some((row.i64("SortId")?, row))
+        })
         .collect::<Option<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.i64_or_zero("SortId"));
-    Some(rows)
+    rows.sort_by_key(|(order, _)| *order);
+    Some(rows.into_iter().map(|(_, row)| row).collect())
 }
 
 pub fn active(package: &Package, now: i64, reward_period: bool) -> bool {

@@ -205,7 +205,7 @@ impl<'a> Activities<'a> {
         } else if self.shared == SharedStage::Retro {
             package
                 .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
-                .map(|row| stage_from_record(package, stage_id, &row, started_at))
+                .and_then(|row| stage_from_record(package, stage_id, &row, started_at))
         } else if crate::act12side::is_stage(stage_id) {
             resolve_stage_at(package, stage_id, self.now)
         } else {
@@ -276,7 +276,7 @@ impl<'a> Activities<'a> {
     pub(super) fn restore_retro_stage(&self, stage_id: &str, stage: &mut StandardBattleStage) -> Option<()> {
         if self.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
             let row = self.package.record(RETRO_TABLE, "StageList", stage_id)?;
-            *stage = stage_from_record(self.package, stage_id, &row, self.started_at);
+            *stage = stage_from_record(self.package, stage_id, &row, self.started_at)?;
         }
         Some(())
     }

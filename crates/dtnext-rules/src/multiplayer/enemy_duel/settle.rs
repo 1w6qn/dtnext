@@ -406,7 +406,7 @@ pub(super) fn apply(
     let is_high_score = improved && !mode.is_room && progress.rounds > 0;
     let ranked = progress.rounds > 0 && progress.ranks.len() > 1;
     let extra = if ranked && mode.is_multi_player && !mode.is_room {
-        activity.bonus(mode, own.rank)
+        activity.bonus(mode, own.rank)?
     } else {
         0
     };

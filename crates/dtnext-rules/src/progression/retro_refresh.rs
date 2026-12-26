@@ -146,11 +146,11 @@ impl RetroActivities {
                 activities.push(None);
                 break;
             };
-            let start = act.i64_or_zero("StartTime");
-            let kind = act.enum_name("Type", RETRO_TYPE);
-            let valid_kind = matches!(kind, Some("SIDESTORY" | "BRANCHLINE"));
-            let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
-            let trail = if act.bool("HaveTrail") == Some(true) && trail_start >= 0 {
+            let start = act.require_i64("StartTime")?;
+            let kind = act.require_enum("Type", RETRO_TYPE)?;
+            let valid_kind = matches!(kind, "SIDESTORY" | "BRANCHLINE");
+            let trail_start = act.require_i64("TrailStartTime")?;
+            let trail = if act.require_bool("HaveTrail")? && trail_start >= 0 {
                 Self::trail(pkg, &id, trail_start)
             } else {
                 None
@@ -163,7 +163,7 @@ impl RetroActivities {
     fn trail(pkg: &Package, id: &str, start: i64) -> Option<(i64, Vec<String>)> {
         // 活动可能已预告但尚无完整的 RetroTrailList，不能提前建立奖励进度。
         let trail = pkg.record(RETRO_TABLE, RETRO_TRAIL_LIST, id)?;
-        let reward_start = trail.i64("TrailStartTime").unwrap_or(start);
+        let reward_start = trail.i64("TrailStartTime")?;
         let list = trail.list("TrailRewardList")?;
         if reward_start < 0 || list.is_empty() {
             return None;

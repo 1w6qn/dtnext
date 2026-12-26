@@ -418,7 +418,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
     let Some(scope) = pkg.record("activity_table", "BasicInfo", edition) else {
         return false;
     };
-    if scope.str("Id").is_some_and(|s| s != edition)
+    if scope.str("Id") != Some(edition)
         || !dtnext_data::record::strings(pkg.list(
             "activity_table",
             "ActivityItems",
@@ -431,7 +431,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
     let Some(native) = pkg.record("stage_table", "Stages", stage) else {
         return false;
     };
-    if native.str("StageId").is_some_and(|id| id != stage) {
+    if native.str("StageId") != Some(stage) {
         return false;
     }
     let Some(zone) = native.str("ZoneId") else {

@@ -17,7 +17,7 @@ pub(in crate::rlv2) struct RewardPhase<'a, 'b, 'p> {
 }
 
 pub(in crate::rlv2) trait RewardRules: Sync {
-    fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> Vec<LevelRow> { super::player_level_table(p.detail) }
+    fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> RuleResult<Vec<LevelRow>> { super::player_level_table(p.detail) }
     fn draws_earn_experience(&self) -> bool { false }
     fn experience(&self, _p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> { Ok(Experience::default()) }
     fn record_gain(&self, _p: &mut RewardPhase<'_, '_, '_>, _property: &Value, _earn: &Value) -> RuleResult { Ok(()) }
@@ -210,7 +210,7 @@ pub(in crate::rlv2) mod claim {
                 combat::on_spend_dice(p.pkg, p.current, cost);
                 let seq = next_event_index(p.state)?;
                 let content = dice_event_content(p.pkg, p.theme, p.now, seq, p.current, p.detail,
-                    "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool);
+                    "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool)?;
                 crate::ext::ext_set(p.state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
                 let mut pending = PendingQueue::from_player(p.player);
                 let insert_at = pending.find_kind("BATTLE_REWARD").map_or(0, |(position, _)| position);

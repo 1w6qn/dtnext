@@ -38,12 +38,13 @@ pub fn bulletins(package: &Package) -> Option<Vec<Bulletin>> {
         if title.is_empty() || start <= 0 || end <= start {
             continue;
         }
+        let Some(reward_end) = row.i64("RewardEndTime") else { continue };
         rows.push(Bulletin {
             id: format!("{key}:{start}"),
             title: title.to_owned(),
             start,
             end,
-            reward_end: row.i64("RewardEndTime").unwrap_or(end).max(end),
+            reward_end: reward_end.max(end),
         });
     }
     rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));

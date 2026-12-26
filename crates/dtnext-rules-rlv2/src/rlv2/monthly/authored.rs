@@ -180,7 +180,7 @@ fn note_chat(
     let path = ["rlv2", "outer", theme, "collect"];
     let previous = state.get(&path).unwrap_or_default();
     let mut collect = json!({"collect":previous});
-    project_chat(state, pkg, theme, &detail, &month, current, &mut collect);
+    project_chat(state, pkg, theme, &detail, &month, current, &mut collect)?;
     for field in ["chat", "chatV2"] {
         if collect["collect"][field][chat] != previous[field][chat] {
             state.set_value(&["rlv2", "outer", theme, "collect", field, chat], &collect["collect"][field][chat])?;
@@ -218,9 +218,9 @@ pub(in crate::rlv2) fn dungeon_entered(
 pub(in crate::rlv2) fn project_chat(
     state: &mut PlayerState, pkg: &Package, theme: &str, detail: &Record<'_>, month: &Record<'_>,
     current: &Value, outer: &mut Value,
-) {
-    let (Some(chat), Some(phase)) = (month.nonempty_str("ChatId"), chat_phase(pkg, theme)) else { return; };
-    let Some(book) = chat_row(detail, chat) else { return; };
+) -> RuleResult {
+    let (Some(chat), Some(phase)) = (month.nonempty_str("ChatId"), chat_phase(pkg, theme)) else { return Ok(()); };
+    let book = chat_row(detail, chat).or_internal("月度小队对话配置缺失")?;
     let marked = crate::ext::ext_get(state, &["rlv2", "run", "monthlyChat", chat]).unwrap_or_default();
     let steps = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
     let player = &current["player"];
@@ -247,14 +247,16 @@ pub(in crate::rlv2) fn project_chat(
     let mut progress = 0;
     let use_zone_list = theme == "rogue_4" || outer["collect"]["chatV2"].is_object();
     let mut zones = outer["collect"]["chatV2"][chat].as_array().cloned().unwrap_or_default();
-    let mut authored: Vec<_> = book.records("ChatItemList").collect();
-    authored.sort_by_key(|row| row.i64_or_zero("Floor"));
-    for (index, row) in authored.into_iter().enumerate() {
+    let mut authored = book.records("ChatItemList")
+        .map(|row| Ok((row.require_i64("Floor")?, row)))
+        .collect::<RuleResult<Vec<_>>>()?;
+    authored.sort_by_key(|&(floor, _)| floor);
+    for (index, (floor, row)) in authored.into_iter().enumerate() {
         let Some(id) = row.nonempty_str("ChatZoneId") else { continue; };
         if marked[id].i64_or_zero() != 1 && !observed.contains(id) { continue; }
         // The established R5 scalar counts authored dialogue segments, not
         // floor numbers. R2/R3 use the native Floor value; keep old values monotone.
-        let marker = if theme == "rogue_5" { index as i64 + 1 } else { row.i64_or_zero("Floor") };
+        let marker = if theme == "rogue_5" { index as i64 + 1 } else { floor };
         progress = progress.max(marker);
         if use_zone_list && !zones.iter().any(|zone| zone.as_str() == Some(id)) { zones.push(json!(id)); }
     }
@@ -263,6 +265,7 @@ pub(in crate::rlv2) fn project_chat(
         outer["collect"]["chat"][chat] = json!(prev.max(progress));
     }
     if use_zone_list && !zones.is_empty() { outer["collect"]["chatV2"][chat] = json!(zones); }
+    Ok(())
 }
 
 fn chaos_family<'p>(data: &Record<'p>, id: &'p str) -> Option<(&'p str, i64)> {

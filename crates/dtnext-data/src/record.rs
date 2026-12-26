@@ -112,38 +112,40 @@ impl<'a> Record<'a> {
         self.str(name).filter(|value| !value.is_empty())
     }
 
-    /// 客户端解包器给整数、枚举、浮点和布尔字段传零值。仅当 FBO 已声明且槽位省略时适用。
+    // 仅内层 None 表示合法省略，损坏的槽位和缺失的 JSON 属性均在外层失败。
+    fn slot(&self, field: &SchemaField, width: usize) -> Option<Option<ValueRef<'a>>> {
+        let ValueRef::FlatBuffer { buf, pos } = self.source else {
+            return self.field_value(&field.name).map(|(value, _)| Some(value));
+        };
+        let slots = vtable(buf, pos)?;
+        let size = usize::from(u16le(slots, 2)?);
+        if size < 4 || slots.len() % 2 != 0 || size > buf.len().checked_sub(pos)? {
+            return None;
+        }
+        if field.slot >= slots.len() {
+            return Some(None);
+        }
+        let off = usize::from(u16le(slots, field.slot)?);
+        if off == 0 {
+            return Some(None);
+        }
+        if off < 4 || off.checked_add(width)? > size {
+            return None;
+        }
+        Some(Some(ValueRef::FlatBuffer { buf, pos: pos + off }))
+    }
+
+    /// 客户端仅对已声明、槽位省略的 FBO 标量使用零值。
     fn scalar<T: Default>(
         &self,
         field: &SchemaField,
         width: usize,
         decode: impl FnOnce(ValueRef<'a>) -> Option<T>,
     ) -> Option<T> {
-        let value = match self.source {
-            ValueRef::FlatBuffer { buf, pos } => {
-                let slots = vtable(buf, pos)?;
-                let size = usize::from(u16le(slots, 2)?);
-                if size < 4 || slots.len() % 2 != 0 || size > buf.len().checked_sub(pos)? {
-                    return None;
-                }
-                if field.slot >= slots.len() {
-                    return Some(T::default());
-                }
-                let off = usize::from(u16le(slots, field.slot)?);
-                if off == 0 {
-                    return Some(T::default());
-                }
-                if off < 4 || off.checked_add(width)? > size {
-                    return None;
-                }
-                ValueRef::FlatBuffer {
-                    buf,
-                    pos: pos + off,
-                }
-            }
-            ValueRef::Json(object) => ValueRef::Json(object.get(&field.name)?),
-        };
-        decode(value)
+        match self.slot(field, width)? {
+            Some(value) => decode(value),
+            None => Some(T::default()),
+        }
     }
 
     fn typed_field(&self, name: &str, kind: Kind) -> Option<&'a SchemaField> {
@@ -155,15 +157,17 @@ impl<'a> Record<'a> {
         self.integer(self.class.field(name)?)
     }
 
+    pub fn int_value(&self, name: &str) -> Option<i64> {
+        let field = self.class.field(name)?;
+        (field.ty != "enum").then_some(())?;
+        self.integer(field)
+    }
+
     fn integer(&self, field: &SchemaField) -> Option<i64> {
         let FieldType::Scalar(Kind::Int(integer)) = field.kind else {
             return None;
         };
         self.scalar(field, integer.width(), |value| value.i64(integer))
-    }
-
-    pub fn i64_or_zero(&self, name: &str) -> i64 {
-        self.i64(name).unwrap_or_default()
     }
 
     pub fn f32(&self, name: &str) -> Option<f32> {
@@ -210,6 +214,24 @@ impl<'a> Record<'a> {
             None => None,
         };
         value.list(kind, class, self.schema)
+    }
+
+    /// 用于允许省略的表数组。不存在的字段、错误类型及损坏的向量仍然失败。
+    pub fn table_list_or_empty(&self, name: &str) -> Option<List<'a>> {
+        let field = self.class.field(name)?;
+        if field.kind != FieldType::List(Kind::Table) {
+            return None;
+        }
+        let class = self.schema.class(field.class.as_deref()?)?;
+        match self.slot(field, 4)? {
+            Some(value) => value.list(Kind::Table, Some(class), self.schema),
+            None => Some(List {
+                source: ListSource::Empty,
+                kind: Kind::Table,
+                class: Some(class),
+                schema: self.schema,
+            }),
+        }
     }
 
     /// FBO 用单字段包装表保存每一行，自定义 JSON 直接使用二维数组。

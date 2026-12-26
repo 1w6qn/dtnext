@@ -45,12 +45,13 @@ impl Edition {
         let expiries = detail.records("ApSupplyOutOfDateDict")
             .filter_map(|row| Some((row.str("Key")?.to_owned(), json!(row.i64("Value")?))))
             .collect();
-        let config = detail.table("Consts");
-        let automatic = config.and_then(|config| config.bool("IsSimpleMode")).unwrap_or(false);
-        let daily_start = config.and_then(|config| {
-            (!config.bool("DailyTaskDisabled").unwrap_or(false))
-                .then(|| config.i64_or_zero("DailyTaskStartTime").max(start))
-        });
+        let config = detail.table("Consts")?;
+        let automatic = config.bool("IsSimpleMode")?;
+        let daily_start = if config.bool("DailyTaskDisabled")? {
+            None
+        } else {
+            Some(config.i64("DailyTaskStartTime")?.max(start))
+        };
         Some(Self {
             id: id.to_owned(),
             name: basic.str("Name").unwrap_or(id).to_owned(),

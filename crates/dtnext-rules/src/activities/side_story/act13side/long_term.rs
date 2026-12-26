@@ -187,7 +187,7 @@ fn rerun_reward(
             if item.str("Id") != Some(item_id) {
                 return None;
             }
-            let reward = RewardBundle::from_record(package, row.table("ReplicateTokenItem")?);
+            let reward = RewardBundle::from_record(package, row.table("ReplicateTokenItem")?).ok()?;
             (reward.id == "REP_COIN" && reward.count > 0).then_some(reward)
         })
 }

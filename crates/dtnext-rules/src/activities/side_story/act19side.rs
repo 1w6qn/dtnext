@@ -28,7 +28,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
         let basic = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id), return false);
-        let start = basic.i64_or_zero("StartTime");
+        let Some(start) = basic.i64("StartTime") else { return false };
         let start = if *id == ORIGINAL && start == 1_656_993_600 {
             ORIGINAL_OPEN
         } else {

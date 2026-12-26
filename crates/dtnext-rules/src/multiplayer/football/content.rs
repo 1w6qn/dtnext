@@ -41,7 +41,7 @@ pub(super) fn cups(package: &Package) -> impl Iterator<Item = Cup<'_>> {
             start,
             end,
             reward_end,
-            trap_domain: basic.str("TrapDomainId").unwrap_or_default(),
+            trap_domain: basic.nonempty_str("TrapDomainId")?,
         })
     })
 }
@@ -56,9 +56,16 @@ impl<'a> Cup<'a> {
             .find_map(|(stage, data)| (stage == id).then_some(data))
     }
 
-    pub fn milestones(&self, now: i64) -> impl Iterator<Item = Record<'a>> + use<'a> {
-        rows(self.detail.list("MilestoneList"))
-            .filter(move |row| row.i64("AvailTime").is_some_and(|start| start <= now))
+    pub fn milestones(&self, now: i64) -> RuleResult<Vec<(i64, Record<'a>)>> {
+        let list = self.detail.list("MilestoneList").or_internal("阵地足球奖杯列表缺失")?;
+        let mut active = Vec::new();
+        for index in 0..list.len() {
+            let row = list.table(index).or_internal("阵地足球奖杯档位无效")?;
+            if row.require_i64("AvailTime")? <= now {
+                active.push((row.require_i64("TokenNum")?, row));
+            }
+        }
+        Ok(active)
     }
 
     pub fn points_id(&self) -> Option<&'a str> {
@@ -83,8 +90,8 @@ pub(super) fn stage_open(
     package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id)
         .is_none_or(|window| {
-            now >= window.i64_or_zero("StartTs")
-                && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
+            window.i64("StartTs").zip(window.i64("EndTs"))
+                .is_some_and(|(start, end)| now >= start && (end <= 0 || now <= end))
         })
         && unlocked_stage(state, package, stage_id, now).is_some()
 }

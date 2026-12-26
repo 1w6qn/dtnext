@@ -206,7 +206,7 @@ impl HistoricalRules {
         if native.str("GachaPoolId") != Some(pool.pool_id.as_str()) {
             return None;
         }
-        let meta = dynamic_value(&native, "DynMeta").unwrap_or_default();
+        let meta = dynamic_value(&native, "DynMeta");
         let mut scope = Scope::Standard;
         let mut kind = Kind::Plain;
         let mut members = self.standard(ts, true);
@@ -225,6 +225,7 @@ impl HistoricalRules {
         let mut strict = [false; 3];
         match pool.rule_type.as_str() {
             "CLASSIC" | "CLASSIC_DOUBLE" => {
+                let meta = meta?;
                 scope = Scope::Classic;
                 members = self.cohort(pool.open_time)?.clone();
                 featured = vec![
@@ -258,6 +259,7 @@ impl HistoricalRules {
                 }
             }
             "FESCLASSIC" => {
+                let meta = meta?;
                 scope = Scope::Classic;
                 members = self.cohort(pool.open_time)?.clone();
                 for rank in [4, 5] {
@@ -280,6 +282,7 @@ impl HistoricalRules {
                 ));
             }
             "SPECIAL" | "BACKFLOW" => {
+                let meta = meta?;
                 if pool.rule_type == "BACKFLOW" {
                     scope = Scope::Pool;
                 }
@@ -307,6 +310,7 @@ impl HistoricalRules {
                 ));
             }
             "ATTAIN" | "CLASSIC_ATTAIN" => {
+                let meta = meta?;
                 let six = declared_ids(package, meta.get("attainRare6CharList"), 5)?;
                 if pool.attain_rare_6_num != 1 || six.is_empty() {
                     return None;
@@ -344,6 +348,7 @@ impl HistoricalRules {
                 ));
             }
             SPECIFIED_SIX => {
+                let meta = meta?;
                 let six = declared_ids(package, meta.get("charIdList"), 5)?;
                 let dated = self.standard(pool.open_time, false);
                 if six.len() != 10

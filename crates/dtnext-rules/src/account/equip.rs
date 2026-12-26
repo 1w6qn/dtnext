@@ -48,26 +48,37 @@ struct EquipDef<'a> {
     max_level: i64,
 }
 
-fn equip_def<'a>(package: &'a Package, info: EquipInfo<'a>, record: Record<'a>) -> EquipDef<'a> {
+fn equip_def<'a>(package: &'a Package, info: EquipInfo<'a>, record: Record<'a>) -> RuleResult<EquipDef<'a>> {
     let missions = strings(record.list("MissionList")).collect();
-    let favors = record
-        .records("UnlockFavors")
-        .filter_map(|row| Some((row.str("Key")?.parse().ok()?, row.i64("Value")?)))
-        .collect();
-    let mut costs = BTreeMap::new();
-    for row in record.records("ItemCost") {
-        let (Some(level), Some(items)) = (row.i64("Key"), row.list("Value")) else {
-            continue;
-        };
-        let mut merged = Vec::new();
-        merge_costs(
-            &mut merged,
-            cost_items(package, items).filter(|item| !item.id.is_empty()),
-        );
-        costs.insert(level, merged);
+    let mut favors = BTreeMap::new();
+    let levels = record.table_list_or_empty("UnlockFavors").or_internal("模组信赖表无效")?;
+    for index in 0..levels.len() {
+        let row = levels.table(index).or_internal("模组信赖档位无效")?;
+        let level = row.require_str("Key")?.parse::<i64>().ok().or_internal("模组信赖等级无效")?;
+        if favors.insert(level, row.require_i64("Value")?).is_some() {
+            return Err(RuleError::internal("模组信赖等级重复"));
+        }
     }
-    let max_level = costs.keys().next_back().copied().unwrap_or(1).max(1);
-    EquipDef { info, missions, favors, costs, max_level }
+    let mut costs = BTreeMap::new();
+    let levels = record.table_list_or_empty("ItemCost").or_internal("模组消耗表无效")?;
+    for index in 0..levels.len() {
+        let row = levels.table(index).or_internal("模组消耗档位无效")?;
+        let level = row.require_i64("Key")?;
+        let items = row.list("Value").or_internal("模组档位消耗缺失")?;
+        if items.is_empty() && !record.require_bool("IsSpecialEquip")? {
+            return Err(RuleError::internal("普通模组档位消耗为空"));
+        }
+        let mut merged = Vec::new();
+        merge_costs(&mut merged, cost_items(package, items)?);
+        if costs.insert(level, merged).is_some() {
+            return Err(RuleError::internal("模组消耗等级重复"));
+        }
+    }
+    if costs.keys().ne(favors.keys()) || costs.keys().copied().ne(1..=costs.len() as i64) {
+        return Err(RuleError::internal("模组消耗与信赖档位不完整"));
+    }
+    let max_level = (costs.len() as i64).max(1);
+    Ok(EquipDef { info, missions, favors, costs, max_level })
 }
 
 pub(crate) struct Equipment {
@@ -169,7 +180,7 @@ fn apply_equipment(
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let mut equipment = Equipment::read(operator, &profile);
-    let mut def = equip_def(package, info, record);
+    let mut def = equip_def(package, info, record)?;
     let entry = equipment.entries.field_object(equip_id);
     let unlocked = entry.and_then(|row| row.field_i64("locked")) == Some(0);
     let costs = if let Some(level) = target_level {
@@ -194,7 +205,11 @@ fn apply_equipment(
         if !missions_completed(state, &def.missions) {
             return Ok(EquipOutcome::empty(char_inst_id));
         }
-        def.costs.remove(&1).unwrap_or_default()
+        if def.costs.is_empty() {
+            Vec::new()
+        } else {
+            def.costs.remove(&1).or_internal("缺少模组解锁消耗")?
+        }
     };
     if !costs_affordable(state, &costs) {
         return Ok(EquipOutcome::empty(char_inst_id));
@@ -281,7 +296,7 @@ pub(crate) fn upgrade_targets(
         } else {
             entry.and_then(|entry| entry.field_i64("level")).unwrap_or(1).max(1)
         };
-        let def = equip_def(package, info, record);
+        let Ok(def) = equip_def(package, info, record) else { continue };
         if def.costs.is_empty() || current >= def.max_level {
             continue;
         }

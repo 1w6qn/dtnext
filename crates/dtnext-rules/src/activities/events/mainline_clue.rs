@@ -289,7 +289,7 @@ pub fn claim_mainline_clue_rewards(
         prepared.set_i64(&reward_path, 1)?;
         changed = true;
         if let Some(rewards) = config.list("Rewards") {
-            let bundles = RewardBundle::from_list(package, rewards);
+            let bundles = RewardBundle::from_list(package, rewards)?;
             if !bundles.is_empty() {
                 items.extend(crate::grant_rewards(&mut prepared, Some(package), now, &bundles)?);
             }

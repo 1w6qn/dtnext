@@ -22,6 +22,7 @@ pub mod construction {
 
 pub mod diy {
     use dtnext_state::{ObjectRow, PlayerState};
+    use dtnext_rules_core::{RuleOptionExt, RuleResult};
 
     pub(crate) fn completed_dorm_level_of(room: ObjectRow<'_>) -> Option<i64> {
         Some(crate::construction::completed_slot_level(room.get_i64("state")?, room.get_i64("level")?))
@@ -39,24 +40,22 @@ pub mod diy {
         package: Option<&dtnext_data::Package>,
         level: Option<i64>,
         raw: i64,
-    ) -> i64 {
+    ) -> RuleResult<i64> {
         let raw = raw.max(0);
         let (Some(package), Some(level)) = (package, level) else {
-            return raw;
+            return Ok(raw);
         };
         if level == 0 {
-            return 0;
+            return Ok(0);
         }
-        let limit = usize::try_from(level - 1).ok().and_then(|index| {
-            package
-                .root(crate::room::BUILDING_TABLE)?
-                .table("DormData")?
-                .list("Phases")?
-                .table(index)?
-                .i64("DecorationLimit")
-                .filter(|limit| *limit > 0)
-        });
-        limit.map_or(raw, |limit| raw.min(limit))
+        let limit = package.root(crate::room::BUILDING_TABLE)
+            .and_then(|table| table.table("DormData"))
+            .and_then(|dorm| dorm.list("Phases"))
+            .and_then(|phases| phases.table((level - 1) as usize))
+            .and_then(|phase| phase.i64("DecorationLimit"))
+            .filter(|limit| *limit > 0)
+            .or_internal("缺少当前等级的宿舍氛围上限")?;
+        Ok(raw.min(limit))
     }
 
     /// 客户端的 comfort 已是有效值。读时也为仍含旧超限值的活档封顶，
@@ -65,7 +64,7 @@ pub mod diy {
         state: &mut PlayerState,
         package: Option<&dtnext_data::Package>,
         slot: &str,
-    ) -> i64 {
+    ) -> RuleResult<i64> {
         let stored = state.get_i64_or_zero(&["building", "rooms", "DORMITORY", slot, "comfort"]);
         clamp_dorm_comfort(package, completed_dorm_level(state, slot), stored)
     }

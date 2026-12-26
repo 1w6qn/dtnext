@@ -49,7 +49,7 @@ impl TemplateShopTables {
         purchase: &TemplateShopPurchase,
         mut preview: Option<&mut preview::Quote>,
     ) -> RuleResult<BuyOutcome> {
-        let windows = shop_windows(package);
+        let windows = shop_windows(package)?;
         let context = Purchase::prepare(self, state, package, now, purchase, windows.as_deref())?;
         let listing = context.listing(state, preview.as_deref_mut())?;
         let wallet = context.wallet(state, &listing.entry)?;
@@ -259,7 +259,7 @@ impl<'a> Purchase<'a> {
         } else if let Some((activity_id, item_id)) = currency {
             crate::act44side::currency_balance(state, activity_id, item_id, shop_id)
         } else {
-            mirrors = coin_mirrors(state, self.package, shop_id, self.now);
+            mirrors = coin_mirrors(state, self.package, shop_id, self.now)?;
             let coin = entry
                 .field_i64("coin")
                 .filter(|coin| *coin >= 0)

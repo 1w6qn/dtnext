@@ -170,7 +170,7 @@ fn select_skill_equip(
                         == template
             })
             .is_some_and(|row| {
-                row.i64_or_zero("Type") == 0
+                row.enum_name("Type", "enum__Torappu_UniEquipType") == Some("INITIAL")
                     || profile["equip"].get(id).is_some_and(|entry| {
                         entry["locked"].as_bool() == Some(false)
                             || entry["locked"].as_i64() == Some(0)

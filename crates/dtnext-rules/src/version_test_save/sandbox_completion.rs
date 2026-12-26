@@ -204,9 +204,12 @@ fn entries<'a>(record: Record<'a>, name: &str) -> impl Iterator<Item = (&'a str,
 }
 
 fn technology_plan(data: Record<'_>, level: i64) -> RuleResult<(i64, Vec<&str>)> {
-    let rows: BTreeMap<_, _> = entries(data, "DevelopmentData")
-        .filter(|(_, row)| row.i64_or_zero("LimitBaseLevel") <= level)
-        .collect();
+    let mut rows = BTreeMap::new();
+    for (id, row) in entries(data, "DevelopmentData") {
+        if row.require_i64("LimitBaseLevel")? <= level {
+            rows.insert(id, row);
+        }
+    }
     let mut unlocked = BTreeSet::new();
     let mut cost = 0_i64;
     let mut order = Vec::new();
@@ -220,7 +223,7 @@ fn technology_plan(data: Record<'_>, level: i64) -> RuleResult<(i64, Vec<&str>)>
             {
                 continue;
             }
-            let price = row.i64_or_zero("TokenCost");
+            let price = row.require_i64("TokenCost")?;
             RuleError::internal_if(price < 0 || row.str("TechId") != Some(*id), "Invalid SandBox technology row")?;
             cost = cost
                 .checked_add(price).or_internal("SandBox technology cost overflow")?;

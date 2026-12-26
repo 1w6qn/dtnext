@@ -810,7 +810,7 @@ pub fn batch_rest_char(
             .filter(|room| room.row.get_str("roomId").as_deref() == Some(DORMITORY_ROOM))
             .collect();
         if modern {
-            let floor_ranks = crate::intimacy::layout_dorm_storey_rank(native);
+            let floor_ranks = crate::intimacy::layout_dorm_storey_rank(native)?;
             dorms.sort_by_cached_key(|room| {
                 let comfort = state.get_i64_or_zero(&["building", "rooms", DORMITORY_ROOM, room.id, "comfort"]);
                 let floor = floor_ranks.get(room.id).copied().unwrap_or(i64::MAX);

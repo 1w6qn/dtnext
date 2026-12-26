@@ -26,10 +26,8 @@ pub(in crate::rlv2) fn dict_entry<'a>(rows: dtnext_data::List<'a>, id: &str) -> 
         .table("Value")
 }
 
-fn fragment_kind(pkg: &Package, id: &str) -> i64 {
-    definition(pkg, id)
-        .and_then(|row| row.i64("Type"))
-        .unwrap_or(0)
+fn fragment_kind(pkg: &Package, id: &str) -> RuleResult<i64> {
+    definition(pkg, id).and_then(|row| row.enum_value("Type")).or_internal("思绪类型配置无效")
 }
 
 pub(in crate::rlv2) fn random_fragment(
@@ -92,7 +90,7 @@ pub(in crate::rlv2) fn update_weight(current: &mut Value) {
     current["module"]["fragment"]["totalWeight"] = json!(total_weight(current));
 }
 
-fn weight_changes(pkg: &Package, current: &Value) -> [i64; 4] {
+fn weight_changes(pkg: &Package, current: &Value) -> RuleResult<[i64; 4]> {
     let mut changes = [0, 0, 0, super::super::rogue_4_era::idea_weight_add(pkg, current)];
     for buff in buffs(pkg, current).filter(|buff| buff.key == "change_fragment_type_weight") {
         let kind = match buff.text("type").as_deref() {
@@ -101,26 +99,27 @@ fn weight_changes(pkg: &Package, current: &Value) -> [i64; 4] {
             Some("IDEA") => IDEA_TYPE,
             _ => continue,
         };
-        changes[kind as usize] += buff.num("change").unwrap_or(0.0) as i64;
+        changes[kind as usize] += buff.num("change").or_internal("思绪重量变化量缺失")? as i64;
     }
-    changes
+    Ok(changes)
 }
 
-fn effective_weight(row: &Record<'_>, changes: &[i64; 4]) -> i64 {
-    let kind = row.i64_or_zero("Type") as usize;
-    (row.i64_or_zero("Weight") + changes.get(kind).copied().unwrap_or(0)).max(0)
+fn effective_weight(row: &Record<'_>, changes: &[i64; 4]) -> RuleResult<i64> {
+    let kind = row.enum_value("Type").or_internal("思绪类型配置无效")? as usize;
+    let change = changes.get(kind).or_internal("未知思绪类型")?;
+    Ok((row.require_i64("Weight")? + change).max(0))
 }
 
-pub(in crate::rlv2) fn refresh_fragment_weights(pkg: &Package, current: &mut Value) {
-    let changes = weight_changes(pkg, current);
+pub(in crate::rlv2) fn refresh_fragment_weights(pkg: &Package, current: &mut Value) -> RuleResult {
+    let changes = weight_changes(pkg, current)?;
     if let Some(slots) = current.pointer_mut(SLOT).and_then(Value::as_object_mut) {
         for slot in slots.values_mut().filter(|slot| slot["used"].as_bool() != Some(true)) {
-            if let Some(row) = slot["id"].as_str().and_then(|id| definition(pkg, id)) {
-                slot["weight"] = json!(effective_weight(&row, &changes));
-            }
+            let row = slot["id"].as_str().and_then(|id| definition(pkg, id)).or_internal("缺少思绪定义")?;
+            slot["weight"] = json!(effective_weight(&row, &changes)?);
         }
     }
     update_weight(current);
+    Ok(())
 }
 
 pub(in crate::rlv2) fn add_fragment(
@@ -131,13 +130,13 @@ pub(in crate::rlv2) fn add_fragment(
     now: i64,
 ) -> RuleResult<String> {
     let row = definition(pkg, id).or_bad_request("未知思绪")?;
-    let weight = effective_weight(&row, &weight_changes(pkg, current));
+    let weight = effective_weight(&row, &weight_changes(pkg, current)?)?;
     let slots = current
         .pointer_mut(SLOT).and_then(Value::as_object_mut).or_bad_request("当前对局没有思绪背包")?;
     let index = next_slot_index(slots.keys(), "f_", 1);
     slots.insert(index.clone(), json!({
         "index": index, "id": id, "used": false, "ts": now,
-        "weight": weight, "value": row.i64("Value").unwrap_or(0), "ei": -1,
+        "weight": weight, "value": row.require_i64("Value")?, "ei": -1,
     }));
     update_weight(current);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
@@ -236,7 +235,7 @@ pub fn use_inspiration(
     check_pack_access(&current)?;
     let slot = active(&current, index)?;
     let id = slot["id"].as_str().or_internal("思绪编号缺失")?;
-    if fragment_kind(pkg, id) != INSPIRATION
+    if fragment_kind(pkg, id)? != INSPIRATION
         || !current["module"]["fragment"]["currInspiration"].is_null()
     {
         return Err(RuleError::bad_request("当前无法使用这缕灵感"));
@@ -287,7 +286,7 @@ fn tinman_carry_bonus(phase: i64, potential_rank: i64) -> i64 {
     }
 }
 
-pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
+pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Package, current: &mut Value) -> RuleResult {
     let learned = crate::ext::ext_get(state, DEVELOPMENTS);
     let carry_raises = crate::rlv2::development::effects::carry_raises(pkg, learned.as_ref(), &current["game"]);
     let weight_buffs: Vec<_> = buffs(pkg, current)
@@ -300,9 +299,8 @@ pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Packa
             let id = some_or!(char["charId"].as_str(), continue);
             let tier = pkg
                 .record(dtnext_rules_core::character::CHARACTER_TABLE, dtnext_rules_core::character::CHARS_CONTAINER, id)
-                .and_then(|row| row.i64("Rarity"))
-                .unwrap_or(0)
-                .clamp(0, 5) as usize;
+                .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+                .filter(|tier| (0..=5).contains(tier)).or_internal("干员稀有度配置无效")? as usize;
             let phase = char["evolvePhase"].i64_or_zero();
             let mut weight = if phase == 2 {
                 [2, 2, 2, 4, 5, 6][tier]
@@ -327,6 +325,7 @@ pub(in crate::rlv2) fn update_troop_weights(state: &mut PlayerState, pkg: &Packa
     let delta = carry_weight(carried, &weights) - carry_weight(carried, &fragment["troopWeights"]);
     fragment["troopWeights"] = weights;
     limit_bonus(current, delta);
+    Ok(())
 }
 
 fn carry_weight(carried: &Value, weights: &Value) -> i64 {
@@ -372,11 +371,11 @@ pub fn set_troop_carry(
 ) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     check_pack_access(&current)?;
-    update_troop_weights(state, pkg, &mut current);
+    update_troop_weights(state, pkg, &mut current)?;
     let slots = table(pkg)
         .and_then(|table| table.table("ModuleConsts"))
         .and_then(|row| row.i64("CharWeightSlot"))
-        .unwrap_or(3);
+        .or_internal("缺少思绪携带槽位配置")?;
     let mut unique = std::collections::BTreeSet::new();
     let fragment = &current["module"]["fragment"];
     if troop_carry.len() > slots.max(0) as usize
@@ -411,7 +410,7 @@ pub fn set_troop_carry(
 
 pub(in crate::rlv2) fn refresh_troop(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     if let Ok(mut current) = current(state) {
-        update_troop_weights(state, pkg, &mut current);
+        update_troop_weights(state, pkg, &mut current)?;
         state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
     }
     Ok(())
@@ -509,8 +508,8 @@ pub(in crate::rlv2) fn resolve_exchange(
         super::super::rogue_4_relics::project_layers(pkg, &detail, &mut current, &player);
         super::super::settle::mark_traded_relic(state, pkg, &current, &id)?;
         current["player"] = player;
-        refresh_fragment_weights(pkg, &mut current);
-        update_troop_weights(state, pkg, &mut current);
+        refresh_fragment_weights(pkg, &mut current)?;
+        update_troop_weights(state, pkg, &mut current)?;
         super::super::rogue_4_refresh::refresh_projection(state, pkg, &mut current);
         pending_event("SCENE", seq, json!({"scene":{
             "id":scene,"choices":{(&option):1},
@@ -617,7 +616,7 @@ fn alchemy_items(
             }
         }
     }
-    let types = ids.map(|id| fragment_kind(pkg, id));
+    let types = [fragment_kind(pkg, ids[0])?, fragment_kind(pkg, ids[1])?];
     let value: i64 = slots.iter().filter_map(|slot| slot["value"].as_i64()).sum();
     let rank = if value >= 6 {
         3
@@ -628,14 +627,18 @@ fn alchemy_items(
     };
     let threshold = [0, 0, 8, 18][rank as usize];
     let recipes = table.list("AlchemyData").or_bad_request("缺少解读配方")?;
-    let row = recipes.records()
-        .filter_map(|entry| entry.table("Value"))
-        .find(|row| {
-            let kinds = some_or!(row.list("FragmentTypeList"), return false);
-            let pair = [kinds.i64(0).unwrap_or(0), kinds.i64(1).unwrap_or(0)];
-            row.i64_or_zero("FragmentSquareSum") == threshold
-                && (pair == types || pair == [types[1], types[0]])
-        }).or_bad_request("这两缕思绪无法解读")?;
+    let mut selected = None;
+    for entry in recipes.records() {
+        let row = entry.table("Value").or_internal("解读配方缺失")?;
+        if row.require_i64("FragmentSquareSum")? != threshold { continue; }
+        let kinds = row.list("FragmentTypeList").or_internal("解读配方缺少思绪类型")?;
+        let pair = [kinds.i64(0).or_internal("解读配方首项类型无效")?, kinds.i64(1).or_internal("解读配方次项类型无效")?];
+        if pair == types || pair == [types[1], types[0]] {
+            selected = Some(row);
+            break;
+        }
+    }
+    let row = selected.or_bad_request("这两缕思绪无法解读")?;
     let recipe = if let Some(id) = row.nonempty_str("OverrideRecipeId").filter(|_| {
         dtnext_data::record::strings(row.list("OverrideConditionBandIds"))
             .any(|id| selected_items(current, id, "relic"))
@@ -644,8 +647,9 @@ fn alchemy_items(
     } else {
         row
     };
-    let [relic, shield, hope] = ["RelicProp", "ShieldProp", "PopulationProp"]
-        .map(|name| recipe.f32(name).map(f64::from).unwrap_or(0.0));
+    let relic = f64::from(recipe.require_f32("RelicProp")?);
+    let shield = f64::from(recipe.require_f32("ShieldProp")?);
+    let hope = f64::from(recipe.require_f32("PopulationProp")?);
     let total = relic + shield + hope;
     RuleError::reject_if(
         [relic, shield, hope].into_iter().any(|p| !(0.0..=1.0).contains(&p))
@@ -876,7 +880,7 @@ pub(in crate::rlv2) fn finish_narrator(
         .as_array_mut().filter(|pending| !pending.is_empty()).or_bad_request("没有待确认的讲述者")?
         .remove(0);
     current["troop"]["chars"]["1"] = character;
-    update_troop_weights(state, pkg, &mut current);
+    update_troop_weights(state, pkg, &mut current)?;
     write_current(state, current)?;
     crate::ext::ext_remove(state, &path)?;
     Ok(())
@@ -952,22 +956,17 @@ pub(in crate::rlv2) fn on_node(
     Ok(())
 }
 
-pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_level: i64, new_level: i64) {
-    if let Some(levels) = table(pkg).and_then(|module| module.list("FragmentLevelData")) {
-        for row in levels.records() {
-            if row
-                .i64("Key")
-                .is_some_and(|level| level > old_level && level <= new_level)
-            {
-                limit_bonus(
-                    current,
-                    row.table("Value")
-                        .and_then(|row| row.i64("WeightUp"))
-                        .unwrap_or(0),
-                );
-            }
+pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_level: i64, new_level: i64) -> RuleResult {
+    if old_level >= new_level { return Ok(()); }
+    let levels = table(pkg).and_then(|module| module.list("FragmentLevelData")).or_internal("缺少思绪等级表")?;
+    for row in levels.records() {
+        let level = row.require_i64("Key")?;
+        if level > old_level && level <= new_level {
+            let value = row.table("Value").or_internal("缺少思绪等级配置")?;
+            limit_bonus(current, value.require_i64("WeightUp")?);
         }
     }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value, node_type: i64) -> i64 {
@@ -1082,7 +1081,7 @@ pub(in crate::rlv2) fn battle_rewards(
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
     if !draw {
-        rewards = super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now);
+        rewards = super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now)?;
         for _ in 0..extra_fragments {
             let Some(id) = super::super::rogue_4_weights::battle_fragment(pkg, current, &mut rng) else { break; };
             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));

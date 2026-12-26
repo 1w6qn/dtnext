@@ -26,7 +26,7 @@ enum SeasonData<'a> {
     Original(Arc<OriginalSeason>),
     V2 {
         battle: Record<'a>,
-        constants: Record<'a>,
+        buff_limit: usize,
         stages: Vec<(&'a str, StageKind)>,
     },
 }
@@ -114,27 +114,25 @@ pub(super) fn seasons(package: &Package, refresh_at: Option<i64>) -> impl Iterat
             }
             let basic = package.record(TABLE, "BasicInfo", id)?;
             let constants = battle.table("ConstData")?;
+            let buff_limit = usize::try_from(constants.i64("DefenseEquipBuffLimit")?).ok()?;
             let start = basic.i64("StartTime")?;
             let end = basic.i64("EndTime")?;
-            let reward_end = basic.i64("RewardEndTime").unwrap_or(end);
+            let reward_end = basic.i64("RewardEndTime")?;
             if refresh_at.is_some_and(|now| !(start..=reward_end).contains(&now)) {
                 return None;
             }
-            let stages = key_values(battle.list("OffenseStageDict"))
-                .filter_map(|(stage, row)| Some((stage, StageKind::Offense(row.i64("Level")?))))
-                .chain(key_values(battle.list("HardStageDict")).map(|(stage, _)| (stage, StageKind::Hard)))
-                .chain(
-                    key_values(battle.list("DefenseBasicDict"))
-                        .map(|(stage, _)| (stage, StageKind::Defense)),
-                )
-                .collect();
+            let mut stages = key_values(battle.list("OffenseStageDict"))
+                .map(|(stage, row)| Some((stage, StageKind::Offense(row.i64("Level")?))))
+                .collect::<Option<Vec<_>>>()?;
+            stages.extend(key_values(battle.list("HardStageDict")).map(|(stage, _)| (stage, StageKind::Hard)));
+            stages.extend(key_values(battle.list("DefenseBasicDict")).map(|(stage, _)| (stage, StageKind::Defense)));
             Some(Season {
                 id,
                 start,
                 end,
                 reward_end,
                 medal_group: basic.nonempty_str("MedalGroupId"),
-                data: SeasonData::V2 { battle, constants, stages },
+                data: SeasonData::V2 { battle, buff_limit, stages },
             })
         });
     original_season(package).into_iter().chain(v2)
@@ -210,7 +208,7 @@ impl<'a> Season<'a> {
         };
         Some(Defense {
             group,
-            start: basic.i64("StartTs").unwrap_or(self.start),
+            start: basic.i64("StartTs")?,
             buff: detail.str("BuffId")?,
             limit: usize::try_from(detail.i64("DefenseCharLimit")?).ok()?,
             ordered_stages,
@@ -236,13 +234,11 @@ impl<'a> Season<'a> {
     pub fn buff_limit(&self) -> usize {
         match &self.data {
             SeasonData::Original(data) => data.defense.len(),
-            SeasonData::V2 { constants, .. } => {
-                usize::try_from(constants.i64_or_zero("DefenseEquipBuffLimit")).unwrap_or(0)
-            }
+            SeasonData::V2 { buff_limit, .. } => *buff_limit,
         }
     }
 
-    pub fn points(&self, stage: &str, first: bool, now: i64) -> (i64, i64) {
+    pub fn points(&self, stage: &str, first: bool, now: i64) -> RuleResult<(i64, i64)> {
         let battle = match &self.data {
             SeasonData::Original(data) => {
                 let points = data
@@ -256,32 +252,29 @@ impl<'a> Season<'a> {
                             .find(|row| row.stage.id == stage)
                             .map(|row| if first { row.first } else { 0 })
                     });
-                return (points.unwrap_or_default(), 0);
+                return Ok((points.or_internal("突破关卡缺少积分配置")?, 0));
             }
             SeasonData::V2 { battle, .. } => *battle,
         };
-        let row = some_or!(entry(battle, "StageRewardDict", stage), return (0, 0));
-        let normal = row.i64_or_zero("NormalRewardCnt").max(0);
-        let complete = row.i64_or_zero("CompleteRewardCnt").max(0);
-        let limited = row
-            .table("LimitReward")
-            .filter(|limit| {
-                limit.i64("StartTs").is_some_and(|start| now >= start)
-                    && limit.i64("EndTs").is_some_and(|end| now <= end)
-            })
-            .and_then(|limit| limit.i64("RewardCnt"))
-            .unwrap_or(0)
-            .max(0);
-        (
+        let row = entry(battle, "StageRewardDict", stage).or_internal("突破关卡缺少积分配置")?;
+        let normal = row.require_i64("NormalRewardCnt")?.max(0);
+        let complete = row.require_i64("CompleteRewardCnt")?.max(0);
+        let limited = match row.table("LimitReward") {
+            Some(limit) if (limit.require_i64("StartTs")?..=limit.require_i64("EndTs")?).contains(&now) => {
+                limit.require_i64("RewardCnt")?.max(0)
+            }
+            _ => 0,
+        };
+        Ok((
             normal.saturating_add(if first { complete } else { 0 }),
             if first { limited } else { 0 },
-        )
+        ))
     }
 
-    pub fn milestones(&self, package: &Package) -> Vec<Milestone<'_>> {
+    pub fn milestones(&self, package: &Package) -> RuleResult<Vec<Milestone<'_>>> {
         let battle = match &self.data {
             SeasonData::Original(data) => {
-                return data
+                return Ok(data
                     .milestones
                     .iter()
                     .enumerate()
@@ -292,22 +285,23 @@ impl<'a> Season<'a> {
                         available: row.available,
                         reward: row.reward.clone(),
                     })
-                    .collect();
+                    .collect());
             }
             SeasonData::V2 { battle, .. } => *battle,
         };
-        let mut milestones: Vec<_> = battle.records("MilestoneList")
-            .filter_map(|row| {
-                Some(Milestone {
-                    id: row.str("MilestoneId")?,
-                    points: row.i64("TokenNum")?,
-                    order: row.i64_or_zero("OrderId"),
-                    available: row.i64("AvailTime").unwrap_or(self.start),
-                    reward: RewardBundle::from_record(package, row.table("Reward")?),
-                })
+        let list = battle.list("MilestoneList").or_internal("突破里程碑配置缺失")?;
+        let mut milestones = (0..list.len()).map(|index| {
+            let row = list.table(index).or_internal("突破里程碑条目无效")?;
+            let reward = row.table("Reward").or_internal("突破里程碑奖励缺失")?;
+            Ok(Milestone {
+                id: row.require_str("MilestoneId")?,
+                points: row.require_i64("TokenNum")?,
+                order: row.require_i64("OrderId")?,
+                available: row.require_i64("AvailTime")?,
+                reward: RewardBundle::from_record(package, reward)?,
             })
-            .collect();
+        }).collect::<RuleResult<Vec<_>>>()?;
         milestones.sort_by_key(|row| (row.order, row.id));
-        milestones
+        Ok(milestones)
     }
 }

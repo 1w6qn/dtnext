@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{
     ensure_active, flag, list, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
@@ -81,12 +82,12 @@ pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Val
         "sandbox choice requires an expedition"
     );
     let advances = kind == Some("NEXT");
-    let action_cost = number(&choice["costAction"]);
+    let action_cost = choice.config_count("costAction")?;
     let effects = choice_items(ctx, choice, kind == Some("LEAVE"))
         .context("原始资源包未明确给出本选项的物资交换规则")?;
     let mut costs = BTreeMap::new();
     for row in effects.costs {
-        let count = item_quantity(ctx, &row.id, row.min);
+        let count = item_quantity(ctx, &row.id, row.min)?;
         let total = costs.entry(row.id).or_insert(0i64);
         *total = total.checked_add(count).context("sandbox event cost overflow")?;
     }
@@ -232,17 +233,18 @@ pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Res
         .as_str()
         .context("sandbox event choice has no expedition")?;
     let expedition = &ctx.data["expeditionData"][id];
+    let field = |key: &str| expedition[key].as_i64().with_context(|| format!("派遣配置 {id}.{key} 无效"));
     expedition_items(ctx, expedition)
         .context("原始资源包未明确给出本次派遣的物资奖励")?;
     let chars = req["charList"]
         .as_array()
         .context("missing expedition operators")?;
     ensure!(
-        !chars.is_empty() && chars.len() as i64 == number(&expedition["charCnt"]),
+        !chars.is_empty() && chars.len() as i64 == field("charCnt")?,
         "invalid expedition operator count"
     );
-    let need_elite = number(&expedition["minEliteRank"]);
-    let professions = number(&expedition["profession"]);
+    let need_elite = field("minEliteRank")?;
+    let professions = field("profession")?;
     let busy: BTreeSet<i64> = list(&ctx.save["mission"]["squad"])
         .iter()
         .flat_map(|row| list(&row["char"]))
@@ -276,19 +278,19 @@ pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Res
                 .package
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .context("missing expedition operator content")?;
-            let profession = char_data.i64_or_zero("Profession");
+            let profession = char_data.enum_value("Profession").context("派遣干员职业无效")?;
             ensure!(
                 professions & profession != 0,
                 "expedition operator profession does not qualify"
             );
         }
     }
-    let action_cost = number(&expedition["costAction"]);
-    let duration = number(&expedition["duration"]);
+    let action_cost = field("costAction")?;
+    let duration = field("duration")?;
     let stamina = ctx.data["basicConst"]["staminaItemId"]
         .as_str()
         .context("sandbox stamina item is missing")?;
-    let stamina_cost = item_quantity(ctx, stamina, number(&expedition["costDrink"]));
+    let stamina_cost = item_quantity(ctx, stamina, field("costDrink")?)?;
     ensure!(
         duration > 0 && stamina_cost >= 0,
         "invalid sandbox expedition costs or duration"
@@ -439,10 +441,12 @@ pub(super) fn spawn_npc(
     quest: &str,
 ) -> Result<()> {
     let config = &ctx.data["npcData"][id];
-    let badge = ctx.data["questData"][quest]["questLine"]
-        .as_str()
-        .map(|line| number(&ctx.data["questLineData"][line]["questLineBadgeType"]))
-        .unwrap_or(0);
+    let badge = if quest.is_empty() {
+        0
+    } else {
+        let line = text(&ctx.data["questData"][quest], "questLine")?;
+        ctx.data["questLineData"][line].config_i64("questLineBadgeType")?
+    };
     let dialog = config["dialogIds"]
         .as_object()
         .context("sandbox NPC dialogue is missing")?;
@@ -757,7 +761,7 @@ fn award_ranges(ctx: &mut Context<'_>, rows: &[ItemRange], seed: &str) -> Result
     for ItemRange { id, min, max } in rows {
         let count = min + roll(ctx, &format!("{seed}/{id}"), (max - min + 1) as u64) as i64;
         if count > 0 {
-            let amount = item_quantity(ctx, id, count);
+            let amount = item_quantity(ctx, id, count)?;
             economy::change_item(ctx, id, amount)?;
             items.push(json!({"id":id,"count":amount,"type":"SANDBOX_PERM"}));
         }
@@ -765,12 +769,12 @@ fn award_ranges(ctx: &mut Context<'_>, rows: &[ItemRange], seed: &str) -> Result
     Ok(items)
 }
 
-fn item_quantity(ctx: &Context<'_>, id: &str, count: i64) -> i64 {
+fn item_quantity(ctx: &Context<'_>, id: &str, count: i64) -> Result<i64> {
     if ctx.items[id]["itemType"].as_str() == Some("STAMINAPOT") {
-        count.saturating_mul(number(&ctx.data["basicConst"]["drinkCostOnce"]))
-    } else {
-        count
+        let unit = ctx.data["basicConst"].config_positive("drinkCostOnce")?;
+        return count.checked_mul(unit).context("生息演算体力兑换数量溢出");
     }
+    Ok(count)
 }
 
 fn text<'a, I: serde_json::value::Index>(value: &'a Value, key: I) -> Result<&'a str> {

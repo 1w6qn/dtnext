@@ -32,7 +32,7 @@ fn complete_costumes(
             || !skin
                 .str("CharId")
                 .is_some_and(|character| owned.contains(character))
-            || display.i64_or_zero("GetTime") > now
+            || display.require_i64("GetTime")? > now
             || state.get_i64_or_zero(&["skin", "characterSkins", &id]) > 0
         {
             continue;
@@ -53,7 +53,7 @@ fn complete_furniture(state: &mut PlayerState, package: &Package) -> RuleResult 
         .and_then(|root| root.table("CustomData"))
         .and_then(|data| data.list("Furnitures"));
     for (id, furniture) in dict_entries(catalog) {
-        let minimum = furniture.i64("Quantity").unwrap_or(1).max(1);
+        let minimum = furniture.require_i64("Quantity")?.max(1);
         let path = ["building", "furniture", id, "count"];
         let count = state.get_i64_or_zero(&path);
         if count >= minimum {
@@ -94,8 +94,8 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
         for entry in entries(data.list("AvatarList")) {
             let id = some_or!(entry.nonempty_str("AvatarId"), continue);
             // 助理头像通过助理获得，不使用头像收藏的持有记录。
-            if entry.i64("AvatarType") != Some(1)
-                && entry.i64_or_zero("AvatarStartTs") <= now
+            if entry.require_enum("AvatarType", "enum__Torappu_PlayerAvatarGroupType")? != "ASSISTANT"
+                && entry.require_i64("AvatarStartTs")? <= now
                 && !state.contains(&["avatar", "avatar_icon", id])
             {
                 grant_reward(
@@ -109,7 +109,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
     }
     if let Some(data) = root.table("NameCardV2Data") {
         for (id, entry) in dict_entries(data.list("SkinData")) {
-            if entry.i64_or_zero("SkinStartTime") > now {
+            if entry.require_i64("SkinStartTime")? > now {
                 continue;
             }
             let path = ["nameCardStyle", "skin", "state", id, "unlock"];
@@ -148,7 +148,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
                 leaf.str("LeafId") == Some(*id)
                     && leaf.str("Name").is_some_and(|name| !name.trim().is_empty())
                     && leaf.str("Approach").is_some_and(|text| !text.trim().is_empty())
-                    && leaf.i64_or_zero("StartTime") <= now
+                    && leaf.i64("StartTime").is_some_and(|ts| ts <= now)
             })
             .filter(|(id, _)| !state.contains(&["gallery", "leafMap", id]))
             .map(|(id, _)| RewardBundle::new(id.to_owned(), 1, "MAGAZINE_LEAF"))
@@ -203,7 +203,7 @@ fn settle_gallery_rewards(
     let collect = some_or!(root.table("ArtGalleryCollectData"), return Ok(0));
     let mut count = 0;
     let mut pending: BTreeSet<_> = dict_entries(collect.list("CollectionSets"))
-        .filter(|(_, set)| set.i64_or_zero("StartTime") <= now)
+        .filter(|(_, set)| set.i64("StartTime").is_some_and(|ts| ts <= now))
         .flat_map(|(set_id, set)| {
             dict_entries(set.list("MissionList")).map(move |(mission_id, _)| (set_id, mission_id))
         })

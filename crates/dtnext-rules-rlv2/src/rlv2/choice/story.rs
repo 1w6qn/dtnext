@@ -355,10 +355,11 @@ pub(in crate::rlv2) mod routes {
 
     pub(in crate::rlv2) fn raise_collapse(
         state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value, amount: i64,
-    ) {
+    ) -> RuleResult {
         let before = current["module"]["chaos"]["value"].i64_or_zero();
-        engine::rogue_3_chaos::change(current, pkg, amount);
+        engine::rogue_3_chaos::change(current, pkg, amount)?;
         engine::rogue_3_chaos::growth_reward(state, pkg, current, player, before);
+        Ok(())
     }
 
     pub(in crate::rlv2) fn spend_vision(

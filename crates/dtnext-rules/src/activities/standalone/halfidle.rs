@@ -435,7 +435,7 @@ pub(crate) fn elite_pack_contents(
     (0..contents.len())
         .map(|index| {
             let row = contents.table(index).ok_or_else(invalid)?;
-            let mut item = RewardBundle::from_record(package, row);
+            let mut item = RewardBundle::from_record(package, row)?;
             if !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM" {
                 return Err(invalid());
             }
@@ -482,19 +482,17 @@ pub fn claim(
     let mut milestones = Vec::new();
     let mut rewards = Vec::new();
     for row in rows(content.detail.list("MilestoneList")) {
-        let id = some_or!(row.str("MilestoneId"), continue);
+        let id = row.require_str("MilestoneId")?;
         if milestone.is_some_and(|target| target != id)
             || progress.milestone.got.iter().any(|got| got == id)
-            || row.i64("AvailTime").is_none_or(|available| available > now)
-            || row
-                .i64("TokenNum")
-                .is_none_or(|target| target > progress.milestone.point)
+            || row.require_i64("AvailTime")? > now
+            || row.require_i64("TokenNum")? > progress.milestone.point
         {
             continue;
         }
         let bundle = row
             .table("Reward")
-            .map(|reward| RewardBundle::from_record(package, reward))
+            .map(|reward| RewardBundle::from_record(package, reward)).transpose()?
             .filter(|reward| !reward.id.is_empty() && reward.count > 0)
             .or_internal("建设促进计划奖励配置无效")?;
         progress.milestone.got.push(id.to_owned());

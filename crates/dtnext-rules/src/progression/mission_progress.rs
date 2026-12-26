@@ -352,7 +352,7 @@ fn reset_rewards_ladder(
     if period.group.is_empty() {
         return Ok(changed);
     }
-    let tiers = period_rewards_for_group(pkg, is_weekly, &period.group, now);
+    let tiers = period_rewards_for_group(pkg, is_weekly, &period.group, now)?;
     if tiers.is_empty() {
         return Ok(changed);
     }

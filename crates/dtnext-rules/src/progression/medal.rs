@@ -38,11 +38,14 @@ pub fn reward_medal_v2(
     if entry.field_i64("rts").unwrap_or(-1) != -1 || !medal_completed(&entry) {
         return Ok(MedalRewardOutcome::default());
     }
-    let rewards = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id).into_iter()
+    let Some(group_row) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id).into_iter()
         .flat_map(|record| record.records("MedalRewardGroup"))
-        .filter(|row| row.str("GroupId") == Some(group))
-        .find_map(|row| row.list("ItemList"))
-        .map(|list| RewardBundle::from_list(package, list)).unwrap_or_default();
+        .find(|row| row.str("GroupId") == Some(group))
+    else {
+        return Ok(MedalRewardOutcome::default());
+    };
+    let items = group_row.list("ItemList").or_internal("蚀刻章奖励组缺少物品列表")?;
+    let rewards = RewardBundle::from_list(package, items)?;
     if rewards.is_empty() {
         return Ok(MedalRewardOutcome::default());
     }

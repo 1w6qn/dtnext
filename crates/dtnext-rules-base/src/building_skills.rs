@@ -106,7 +106,7 @@ pub fn active_buffs_with_slot_selection(
         }
         Some(ActiveBuff {
             buff_id: buff_id.to_owned(),
-            description: buff.str("Description").unwrap_or_default().to_owned(),
+            description: buff.str("Description")?.to_owned(),
             room_type: Some(buff_room),
             cond_level,
             cond_phase,
@@ -117,17 +117,16 @@ pub fn active_buffs_with_slot_selection(
     for index in 0..slots.len() {
         let slot = some_or!(slots.table(index), continue);
         let data = some_or!(slot.list("BuffData"), continue);
-        let rows = (0..data.len()).filter_map(|index| {
+        let rows = (0..data.len()).map(|index| {
             let item = data.table(index)?;
             let buff_id = item.str("BuffId")?;
-            let (cond_level, cond_phase) = item.table("Cond").map_or((0, 0), |condition| {
-                (
-                    condition.i64_or_zero("Level"),
-                    condition.i64_or_zero("Phase"),
-                )
-            });
+            let condition = item.table("Cond")?;
+            let cond_level = condition.i64("Level")?;
+            let cond_phase = condition.enum_value("Phase")?;
             Some((buff_id, (cond_phase, cond_level)))
-        });
+        }).collect::<Option<Vec<_>>>();
+        let Some(rows) = rows else { continue };
+        let rows = rows.into_iter();
         if highest_per_slot {
             let selected = rows
                 .filter(|&(_, condition)| condition <= (evolve_phase, level))
@@ -234,10 +233,8 @@ pub mod skill_text {
         let Some(record) = package.record(GAME_DATA_TABLE, "TermDescriptionDict", term_id) else {
             return Vec::new();
         };
-        record
-            .str("Description")
-            .unwrap_or_default()
-            .lines()
+        let Some(description) = record.str("Description") else { return Vec::new() };
+        description.lines()
             .skip(1)
             .flat_map(|line| line.split(['、', '，', ',']))
             .map(str::trim)

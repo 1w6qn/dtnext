@@ -403,7 +403,7 @@ pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>
 
 fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
     let item = detail.dict_record("Items", id)?;
-    if item.i64("Type") != Some(9) || !item.bool("CanSacrifice").unwrap_or(false) {
+    if item.i64("Type") != Some(9) || item.bool("CanSacrifice") != Some(true) {
         return None;
     }
     if id.starts_with("rogue_2_relic_curse_") {

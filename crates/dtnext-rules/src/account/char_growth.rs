@@ -5,7 +5,7 @@ use dtnext_rules_core::character::{
     char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow, SkillEdit,
     set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
 };
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+use dtnext_rules_core::item::item_type_name;
 use dtnext_state::ObjectRow;
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::progression::account::{record_char_growth, CharGrowth};
@@ -132,12 +132,6 @@ fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
         .record(ITEM_TABLE, EXP_ITEMS_CONTAINER, item_id)?
         .i64("GainExp")
         .filter(|value| *value > 0)
-}
-
-fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
-    let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
-    let value = record.i64_or_zero("ItemType");
-    package.enum_name(ITEM_TYPE_ENUM, value).map(str::to_string)
 }
 
 fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) -> bool {
@@ -500,9 +494,8 @@ fn evolution_plan(
         return None;
     }
     let mut costs = Vec::new();
-    if let Some(list) = phases.table(phase as usize).and_then(|row| row.list("EvolveCost")) {
-        merge_costs(&mut costs, cost_items(package, list).filter(|item| !item.id.is_empty()));
-    }
+    let items = phases.table(phase as usize)?.table_list_or_empty("EvolveCost")?;
+    merge_costs(&mut costs, cost_items(package, items).ok()?);
     let gold = evolve_gold(package, &char_id, phase)?;
     if gold > 0 {
         costs.push(CharCostItem { id: GOLD_ITEM.into(), ty: GOLD_TYPE.into(), count: gold });

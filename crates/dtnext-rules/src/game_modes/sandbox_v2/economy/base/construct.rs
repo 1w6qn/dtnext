@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use super::super::{
     array_mut, change_item, item_count, material_costs, members, number, record_crafted,
     spend_items, string, values, Context,
@@ -166,7 +167,7 @@ fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, home: bool) -> 
                 "sandbox V2 upgraded building recipe is locked"
             );
             let mut costs = material_costs(&recipe["upgradeItems"], 1)?;
-            let cost = repair_cost(ctx, building, number(&recipe["repairCost"]));
+            let cost = repair_cost(ctx, building, recipe.config_count("repairCost")?);
             *costs.entry(gold).or_default() += cost;
             spend_items(ctx, &costs)?;
             record_crafted(ctx, next, 1)?;
@@ -187,7 +188,7 @@ fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, home: bool) -> 
                     .find(|target| target["pos"] == position)
                     .context("sandbox V2 repair has no building")?
             };
-            let cost = repair_cost(ctx, building, full_repair_cost(ctx, building, home));
+            let cost = repair_cost(ctx, building, full_repair_cost(ctx, building, home)?);
             change_item(ctx, gold, -cost)?;
             building["hpRatio"] = json!(FULL_HP);
         }
@@ -228,7 +229,7 @@ fn repair_cost(ctx: &Context<'_>, building: &Value, full: i64) -> i64 {
     (full * (FULL_HP - health(building)) * (100 - discount) + FULL_HP * 100 - 1) / (FULL_HP * 100)
 }
 
-fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> i64 {
+fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> Result<i64> {
     let config = &ctx.data["basicConst"];
     let id = building["key"].str_or_empty();
     let base = &ctx.data["gameConst"];
@@ -239,11 +240,14 @@ fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> i64 {
         } else {
             ("portableRepairCost", "portRepairCost")
         };
+        if level == 0 {
+            return config.config_count(default_cost);
+        }
         return super::level_config(ctx.data, level)
-            .and_then(|row| row[field].as_i64())
-            .unwrap_or_else(|| number(&config[default_cost]));
+            .context("缺少生息演算基地维修等级配置")?
+            .config_count(field);
     }
-    number(&ctx.data["craftItemData"][id]["repairCost"])
+    ctx.data["craftItemData"][id].config_count("repairCost")
 }
 
 fn repair_targets(stage: &mut Value) -> impl Iterator<Item = &mut Value> {
@@ -257,8 +261,11 @@ fn repair_targets(stage: &mut Value) -> impl Iterator<Item = &mut Value> {
 
 fn repair_all(ctx: &mut Context<'_>, stage: &mut Value, home: bool) -> Result<()> {
     let cost: i64 = repair_targets(stage)
-        .map(|building| repair_cost(ctx, building, full_repair_cost(ctx, building, home)))
-        .sum();
+        .map(|building| {
+            let full = full_repair_cost(ctx, building, home)?;
+            Ok(repair_cost(ctx, building, full))
+        })
+        .sum::<Result<i64>>()?;
     change_item(ctx, string(&ctx.data["basicConst"], "goldItemId")?, -cost)?;
     for building in repair_targets(stage) {
         building["hpRatio"] = json!(FULL_HP);
@@ -268,9 +275,9 @@ fn repair_all(ctx: &mut Context<'_>, stage: &mut Value, home: bool) -> Result<()
 
 fn refund_materials(ctx: &mut Context<'_>, id: &str, hp: i64) -> Result<()> {
     let recipe = &ctx.data["craftItemData"][id];
-    let ratio = number(&recipe["withdrawRatio"]);
-    for (material, amount) in members(&recipe["materialItems"]) {
-        let refund = number(amount) * ratio * hp / (100 * FULL_HP);
+    let ratio = recipe.config_count("withdrawRatio")?;
+    for (material, amount) in material_costs(&recipe["materialItems"], 1)? {
+        let refund = amount * ratio * hp / (100 * FULL_HP);
         if refund > 0 {
             change_item(ctx, material, refund)?;
         }

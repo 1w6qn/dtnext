@@ -532,7 +532,11 @@ fn standard_queue(
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let predefined = e.init.str("PredefinedId").unwrap_or_default();
+    let predefined = if e.mode.preset() {
+        e.init.nonempty_str("PredefinedId").or_internal("预设模式缺少编号")?
+    } else {
+        ""
+    };
     let preset = e.mode.preset() && recipe.preset_relics.is_some();
     let support = !preset && (recipe.reached_support)(state, &record);
     let legacy: Vec<String> = (!preset)
@@ -571,7 +575,7 @@ fn standard_queue(
     events.bands(if preset && recipe.exact_preset_bands {
         band_options(vec_strings(&e.init, "InitialBandRelic"))
     } else {
-        init_relic_items(state, e.pkg, theme, &e.detail, &e.init, e.mode(), e.now)
+        init_relic_items(state, e.pkg, theme, &e.detail, &e.init, e.mode(), e.now)?
     });
     events.gifts(init_gift_items(e.pkg, theme, &legacy));
     if support {
@@ -723,10 +727,10 @@ pub(in crate::rlv2) fn create(
         }
         growth_bands::sync_theme(state, pkg, theme, &e.detail, now)?;
         state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
-        let equivalent = recipe
-            .preset_grade
-            .filter(|_| mode.preset())
-            .unwrap_or_else(|| equivalent_grade(&e.detail, e.mode(), args.mode_grade));
+        let equivalent = match recipe.preset_grade.filter(|_| mode.preset()) {
+            Some(grade) => grade,
+            None => equivalent_grade(&e.detail, e.mode(), args.mode_grade)?,
+        };
         let mut game = json!({
             "mode": e.mode(),
             "predefined": args.predefined_id.as_deref().filter(|id| !id.is_empty()),
@@ -763,7 +767,7 @@ pub(in crate::rlv2) fn create(
             "troop":{"chars":{},"expedition":[],"expeditionDetails":{},"expeditionReturn":null,"hasExpeditionReturn":false},
             "inventory":{"relic":{},"recruit":{},"trap":null,"consumable":{},"exploreTool":{}},
             "game":game, "buff":{"tmpHP":0,"capsule":null,"squadBuff":[]}, "record":{"brief":null},
-            "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module),
+            "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module)?,
         });
         if let Some(before) = recipe.before_counters {
             before(state, &e, unlocked, &mut current)?;

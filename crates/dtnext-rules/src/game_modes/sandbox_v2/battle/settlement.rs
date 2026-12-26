@@ -54,7 +54,7 @@ fn entity_group(data: &Value, id: &str) -> &'static str {
     if data["rewardConfigData"]["trapRewardDict"][id].is_object() {
         return "collect";
     }
-    if num(&data["rewardConfigData"]["enemyRewardDict"][id]["rewardItemType"]) == 14 {
+    if data["rewardConfigData"]["enemyRewardDict"][id]["rewardItemType"] == 14 {
         return "insect";
     }
     "trap"

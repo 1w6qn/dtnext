@@ -28,8 +28,8 @@ mod battle {
         let constants = some_or!(explorer_constants(pkg), return facts);
         let first = event_units(&constants, "ShadvrFirstDieTrapIds");
         let excavation = event_units(&constants, "ShadvrTrapIds");
-        let died = constants.str("ShadvrDieEventId").unwrap_or("killed");
-        let exited = constants.str("ShadvrAliveEventId").unwrap_or("exit");
+        let died = constants.nonempty_str("ShadvrDieEventId");
+        let exited = constants.nonempty_str("ShadvrAliveEventId");
         let info = &report["battleData"]["stats"]["extraBattleInfo"];
         let keyed = info.object_entries()
             .map(|(k, v)| (k.as_str(), v));
@@ -40,11 +40,11 @@ mod battle {
                 continue;
             }
             let (unit, event) = some_or!(key.strip_prefix("SIMPLE,").and_then(|s| s.split_once(',')), continue);
-            if event == exited && excavation.contains(&unit) {
+            if Some(event) == exited && excavation.contains(&unit) {
                 facts.excavated = true;
-            } else if event == died && first.contains(&unit) {
+            } else if Some(event) == died && first.contains(&unit) {
                 facts.first_death.get_or_insert_with(|| (unit.to_owned(), event.to_owned()));
-            } else if event == died && (excavation.contains(&unit) || unit == "trap_348_shadvr2") {
+            } else if Some(event) == died && (excavation.contains(&unit) || unit == "trap_348_shadvr2") {
                 facts.second_death = true;
             }
         }
@@ -118,7 +118,7 @@ mod battle {
             && facts.excavated
             && explorer_available(state, &current)
         {
-            let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
+            let id = constants.nonempty_str("ShadvrFinalRelicId").or_internal("探险者最终收藏品配置缺失")?;
             let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
             pushes.extend(crate::rlv2::rogue_6_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
             state.save_part("inventory", current["inventory"].take())?;

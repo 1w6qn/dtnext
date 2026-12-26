@@ -169,7 +169,7 @@ fn validate_traps(
             continue;
         };
         let count = counts
-            .get(&kind.i64_or_zero("PlotType"))
+            .get(&kind.require_enum_value("PlotType")?)
             .copied()
             .unwrap_or(0);
         let (Some(min), Some(max)) = (limits.i64(0), limits.i64(1)) else {
@@ -229,11 +229,11 @@ pub(super) fn finish(
     let mut rate = BTreeMap::new();
     for (id, config) in entries(stage.list("ProductionData")) {
         let amount = info.resource_num_dict.get(id).copied().unwrap_or(0);
-        let drop = amount.min(config.i64_or_zero("MaxDropValue").max(0));
+        let drop = amount.min(config.require_i64("MaxDropValue")?.max(0));
         if drop > 0 {
             gained.insert(id.to_owned(), drop);
         }
-        let efficiency = drop.min(config.i64_or_zero("EfficiencyMax").max(0));
+        let efficiency = drop.min(config.require_i64("EfficiencyMax")?.max(0));
         if efficiency > 0 {
             rate.insert(id.to_owned(), efficiency);
         }
@@ -266,8 +266,8 @@ pub(super) fn finish(
         if best_state < 2 {
             let diamond = package
                 .record(STAGE_TABLE, STAGES_CONTAINER, &battle.stage)
-                .and_then(|stage| stage.i64("DiamondOnceDrop"))
-                .unwrap_or(0);
+                .or_internal("次生预案缺少支点关卡")?
+                .require_i64("DiamondOnceDrop")?;
             if diamond > 0
                 && crate::grant_reward(
                     state,

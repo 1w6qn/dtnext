@@ -185,7 +185,7 @@ pub(in crate::rlv2) mod rogue_2 {
             .and_then(Value::as_i64)
             .unwrap_or(100);
         let base = sancheck_group(pkg, theme, san)
-            .unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+            .or_internal("灯火区间与骰子规则组不匹配")?;
         let mode = current
             .get("game")
             .and_then(|game| game.get("mode"))
@@ -218,7 +218,7 @@ pub(in crate::rlv2) mod rogue_2 {
                 reroll_count,
                 Vec::new(),
                 pool,
-            ),
+            )?,
         }));
         set_event_seq(state, seq + 1)?;
         Ok(FloorContinuation { events, pushes: floor_pushes })
@@ -274,8 +274,7 @@ pub(in crate::rlv2) mod rogue_2 {
         Ok(())
     }
     fn before_save_player(v: &mut NodeVisit<'_, '_, '_>, player: &mut Value) -> RuleResult {
-        if matches!(v.key_spend, Some(RouteKeySpend::Consumable)) {
-            let cost = v.detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
+        if let Some(RouteKeySpend::Consumable(cost)) = v.key_spend {
             rogue_2_modes::progress(v.pkg, v.current, player, "ITEM_COST", "KEY_POINT", cost);
         }
         if let Some(name) = v.pkg.enum_name("enum__Torappu_RoguelikeEventType", v.landing.kind) {
@@ -312,7 +311,7 @@ pub(in crate::rlv2) mod rogue_3 {
     };
     fn prepare_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
         f.current["player"] = f.player.take();
-        rogue_3_chaos::enter_zone(f.current, f.pkg, 1);
+        rogue_3_chaos::enter_zone(f.current, f.pkg, 1)?;
         rogue_3_progress::enter_zone(f.state, f.pkg, f.current, 1);
         rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
         *f.player = f.current["player"].take();
@@ -348,7 +347,7 @@ pub(in crate::rlv2) mod rogue_3 {
         }
         let before = f.current["module"]["chaos"]["value"].i64_or_zero();
         let zone = f.entry.next_zone;
-        rogue_3_chaos::enter_zone(f.current, f.pkg, zone);
+        rogue_3_chaos::enter_zone(f.current, f.pkg, zone)?;
         rogue_3_chaos::growth_reward(f.state, f.pkg, f.current, f.player, before);
         rogue_3_progress::enter_zone(f.state, f.pkg, f.current, zone);
         rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
@@ -596,12 +595,9 @@ pub(in crate::rlv2) mod rogue_4 {
         let cost = shop.unwrap_or_else(|| rogue_4_refresh::cost(pkg, &current, used_count));
         let cost_item_id = detail
             .table("GameConst")
-            .and_then(|consts| consts.str("RefreshNodeItemId"))
-            .unwrap_or_default()
-            .to_string();
-        if cost > 0 && cost_item_id.is_empty() {
-            return Ok(false);
-        }
+            .and_then(|consts| consts.nonempty_str("RefreshNodeItemId"))
+            .or_internal("缺少节点刷新消耗物品配置")?
+            .to_owned();
 
         let mut fragment_slots = Vec::new();
         let mut consumable_debit = 0i64;

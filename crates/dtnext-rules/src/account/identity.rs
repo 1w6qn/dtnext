@@ -102,12 +102,12 @@ pub mod business_card {
         let show_detail = some_or!(skin.bool("DefaultShowDetail"), return Ok(()));
         // FBO 会省略零值和 false，确认内置主题还需检查解锁条件和排期均为空。
         if skin.str("Id") != Some(id)
-            || skin.i64_or_zero("UnlockConditionCnt") != 0
-            || skin.bool("IsTimeLimit").unwrap_or_default()
+            || skin.i64("UnlockConditionCnt") != Some(0)
+            || skin.bool("IsTimeLimit") != Some(false)
             || !skin.list("UnlockDescList").is_some_and(|list| list.is_empty())
             || !skin.list("TimeLimitInfoList").is_some_and(|list| list.is_empty())
             || !skin.i64("SkinTmplCnt").is_some_and(|count| count > 0)
-            || skin.i64("SkinStartTime").is_some_and(|since| since > now)
+            || skin.i64("SkinStartTime").is_none_or(|since| since > now)
         {
             return Ok(());
         }
@@ -331,12 +331,12 @@ pub mod user_profile {
         struct DefaultIcons(Vec<(String, i64)>);
         let icons = package.cached_projection(|| {
             DefaultIcons(list.records().filter_map(|row| {
-                let group = package.enum_name("enum__Torappu_PlayerAvatarGroupType", row.i64("AvatarType")?)?;
+                let group = row.enum_name("AvatarType", "enum__Torappu_PlayerAvatarGroupType")?;
                 let id = row.str("AvatarId")?;
                 (group == "DEFAULT" && !id.is_empty()
-                    && !row.bool("IsSecret").unwrap_or_default()
-                    && !row.bool("AvatarLimit").unwrap_or_default())
-                    .then(|| (id.to_owned(), row.i64_or_zero("AvatarStartTs")))
+                    && !row.bool("IsSecret")?
+                    && !row.bool("AvatarLimit")?)
+                    .then_some((id.to_owned(), row.i64("AvatarStartTs")?))
             }).collect())
         });
         if icons.0.iter().any(|(id, since)| id == default && *since <= now) {

@@ -315,7 +315,7 @@ pub fn accrue_favor_bubbles(
     let latest = crate::reset::latest_daily_boundary(now);
     let mut written = 0usize;
     if latest > cursor {
-        let (total, floors) = dorm_comfort(state, package);
+        let (total, floors) = dorm_comfort(state, package)?;
         let latest_dawn = crate::reset::latest_game_day_start(now);
         if latest_dawn > cursor {
             let points = bubble_points(total, NORMAL_BUBBLE_CAP);
@@ -433,8 +433,8 @@ fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
 }
 
 /// 总氛围计入全部宿舍，楼层副手只取对应地下层的宿舍。
-fn dorm_comfort(state: &mut PlayerState, package: &Package) -> (i64, HashMap<i64, i64>) {
-    let ranks = layout_dorm_storey_rank(package);
+fn dorm_comfort(state: &mut PlayerState, package: &Package) -> RuleResult<(i64, HashMap<i64, i64>)> {
+    let ranks = layout_dorm_storey_rank(package)?;
     let slots = state
         .object_keys(&["building", "rooms", "DORMITORY"])
         .unwrap_or_default();
@@ -449,36 +449,42 @@ fn dorm_comfort(state: &mut PlayerState, package: &Package) -> (i64, HashMap<i64
             floors.insert(rank, comfort);
         }
     }
-    (total, floors)
+    Ok((total, floors))
 }
 
-pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
-    let Some((_, layout)) = package.records(BUILDING_TABLE, "Layouts")
+pub fn layout_dorm_storey_rank(package: &Package) -> RuleResult<HashMap<String, i64>> {
+    let (_, layout) = package.records(BUILDING_TABLE, "Layouts")
         .min_by_key(|(id, _)| *id)
-    else {
-        return HashMap::new();
-    };
-    let mut storeys = dtnext_data::record::key_values(layout.list("Storeys"))
-        .filter_map(|(id, storey)| {
-            (storey.i64("Type") == Some(1) || id.starts_with('B')).then(|| (
-                id,
-                storey.i64("UnlockControlLevel").unwrap_or(i64::MAX),
-                storey.i64_or_zero("YOffset"),
-            ))
-        })
-        .collect::<Vec<_>>();
+        .or_internal("缺少基建布局")?;
+    let floors = layout.list("Storeys").or_internal("基建布局缺少楼层")?;
+    let mut storeys = Vec::new();
+    for i in 0..floors.len() {
+        let entry = floors.table(i).or_internal("楼层记录无效")?;
+        let storey = entry.table("Value").or_internal("楼层配置无效")?;
+        if storey.enum_value("Type").or_internal("楼层类型无效")? == 1 {
+            storeys.push((
+                entry.require_str("Key")?,
+                storey.require_i64("UnlockControlLevel")?,
+                storey.require_i64("YOffset")?,
+            ));
+        }
+    }
     storeys.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
     let storey_rank: HashMap<&str, i64> = storeys
         .into_iter()
         .enumerate()
         .map(|(rank, (id, _, _))| (id, rank as i64))
         .collect();
-    dtnext_data::record::key_values(layout.list("Slots"))
-        .filter_map(|(id, slot)| {
-            let rank = storey_rank.get(slot.str("StoreyId")?)?;
-            Some((id.to_owned(), *rank))
-        })
-        .collect()
+    let slots = layout.list("Slots").or_internal("基建布局缺少地块")?;
+    let mut ranks = HashMap::new();
+    for i in 0..slots.len() {
+        let entry = slots.table(i).or_internal("地块记录无效")?;
+        let slot = entry.table("Value").or_internal("地块配置无效")?;
+        if let Some(&rank) = storey_rank.get(slot.require_str("StoreyId")?) {
+            ranks.insert(entry.require_str("Key")?.to_owned(), rank);
+        }
+    }
+    Ok(ranks)
 }
 
 fn empty_intimacy(char_inst_id: i64) -> IntimacyOutcome {

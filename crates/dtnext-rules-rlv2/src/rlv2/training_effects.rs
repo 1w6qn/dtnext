@@ -264,12 +264,12 @@ fn recruit_free(
         let max_levels = pkg
             .root(dtnext_rules_core::character::GAME_DATA_TABLE)
             .and_then(|row| row.int_lists("MaxLevel"))
-            .unwrap_or_default();
+            .or_internal("干员等级上限配置缺失")?;
         let rarity = pkg
             .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-            .and_then(|row| row.i64("Rarity"))
-            .unwrap_or(5);
-        let mut character = super::recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
+            .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+            .or_internal("干员稀有度配置无效")?;
+        let mut character = super::recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels).or_internal("干员精一等级上限缺失")?;
         if temporary_aid {
             project_emergency_machinist(pkg, source, &mut character);
         }

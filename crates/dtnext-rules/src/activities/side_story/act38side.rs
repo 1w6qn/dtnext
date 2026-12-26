@@ -104,8 +104,8 @@ pub struct Cell {
 impl Cell {
     fn read(record: Record<'_>) -> Option<Self> {
         Some(Self {
-            row: i32::try_from(record.i64_or_zero("Row")).ok()?,
-            col: i32::try_from(record.i64_or_zero("Col")).ok()?,
+            row: i32::try_from(record.i64("Row")?).ok()?,
+            col: i32::try_from(record.i64("Col")?).ok()?,
         })
     }
 }

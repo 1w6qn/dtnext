@@ -28,7 +28,7 @@ pub(crate) fn export_pools(
     package: &Package,
     release: Option<&dtnext_data::resources::Release>,
 ) -> anyhow::Result<()> {
-    let rules = dtnext_rules::GachaTables::native(package);
+    let rules = dtnext_rules::GachaTables::native(package)?;
     let (entries, images) = pools::build(package, release, &rules)?;
     let details: serde_json::Map<_, _> = entries
         .iter()
@@ -63,7 +63,7 @@ pub(crate) fn from_package(
         activity.rewards_until = positive_time(&row, "RewardEndTime");
         activity
     });
-    let native_rules = dtnext_rules::GachaTables::native(package);
+    let native_rules = dtnext_rules::GachaTables::native(package)?;
     let (pools, image_index) = pools::build(package, release, &native_rules)?;
     activities.sort_unstable_by(|a, b| b.starts_at.cmp(&a.starts_at).then_with(|| a.id.cmp(&b.id)));
     let mut items = collect(package, "item_table", "Items", |id, row| {

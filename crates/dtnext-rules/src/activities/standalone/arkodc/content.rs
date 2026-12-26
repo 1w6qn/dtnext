@@ -78,7 +78,7 @@ impl Content {
             .map(|entry| {
                 Some((
                     entry.str("Key")?.to_owned(),
-                    RewardBundle::from_list(package, entry.list("Value")?),
+                    RewardBundle::from_list(package, entry.list("Value")?).ok()?,
                 ))
             })
             .collect::<Option<_>>()?;
@@ -145,7 +145,7 @@ impl Condition {
             kind: record.str("ConditionType")?.to_owned(),
             keys: strings(record.list("VarSeqList")?).collect(),
             comparison: record.i64("Type")?,
-            value: record.i64_or_zero("Value"),
+            value: record.i64("Value")?,
         })
     }
 

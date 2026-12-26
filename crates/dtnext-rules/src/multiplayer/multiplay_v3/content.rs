@@ -51,7 +51,7 @@ fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option
     }
     let start = basic.i64("StartTime")?;
     let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime").unwrap_or(end);
+    let reward_end = basic.i64("RewardEndTime")?;
     (start < end && end <= reward_end).then_some((
         start,
         end,
@@ -132,23 +132,24 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Season> {
 struct SeasonFields<'a>(&'a Package);
 
 impl JsonProjection for SeasonFields<'_> {
-    fn record(&self, row: Record<'_>) -> Option<Value> {
-        (row.class_name() == "clz_Torappu_ItemBundle")
-            .then(|| json!(RewardBundle::from_record(self.0, row)))
+    fn record(&self, row: Record<'_>) -> Result<Option<Value>, ()> {
+        if row.class_name() != "clz_Torappu_ItemBundle" {
+            return Ok(None);
+        }
+        let bundle = RewardBundle::from_record(self.0, row).map_err(|_| ())?;
+        Ok(Some(json!(bundle)))
     }
 
-    fn integer(&self, row: Record<'_>, field: &str, value: i64) -> Value {
-        enum_name(self.0, row, field, value).map_or_else(|| Value::from(value), Value::from)
+    fn integer(&self, row: Record<'_>, field: &str, value: i64) -> Option<Value> {
+        match enum_kind(row, field) {
+            Some(kind) => self.0.enum_name(kind, value).map(Value::from),
+            None => Some(Value::from(value)),
+        }
     }
 }
 
-fn enum_name<'a>(
-    package: &'a Package,
-    record: Record<'_>,
-    name: &str,
-    value: i64,
-) -> Option<&'a str> {
-    let enum_name = match (record.class_name(), name) {
+fn enum_kind(record: Record<'_>, name: &str) -> Option<&'static str> {
+    Some(match (record.class_name(), name) {
         ("clz_Torappu_ActMultiV3MapTypeData", "Mode")
         | (
             "clz_Torappu_ActMultiV3MapModeData" | "clz_Torappu_ActMultiV3SquadInfoData",
@@ -179,6 +180,5 @@ fn enum_name<'a>(
             "enum__Torappu_ActMultiV3BlockType"
         }
         _ => return None,
-    };
-    package.enum_name(enum_name, value)
+    })
 }

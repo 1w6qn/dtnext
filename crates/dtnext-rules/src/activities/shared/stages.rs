@@ -47,6 +47,21 @@ pub(in crate::activities) fn record_result(
     Ok(previous)
 }
 
+pub(crate) fn favor_chars(detail: Record<'_>, now: i64) -> RuleResult<Vec<&str>> {
+    let Some(rows) = detail.list("FavorUpList") else { return Ok(Vec::new()) };
+    let mut result = Vec::new();
+    for index in 0..rows.len() {
+        let row = rows.table(index).and_then(|row| row.table("Value"))
+            .or_internal("活动信赖加成条目无效")?;
+        let start = row.require_i64("DisplayStartTime")?;
+        let end = row.require_i64("DisplayEndTime")?;
+        if now >= start && (end <= 0 || now <= end) {
+            result.push(row.require_str("CharId")?);
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn unlocked_stage(
     state: &mut PlayerState,
     package: &Package,
@@ -59,7 +74,7 @@ pub(crate) fn unlocked_stage(
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
     let mut stage = match stage_record_at(package, stage_id, now) {
-        Some(row) => stage_from_record(package, stage_id, &row, now),
+        Some(row) => stage_from_record(package, stage_id, &row, now)?,
         None => stage::paradox_stage(package, stage_id)?,
     };
     if let Some(zone) = crate::default_activity::limited_zone(package, stage_id, now)
@@ -99,20 +114,24 @@ pub(crate) fn stage_record_at<'a>(
 }
 
 /// 只用于提前排除未解锁关卡。实际版本仍由 stage_record_at 按时间选取。
-pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Vec<(String, i64)> {
-    let row = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, id), return Vec::new());
+pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Option<Vec<(String, i64)>> {
+    let row = package.record(STAGE_TABLE, STAGES_CONTAINER, id)?;
     let retro = package.record(RETRO_TABLE, RETRO_STAGE_LIST, id);
     // 周年章节会限时解除部分前置，缺少回溯记录时还可能走无前置的悖论模拟。
     if row.str("ZoneId") == Some(year5::ZONE_ID)
         || retro.is_some_and(|r| r.str("ZoneId") == Some(year5::ZONE_ID))
         || (retro.is_none() && stage::is_paradox_stage(package, id.trim()))
     {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    stage::prerequisites(package, &row)
-        .filter(|condition| retro.is_none_or(|r| stage::prerequisites(package, &r).any(|c| c == *condition)))
+    let retro_conditions = match &retro {
+        Some(record) => Some(stage::prerequisites(package, record)?.collect::<Vec<_>>()),
+        None => None,
+    };
+    Some(stage::prerequisites(package, &row)?
+        .filter(|condition| retro_conditions.as_ref().is_none_or(|rules| rules.contains(condition)))
         .map(|(stage, need)| (stage.to_owned(), need))
-        .collect()
+        .collect())
 }
 
 pub(crate) fn stage_from_record(
@@ -120,9 +139,8 @@ pub(crate) fn stage_from_record(
     stage_id: &str,
     record: &Record<'_>,
     now: i64,
-) -> StandardBattleStage {
-    let stage_id = record.str("StageId").unwrap_or(stage_id);
-    let zone_id = record.str("ZoneId").unwrap_or("");
+) -> Option<StandardBattleStage> {
+    let zone_id = record.nonempty_str("ZoneId")?;
     let archived_rewards = if crate::act12side::is_stage(stage_id) && crate::act12side::archived(package, now)
     {
         package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
@@ -134,7 +152,7 @@ pub(crate) fn stage_from_record(
         .then(|| year5::stages::temporary_drops(package, stage_id, now))
         .flatten();
     let drops = timely_drops.or_else(|| reward_record.table("StageDropInfo"));
-    let mut stage = stage::stage_from_record(package, stage_id, record, drops);
+    let mut stage = stage::stage_from_record(package, stage_id, record, drops)?;
     if timely_drops.is_some() {
         stage.first_rewards.retain(|reward| reward.id != year5::COIN_ID);
         stage.drop_entries.retain(|entry| entry.item_id != year5::COIN_ID);
@@ -144,7 +162,7 @@ pub(crate) fn stage_from_record(
             .unlock_conditions
             .retain(|(id, _)| !year5::lift_prerequisite(package, now, id));
     }
-    stage
+    Some(stage)
 }
 
 pub(crate) fn resolve_obsidian_stage(
@@ -154,8 +172,8 @@ pub(crate) fn resolve_obsidian_stage(
     now: i64,
 ) -> Option<(StandardBattleStage, ObsidianBattleEntry)> {
     let record = obsidian::stage_record(package, stage_id, edition)?;
-    let mut stage = stage_from_record(package, stage_id, &record, now);
-    let entry = obsidian::configure(&mut stage, &record, edition, now);
+    let mut stage = stage_from_record(package, stage_id, &record, now)?;
+    let entry = obsidian::configure(&mut stage, &record, edition, now)?;
     Some((stage, entry))
 }
 
@@ -255,8 +273,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return true;
     }
     let record = some_or!(package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id), return false);
-    let start = record.i64_or_zero("StartTs");
-    let end = record.i64_or_zero("EndTs");
+    let Some((start, end)) = record.i64("StartTs").zip(record.i64("EndTs")) else {
+        return true;
+    };
     if start <= 0 || now >= start {
         return false;
     }

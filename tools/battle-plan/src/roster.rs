@@ -688,10 +688,7 @@ impl NormalAttackTypes {
                 .records("SubProfessionDamageTypePairs")
                 .filter_map(|row| {
                     let id = row.nonempty_str("Key")?;
-                    let effect = match pkg.enum_name(
-                        "enum__Torappu_SubProfessionAttackType",
-                        row.i64_or_zero("Value"),
-                    )? {
+                    let effect = match row.enum_name("Value", "enum__Torappu_SubProfessionAttackType")? {
                         "PHYSICAL" => Effect::Physical,
                         "MAGICAL" => Effect::Arts,
                         "HEAL" => Effect::Heal,

@@ -218,7 +218,7 @@ struct Book {
     v1: Vec<Quote>,
     v2: Vec<Quote>,
 }
-fn book(pkg: &Package) -> std::sync::Arc<Book> {
+fn book(pkg: &Package) -> RuleResult<std::sync::Arc<Book>> {
     pkg.cached_projection(|| {
         let seed: Value = dtnext_json::from_slice(include_bytes!(
             "../../../../../data/shop/crisis-season.json"
@@ -227,6 +227,7 @@ fn book(pkg: &Package) -> std::sync::Arc<Book> {
         let fixed: Value =
             dtnext_json::from_slice(include_bytes!("../../../../../data/shop/recurring.json"))
                 .expect("embedded recurring store data");
+        let furniture = crate::load_furniture_index(pkg)?;
         let mut result = Book::default();
         for (v2, rows) in [(false, &mut result.v1), (true, &mut result.v2)] {
             let v = if v2 { "v2" } else { "v1" };
@@ -273,10 +274,8 @@ fn book(pkg: &Package) -> std::sync::Arc<Book> {
                     *idx += 1;
                     let rarity = pkg
                         .record(ITEM_TABLE, ITEMS_CONTAINER, item)
-                        .and_then(|r| {
-                            pkg.enum_name("enum__Torappu_RarityRank", r.i64_or_zero("Rarity"))
-                        })
-                        .unwrap_or("TIER_1");
+                        .and_then(|r| r.enum_name("Rarity", "enum__Torappu_RarityRank"))
+                        .or_internal("危机合约商店物品稀有度无效")?;
                     rows.push(Quote {
                         good: format!("cc_{season}_{item}_{idx}"),
                         item: RewardBundle::new(item, qty, ty.as_str()),
@@ -331,7 +330,7 @@ fn book(pkg: &Package) -> std::sync::Arc<Book> {
                         tiers = Some((c, prices));
                         true
                     }
-                    "FURN" => crate::load_furniture_index(pkg).contains(raw),
+                    "FURN" => furniture.contains(raw),
                     "CHAR_SKIN" => pkg.record("skin_table", "CharSkins", raw).is_some(),
                     _ => item_type_name(pkg, raw).as_deref() == Some(ty),
                 };
@@ -358,8 +357,8 @@ fn book(pkg: &Package) -> std::sync::Arc<Book> {
                 }
             }
         }
-        result
-    })
+        Ok(std::sync::Arc::new(result))
+    }).as_ref().clone()
 }
 fn active<'a>(
     b: &'a Book,
@@ -394,7 +393,7 @@ pub fn list(
         super::v1::check_entry(state)?;
     }
     let pkg = pkg.or_internal("危机合约商店需要当前内容包")?;
-    let b = book(pkg);
+    let b = book(pkg)?;
     let mut permanent = Vec::new();
     let mut season = Vec::new();
     let mut tiers = Map::new();
@@ -437,7 +436,7 @@ pub fn buy(
         super::v1::check_entry(state)?
     }
     let pkg = pkg.or_internal("危机合约商店需要当前内容包")?;
-    let b = book(pkg);
+    let b = book(pkg)?;
     let q = active(&b, t, now, v2)
         .find(|q| q.good == good && perm.is_none_or(|p| p == i64::from(q.perm)))
         .or_bad_request("当前危机合约商店没有此商品")?;

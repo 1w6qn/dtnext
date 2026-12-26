@@ -341,7 +341,7 @@ fn apply_choice_cost(
         .filter(|_| theme == Topic::Rogue3.id() && resource == "坍缩值")
     {
         let before = current["module"]["chaos"]["value"].i64_or_zero();
-        routes::raise_collapse(state, pkg, current, player, increase);
+        routes::raise_collapse(state, pkg, current, player, increase)?;
         receipt.collapse_growth_already_rewarded = current["module"]["chaos"]["value"].i64_or_zero() > before;
         return Ok(());
     }
@@ -625,7 +625,7 @@ pub(super) fn dice_event_content(
     reroll_count: i64,
     reward: Vec<Value>,
     pool_config: Option<&RunPoolConfig>,
-) -> Value {
+) -> RuleResult<Value> {
     let (_, mut result) = roll_dice_result(
         pkg,
         theme,
@@ -635,13 +635,13 @@ pub(super) fn dice_event_content(
         group,
         &format!("dice|{event_seq}"),
         pool_config,
-    );
+    )?;
     if !reward.is_empty() {
         result.insert("reward".into(), Value::Array(reward));
     }
     let result = Value::Object(result);
-    let reroll_count = super::dice::projected_reroll_count(pkg, theme, &result, reroll_count, is_sancheck);
-    json!({
+    let reroll_count = super::dice::projected_reroll_count(pkg, theme, &result, reroll_count)?;
+    Ok(json!({
         "dice": {
             "result": result,
             "rerollCount": reroll_count,
@@ -649,7 +649,7 @@ pub(super) fn dice_event_content(
             "_done": false,
             "_history": [],
         }
-    })
+    }))
 }
 
 pub(super) fn pinned_scene_content(
@@ -673,7 +673,7 @@ fn pinned_scene_content_inner(
     pkg: Option<&Package>, detail: &Record<'_>, current: &Value, player: &Value, scene_id: &str,
 ) -> RuleResult<Value> {
     let mut menu = encounter::SceneMenu::default();
-    let rows = detail_choices(detail);
+    let rows = detail_choices(detail)?;
     let ids=encounter::scene_choices(menus, detail,scene_id,&rows)?
         .ok_or_else(||RuleError::bad_request(format!("没有为当前场景定义可用菜单：{scene_id}")))?;
     for id in ids {
@@ -1593,7 +1593,7 @@ fn apply_choice_plan(
         dequantization.finish(
             state, pkg, &mut current, &mut player, cost_receipt.paid_gold_or_hope,
             cost_receipt.collapse_growth_already_rewarded,
-        );
+        )?;
     }
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
@@ -1711,7 +1711,7 @@ fn apply_choice_plan(
                 let sanity = current["module"]["san"]["sanity"].as_i64()
                     .unwrap_or(100);
                 let base = sancheck_group(pkg, &theme, sanity)
-                    .unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+                    .or_internal("灯火区间与骰子规则组不匹配")?;
                 let mode = current["game"]["mode"].str_or_empty();
                 let group = if mode == "CHALLENGE" {
                     challenge_group(&current, &base).unwrap_or(base)
@@ -1730,7 +1730,7 @@ fn apply_choice_plan(
                 events.push(json!({
                     "index": format!("e_{seq}"),
                     "type": "DICE",
-                    "content": dice_event_content(pkg, &theme, now, seq, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref()),
+                    "content": dice_event_content(pkg, &theme, now, seq, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref())?,
                 }));
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
@@ -1809,9 +1809,7 @@ fn apply_choice_plan(
             next_state = "PENDING";
         }
         CHOICE_WISH | CHOICE_WISH_ALL if !rogue_4_wish_all => {
-            let group = choice_dice_group
-                .clone()
-                .unwrap_or_else(|| "rogue_2_dicegroup_8".to_string());
+            let group = choice_dice_group.or_internal("祈愿选项缺少骰子规则组")?;
             let seq = next_event_index(state)?;
             let mut dice = dice_event_content(
                     pkg,
@@ -1825,7 +1823,7 @@ fn apply_choice_plan(
                     0,
                     dice_rewards.clone(),
                     pool_config.as_ref(),
-            );
+            )?;
             if theme == "rogue_2" {
                 let id = format!("e_{seq}");
                 let result = &mut dice["dice"]["result"];
@@ -1837,7 +1835,7 @@ fn apply_choice_plan(
             if theme == "rogue_2" && dice["dice"]["result"]["diceRoll"].as_i64() == Some(1)
                 && native_growth::run(state, pkg, "rogue_2", Growth::WishReroll) > 0
             {
-                let count = super::dice::projected_reroll_count(pkg, &theme, &dice["dice"]["result"], 1, false);
+                let count = super::dice::projected_reroll_count(pkg, &theme, &dice["dice"]["result"], 1)?;
                 dice["dice"]["rerollCount"] = json!(count);
             }
             events.push(json!({
@@ -1959,7 +1957,7 @@ fn apply_choice_plan(
                 let mut dice = dice_event_content(
                     pkg, &theme, now, seq, &current, &detail, &group, false, 0,
                     Vec::new(), pool_config.as_ref(),
-                );
+                )?;
                 let knight_dice = choice == "choice_ro2_bossa1_2";
                 let royal_scene = if royal_choice {
                     Some(rolls::royal_roll(

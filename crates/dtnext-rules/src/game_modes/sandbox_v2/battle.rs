@@ -4,6 +4,7 @@ mod rift;
 mod settlement;
 pub(super) use {challenge::apply as challenge, rift::apply as rift};
 
+use crate::game_modes::sandbox::ConfigValue;
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, ensure};
 use dtnext_rules_core::prelude::*;
@@ -64,16 +65,16 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 pub(super) fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let index = req["index"].as_u64().context("缺少编队编号")? as usize;
     let config = &ctx.data["basicConst"];
-    let max_squads = num(&config["totalSquadCnt"]).max(0) as usize;
+    let max_squads = config.config_count("totalSquadCnt")? as usize;
     ensure!(index < max_squads, "编队编号超出范围");
     let slots = req["slots"].as_array().context("缺少编队干员")?;
     let tools = req["tools"].as_array().context("缺少编队工具")?;
     ensure!(
-        slots.len() <= num(&config["squadCharCapacity"]) as usize,
+        slots.len() <= config.config_count("squadCharCapacity")? as usize,
         "编队干员过多"
     );
     ensure!(
-        tools.len() <= num(&config["toolboxCapacity"]) as usize,
+        tools.len() <= config.config_count("toolboxCapacity")? as usize,
         "工具种类过多"
     );
     let mut seen = BTreeSet::new();
@@ -239,7 +240,7 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
                 .map(|s| json!(s))
         })
         .collect();
-    let max_tool_count = num(&ctx.data["basicConst"]["toolCntLimitInSquad"]).max(0);
+    let max_tool_count = ctx.data["basicConst"].config_count("toolCntLimitInSquad")?;
     let mut tool_stock = BTreeMap::new();
     for id in strings(&squad["tools"]) {
         if matches!(
@@ -251,7 +252,7 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
     }
     challenge::extra_runes(ctx, &mut runes);
     if dungeon == "rift" {
-        rift::extra_runes(ctx, node, &mut runes);
+        rift::extra_runes(ctx, node, &mut runes)?;
     }
     if let Some(entry) = month_entry {
         if let Some(group) = entry["conditionGroup"].as_str() {
@@ -267,13 +268,13 @@ pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result
             let config = &ctx.data["basicConst"];
             let size_key = if inst.is_empty() {
                 "emptySquadDrinkCost"
-            } else if inst.len() <= num(&config["miniSquadCharCapacity"]) as usize {
+            } else if inst.len() <= config.config_count("miniSquadCharCapacity")? as usize {
                 "miniSquadDrinkCost"
             } else {
                 "normalSquadDrinkCost"
             };
             let drink = field(config, "staminaItemId")?.to_string();
-            let drink_cost = num(&config[size_key]).saturating_mul(num(&config["drinkCostOnce"]));
+            let drink_cost = config.config_count(size_key)?.saturating_mul(config.config_positive("drinkCostOnce")?);
             economy::change_item(ctx, &drink, -drink_cost)?;
         }
         ctx.save[dungeon]["game"]["ap"] = json!(ap - cost);
@@ -392,16 +393,15 @@ fn finish_month(
 fn grant_global(ctx: &mut Context<'_>, rows: &[Value]) -> Result<Vec<Value>> {
     let mut bundles = Vec::new();
     let mut result = Vec::new();
-    for item in rows.iter().filter(|row| row.is_object()) {
+    for item in rows {
         let id = field(item, "id")?;
         let count = item["count"]
             .as_i64()
             .filter(|&count| count > 0)
             .context("奖励数量无效")?;
-        let item_type = item["type"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| dtnext_rules_core::reward::item_type_name(ctx.package, num(&item["type"])));
+        let item_type = ctx.package.enum_text(dtnext_data::enums::ITEM_TYPE, &item["type"])
+            .filter(|kind| *kind != "NONE" && ctx.package.enum_value(dtnext_data::enums::ITEM_TYPE, kind).is_some())
+            .context("生息演算奖励类型无效")?;
         if ctx.basic["priceItemId"] == id {
             let credited = ctx.credit_prosperity(count)?;
             if credited > 0 {

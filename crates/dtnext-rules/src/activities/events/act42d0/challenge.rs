@@ -26,7 +26,7 @@ fn missions(stage: Record<'_>) -> impl Iterator<Item = (&str, i64, i64)> {
 
 pub(super) fn refresh(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> RuleResult {
     for (id, stage) in activity.entries("ChallengeInfoData") {
-        if now < stage.i64("StartTs").unwrap_or(i64::MAX) {
+        if now < stage.require_i64("StartTs")? {
             continue;
         }
         let path = ["activity", TYPE, activity.id, "spStages", id];

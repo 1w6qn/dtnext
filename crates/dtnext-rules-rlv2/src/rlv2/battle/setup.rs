@@ -83,7 +83,7 @@ impl FailureProtection {
         let node = node?;
         if node.field_bool("zone_end") == Some(true)
             || exclude_leaders && (node["type"].i64_or_zero() & 4 != 0
-                || detail.dict_record("Stages", stage).is_some_and(|row| row.i64_or_zero("IsBoss") != 0))
+                || detail.dict_record("Stages", stage)?.i64("IsBoss")? != 0)
         {
             return None;
         }

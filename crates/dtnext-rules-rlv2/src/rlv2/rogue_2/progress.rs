@@ -311,7 +311,7 @@ pub(in crate::rlv2) fn opening(
     let hp = display(pkg, unlocked, "display_hp");
     add_hp(player, "current", hp);
     add_hp(player, "max", hp);
-    let keys = display(pkg, unlocked, "display_key_point") + init.i64_or_zero("InitialKey");
+    let keys = display(pkg, unlocked, "display_key_point") + init.require_i64("InitialKey")?;
     consumable_add(current, "rogue_2_key", keys);
     super::super::rogue_2_difficulty::opening(state, pkg, current, now)
 }

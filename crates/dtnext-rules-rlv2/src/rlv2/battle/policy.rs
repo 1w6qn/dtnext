@@ -52,7 +52,7 @@ pub(in crate::rlv2) mod start {
         fn stage_override(&self, _detail: &Record<'_>, _current: &Value, _zone: i64, _kind: i64) -> RuleResult<Option<String>> { Ok(None) }
         fn preflight_stage(&self, _pkg: &Package, _stage: &str, _zone: i64, _current: &Value) -> RuleResult { Ok(()) }
         fn landed_property(&self, _current: &Value, _player: &mut Value) {}
-        fn spent_route_item(&self, _pkg: &Package, _detail: &Record<'_>, _current: &Value, _player: &mut Value) {}
+        fn spent_route_item(&self, _pkg: &Package, _count: i64, _current: &Value, _player: &mut Value) {}
         fn sky_visit(&self, _sky: bool, _stage: &str) -> bool { false }
         fn node_entry(&self, _phase: &mut MovePhase<'_, '_>) -> RuleResult { Ok(()) }
         fn before_moved_loadout(&self, _phase: &mut MovePhase<'_, '_>) {}

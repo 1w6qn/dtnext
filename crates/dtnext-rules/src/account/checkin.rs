@@ -102,8 +102,8 @@ pub(crate) fn subscription_rewards(
         .list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
         .or_internal("签到内容缺少月卡奖励列表")?;
     for group in groups.records() {
-        let start = group.i64_or_zero("StartTime");
-        let end = group.i64_or_zero("EndTime");
+        let start = group.require_i64("StartTime")?;
+        let end = group.require_i64("EndTime")?;
         if (start..=end).contains(&now) {
             return checkin_rewards(package, group.list("Items"), "当前月卡");
         }
@@ -260,18 +260,17 @@ pub fn long_term_check_in_reward(
         return Ok(Vec::new());
     };
     let starts = [
-        data.table("ConstData").and_then(|row| row.i64("StartTs")),
-        group.i64("StartTs"),
+        data.table("ConstData").or_internal("长期签到常量缺失")?.require_i64("StartTs")?,
+        group.require_i64("StartTs")?,
     ];
     if starts
         .into_iter()
-        .flatten()
         .any(|start| start > 0 && now < start)
     {
         return Ok(Vec::new());
     }
-    let need_level = group.i64_or_zero("Level").max(0);
-    let need_days = group.i64_or_zero("Days").max(0);
+    let need_level = group.require_i64("Level")?.max(0);
+    let need_days = group.require_i64("Days")?.max(0);
     let level = state.get_i64(&["status", "level"]).unwrap_or(1);
     let mut map = read_partition(state);
     if level < need_level || int_of(&map, "showCount").max(0) < need_days {
@@ -360,7 +359,7 @@ fn belongs_to_power(package: &Package, char_id: &str, power_id: &str) -> bool {
         package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id),
         return false
     );
-    if handbook.bool("IsLimited").unwrap_or(false) {
+    if handbook.bool("IsLimited") != Some(false) {
         return false;
     }
     let record = some_or!(
@@ -398,7 +397,7 @@ fn new_pack_def<'a>(
                     .zip(r.i64("TrigEndTime"))
                     .is_some_and(|(s, e)| (s..=e).contains(&reg))
         })
-        .max_by_key(|r| r.i64_or_zero("TrigStartTime"))?;
+        .max_by_key(|r| r.i64("TrigStartTime"))?;
     let stop = reg.checked_add(NEWBIE_PURCHASE_DAYS * DAY)?;
     let end = reg.checked_add(row.i64("CheckInDuration")?.checked_mul(DAY)?)?;
     Some((row, reg, stop, end))
@@ -461,7 +460,7 @@ fn project_newbie_login(
         .or_internal("新人补给签到历史不是数组")?;
     // Only record a login observed today. Do not infer missing days from account age.
     let day = crate::reset::game_day_key(now);
-    if history.len() < def.i64_or_zero("TotalCheckInDay").max(0) as usize
+    if history.len() < def.require_i64("TotalCheckInDay")?.max(0) as usize
         && !history
             .iter()
             .filter_map(Value::as_i64)
@@ -496,7 +495,7 @@ fn release_newbie_days(
         .filter(|t| *t >= reg && *t <= now)
         .map(crate::reset::game_day_key)
         .collect();
-    let max = def.i64_or_zero("TotalCheckInDay");
+    let max = def.require_i64("TotalCheckInDay")?;
     let eligible = (days.len() as i64).min(max);
     // The native history is a list of observed dates, not a second copy of the settlement cursor.
     let cursor = ["checkIn", "newbiePackage", id, "deliveredDays"];

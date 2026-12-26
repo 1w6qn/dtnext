@@ -170,7 +170,7 @@ pub mod content {
             let mut all = Vec::new();
             for entry in rows.records() {
                 let row = entry.table("Value").ok_or_else(invalid)?;
-                if row.bool("IsCraft").unwrap_or(false) {
+                if row.require_bool("IsCraft")? {
                     continue;
                 }
                 let id = row.str("PlateId").ok_or_else(invalid)?;

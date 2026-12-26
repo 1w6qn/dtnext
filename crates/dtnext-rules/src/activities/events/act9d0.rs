@@ -14,7 +14,7 @@ use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, stage_conditions_satisfied};
-use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
+use crate::activities::shared::stages::{favor_chars, common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
@@ -351,21 +351,11 @@ pub(crate) fn player_stage_open(
             .is_some_and(|id| retro::block_open(state, id))
 }
 
-fn favor_chars<'a>(detail: Record<'a>, now: i64) -> Vec<&'a str> {
-    dictionary(detail, "FavorUpList")
-        .filter_map(|(id, row)| {
-            let start = row.i64_or_zero("DisplayStartTime");
-            let end = row.i64_or_zero("DisplayEndTime");
-            (now >= start && (end <= 0 || now <= end)).then(|| row.str("CharId").unwrap_or(id))
-        })
-        .collect()
-}
-
-pub(crate) fn battle_favor<'a>(package: &'a Package, stage: &str, now: i64) -> Vec<&'a str> {
-    edition_for_stage(package, stage, now)
-        .filter(|id| !custom_edition(id))
-        .and_then(|id| Some(favor_chars(detail(package, id)?, now)))
-        .unwrap_or_default()
+pub(crate) fn battle_favor<'a>(package: &'a Package, stage: &str, now: i64) -> RuleResult<Vec<&'a str>> {
+    let Some(id) = edition_for_stage(package, stage, now).filter(|id| !custom_edition(id)) else {
+        return Ok(Vec::new());
+    };
+    favor_chars(detail(package, id).or_internal("别传活动配置缺失")?, now)
 }
 
 fn write_wallet(
@@ -441,7 +431,7 @@ fn refresh_edition(
         write_wallet(state, id, shop, token, 0, true)?;
     }
     let favors: Vec<_> = if playing(package, id, now) {
-        favor_chars(detail, now)
+        favor_chars(detail, now)?
     } else {
         Vec::new()
     };
@@ -515,21 +505,23 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
         return Ok(());
     }
     // 首开和复刻沿用关卡。只索引静态归属，保留原表顺序以便依次检查前置关卡。
-    let stages = package.cached_projection(|| {
+    let stages = package.cached_projection(|| -> RuleResult<StageFamilies> {
         let mut entries = Vec::new();
-        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).unwrap_or_default() {
+        for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).or_internal("缺少关卡表")? {
             if let Some(family) =
                 native_zone(package, &id).and_then(|(_, _, detail)| token_family(detail))
             {
                 entries.push(StageSeed {
-                    prerequisites: common_stage_prerequisites(package, &id),
+                    prerequisites: common_stage_prerequisites(package, &id)
+                        .or_internal("别传关卡前置条件无效")?,
                     id,
                     family: family.to_owned(),
                 });
             }
         }
-        StageFamilies(entries)
+        Ok(StageFamilies(entries))
     });
+    let stages = stages.as_ref().as_ref().map_err(Clone::clone)?;
     for stage in &stages.0 {
         if families.contains(&stage.family.as_str())
             && !state.contains(&["dungeon", "stages", &stage.id])

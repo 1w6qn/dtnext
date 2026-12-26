@@ -45,10 +45,12 @@ fn count(buff: &RelicBuff, key: &str) -> i64 {
     buff.num(key).unwrap_or(0.0) as i64
 }
 
-fn configured(buff: &RelicBuff) -> Option<(String, i64)> {
-    let id = buff.text("id")?;
-    let amount = count(buff, "count");
-    (amount != 0 && !id.is_empty()).then_some((id, amount))
+fn configured(buff: &RelicBuff) -> RuleResult<(&str, i64)> {
+    let id = buff.label_value("id").filter(|id| !id.is_empty())
+        .or_internal("萨卡兹藏品效果缺少物品编号")?;
+    let amount = buff.num("count").filter(|value| value.fract() == 0.0)
+        .or_internal("萨卡兹藏品效果数量缺失或不是整数")?;
+    Ok((id, amount as i64))
 }
 
 fn newest_slot(current: &Value, id: &str) -> Option<String> {
@@ -88,7 +90,8 @@ pub(in crate::rlv2) fn on_gain(
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let slot = some_or!(newest_slot(current, id), return Ok(Vec::new()));
-    let buffs = relic_buffs(pkg, THEME, id).unwrap_or_default();
+    let buffs = relic_buffs(pkg, THEME, id)
+        .ok_or_else(|| RuleError::internal(format!("萨卡兹藏品 {id} 效果配置缺失或无效")))?;
     let base = content::base_relic_id(pkg, THEME, id);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
         run_counter_add(state, &["sarkaz", "relics", base], 1);
@@ -116,11 +119,17 @@ pub(in crate::rlv2) fn on_gain(
             player["property"]["hp"][key] = json!(value.saturating_sub(transfer).max(1));
             continue;
         }
-        let (item, amount) = some_or!(configured(&buff), continue);
+        if !matches!(buff.key.as_str(), "immediate_reward" | "immediate_cost" | "item_cover_set") {
+            continue;
+        }
+        let (item, amount) = configured(&buff)?;
+        if amount == 0 {
+            continue;
+        }
         match buff.key.as_str() {
             "immediate_reward" => {
                 pushes.extend(grant_configured(
-                    state, pkg, detail, current, player, &item, amount, now, &mut rng,
+                    state, pkg, detail, current, player, item, amount, now, &mut rng,
                 )?);
             }
             // 原分队从背包移除，组合变体本身已提供两个分队效果。
@@ -135,8 +144,8 @@ pub(in crate::rlv2) fn on_gain(
             _ => {}
         }
     }
-    rogue_4_mechanics::refresh_fragment_weights(pkg, current);
-    rogue_4_mechanics::update_troop_weights(state, pkg, current);
+    rogue_4_mechanics::refresh_fragment_weights(pkg, current)?;
+    rogue_4_mechanics::update_troop_weights(state, pkg, current)?;
     project_layers(pkg, detail, current, player);
     super::super::rogue_4_refresh::refresh_projection(state, pkg, current);
     Ok(pushes)
@@ -202,9 +211,12 @@ fn grant_configured(
                 _ => super::super::rogue_4_mechanics::IDEA_TYPE,
             };
             (0..count.max(0))
-                .filter_map(|_| super::super::rogue_4_mechanics::random_fragment(pkg, Some(kind), rng))
-                .map(|id| json!({"id":id,"count":1}))
-                .collect()
+                .map(|_| {
+                    let id = super::super::rogue_4_mechanics::random_fragment(pkg, Some(kind), rng)
+                        .or_internal("藏品奖励的思绪池为空")?;
+                    Ok(json!({"id":id,"count":1}))
+                })
+                .collect::<RuleResult<Vec<_>>>()?
         }
         "pool_remix_band" => {
             let variants = detail.records("Relics").filter_map(|row| row.str("Key"))
@@ -247,8 +259,11 @@ fn grant_effects(
     now: i64,
     rng: &mut SeededRng,
 ) -> RuleResult {
-    for (id, count) in buffs.filter_map(|buff| configured(&buff)) {
-        grant_configured(state, pkg, detail, current, player, &id, count, now, rng)?;
+    for buff in buffs {
+        let (id, count) = configured(&buff)?;
+        if count != 0 {
+            grant_configured(state, pkg, detail, current, player, id, count, now, rng)?;
+        }
     }
     Ok(())
 }
@@ -264,13 +279,11 @@ pub(in crate::rlv2) fn node_rewards(
     event: i64,
 ) -> RuleResult {
     let mut rng = SeededRng::new(seed(now, THEME, &format!("node|{event}")));
-    let node = pkg
-        .enum_name("enum__Torappu_RoguelikeEventType", node_type)
-        .unwrap_or_default();
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     let node_matches = |buff: &RelicBuff| {
         buff.text("node").is_some_and(|types| {
             types.split(',').any(|kind| {
-                kind == node || (kind == "NOBAT" && node_type != 0 && node_type & BATTLE_MASK == 0)
+                Some(kind) == node || (kind == "NOBAT" && node_type != 0 && node_type & BATTLE_MASK == 0)
             })
         })
     };
@@ -281,7 +294,7 @@ pub(in crate::rlv2) fn node_rewards(
             buff.num("condition_fragments_total_weight") == Some(1.0)
                 // LOWER 以黑板 threshold 为下限。游戏文案为负荷大于 20。
                 && buff.text("condition").as_deref() == Some("LOWER")
-                && actual_weight >= count(buff, "condition_count")
+                && buff.num("condition_count").is_some_and(|min| actual_weight as f64 >= min)
         });
     let buffs = effects(pkg, current, "node_into_reward")
         .into_iter()
@@ -326,10 +339,12 @@ pub(in crate::rlv2) fn floor_rewards(
         }) {
             return Err(RuleError::internal("驮兽离队缺少对应的藏品消耗"));
         }
-        let (id, amount) = configured(&buff)
-            .filter(|(_, amount)| *amount > 0).or_internal("驮兽离队奖励配置缺失")?;
+        let (id, amount) = configured(&buff)?;
+        if amount <= 0 {
+            return Err(RuleError::internal("驮兽离队奖励数量无效"));
+        }
         for _ in 0..amount {
-            let inst = super::mechanics::add_fragment(state, pkg, current, &id, now)?;
+            let inst = super::mechanics::add_fragment(state, pkg, current, id, now)?;
             fragments.push(json!({"id":id,"count":1,"instId":inst}));
         }
         current["inventory"]["relic"][slot]["used"] = json!(true);
@@ -361,7 +376,7 @@ pub(in crate::rlv2) fn applicable_inspiration<'a>(
     pkg: &'a Package, id: &str, node_type: i64,
 ) -> Option<Record<'a>> {
     let row = super::super::difficulty_effects::module_row(pkg, THEME, "Fragment", "FragmentBuffData", id)?;
-    (row.nonempty_str("ItemId") == Some(id) && node_type > 0 && row.i64_or_zero("MaskType") & node_type != 0)
+    (row.nonempty_str("ItemId") == Some(id) && node_type > 0 && row.enum_value("MaskType")? & node_type != 0)
         .then_some(row)
 }
 
@@ -434,7 +449,8 @@ pub struct BattleFacts {
 fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
     let levels = pkg.list("enemy_database", "Enemies", enemy)?;
     let loss = levels.table(0)?.table("EnemyData")?.table("LifePointReduce")?;
-    (loss.bool("MDefined") == Some(true)).then(|| loss.i64_or_zero("MValue").max(0))
+    if !loss.bool("MDefined")? { return None; }
+    Some(loss.i64("MValue")?.max(0))
 }
 
 pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value, matched_battle: bool) -> BattleFacts {
@@ -510,8 +526,10 @@ pub(in crate::rlv2) fn battle_boxes(
     super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut SeededRng::new(battle_seed), boost, false)
 }
 
-fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::BattleOutcome) -> i64 {
-    let Some(facts) = outcome.rogue_4() else { return 0; };
+fn chest_gold(
+    pkg: &Package, current: &Value, outcome: &super::super::battle::BattleOutcome,
+) -> RuleResult<i64> {
+    let Some(facts) = outcome.rogue_4() else { return Ok(0); };
     // 击破拟态装置只唤醒巧械，奖励在巧械阵亡时发放。
     let machine_kills = outcome
         .enemy_kills
@@ -539,18 +557,18 @@ fn chest_gold(pkg: &Package, current: &Value, outcome: &super::super::battle::Ba
         // PRTS 国服「古德因纳夫先生」与「萨卡兹的无终奇语」宝箱规则：按无主的财富净额结算。
         .saturating_sub(facts.trader_escaped.saturating_mul(99));
     for (_, buff) in effects(pkg, current, "extra_gold_from_chest") {
-        if let Some((id, amount)) = configured(&buff) {
-            if let Some(index) = BOX_IDS.iter().position(|candidate| *candidate == id) {
-                gold = gold.saturating_add(amount.saturating_mul(extra_chests[index]));
-            }
-        }
+        let (id, amount) = configured(&buff)?;
+        let index = BOX_IDS.iter().position(|candidate| *candidate == id)
+            .or_internal("额外源石锭对应的宝箱编号无效")?;
+        gold = gold.saturating_add(amount.saturating_mul(extra_chests[index]));
     }
     for (_, buff) in effects(pkg, current, "battle_event_drop_extra") {
-        if count(&buff, "drop_event_index") == 1 && buff.text("id").as_deref() == Some(GOLD) {
-            gold = gold.saturating_add(count(&buff, "count").saturating_mul(facts.thorns));
+        let (id, amount) = configured(&buff)?;
+        if buff.num("drop_event_index") == Some(1.0) && id == GOLD {
+            gold = gold.saturating_add(amount.saturating_mul(facts.thorns));
         }
     }
-    gold
+    Ok(gold)
 }
 
 pub(in crate::rlv2) fn inspiration_used(pkg: &Package, current: &mut Value) {
@@ -609,9 +627,7 @@ pub(in crate::rlv2) fn battle_finished(
         }
     }
     let mut rng = SeededRng::new(seed(now, THEME, stage));
-    let node = pkg
-        .enum_name("enum__Torappu_RoguelikeEventType", node_type)
-        .unwrap_or_default();
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     for (slot, buff) in effects(pkg, current, "layer_after_battle_data") {
         if rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
             bump_layer(
@@ -624,7 +640,7 @@ pub(in crate::rlv2) fn battle_finished(
     }
     if victory {
         for (slot, buff) in effects(pkg, current, "layer_after_battle_node") {
-            if buff.text("node").as_deref() == Some(node) {
+            if node.is_some_and(|name| buff.label_value("node") == Some(name)) {
                 bump_layer(current, &slot, &buff, 1);
             }
         }
@@ -640,7 +656,7 @@ pub(in crate::rlv2) fn battle_finished(
     if !victory {
         return Ok(());
     }
-    let box_gold = chest_gold(pkg, current, outcome);
+    let box_gold = chest_gold(pkg, current, outcome)?;
     if box_gold < 0 {
         let held = player["property"]["gold"].i64_or_zero();
         add_property_i64(player, "gold", box_gold.max(held.saturating_neg()));
@@ -679,6 +695,28 @@ fn append_drop(rewards: &mut Vec<Value>, id: &str, count: i64) {
     }
 }
 
+fn extra_drop_rate(buff: &RelicBuff, perfect: bool, used: Option<&str>) -> RuleResult<Option<f64>> {
+    let mut eligible = true;
+    let mut rate = 1.0;
+    for (key, number, label) in &buff.entries {
+        match key.as_str() {
+            "id" | "count" => {}
+            "perfect" => eligible &= number.or_internal("完美作战条件无效")? == 0.0 || perfect,
+            "inspiration" => eligible &= number.or_internal("灵感条件无效")? == 0.0 || used.is_some(),
+            "certain_inspiration" => {
+                let required = label.as_deref().or_internal("指定灵感编号无效")?;
+                eligible &= used == Some(required);
+            }
+            "rate" => {
+                rate = number.filter(|p| (0.0..=1.0).contains(p))
+                    .or_internal("额外掉落概率无效")?;
+            }
+            _ => return Err(RuleError::internal(format!("未知的额外掉落条件 {key}"))),
+        }
+    }
+    Ok(eligible.then_some(rate))
+}
+
 pub(in crate::rlv2) fn battle_drops(
     pkg: &Package,
     current: &Value,
@@ -688,7 +726,7 @@ pub(in crate::rlv2) fn battle_drops(
     perfect: bool,
     mut rewards: Vec<Value>,
     now: i64,
-) -> Vec<Value> {
+) -> RuleResult<Vec<Value>> {
     let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-battle-drop|{battle_id}")));
     let bonuses = resource_bonuses(pkg, current, GOLD);
     let inspiration = outcome.played_out().then(|| inspiration_reward_percent(pkg, current, node_type, GOLD)).flatten();
@@ -704,7 +742,7 @@ pub(in crate::rlv2) fn battle_drops(
                 json!((item["count"].i64_or_zero() as f64 * multiplier).floor() as i64);
         }
     }
-    append_drop(&mut rewards, GOLD, chest_gold(pkg, current, outcome));
+    append_drop(&mut rewards, GOLD, chest_gold(pkg, current, outcome)?);
     let weeping = outcome
         .enemy_kills
         .get("enemy_2073_skzrck")
@@ -716,68 +754,52 @@ pub(in crate::rlv2) fn battle_drops(
         outcome.rogue_4().map_or(0, |f| f.thorns)
             .saturating_add(weeping.saturating_mul(3)),
     );
-    let inspiring = !current["module"]["fragment"]["currInspiration"].is_null();
+    let used = current["module"]["fragment"]["currInspiration"].field_str("id")
+        .filter(|id| outcome.played_out() && applicable_inspiration(pkg, id, node_type).is_some());
     for (_, buff) in effects(pkg, current, "battle_extra_drop") {
-        if (count(&buff, "perfect") > 0 && !perfect)
-            || (count(&buff, "inspiration") > 0 && !inspiring)
-            || !rng_chance(&mut rng, buff.num("rate").unwrap_or(1.0))
-        {
+        let (id, count) = configured(&buff)?;
+        let Some(rate) = extra_drop_rate(&buff, perfect, used)? else { continue };
+        if !rng_chance(&mut rng, rate) {
             continue;
         }
-        let (id, count) = some_or!(configured(&buff), continue);
         if id == "pool_fragment_3" {
-            for _ in 0..count.max(0) {
-                if let Some(id) =
-                    super::super::rogue_4_mechanics::random_fragment(pkg, Some(super::super::rogue_4_mechanics::INSPIRATION), &mut rng)
-                {
-                    append_drop(&mut rewards, &id, 1);
-                }
+            for _ in 0..count {
+                let id = super::super::rogue_4_mechanics::random_fragment(
+                    pkg, Some(super::super::rogue_4_mechanics::INSPIRATION), &mut rng,
+                ).or_internal("额外掉落的灵感池为空")?;
+                append_drop(&mut rewards, &id, 1);
             }
         } else {
-            append_drop(&mut rewards, &id, count);
+            append_drop(&mut rewards, id, count);
         }
     }
-    if let Some(items) = rewards
-        .iter_mut()
-        .filter_map(|group| group["items"].as_array_mut())
-        .find(|items| {
-            items.iter().any(|item| {
-                item["id"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("rogue_4_relic_"))
-            })
-        })
-    {
+    for items in rewards.iter_mut().filter_map(|group| group["items"].as_array_mut()) {
+        let Some(id) = items.iter().filter_map(|item| item["id"].as_str())
+            .find(|id| id.starts_with("rogue_4_relic_")) else { continue };
         let count = extra_relic_options(pkg, current);
         if count > 0 {
-            let tier = items
-                .first()
-                .and_then(|item| item["id"].as_str())
-                .and_then(|id| {
-                    pkg.rogue_detail(THEME)
-                        .and_then(|detail| detail.dict_record("Items", id))
-                        .and_then(|row| row.i64("Rarity"))
-                })
-                .unwrap_or(3);
-            if let Ok(extras) =
-                super::super::rogue_4_mechanics::reward_candidates(pkg, current, tier, count + items.len(), &mut rng)
-            {
-                let mut added = 0;
-                for mut item in extras {
-                    if items.iter().any(|offered| offered["id"] == item["id"]) {
-                        continue;
-                    }
-                    item["sub"] = json!(items.len());
-                    items.push(item);
-                    added += 1;
-                    if added == count {
-                        break;
-                    }
+            let tier = pkg.rogue_detail(THEME)
+                .and_then(|detail| detail.dict_record("Items", id))
+                .or_internal("额外藏品选项的物品配置缺失")?
+                .require_enum_value("Rarity")?;
+            let extras = super::super::rogue_4_mechanics::reward_candidates(
+                pkg, current, tier, count + items.len(), &mut rng,
+            )?;
+            let target = items.len() + count;
+            for mut item in extras {
+                if items.iter().any(|offered| offered["id"] == item["id"]) {
+                    continue;
+                }
+                item["sub"] = json!(items.len());
+                items.push(item);
+                if items.len() == target {
+                    break;
                 }
             }
         }
+        break;
     }
-    rewards
+    Ok(rewards)
 }
 
 pub(in crate::rlv2) fn extra_relic_options(pkg: &Package, current: &Value) -> usize {

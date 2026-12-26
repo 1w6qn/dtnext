@@ -74,7 +74,7 @@ impl<'a> MarketData<'a> {
                         purchase_prices: purchase,
                         sell_prices: sell,
                         shops,
-                        permanent: value.bool("IsPermanent").unwrap_or(false),
+                        permanent: value.bool("IsPermanent")?,
                     },
                 ))
             })

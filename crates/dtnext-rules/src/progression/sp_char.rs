@@ -86,10 +86,10 @@ pub fn get_sp_char_mission_reward(
         }
     }
     state.set_i64(&["troop", "charMission", char_id, mission_id], 2)?;
-    let rewards: Vec<_> = mission.records("Rewards")
-        .map(|row| RewardBundle::from_record(package, row))
-        .filter(|reward| !reward.id.is_empty() && reward.count > 0)
-        .collect();
+    let rewards = RewardBundle::from_list(
+        package,
+        mission.list("Rewards").or_internal("异格干员任务缺少奖励配置")?,
+    )?;
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     Ok(SpCharMissionOutcome {
         items,

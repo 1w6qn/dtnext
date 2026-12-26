@@ -87,7 +87,7 @@ fn seed_mode_grade(
     // Levelled variants use the same saved ownership flag as base squads;
     // the ordinary opening list still applies each difficulty's authored
     // whitelist and keeps only the highest tier within a family.
-    let refs = band_ref_rows(detail);
+    let refs = band_ref_rows(detail)?;
     let growth = matches!(theme, "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6").then(|| growth_bands::for_package(pkg));
     for id in bands {
         let variant = refs.iter().find(|(key, row)| key == &id && row.band_level > 0);

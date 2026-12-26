@@ -16,7 +16,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
 }
 
 fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let tables = RecalRuneTables::load(package);
+    let tables = RecalRuneTables::load(package)?;
     let scores: Vec<_> = tables
         .playable_seasons(state, now)
         .into_iter()

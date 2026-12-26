@@ -48,11 +48,8 @@ pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<
             .and_then(|zone| {
                 package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}"))
             })
-            .is_some_and(|range| {
-                let start = range.i64("StartTs").unwrap_or(i64::MAX);
-                let end = range.i64("EndTs").unwrap_or(i64::MIN);
-                (start..=end).contains(&now)
-            });
+            .and_then(|range| range.i64("StartTs").zip(range.i64("EndTs")))
+            .is_some_and(|(start, end)| (start..=end).contains(&now));
         return Some(open);
     }
     Some(retro_stage(package, stage_id, now))

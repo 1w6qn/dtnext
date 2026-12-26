@@ -132,8 +132,8 @@ pub fn start(
         .or_bad_request("阵地足球关卡未开放")?;
     let predefined = package
         .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
-        .and_then(|row| row.bool("IsPredefined"))
-        .unwrap_or(false);
+        .or_internal("阵地足球缺少关卡配置")?
+        .require_bool("IsPredefined")?;
     if !predefined {
         validate_squad(state, &cup, squad, assist_friend)?;
     }
@@ -244,20 +244,16 @@ pub fn finish(
             .is_none_or(|previous| score.net() > previous.net());
     let point_path = ["activity", TYPE, activity_id, "milestone", "point"];
     let milestone_before = state.get_i64_or_zero(&point_path).max(0);
-    let cap = cup
-        .milestones(now)
-        .filter_map(|row| row.i64("TokenNum"))
-        .max()
-        .unwrap_or(0);
+    let cap = cup.milestones(now)?.into_iter().fold(0_i64, |cap, (need, _)| cap.max(need));
     let mut headroom = cap.saturating_sub(milestone_before).max(0);
     let repeat_points = if clear {
-        stage.i64_or_zero("CompletePoint").clamp(0, headroom)
+        stage.require_i64("CompletePoint")?.clamp(0, headroom)
     } else {
         0
     };
     headroom -= repeat_points;
     let first_points = if first {
-        stage.i64_or_zero("FirstCompletePoint")
+        stage.require_i64("FirstCompletePoint")?
             .clamp(0, headroom)
     } else {
         0
@@ -401,18 +397,17 @@ pub fn claim(
         Some(value) => serde_json::from_value::<Vec<String>>(value)?,
     };
     let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
-    let mut available: Vec<_> = cup
-        .milestones(now)
-        .filter(|row| row.i64("TokenNum").is_some_and(|need| need <= points))
-        .filter_map(|row| {
-            Some((
-                row.i64("OrderId")?,
-                row.str("MilestoneId")?,
-                row.table("Reward")?,
-            ))
-        })
-        .filter(|(_, id, _)| milestone_id.is_none_or(|selected| selected == *id))
-        .collect();
+    let mut available = Vec::new();
+    for (need, row) in cup.milestones(now)? {
+        if need > points {
+            continue;
+        }
+        let id = row.require_str("MilestoneId")?;
+        if milestone_id.is_none_or(|selected| selected == id) {
+            let reward = row.table("Reward").or_internal("阵地足球奖杯档位缺少奖励")?;
+            available.push((row.require_i64("OrderId")?, id, reward));
+        }
+    }
     RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "阵地足球奖杯档位未开放或积分不足")?;
     available.sort_by_key(|(order, id, _)| (*order, *id));
     let mut milestones = Vec::new();
@@ -421,7 +416,7 @@ pub fn claim(
         if !got.iter().any(|claimed| claimed == id) {
             milestones.push(id.to_owned());
             got.push(id.to_owned());
-            rewards.push(RewardBundle::from_record(package, reward));
+            rewards.push(RewardBundle::from_record(package, reward)?);
         }
     }
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;

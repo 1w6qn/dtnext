@@ -455,9 +455,9 @@ pub fn attachment_expiry(
             "邮件附件与内容包不一致",
         )?;
         let permanent_ap = kind == "AP_SUPPLY"
-            && package
-                .record(ITEM_TABLE, "ApSupplies", id)
-                .is_some_and(|row| !row.bool("HasTs").unwrap_or(false));
+            && !package.record(ITEM_TABLE, "ApSupplies", id)
+                .or_internal("邮件理智道具缺少原生有效期配置")?
+                .require_bool("HasTs")?;
         if permanent_ap {
             RuleError::internal_if(
                 item.expires_at.is_some_and(|value| value != -1),

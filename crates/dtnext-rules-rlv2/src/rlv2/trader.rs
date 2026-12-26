@@ -311,7 +311,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         }
         rewards.insert(reward_id.to_owned(), json!(1));
         if reward_type == "UNLOCK_ITEM" && !rules.archive_unlock {
-            let desc = row.str("Desc").unwrap_or_default();
+            let desc = row.require_str("Desc")?;
             let named = [('【','】'), ('「','」'), ('“','”')].iter().find_map(|&(l, r)| {
                 let (_, rest) = desc.split_once(l)?;
                 let (name, tail) = rest.split_once(r)?;
@@ -347,7 +347,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     bank_view["canPut"] = json!(next_current < bank_max && !broken);
     let limit = bank_view["withdrawLimit"].as_i64()
         .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
-        .unwrap_or(0);
+        .or_internal("银行提取上限配置缺失")?;
     let withdrawn = bank_view["withdraw"].i64_or_zero();
     bank_view["canWithdraw"] = json!(effects.can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(!rules.deferred_open && effects.can_battle);
@@ -401,9 +401,8 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
         if requested > limit {
             return Ok(false);
         }
-        let Some(key) = constants.and_then(|row| row.str("BankCostId")).filter(|id| !id.is_empty()) else {
-            return Ok(false);
-        };
+        let key = constants.and_then(|row| row.nonempty_str("BankCostId"))
+            .or_internal("银行兑换消耗物品配置缺失")?;
         if !ResourceQuote::single(SpendKind::Consumable(key.to_owned()),1)?.can_pay_parts(&player,&current) {
             return Ok(false);
         }
@@ -416,7 +415,7 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     let bank_draw_limit = detail
         .table("GameConst")
         .and_then(|consts| consts.i64("BankDrawLimit"))
-        .unwrap_or(0)
+        .or_internal("银行提取上限配置缺失")?
         .max(0);
     let withdraw_limit = if let Some(limit)=rules.limit_override {
         limit(pkg,&detail,&current)?

@@ -4,7 +4,6 @@ pub use dtnext_data::tables::CRISIS_V2_TABLE;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use super::progress;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
@@ -133,33 +132,34 @@ pub struct RecalRuneTables {
 }
 
 impl RecalRuneTables {
-    pub fn load(package: &Package) -> Self {
+    pub fn load(package: &Package) -> RuleResult<Self> {
+        let Some(root) = package.root(CRISIS_V2_TABLE) else { return Ok(Self::default()) };
+        let shared = root.table(RECAL_RUNE_FIELD).or_internal("全息作战矩阵配置缺失")?;
+        let consts = shared.table("ConstData").or_internal("全息作战矩阵常量缺失")?;
+        let levels = consts.list("UnlockLevelIds").or_internal("全息作战矩阵解锁条件缺失")?;
         let mut tables = Self {
             new_seasons_open: dtnext_rules_core::gamedata::feature_flag(package, "IsRecalRuneFuncEnabled")
-                != Some(false),
+                .or_internal("全息作战矩阵功能开关无效")?,
+            junior_reward_medals: consts.require_i64("JuniorRewardMedalCount")?,
+            senior_reward_medals: consts.require_i64("SeniorRewardMedalCount")?,
+            unlock_level_ids: (0..levels.len())
+                .map(|index| levels.str(index).filter(|s| !s.is_empty()).map(str::to_owned)
+                    .or_internal("全息作战矩阵解锁关卡无效"))
+                .collect::<RuleResult<_>>()?,
             ..Self::default()
         };
-        let root = some_or!(package.root(CRISIS_V2_TABLE), return tables);
-        let shared = some_or!(root.table(RECAL_RUNE_FIELD), return tables);
-        if let Some(consts) = shared.table("ConstData") {
-            tables.junior_reward_medals = consts.i64_or_zero("JuniorRewardMedalCount");
-            tables.senior_reward_medals = consts.i64_or_zero("SeniorRewardMedalCount");
-            tables.unlock_level_ids = dtnext_data::record::strings(consts.list("UnlockLevelIds"))
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .collect();
-        }
-        for (season_id, season) in definitions(shared, "Seasons", "SeasonId") {
-            let Some(start_ts) = season.i64("StartTs").filter(|ts| *ts > 0) else { continue };
+        for (season_id, season) in definitions(shared, "Seasons", "SeasonId")? {
+            let start_ts = season.require_i64("StartTs")?;
+            if start_ts <= 0 { continue; }
             let mut stages = BTreeMap::new();
-            for (stage_id, stage) in definitions(season, "Stages", "StageId") {
+            for (stage_id, stage) in definitions(season, "Stages", "StageId")? {
                 let mut runes = BTreeMap::new();
-                for (rune_id, rune) in definitions(stage, "Runes", "RuneId") {
+                for (rune_id, rune) in definitions(stage, "Runes", "RuneId")? {
                     runes.insert(
                         rune_id,
                         RecalRune {
-                            score: rune.i64_or_zero("Score"),
-                            essential: rune.bool("Essential").unwrap_or(false),
+                            score: rune.require_i64("Score")?,
+                            essential: rune.require_bool("Essential")?,
                             group: rune.nonempty_str("ExclusiveGroupId")
                                 .map(str::to_owned),
                         },
@@ -169,8 +169,8 @@ impl RecalRuneTables {
                     stage_id.clone(),
                     RecalStage {
                         stage_id,
-                        junior_medal_score: stage.i64_or_zero("JuniorMedalScore"),
-                        senior_medal_score: stage.i64_or_zero("SeniorMedalScore"),
+                        junior_medal_score: stage.require_i64("JuniorMedalScore")?,
+                        senior_medal_score: stage.require_i64("SeniorMedalScore")?,
                         runes,
                     },
                 );
@@ -180,13 +180,13 @@ impl RecalRuneTables {
                 RecalSeason {
                     season_id,
                     start_ts,
-                    junior_reward: reward_bundle(&season, "JuniorReward", package),
-                    senior_reward: reward_bundle(&season, "SeniorReward", package),
+                    junior_reward: Some(reward_bundle(&season, "JuniorReward", package)?),
+                    senior_reward: Some(reward_bundle(&season, "SeniorReward", package)?),
                     stages,
                 },
             );
         }
-        tables
+        Ok(tables)
     }
 
     pub fn season_count(&self) -> usize {
@@ -267,25 +267,24 @@ fn definitions<'a>(
     parent: Record<'a>,
     field: &'static str,
     id: &'static str,
-) -> impl Iterator<Item = (String, Record<'a>)> {
-    parent.records(field).filter_map(move |entry| {
-        let row = entry.table("Value")?;
-        Some((row.nonempty_str(id)?.to_owned(), row))
-    })
+) -> RuleResult<BTreeMap<String, Record<'a>>> {
+    let list = parent.list(field).or_internal("全息作战矩阵字典缺失")?;
+    let mut result = BTreeMap::new();
+    for index in 0..list.len() {
+        let entry = list.table(index).or_internal("全息作战矩阵条目无效")?;
+        let key = entry.nonempty_str("Key").or_internal("全息作战矩阵条目缺少键")?;
+        let row = entry.table("Value").or_internal("全息作战矩阵条目缺少值")?;
+        if row.str(id) != Some(key) || result.insert(key.to_owned(), row).is_some() {
+            return Err(RuleError::internal(format!("全息作战矩阵 {field} 键无效 {key}")));
+        }
+    }
+    Ok(result)
 }
 
-fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<RewardBundle> {
-    let item = record.table(field)?;
-    let id = item.nonempty_str("Id")?;
-    let count = item.i64_or_zero("Count");
-    if count <= 0 {
-        return None;
-    }
-    let item_type = item
-        .i64("Type")
-        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))?
-        .to_string();
-    Some(RewardBundle::new(id.to_owned(), count, item_type))
+fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> RuleResult<RewardBundle> {
+    let item = record.table(field).or_internal("全息作战矩阵奖励缺失")?;
+    RewardBundle::try_from_record(package, item, |id| !id.is_empty())
+        .map_err(|_| RuleError::internal("全息作战矩阵奖励无效"))
 }
 
 fn empty_stage() -> Value {
@@ -530,7 +529,7 @@ pub(crate) fn settle_earned_season_rewards(
     package: &Package,
     now: i64,
 ) -> RuleResult<usize> {
-    let tables = RecalRuneTables::load(package);
+    let tables = RecalRuneTables::load(package)?;
     state.try_update(|draft| tables.settle_earned_rewards(draft, package, now))
 }
 

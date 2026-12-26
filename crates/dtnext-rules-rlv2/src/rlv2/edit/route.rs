@@ -89,11 +89,11 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         RuleError::reject_if(!common::difficulty_open(&detail, "NORMAL", grade, now), "当前内容包没有开放此常规难度")?;
         let chaos = theme == "rogue_3";
         current["game"]["modeGrade"] = json!(grade);
-        current["game"]["equivalentGrade"] = json!(opening::equivalent_grade(&detail, "NORMAL", grade));
+        current["game"]["equivalentGrade"] = json!(opening::equivalent_grade(&detail, "NORMAL", grade)?);
         if chaos {
             rogue_3_chaos::initial_threshold(pkg, "NORMAL", grade, None)
                 .or_bad_request("缺少目标难度的坍缩等级配置")?;
-            rogue_3_chaos::change(&mut current, pkg, 0);
+            rogue_3_chaos::change(&mut current, pkg, 0)?;
             state.save_part("module", &current["module"])?;
         }
         return state.save_part("game", &current["game"]);

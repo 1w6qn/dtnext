@@ -5,7 +5,6 @@ use dtnext_rules_core::{
     calendar::civil_from_days,
     gamedata,
     reset::GAME_RESET_UTC_OFFSET_SECONDS,
-    reward::item_type_name,
     tables::DISPLAY_META_TABLE,
 };
 
@@ -16,66 +15,51 @@ pub struct MailArchiveCatalog {
     pub opens_at: i64,
 }
 
-pub fn archive_catalog(package: &Package) -> std::sync::Arc<MailArchiveCatalog> {
-    package.cached_projection(|| {
-        let archive = package
-            .root(DISPLAY_META_TABLE)
-            .and_then(|root| root.table("MailArchiveData"));
-        let opens_at = archive
-            .as_ref()
-            .and_then(|a| a.table("ConstData"))
-            .and_then(|row| row.i64("FuncOpenTs"))
-            .unwrap_or_default();
-        let rows = archive.and_then(|archive| archive.list("MailArchiveInfoDict"));
-        let mut entries: Vec<_> = dtnext_data::record::key_values(rows)
-            .filter_map(|(id, row)| {
-                let kind = row.i64_or_zero("Type");
-                if !matches!(
-                    package.enum_name(ARCHIVE_TYPE, kind),
-                    Some("NORMAL" | "BIRTHDAY" | "OPEN_SERVER")
-                ) || row.nonempty_str("Id") != Some(id)
-                {
-                    return None;
-                }
-                let list = row.list("RewardList");
-                let reward_list: Vec<_> = list
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|list| list.records())
-                    .filter_map(|item| {
-                        let kind = item_type_name(package, item.i64_or_zero("Type"));
-                        let count = item.i64("Count").filter(|&count| count > 0)?;
-                        (kind != "NONE").then_some(MailReward::new(
-                            item.nonempty_str("Id")?,
-                            count,
-                            kind,
-                        ))
-                    })
-                    .collect();
-                if list
-                    .as_ref()
-                    .is_some_and(|list| reward_list.len() != list.len())
-                {
-                    return None;
-                }
-                Some(MailArchiveItem {
-                    id: id.to_owned(),
-                    kind,
-                    sort_id: row.i64_or_zero("SortId"),
-                    display_receive_ts: row.i64_or_zero("DisplayReceiveTs"),
-                    year: row.i64_or_zero("Year"),
-                    date_delta: row.i64_or_zero("DateDelta"),
-                    sender_id: row.nonempty_str("SenderId")?.to_owned(),
-                    title: row.nonempty_str("Title")?.to_owned(),
-                    content: row.str("Content").unwrap_or_default().to_owned(),
-                    reward_list,
-                })
-            })
-            .collect();
-        entries.sort_by(|a, b| (a.sort_id, &a.id).cmp(&(b.sort_id, &b.id)));
-        MailArchiveCatalog { entries, opens_at }
-    })
+pub fn archive_catalog(package: &Package) -> RuleResult<std::sync::Arc<MailArchiveCatalog>> {
+    package.cached_projection(|| load_catalog(package).map(std::sync::Arc::new))
+        .as_ref().clone()
 }
+
+fn load_catalog(package: &Package) -> RuleResult<MailArchiveCatalog> {
+    let archive = package.root(DISPLAY_META_TABLE)
+        .and_then(|root| root.table("MailArchiveData"))
+        .or_internal("内容包缺少邮件夹配置")?;
+    let opens_at = archive.table("ConstData").or_internal("邮件夹缺少开放配置")?
+        .require_i64("FuncOpenTs")?;
+    let rows = archive.list("MailArchiveInfoDict").or_internal("邮件夹缺少归档列表")?;
+    let mut entries = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let entry = rows.table(i).or_internal("邮件夹归档记录无效")?;
+        let id = entry.require_str("Key")?;
+        let row = entry.table("Value").or_internal("邮件夹归档内容无效")?;
+        let kind = row.enum_value("Type").or_internal("邮件夹归档类型无效")?;
+        RuleError::internal_if(
+            !matches!(package.enum_name(ARCHIVE_TYPE, kind), Some("NORMAL" | "BIRTHDAY" | "OPEN_SERVER"))
+                || row.nonempty_str("Id") != Some(id),
+            "邮件夹归档类型或编号不匹配",
+        )?;
+        let rewards = row.list("RewardList").or_internal("邮件夹缺少附件列表")?;
+        let reward_list = RewardBundle::try_from_list(package, rewards)
+            .map_err(|_| RuleError::internal("邮件夹附件无效"))?.into_iter()
+            .map(|item| MailReward::new(item.id, item.count, item.item_type))
+            .collect();
+        entries.push(MailArchiveItem {
+            id: id.to_owned(),
+            kind,
+            sort_id: row.require_i64("SortId")?,
+            display_receive_ts: row.require_i64("DisplayReceiveTs")?,
+            year: row.require_i64("Year")?,
+            date_delta: row.require_i64("DateDelta")?,
+            sender_id: row.nonempty_str("SenderId").or_internal("邮件夹缺少发件人")?.to_owned(),
+            title: row.nonempty_str("Title").or_internal("邮件夹缺少标题")?.to_owned(),
+            content: row.require_str("Content")?.to_owned(),
+            reward_list,
+        });
+    }
+    entries.sort_by(|a, b| (a.sort_id, &a.id).cmp(&(b.sort_id, &b.id)));
+    Ok(MailArchiveCatalog { entries, opens_at })
+}
+
 fn birthday_in_year(package: &Package, year: i64, month: i64, day: i64) -> Option<(i64, i64)> {
     if !crate::birthday::valid_birthday(month, day) {
         return None;
@@ -126,7 +110,7 @@ pub fn birthday_archive_for_delivery(
     if birthday_in_year(package, year, birthday.0, birthday.1) != Some((month, day)) {
         return None;
     }
-    let rows = archive_catalog(package);
+    let rows = archive_catalog(package).ok()?;
     let mut matching = rows.entries.iter().filter(|row| {
         row.kind == 1
             && row.year == year
@@ -166,7 +150,7 @@ pub fn archive_for_delivery(
     {
         return Some(entry);
     }
-    let catalog = archive_catalog(package);
+    let catalog = archive_catalog(package).ok()?;
     let mut matches = catalog.entries.iter().filter(|entry| {
         let date_matches = match entry.kind {
             0 => {

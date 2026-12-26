@@ -11,26 +11,22 @@ pub mod stage {
         pub(in super::super) is_not_pass: bool,
     }
 
-    pub(in super::super) fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond> {
-        let record = package.record(STAGE_TABLE, STAGE_START_CONDS_CONTAINER, stage_id)?;
-        let mut require_chars = Vec::new();
-        if let Some(list) = record.list("RequireChars") {
-            for entry in list.records() {
-                let char_id = some_or!(entry.str("CharId"), continue);
-                if char_id.trim().is_empty() {
-                    continue;
-                }
-                let phase = entry.i64_or_zero("EvolvePhase").max(0);
-                require_chars.push((char_id.to_string(), phase));
-            }
+    pub(in super::super) fn stage_start_cond(package: &Package, stage_id: &str) -> RuleResult<Option<StageStartCond>> {
+        let Some(record) = package.record(STAGE_TABLE, STAGE_START_CONDS_CONTAINER, stage_id) else {
+            return Ok(None);
+        };
+        let list = record.list("RequireChars").or_internal("关卡编队条件缺失")?;
+        let mut require_chars = Vec::with_capacity(list.len());
+        for index in 0..list.len() {
+            let entry = list.table(index).or_internal("关卡编队条件无效")?;
+            let char_id = entry.nonempty_str("CharId").or_internal("关卡编队干员缺失")?;
+            let phase = entry.enum_value("EvolvePhase").or_internal("关卡编队精英阶段无效")?;
+            require_chars.push((char_id.to_owned(), phase));
         }
-        if require_chars.is_empty() {
-            return None;
-        }
-        Some(StageStartCond {
+        Ok(Some(StageStartCond {
             require_chars,
-            is_not_pass: record.bool("IsNotPass").unwrap_or(false),
-        })
+            is_not_pass: record.require_bool("IsNotPass")?,
+        }))
     }
 
     pub(in super::super) fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> bool {
@@ -41,9 +37,8 @@ pub mod stage {
         let list = some_or!(record.list("TimeRanges"), return false);
         list.records()
             .any(|entry| {
-                let start = entry.i64_or_zero("StartTs");
-                let end = entry.i64_or_zero("EndTs");
-                start > 0 && end > 0 && now >= start && now <= end
+                entry.i64("StartTs").zip(entry.i64("EndTs"))
+                    .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
             })
     }
 

@@ -75,12 +75,11 @@ pub(crate) fn generate_practopia(
         .table("Weather")?;
     let rare = forced.is_none() && crate::random::next_f64(&mut seed) < 0.01;
     let main = weather_ids(catalog, "MainWeatherData", |row| {
-        let kind = row.str("Type").unwrap_or_default();
-        !kind.is_empty()
-            && row.i64("Level") == Some(level)
+        let Some(kind) = row.nonempty_str("Type") else { return false; };
+        row.i64("Level") == Some(level)
             && !(floor == 1 && kind == ROGUE_6_VEINS)
             && forced.map_or_else(
-                || !row.bool("IsPositive").unwrap_or(false) && (kind == BEAUTIFUL_NEW_LAND) == rare,
+                || row.bool("IsPositive") == Some(false) && (kind == BEAUTIFUL_NEW_LAND) == rare,
                 |forced| kind == forced,
             )
     });
@@ -253,7 +252,7 @@ impl Weather {
             return impact;
         }
         let policy = weather_row(pkg, "SubWeatherData", &self.current_sub)
-            .and_then(|row| Some((row.nonempty_str("FunctionDesc")?, row.bool("IsPositive").unwrap_or_default())));
+            .and_then(|row| Some((row.nonempty_str("FunctionDesc")?, row.bool("IsPositive")?)));
         for node in route {
             if !self.effect_area.contains_key(node) {
                 continue;

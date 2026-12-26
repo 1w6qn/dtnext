@@ -78,7 +78,7 @@ impl TemplateShopTables {
             include_bytes!("../../../../data/shop/templateShop.json").to_vec(),
         );
         let mut tables = Self::from_source(&prices, Some(package))?;
-        if let Some(index) = shop_windows(Some(package)) {
+        if let Some(index) = shop_windows(Some(package))? {
             for (shop_id, shop) in &mut tables.shops {
                 if shop.get("startTime").is_some() || shop["price"]["type"] != "ACTIVITY_ITEM" {
                     continue;
@@ -132,7 +132,7 @@ impl TemplateShopTables {
         if shop["dtnextAct9d0Wallet"].as_bool() != Some(true) {
             return None;
         }
-        let index = shop_windows(Some(package))?;
+        let index = shop_windows(Some(package)).ok()??;
         let window = index.unique_open(shop_id, now)?;
         if window.activity_type != crate::act9d0::TYPE {
             return None;
@@ -176,7 +176,7 @@ impl TemplateShopTables {
             return None;
         }
         let package = package?;
-        let index = shop_windows(Some(package))?;
+        let index = shop_windows(Some(package)).ok()??;
         let window = index.unique_open(shop_id, now)?;
         let items =
             package.list(ACTIVITY_TABLE, "ActivityItems", &window.activity_id)?;
@@ -226,7 +226,7 @@ impl TemplateShopTables {
         let mut spent = 0i64;
         for group in shop["shopGroup"].as_object()?.values() {
             for (id, good) in group["shopGood"].object_entries() {
-                let price = good["price"].i64_or_zero().max(0);
+                let price = configured_price(good).ok()?;
                 spent = spent.saturating_add(price.saturating_mul(bought_count(entry, id).max(0)));
             }
             for (id, tiers) in group["progressGoods"].object_entries() {
@@ -236,7 +236,7 @@ impl TemplateShopTables {
                         .as_i64()
                         .is_some_and(|order| progress.includes(order))
                     {
-                        spent = spent.saturating_add(tier["price"].i64_or_zero().max(0));
+                        spent = spent.saturating_add(configured_price(tier).ok()?);
                     }
                 }
             }
@@ -264,7 +264,7 @@ impl TemplateShopTables {
             .get(shop_id)
             .or_bad_request("本期无此模板商店货架")?;
         RuleError::reject_if(
-            !shop_open(shop_id, shop, package, now),
+            !shop_open(shop_id, shop, package, now)?,
             "模板商店不在本期营业时间内",
         )?;
         Ok(Self::project_good_list(shop.clone(), now))
@@ -444,7 +444,7 @@ pub fn purchase_template_shop_good(
 }
 
 fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBundle> {
-    let reward = RewardBundle::from_record(package, token);
+    let reward = RewardBundle::from_record(package, token).ok()?;
     (reward.id == "REP_COIN" && reward.item_type == "REP_COIN" && reward.count > 0)
         .then_some(reward)
 }
@@ -473,42 +473,39 @@ struct ShopWindow {
     activity_type: String,
 }
 
-fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
-    let package = package?;
-    let root = package.root(ACTIVITY_TABLE)?;
-    let list = root.list("BasicInfo")?;
-    Some(package.cached_projection(|| {
+fn shop_windows(package: Option<&Package>) -> RuleResult<Option<Arc<ShopWindows>>> {
+    let Some(package) = package else { return Ok(None) };
+    let windows = package.cached_projection(|| -> RuleResult<Arc<ShopWindows>> {
+        let list = package.root(ACTIVITY_TABLE).and_then(|root| root.list("BasicInfo"))
+            .or_internal("缺少模板商店所在的活动信息表")?;
         let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
-        for (activity_id, value) in dtnext_data::record::key_values(Some(list)) {
-            let shop_id = some_or!(value.nonempty_str("TemplateShopId"), continue);
-            let start = value.i64_or_zero("StartTime");
+        for i in 0..list.len() {
+            let row = list.table(i).or_internal("模板商店的活动信息无效")?;
+            let value = row.table("Value").or_internal("模板商店缺少活动信息")?;
+            let Some(shop_id) = value.nonempty_str("TemplateShopId") else { continue };
+            let start = value.require_i64("StartTime")?;
             if start <= 0 {
                 continue;
             }
-            let end = match value.i64_or_zero("RewardEndTime") {
-                0 => value.i64_or_zero("EndTime"),
+            let end = match value.require_i64("RewardEndTime")? {
+                0 => value.require_i64("EndTime")?,
                 end => end,
             };
-            windows
-                .entry(shop_id.to_string())
-                .or_default()
-                .push(ShopWindow {
-                    start,
-                    end,
-                    activity_id: activity_id.to_owned(),
-                    activity_type: value
-                        .enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE)
-                        .unwrap_or("")
-                        .to_string(),
-                });
+            windows.entry(shop_id.to_string()).or_default().push(ShopWindow {
+                start,
+                end,
+                activity_id: row.require_str("Key")?.to_owned(),
+                activity_type: value.require_enum("Type", dtnext_data::enums::ACTIVITY_TYPE)?.to_owned(),
+            });
         }
-        ShopWindows { windows }
-    }))
+        Ok(Arc::new(ShopWindows { windows }))
+    });
+    windows.as_ref().clone().map(Some)
 }
 
-fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
-    let windows = shop_windows(package);
-    open_for_edition(shop, now, windows.as_ref().and_then(|index| index.unique_open(shop_id, now)))
+fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> RuleResult<bool> {
+    let windows = shop_windows(package)?;
+    Ok(open_for_edition(shop, now, windows.as_ref().and_then(|index| index.unique_open(shop_id, now))))
 }
 
 fn open_for_edition(shop: &Value, now: i64, edition: Option<&ShopWindow>) -> bool {
@@ -524,9 +521,9 @@ fn open_for_edition(shop: &Value, now: i64, edition: Option<&ShopWindow>) -> boo
 }
 
 fn shop_time_open(shop: &Value, now: i64) -> bool {
-    let start = shop["startTime"].i64_or_zero();
-    let end = shop["endTime"].i64_or_zero();
-    (start <= 0 || now >= start) && (end <= 0 || now <= end)
+    // 未单独指定开放区间的分组沿用商店档期。
+    shop.get("startTime").is_none_or(|value| value.as_i64().is_some_and(|start| start <= 0 || now >= start))
+        && shop.get("endTime").is_none_or(|value| value.as_i64().is_some_and(|end| end <= 0 || now <= end))
 }
 
 fn coin_mirrors(
@@ -534,7 +531,7 @@ fn coin_mirrors(
     package: Option<&Package>,
     shop_id: &str,
     now: i64,
-) -> Vec<Vec<String>> {
+) -> RuleResult<Vec<Vec<String>>> {
     let mut paths = Vec::new();
     let mut include = |path: &[&str]| {
         if state.contains(path) {
@@ -551,8 +548,8 @@ fn coin_mirrors(
     if let Some(entry) = SideStory::for_shop(shop_id) {
         include(&entry.wallet.activity_coin);
     }
-    let index = some_or!(shop_windows(package), return paths);
-    let windows = some_or!(index.windows.get(shop_id), return paths);
+    let index = some_or!(shop_windows(package)?, return Ok(paths));
+    let windows = some_or!(index.windows.get(shop_id), return Ok(paths));
     for window in windows {
         if window.activity_id.is_empty()
             || window.activity_type.is_empty()
@@ -575,7 +572,7 @@ fn coin_mirrors(
     }
     paths.sort();
     paths.dedup();
-    paths
+    Ok(paths)
 }
 
 /// 组开放后仍须买完 preGroup，对应 lockDesc 的「购买完前一阶段解锁新奖励」。
@@ -606,8 +603,7 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
                 .unwrap_or(0);
             last > 0 && Progress::read(entry, id).completed_at(last)
         } else {
-            let avail = good["availCount"].i64_or_zero();
-            avail <= 0 || bought_count(entry, good_id) >= avail
+            good["availCount"].as_i64().is_some_and(|avail| avail <= 0 || bought_count(entry, good_id) >= avail)
         }
     })
 }

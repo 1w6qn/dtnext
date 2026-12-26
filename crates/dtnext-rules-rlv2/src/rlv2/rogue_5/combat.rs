@@ -311,7 +311,7 @@ pub(in crate::rlv2) fn failure_protection(
     pkg: &Package, current: &Value, stage: &str, kind: i64, zone_end: bool,
 ) -> Option<(String, i64)> {
     let stage = pkg.rogue_detail(THEME)?.dict_record("Stages", stage)?;
-    if zone_end || kind & 4 != 0 || stage.i64_or_zero("IsBoss") != 0 { return None; }
+    if zone_end || kind & 4 != 0 || stage.i64("IsBoss")? != 0 { return None; }
     content::active_relic_buffs(pkg, current, THEME).find_map(|(slot, buffs)| {
         let hp = buffs.iter().find(|buff| buff.key == "battle_fail_protect")?.num("hp")?;
         (hp.is_finite() && hp >= 1.0 && hp.fract() == 0.0)
@@ -407,7 +407,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
         let level = player["property"]["level"].as_i64().unwrap_or(1);
         let max_level = player["property"]["maxLevel"].as_i64().unwrap_or(i64::MAX);
         let target = (level + levels).min(max_level);
-        let cost = super::super::battle::player_level_table(&detail)
+        let cost = super::super::battle::player_level_table(&detail)?
             .iter()
             .filter(|row| row.level > level && row.level <= target)
             .map(|row| row.exp)

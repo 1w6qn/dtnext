@@ -79,7 +79,8 @@ mod activity {
                     .flatten()
                     .filter(|id| retro::block_open(state, id))
                     .and_then(|_| package.record(RETRO_TABLE, RETRO_STAGE_LIST, requested))
-                    .map(|row| (stage_from_record(package, requested, &row, now), None))
+                    .and_then(|row| stage_from_record(package, requested, &row, now))
+                    .map(|stage| (stage, None))
             } else if crate::act17side::is_stage(requested) {
                 resolve_stage(package, requested).map(|stage| (stage, None))
             } else {
@@ -527,7 +528,11 @@ pub(super) fn battle_fee(
 fn stage_start_squad_allowed(
     state: &mut PlayerState, package: &Package, stage: &str, squad: &Value,
 ) -> bool {
-    let Some(condition) = stage_start_cond(package, stage) else { return true };
+    let condition = match stage_start_cond(package, stage) {
+        Ok(Some(condition)) => condition,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
     if condition.is_not_pass && stage_cleared(state, stage) {
         return true;
     }

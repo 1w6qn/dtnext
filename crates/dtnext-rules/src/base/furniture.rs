@@ -138,70 +138,62 @@ impl FurnitureIndex {
     }
 }
 
-pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
+pub fn load_furniture_index(package: &Package) -> RuleResult<FurnitureIndex> {
     let mut index = FurnitureIndex::default();
-    let root = some_or!(package.root(BUILDING_TABLE), return index);
-    let custom = some_or!(root.table("CustomData"), return index);
-    let list = some_or!(custom.list("Furnitures"), return index);
-    for (key, value) in dtnext_data::record::key_values(Some(list)) {
-        let byproduct_percentage = value.i64_or_zero("ProcessedByProductPercentage")
-            .clamp(0, MAX_BYPRODUCT_PERCENTAGE);
-        let byproduct_group = value.records("ProcessedByProductGroup")
-            .filter_map(|item| Some(ByProductItem {
-                item_id: item.str("ItemId")?.to_owned(),
-                item_count: item.i64("ItemCount").filter(|&count| count > 0)?,
-                weight: item.i64("Weight").filter(|&weight| weight > 0)?,
-            }))
-            .collect();
-        index.insert(
-            key.to_string(),
-            FurnitureInfo {
-                comfort: value.i64_or_zero("Comfort"),
-                product_id: value.str("ProcessedProductId").map(str::to_string),
-                product_count: value.i64("ProcessedProductCount"),
-                theme_id: value.nonempty_str("ThemeId")
-                    .map(str::to_string),
-                byproduct_percentage,
-                byproduct_group,
-            },
-        );
+    let custom = package.root(BUILDING_TABLE).and_then(|root| root.table("CustomData"))
+        .or_internal("内容包缺少基建装修配置")?;
+    let list = custom.list("Furnitures").or_internal("内容包缺少家具列表")?;
+    for i in 0..list.len() {
+        let entry = list.table(i).or_internal("家具记录无效")?;
+        let key = entry.require_str("Key")?;
+        let value = entry.table("Value").or_internal("家具配置无效")?;
+        let byproduct_percentage = value.i64("ProcessedByProductPercentage")
+            .filter(|p| (0..=MAX_BYPRODUCT_PERCENTAGE).contains(p))
+            .or_internal("家具分解副产物概率无效")?;
+        let group = value.list("ProcessedByProductGroup").or_internal("家具缺少分解副产物列表")?;
+        RuleError::internal_if(byproduct_percentage > 0 && group.is_empty(), "家具分解副产物列表为空")?;
+        let mut byproduct_group = Vec::with_capacity(group.len());
+        for j in 0..group.len() {
+            let item = group.table(j).or_internal("家具分解副产物无效")?;
+            byproduct_group.push(ByProductItem {
+                item_id: item.nonempty_str("ItemId").or_internal("家具分解副产物缺少编号")?.to_owned(),
+                item_count: item.i64("ItemCount").filter(|n| *n > 0).or_internal("家具分解副产物数量无效")?,
+                weight: item.i64("Weight").filter(|n| *n > 0).or_internal("家具分解副产物权重无效")?,
+            });
+        }
+        index.insert(key, FurnitureInfo {
+            comfort: value.require_i64("Comfort")?,
+            product_id: Some(value.require_str("ProcessedProductId")?.to_owned()),
+            product_count: Some(value.require_i64("ProcessedProductCount")?),
+            theme_id: value.nonempty_str("ThemeId").map(str::to_owned),
+            byproduct_percentage,
+            byproduct_group,
+        });
     }
-    if let Some(groups) = custom.list("Groups") {
-        for entry in groups.records() {
-            let row = some_or!(entry.table("Value"), continue);
-            let (Some(threshold), Some(bonus), Some(members)) = (
-                row.i64("Count").filter(|count| *count > 0),
-                row.i64("Comfort").filter(|comfort| *comfort > 0),
-                row.list("Furniture"),
-            ) else {
-                continue;
-            };
-            if threshold as u64 > members.len() as u64 {
-                continue;
-            }
-            let mut requirements = BTreeMap::<&str, i64>::new();
-            for id in (0..members.len()).map(|i| members.str(i)) {
-                let Some(id) = id.filter(|id| index.contains(id)) else {
-                    requirements.clear();
-                    break;
-                };
-                *requirements.entry(id).or_default() += 1;
-            }
-            if requirements.is_empty() {
-                continue;
-            }
-            let group = index.comfort_groups.len();
-            index.comfort_groups.push(ComfortGroup { threshold, bonus });
-            for (id, required_copies) in requirements {
-                index
-                    .group_memberships
-                    .entry(id.to_owned())
-                    .or_default()
-                    .push(GroupMembership { group, required_copies });
-            }
+    let groups = custom.list("Groups").or_internal("内容包缺少家具套件列表")?;
+    for i in 0..groups.len() {
+        let row = groups.table(i).and_then(|entry| entry.table("Value"))
+            .or_internal("家具套件记录无效")?;
+        let threshold = row.require_i64("Count")?;
+        let bonus = row.require_i64("Comfort")?;
+        let members = row.list("Furniture").or_internal("家具套件缺少成员")?;
+        RuleError::internal_if(threshold <= 0 || threshold as u64 > members.len() as u64, "家具套件件数无效")?;
+        if bonus <= 0 {
+            continue;
+        }
+        let mut requirements = BTreeMap::<&str, i64>::new();
+        for j in 0..members.len() {
+            let id = members.str(j).filter(|id| index.contains(id)).or_internal("家具套件成员无效")?;
+            *requirements.entry(id).or_default() += 1;
+        }
+        let group = index.comfort_groups.len();
+        index.comfort_groups.push(ComfortGroup { threshold, bonus });
+        for (id, required_copies) in requirements {
+            index.group_memberships.entry(id.to_owned())
+                .or_default().push(GroupMembership { group, required_copies });
         }
     }
-    index
+    Ok(index)
 }
 
 pub(super) fn placed_ids(solution: &Value) -> impl Iterator<Item = &str> {

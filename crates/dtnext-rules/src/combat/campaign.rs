@@ -13,7 +13,6 @@ pub(crate) use sweep::sweep_preview;
 use period::CampaignPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{campaign_root, CAMPAIGN_TABLE};
 use crate::grant::grant_rewards;
@@ -66,34 +65,25 @@ fn gain_ladders(
     kind: CampaignStageKind,
 ) -> RuleResult<Vec<CampaignGain>> {
     let data = campaign(package, stage_id)?;
-    let gains = data.list("DropGains").or_bad_request("剿灭收益配置缺失")?;
-    for index in 0..gains.len() {
-        let entry = some_or!(gains.table(index), continue);
-        if entry.i64_or_zero("Key") != kind.as_i64() {
-            continue;
-        }
-        let Some(list) = entry
-            .table("Value")
-            .and_then(|value| value.list("GainLadders"))
-        else {
-            break;
-        };
-        let mut out = Vec::with_capacity(list.len());
-        for entry in list.records() {
-            out.push(CampaignGain {
-                kill_cnt: entry.i64_or_zero("KillCnt").max(0),
-                ap_return: entry.i64_or_zero("ApFailReturn").max(0),
-                favor: entry.i64_or_zero("Favor").max(0),
-                exp_gain: entry.i64_or_zero("ExpGain").max(0),
-                gold_gain: entry.i64_or_zero("GoldGain").max(0),
-                diamond_shd: entry.i64_or_zero("DisplayDiamondShdNum").max(0),
-            });
-        }
-        out.sort_by_key(|entry| entry.kill_cnt);
-        // 客户端 GetGainDataOrDefault 对空收益表返回零收益，不能因此卡住合法战斗结算。
-        return Ok(out);
+    let gains = data.list("DropGains").or_internal("剿灭收益配置缺失")?;
+    let entry = gains.find_by_i64("Key", kind.as_i64())
+        .or_bad_request("该关卡不支持此剿灭阶段类型")?;
+    let list = entry.table("Value").and_then(|value| value.list("GainLadders"))
+        .or_internal("剿灭收益档位表缺失")?;
+    let mut out = Vec::with_capacity(list.len());
+    for index in 0..list.len() {
+        let entry = list.table(index).or_internal("剿灭收益档位无效")?;
+        out.push(CampaignGain {
+            kill_cnt: entry.require_i64("KillCnt")?.max(0),
+            ap_return: entry.require_i64("ApFailReturn")?.max(0),
+            favor: entry.require_i64("Favor")?.max(0),
+            exp_gain: entry.require_i64("ExpGain")?.max(0),
+            gold_gain: entry.require_i64("GoldGain")?.max(0),
+            diamond_shd: entry.require_i64("DisplayDiamondShdNum")?.max(0),
+        });
     }
-    Err(RuleError::bad_request("该关卡不支持此剿灭阶段类型"))
+    out.sort_by_key(|entry| entry.kill_cnt);
+    Ok(out)
 }
 
 pub fn campaign_gain(
@@ -103,6 +93,7 @@ pub fn campaign_gain(
     kills: i64,
 ) -> RuleResult<CampaignGain> {
     let list = gain_ladders(package, stage_id, kind)?;
+    // 客户端 GetGainDataOrDefault 在未达到任何档位时返回零收益。
     Ok(list
         .into_iter()
         .rev()
@@ -114,22 +105,18 @@ pub fn campaign_gain(
 pub fn campaign_max_kills(package: &Package, stage_id: &str) -> RuleResult<i64> {
     let data = campaign(package, stage_id)?;
     let mut max_kills = 0;
-    if let Some(list) = data.list("BreakLadders") {
-        for index in 0..list.len() {
-            max_kills = max_kills.max(
-                list.table(index)
-                    .and_then(|entry| entry.i64("KillCnt"))
-                    .unwrap_or(0),
-            );
-        }
+    let breaks = data.list("BreakLadders").or_internal("剿灭突破档位缺失")?;
+    for index in 0..breaks.len() {
+        let row = breaks.table(index).or_internal("剿灭突破档位无效")?;
+        max_kills = max_kills.max(row.require_i64("KillCnt")?);
     }
     for kind in [
         CampaignStageKind::Permanent,
         CampaignStageKind::Rotate,
         CampaignStageKind::Training,
     ] {
-        if let Ok(gains) = gain_ladders(package, stage_id, kind) {
-            max_kills = max_kills.max(gains.iter().map(|gain| gain.kill_cnt).max().unwrap_or(0));
+        if let Some(last) = gain_ladders(package, stage_id, kind)?.last() {
+            max_kills = max_kills.max(last.kill_cnt);
         }
     }
     RuleError::reject_if(max_kills <= 0, "剿灭歼灭数上限配置缺失")?;
@@ -204,7 +191,7 @@ pub fn accrue_campaign_result(
         instance["maxKills"] = json!(kills);
     }
     if kind == CampaignStageKind::Rotate {
-        period.advance_missions(state, stage_id, recorded.max(kills));
+        period.advance_missions(state, stage_id, recorded.max(kills))?;
     }
     let fee = period.budget.earn(gain.diamond_shd);
     period.commit(state)?;
@@ -273,32 +260,6 @@ pub fn break_reward(
     })
 }
 
-fn enum_type(package: &Package, value: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, value)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
-
-fn bundle_of(package: &Package, bundle: Record<'_>) -> RewardBundle {
-    RewardBundle {
-        id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64_or_zero("Count"),
-        item_type: enum_type(package, bundle.i64_or_zero("Type")),
-    }
-}
-
-fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Vec<RewardBundle> {
-    let list = some_or!(list, return Vec::new());
-    let mut out = Vec::with_capacity(list.len());
-    for index in 0..list.len() {
-        if let Some(bundle) = list.table(index) {
-            out.push(bundle_of(package, bundle));
-        }
-    }
-    out
-}
-
 struct Ladder {
     kill_cnt: i64,
     fee_add: i64,
@@ -306,16 +267,16 @@ struct Ladder {
 }
 
 fn ladders(package: &Package, stage_id: &str) -> RuleResult<Vec<Ladder>> {
-    let record = package
-        .record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id)
-        .ok_or_else(|| RuleError::bad_request(format!("未知剿灭委托：{stage_id}")))?;
-    let list = some_or!(record.list("BreakLadders"), return Ok(Vec::new()));
+    let record = campaign(package, stage_id)?;
+    let list = record.list("BreakLadders").or_internal("剿灭突破档位缺失")?;
     let mut out = Vec::with_capacity(list.len());
-    for entry in list.records() {
+    for index in 0..list.len() {
+        let entry = list.table(index).or_internal("剿灭突破档位无效")?;
+        let rewards = entry.list("Rewards").or_internal("剿灭突破奖励缺失")?;
         out.push(Ladder {
-            kill_cnt: entry.i64_or_zero("KillCnt"),
-            fee_add: entry.i64_or_zero("BreakFeeAdd"),
-            rewards: bundles_of(package, entry.list("Rewards")),
+            kill_cnt: entry.require_i64("KillCnt")?,
+            fee_add: entry.require_i64("BreakFeeAdd")?,
+            rewards: RewardBundle::from_list(package, rewards)?,
         });
     }
     Ok(out)

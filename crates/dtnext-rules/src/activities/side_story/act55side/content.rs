@@ -125,8 +125,8 @@ fn read_activity(
             slots,
             card_scores,
             advanced_target: row.i64("AdvancedTargetParam")?,
-            base_rewards: RewardBundle::from_list(package, row.list("BaseRewardList")?),
-            advanced_rewards: RewardBundle::from_list(package, row.list("AdvancedRewardList")?),
+            base_rewards: RewardBundle::from_list(package, row.list("BaseRewardList")?).ok()?,
+            advanced_rewards: RewardBundle::from_list(package, row.list("AdvancedRewardList")?).ok()?,
         });
     }
     papers.sort_by(|a, b| (a.sort_id, &a.id).cmp(&(b.sort_id, &b.id)));
@@ -135,8 +135,8 @@ fn read_activity(
         .map(|index| {
             let row = influence.table(index)?;
             Some((
-                row.i64_or_zero("Score"),
-                row.i64_or_zero("Level"),
+                row.i64("Score")?,
+                row.i64("Level")?,
             ))
         })
         .collect::<Option<_>>()?;

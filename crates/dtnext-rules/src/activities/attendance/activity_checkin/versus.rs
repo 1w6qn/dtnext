@@ -20,7 +20,7 @@ pub(super) fn prepare<'a>(
     let Event { package, now, id } = event;
     let (start, end) = checkin_window(package, id, now)?;
     let config = config(package, id)?;
-    let days = config.i64_or_zero("VersusTotalDays");
+    let days = config.require_i64("VersusTotalDays")?;
     let today = game_day_key(now);
     let day = today - game_day_key(start) + 1;
     let mut activity = activity_state(state, FAMILY, id)?;

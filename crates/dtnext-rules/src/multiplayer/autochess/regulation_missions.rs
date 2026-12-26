@@ -23,10 +23,7 @@ fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
         .max_by_key(|row| (row.i64("StartTime"), row.i64("SortId")))?;
     let id = version.str("VersionId")?;
     if !is_regulation_version(id)
-        || package.enum_name(
-            dtnext_data::enums::AUTOCHESS_PERIOD,
-            version.i64_or_zero("PeriodType"),
-        ) != Some("SEASON")
+        || version.enum_name("PeriodType", dtnext_data::enums::AUTOCHESS_PERIOD)? != "SEASON"
     {
         return None;
     }

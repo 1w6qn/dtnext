@@ -22,7 +22,7 @@ struct Capabilities {
 }
 
 impl Capabilities {
-    fn read(state: &mut PlayerState, package: &Package, now: i64) -> Self {
+    fn read(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Self> {
         let mut rooms = BTreeMap::<String, i64>::new();
         for (_, slot) in state.object_rows(&["building", "roomSlots"]).into_iter().flatten() {
             if slot.get_i64("state") != Some(2) { continue; }
@@ -40,7 +40,7 @@ impl Capabilities {
                         package.record(UNIEQUIP_TABLE, "EquipDict", id)) else { continue; };
                     if level < 1 || owned.get_i64("hide") != Some(0) || owned.get_i64("locked") != Some(0)
                         || row.bool("IsSpecialEquip") == Some(true)
-                        || row.i64("Type").and_then(|n| package.enum_name("enum__Torappu_UniEquipType", n))
+                        || row.enum_name("Type", "enum__Torappu_UniEquipType")
                             != Some("ADVANCED")
                     {
                         continue;
@@ -51,7 +51,7 @@ impl Capabilities {
                 if advanced_module && upgraded_module { break; }
             }
         }
-        let hologram = !crate::recal_rune::RecalRuneTables::load(package)
+        let hologram = !crate::recal_rune::RecalRuneTables::load(package)?
             .playable_seasons(state, now).is_empty();
         let stronghold = crate::autochess::AutoChessData::load(package)
             .filter(|data| !data.is_legacy())
@@ -70,7 +70,7 @@ impl Capabilities {
                 earned > 0 && crate::campaign::campaign_max_kills(package, id)
                     .is_ok_and(|cap| cap > 0 && earned >= cap)
             }));
-        Self {
+        Ok(Self {
             hologram,
             stronghold,
             contingency,
@@ -83,7 +83,7 @@ impl Capabilities {
             mainline: stage_cleared(state, "main_01-10"),
             episode_ten: stage_cleared(state, "main_10-01"),
             rooms,
-        }
+        })
     }
 
     fn room(&self, name: &str, level: i64) -> bool {
@@ -239,7 +239,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
 }
 
 pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
-    let capabilities = Capabilities::read(state, package, now);
+    let capabilities = Capabilities::read(state, package, now)?;
     let mut pending = package.keys(story_review::STORY_TABLE, story_review::STORIES_CONTAINER)
         .unwrap_or_default().into_iter().filter(|id| {
             package.record(story_review::STORY_TABLE, story_review::STORIES_CONTAINER, id)

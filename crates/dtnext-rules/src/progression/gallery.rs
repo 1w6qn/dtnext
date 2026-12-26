@@ -61,7 +61,7 @@ fn released(record: Record<'_>, ty: &str, now: i64) -> bool {
         _ => return true,
     };
     // 官方永久/默认素材使用有符号 -1，直接读 FBO，避免 JSON 解码的 u64 误读。
-    record.i64(field).unwrap_or(0) <= now
+    record.i64(field).is_some_and(|start| start <= now)
 }
 
 fn built_in_skin_owned(
@@ -127,7 +127,7 @@ fn validate_sub(record: Record<'_>, ty: &str, sub: i64) -> RuleResult {
             .list("MultiFormList")
             .map(|v| v.len() as i64)
             .unwrap_or(1),
-        "NAME_CARD_SKIN" => record.i64("SkinTmplCnt").unwrap_or(1),
+        "NAME_CARD_SKIN" => record.require_i64("SkinTmplCnt")?,
         _ => 1,
     }
     .max(1);
@@ -338,7 +338,7 @@ pub fn collection_rewards(
     let mission_id = nonempty(mission_id, "missionId")?;
     let collection = meta(package)?.table("ArtGalleryCollectData").or_internal("内容包缺少形艺收藏套组")?;
     let set = collection.dict_record("CollectionSets", set_id).or_bad_request("未知形艺收藏套组")?;
-    RuleError::reject_if(set.i64_or_zero("StartTime") > now, "形艺收藏套组尚未开放")?;
+    RuleError::reject_if(set.require_i64("StartTime")? > now, "形艺收藏套组尚未开放")?;
     // CompleteTime 尚无“领奖截止”的客户端/抓包证据；不据此清除既有领奖资格。
     let mission = set.dict_record("MissionList", mission_id)
         .or_bad_request("该任务不属于请求的形艺收藏套组")?;

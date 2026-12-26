@@ -64,7 +64,7 @@ fn entries(package: &Package) -> Result<Entries> {
     let mut entries = Entries::new();
     for (_, group) in package.indexed_records(REVIEW_TABLE, REVIEW_FIELD) {
         let chapter = group.str("Name");
-        let kind = package.enum_name(REVIEW_KIND, group.i64_or_zero("EntryType"));
+        let kind = group.enum_name("EntryType", REVIEW_KIND);
         for row in group.records("InfoUnlockDatas") {
             let Some(path) = row.str("StoryTxt") else {
                 continue;

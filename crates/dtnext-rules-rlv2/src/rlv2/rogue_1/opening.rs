@@ -51,8 +51,8 @@ pub(in crate::rlv2) fn check_entry(
         "OrdiModeReOpenCoolDown"
     };
     let cooldown = pkg.rogue_root()
-        .and_then(|root| root.table("Constant")?.i64(cooldown_field))
-        .unwrap_or(60);
+        .and_then(|root| root.table("Constant")).or_internal("集成战略常量缺失")?
+        .require_i64(cooldown_field)?;
     let previous = outer["record"]["last"].i64_or_zero();
     RuleError::reject_if(previous > 0 && now < previous.saturating_add(cooldown), "古堡尚在重新开局冷却中")?;
     let id = args.predefined_id.as_deref().unwrap_or_default();

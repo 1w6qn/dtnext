@@ -147,10 +147,9 @@ fn selection_ranks(
         .into_iter()
         .map(|rank| {
             let tier = format!("TIER_{}", rank + 1);
-            let candidates: Vec<_> = string_list(meta["rarityPickCharDict"].get(&tier))
-                .into_iter()
-                .filter(|id| char_rarity(package, id) == Some(rank))
-                .collect();
+            let candidates = meta["rarityPickCharDict"].get(&tier)?.as_array()?.iter()
+                .map(|id| id.as_str().filter(|id| char_rarity(package, id) == Some(rank)).map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
             // 中坚甄选选两个六星、三个五星，定向与归航各选三个。
             let count = if rule == "FESCLASSIC" && rank == SIX_STAR {
                 2
@@ -181,117 +180,140 @@ fn selection_ranks(
 }
 
 impl GachaTables {
-    pub fn native(package: &Package) -> std::sync::Arc<Self> {
-        package.cached_projection(|| Self::load_with_detail(package, None))
+    pub fn native(package: &Package) -> RuleResult<std::sync::Arc<Self>> {
+        package.cached_projection(|| Self::load_with_detail(package, None).map(std::sync::Arc::new))
+            .as_ref().clone()
     }
 
-    pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
-        let root = package.root(GACHA_TABLE);
-        let special_percents = root
-            .into_iter()
-            .flat_map(|root| root.records("SpecialGachaPercentDict"))
-            .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
-            .collect();
-        let standard_price = package
-            .root(GAME_DATA_TABLE)
+    pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> RuleResult<Self> {
+        let root = package.root(GACHA_TABLE).or_internal("内容包缺少寻访表")?;
+        let percents = root.list("SpecialGachaPercentDict").or_internal("缺少定向甄选概率")?;
+        let mut special_percents = HashMap::new();
+        for i in 0..percents.len() {
+            let entry = percents.table(i).or_internal("定向甄选概率记录无效")?;
+            special_percents.insert(entry.require_i64("Key")?, f64::from(entry.require_f32("Value")?));
+        }
+        let standard_price = package.root(GAME_DATA_TABLE)
             .and_then(|row| row.i64("AdvancedGachaCrystalCost"))
-            .filter(|v| *v > 0);
+            .filter(|v| *v > 0).or_internal("标准寻访价格无效")?;
         let mut pools = BTreeMap::new();
         let mut selections = HashMap::new();
-        for (pool_id, rec) in package.records(GACHA_TABLE, "GachaPoolClient") {
-            let rule_type = some_or!(rec.enum_name("GachaRuleType", RULE_TYPE_ENUM), continue);
-            let limit = dynamic_value(&rec, "LimitParam").unwrap_or_default();
-            let linkage = dynamic_value(&rec, "LinkageParam").unwrap_or_default();
-            let meta = dynamic_value(&rec, "DynMeta").unwrap_or_default();
-            if let Some(ranks) = selection_ranks(package, rule_type, &meta, &special_percents) {
-                selections.insert(pool_id.to_owned(), ranks);
+        let records = |field| package.record_entries(GACHA_TABLE, field)
+            .ok_or_else(|| RuleError::internal(format!("缺少寻访索引 {field}")));
+        for (pool_id, rec) in records("GachaPoolClient")? {
+            let rec = rec.or_internal("寻访池记录无效")?;
+            let rule_type = rec.require_enum("GachaRuleType", RULE_TYPE_ENUM)?;
+            let mut pool = PoolInfo {
+                pool_id: pool_id.to_owned(),
+                rule_type: rule_type.to_owned(),
+                price: Some(standard_price),
+                open_time: rec.require_i64("OpenTime")?,
+                end_time: rec.require_i64("EndTime")?,
+                guarantee_five: rec.require_i64("Guarantee5Avail")? != 0,
+                guarantee_five_count: Some(rec.require_i64("Guarantee5Count")?).filter(|n| *n > 0),
+                ..Default::default()
+            };
+            if matches!(rule_type, "DOUBLE" | "CLASSIC_DOUBLE" | "SINGLE") {
+                pool.guarantee_name = rec.require_str("GuaranteeName")?.to_owned();
             }
-            pools.insert(
-                pool_id.to_owned(),
-                PoolInfo {
-                    pool_id: pool_id.to_owned(),
-                    rule_type: rule_type.to_owned(),
-                    price: standard_price,
-                    open_time: rec.i64_or_zero("OpenTime"),
-                    end_time: rec.i64_or_zero("EndTime"),
-                    lmtgsid: rec.str("LMTGSID").unwrap_or_default().to_owned(),
-                    has_free_char: limit["hasFreeChar"].as_bool().unwrap_or_default(),
-                    free_count: limit["freeCount"].i64_or_zero(),
-                    limited_char_id: limit["limitedCharId"].str_or_empty().to_owned(),
-                    linkage_rule_id: rec.str("LinkageRuleId").unwrap_or_default().to_owned(),
-                    guarantee_target_6_count: linkage["guaranteeTarget6Count"].i64_or_zero(),
-                    loop_target_6_count: linkage["loopTarget6Count"].i64_or_zero(),
-                    guarantee_target_6_char: linkage["guaranteeTarget6Char"]
-                        .str_or_empty()
-                        .to_owned(),
-                    main_6_rarity_char_id: meta["main6RarityCharId"].str_or_empty().to_owned(),
-                    sub_6_rarity_char_id: meta["sub6RarityCharId"].str_or_empty().to_owned(),
-                    attain_rare_6_num: meta["attainRare6Num"].i64_or_zero(),
-                    guarantee_name: rec.str("GuaranteeName").unwrap_or_default().to_owned(),
-                    guarantee_five: rec.i64_or_zero("Guarantee5Avail") != 0,
-                    guarantee_five_count: rec.i64("Guarantee5Count").filter(|n| *n > 0),
-                    ..Default::default()
-                },
-            );
+            let dynamic = |field| dynamic_value(&rec, field)
+                .ok_or_else(|| RuleError::internal(format!("寻访池 {pool_id} 缺少有效的 {field}")));
+            match rule_type {
+                "LIMITED" => {
+                    let limit = dynamic("LimitParam")?;
+                    pool.lmtgsid = rec.nonempty_str("LMTGSID").or_internal("限定池缺少兑换货币")?.to_owned();
+                    pool.has_free_char = limit["hasFreeChar"].as_bool().or_internal("限定池赠送标志无效")?;
+                    pool.free_count = limit.field_i64("freeCount").or_internal("限定池赠送门槛无效")?;
+                    pool.limited_char_id = limit.field_str("limitedCharId").or_internal("限定池干员编号无效")?.to_owned();
+                }
+                "LINKAGE" => {
+                    let linkage = dynamic("LinkageParam")?;
+                    pool.linkage_rule_id = rec.nonempty_str("LinkageRuleId").or_internal("联动池缺少规则编号")?.to_owned();
+                    // 循环保底指定目标，早期一次性保底只给出次数。
+                    if linkage.get("loopTarget6Count").is_some() {
+                        pool.loop_target_6_count = linkage.field_i64("loopTarget6Count")
+                            .or_internal("联动池循环保底次数无效")?;
+                        pool.guarantee_target_6_char = linkage.field_str("guaranteeTarget6Char")
+                            .filter(|id| !id.is_empty()).or_internal("联动池循环保底目标无效")?.to_owned();
+                    } else {
+                        pool.guarantee_target_6_count = linkage.field_i64("guaranteeTarget6Count")
+                            .or_internal("联动池保底次数无效")?;
+                    }
+                }
+                "CLASSIC" | "CLASSIC_DOUBLE" => {
+                    let meta = dynamic("DynMeta")?;
+                    pool.main_6_rarity_char_id = meta.field_str("main6RarityCharId")
+                        .or_internal("中坚池主选干员无效")?.to_owned();
+                    pool.sub_6_rarity_char_id = meta.field_str("sub6RarityCharId")
+                        .or_internal("中坚池副选干员无效")?.to_owned();
+                }
+                "ATTAIN" | "CLASSIC_ATTAIN" => {
+                    pool.attain_rare_6_num = dynamic("DynMeta")?.field_i64("attainRare6Num")
+                        .or_internal("跨年寻访保底数无效")?;
+                }
+                rule if selection_container(rule).is_some() => {
+                    let ranks = selection_ranks(package, rule, &dynamic("DynMeta")?, &special_percents)
+                        .or_internal("自选寻访候选干员或概率无效")?;
+                    selections.insert(pool_id.to_owned(), ranks);
+                }
+                _ => {}
+            }
+            pools.insert(pool_id.to_owned(), pool);
         }
-        for (pool_id, rec) in package.records(GACHA_TABLE, "NewbeeGachaPoolClient") {
+        for (pool_id, rec) in records("NewbeeGachaPoolClient")? {
+            let rec = rec.or_internal("新手寻访池记录无效")?;
             pools.insert(
                 pool_id.to_owned(),
                 PoolInfo {
                     pool_id: pool_id.to_owned(),
                     rule_type: "NEWBEE".to_owned(),
-                    price: rec.i64("GachaPrice").filter(|v| *v > 0),
-                    times: rec.i64("GachaTimes").filter(|v| *v > 0),
+                    price: Some(rec.require_i64("GachaPrice")?).filter(|v| *v > 0),
+                    times: Some(rec.require_i64("GachaTimes")?).filter(|v| *v > 0),
                     ..Default::default()
                 },
             );
         }
-        let free = package.records(GACHA_TABLE, "FreeGacha")
-            .map(|(id, rec)| {
-                (
-                    id.to_owned(),
-                    FreeEntry {
-                        open_time: rec.i64_or_zero("OpenTime"),
-                        end_time: rec.i64_or_zero("EndTime"),
-                        count: rec.i64_or_zero("FreeCount"),
-                    },
-                )
-            })
-            .collect();
-        let mut limit_ten: Vec<(String, i64)> = root
-            .into_iter()
-            .flat_map(|root| root.records("LimitTenGachaItem"))
-            .filter_map(|rec| Some((rec.nonempty_str("ItemId")?.to_owned(), rec.i64("EndTime")?)))
-            .collect();
+        let mut free = HashMap::new();
+        for (id, rec) in records("FreeGacha")? {
+            let rec = rec.or_internal("免费寻访记录无效")?;
+            free.insert(id.to_owned(), FreeEntry {
+                open_time: rec.require_i64("OpenTime")?,
+                end_time: rec.require_i64("EndTime")?,
+                count: rec.require_i64("FreeCount")?,
+            });
+        }
+        let tickets = root.list("LimitTenGachaItem").or_internal("缺少限定十连券列表")?;
+        let mut limit_ten = Vec::with_capacity(tickets.len());
+        for i in 0..tickets.len() {
+            let rec = tickets.table(i).or_internal("限定十连券记录无效")?;
+            let id = rec.nonempty_str("ItemId").or_internal("限定十连券编号无效")?;
+            limit_ten.push((id.to_owned(), rec.require_i64("EndTime")?));
+        }
         // 重复 ItemId 沿用原来的末行覆盖；不同券按内容包行序尝试。
         let mut seen = HashSet::new();
         limit_ten.reverse();
         limit_ten.retain(|(id, _)| seen.insert(id.clone()));
         limit_ten.reverse();
-        let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"]
-            .into_iter()
-            .flat_map(|field| package.records(GACHA_TABLE, field))
-            .filter_map(|(id, rec)| {
-                Some((
-                    id.to_owned(),
-                    BoundTicket {
-                        pool_id: rec.nonempty_str("GachaPoolId")?.to_owned(),
-                        end_time: rec.i64("EndTime")?,
-                        ten: rec.bool("IsTen")?,
-                    },
-                ))
-            })
-            .collect();
+        let mut bound_tickets = HashMap::new();
+        for field in ["LinkageGachaItem", "NormalGachaItem"] {
+            for (id, rec) in records(field)? {
+                let rec = rec.or_internal("专用寻访券记录无效")?;
+                let pool = rec.nonempty_str("GachaPoolId").or_internal("专用寻访券缺少对应卡池")?;
+                bound_tickets.insert(id.to_owned(), BoundTicket {
+                    pool_id: pool.to_owned(),
+                    end_time: rec.require_i64("EndTime")?,
+                    ten: rec.require_bool("IsTen")?,
+                });
+            }
+        }
         let mut limited_coin_end = HashMap::new();
         if let Some(root) = package.root(SHOP_CLIENT_TABLE) {
-            for rec in root.records("LimitedShopSchedule") {
-                let (Some(pool), Some(item), Some(end)) = (
-                    rec.str("GachaPoolId"),
-                    rec.str("LMTGSId"),
-                    rec.i64("EndTime"),
-                ) else {
-                    continue;
-                };
+            let schedules = root.list("LimitedShopSchedule").or_internal("缺少限定兑换排期")?;
+            for i in 0..schedules.len() {
+                let rec = schedules.table(i).or_internal("限定兑换排期记录无效")?;
+                let pool = rec.require_str("GachaPoolId")?;
+                let item = rec.require_str("LMTGSId")?;
+                let end = rec.require_i64("EndTime")?;
                 limited_coin_end
                     .entry((pool.to_owned(), item.to_owned()))
                     .and_modify(|previous| {
@@ -423,7 +445,7 @@ impl GachaTables {
             details.insert(id.clone(), detail);
             six_star_rules.insert(id.clone(), rate);
         }
-        Self {
+        Ok(Self {
             pools,
             free,
             limit_ten,
@@ -435,7 +457,7 @@ impl GachaTables {
             details,
             six_star_rules,
             kernel_target_rules,
-        }
+        })
     }
 
     pub fn active_pools(&self, now: i64) -> impl Iterator<Item = &PoolInfo> {

@@ -409,14 +409,18 @@ fn charge(
     currency: &Currency,
     amount: i64,
 ) -> RuleResult<bool> {
-    if amount <= 0 {
+    RuleError::internal_if(amount < 0, "商品价格为负数")?;
+    if amount == 0 {
         return Ok(true);
     }
     let resource = match currency {
         Currency::SocialPoint => Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint),
         Currency::Item { id, ty } => {
-            let resolved = item_type_of(package, id).or_else(|| ty.clone());
-            let ty = resolved.as_deref().unwrap_or("");
+            let resolved = match package {
+                Some(_) => item_type_of(package, id),
+                None => ty.clone(),
+            };
+            let ty = resolved.as_deref().or_internal("商店货币类型无效")?;
             if is_consumable_type(ty) {
                 return charge_consumable(state, now, id, None, amount);
             }
@@ -428,10 +432,6 @@ fn charge(
     }
     resource.debit(state, package.map(|pkg| (pkg, now)), "货币", amount)?;
     Ok(true)
-}
-
-fn field_i64(value: &Value, key: &str) -> Option<i64> {
-    value.get(key).and_then(value_i64)
 }
 
 fn open_good<'a>(table: &'a Value, list: &str, id: &str, now: i64) -> Option<&'a Value> {
@@ -485,8 +485,8 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> RuleResult<bool> {
 // HS 与 CLASSIC 的阶梯编号不同步，月度商品须按显式整月窗口识别。
 fn covers_shop_month(good: &Value, month: i64) -> bool {
     let (Some(start), Some(end)) = (
-        field_i64(good, "goodStartTime"),
-        field_i64(good, "goodEndTime"),
+        good.field_i64("goodStartTime"),
+        good.field_i64("goodEndTime"),
     ) else {
         return false;
     };
@@ -539,7 +539,7 @@ fn reset_voucher_month(
                 if row
                     .field_str("id")
                     .is_some_and(|id| materials.contains(&id))
-                    && field_i64(row, "count").is_some_and(|count| count > 0)
+                    && row.field_i64("count").is_some_and(|count| count > 0)
                 {
                     row["count"] = json!(0);
                     changed = true;
@@ -679,22 +679,21 @@ fn buy_store_good(
             return Ok(BuyOutcome::rejected());
         }
     }
-    let price = field_i64(good, "price");
+    let price = || good.field_i64("price").or_internal("商品缺少价格");
     let (currency, price) = match kind {
-        High | Classic => (voucher_currency(kind), price.or_internal("商品缺少价格")?),
-        Low => (Currency::item("4005", Some("LGG_SHD")), price.unwrap_or(0)),
-        Extra => (Currency::item("4006", Some("MATERIAL")), price.unwrap_or(0)),
-        Epgs => (Currency::item("EPGS_COIN", None), price.unwrap_or(0)),
-        Rep => (Currency::item("REP_COIN", None), price.unwrap_or(0)),
-        Social => (Currency::SocialPoint, price.unwrap_or(0)),
+        High | Classic => (voucher_currency(kind), price()?),
+        Low => (Currency::item("4005", Some("LGG_SHD")), price()?),
+        Extra => (Currency::item("4006", Some("MATERIAL")), price()?),
+        Epgs => (Currency::item("EPGS_COIN", Some("EPGS_COIN")), price()?),
+        Rep => (Currency::item("REP_COIN", Some("REP_COIN")), price()?),
+        Social => (Currency::SocialPoint, price()?),
         Lmtgs => {
             let price = &good["price"];
-            let Some(id) = price.field_str("id") else {
-                return Ok(BuyOutcome::rejected());
-            };
+            let id = price.field_str("id").or_internal("限定商店缺少货币 ID")?;
+            let ty = price.field_str("type").or_internal("限定商店缺少货币类型")?;
             (
-                Currency::item(id, price.field_str("type")),
-                field_i64(price, "count").unwrap_or(0),
+                Currency::item(id, Some(ty)),
+                price.field_i64("count").or_internal("限定商店缺少价格")?,
             )
         }
         _ => {
@@ -732,7 +731,7 @@ fn buy_store_good(
         count,
         price,
         currency,
-        avail: field_i64(good, "availCount").unwrap_or(-1),
+        avail: good.field_i64("availCount").or_internal("商品缺少限购数量")?,
         delivery,
     }.settle(state, package, now)
 }
@@ -829,7 +828,7 @@ impl<'a> Delivery<'a> {
         Some(Self {
             id: item.field_str("id")?,
             ty: item.field_str("type")?,
-            quantity: field_i64(item, "count").unwrap_or(1).max(0),
+            quantity: item.field_i64("count").filter(|count| *count > 0)?,
             voucher: None,
         })
     }
@@ -1007,7 +1006,7 @@ fn buy_progress_tier(
     if bought_times > 0 {
         return Ok(BuyOutcome::rejected());
     }
-    let price = field_i64(tier, "price").or_internal("阶梯商品缺少价格")?;
+    let price = tier.field_i64("price").or_internal("阶梯商品缺少价格")?;
     let currency = voucher_currency(kind);
     atomic_purchase(state, |candidate| {
         if !charge(candidate, package, now, &currency, price)? {
@@ -1019,18 +1018,14 @@ fn buy_progress_tier(
             json!({ "order": order, "count": bought_times + 1 })
         };
         set_store_entry(candidate, &["shop", store, "progressInfo"], progress_good_id, next)?;
-        let outcome = if delivery.quantity > 0 {
-            grant_single_shop_reward(
-                candidate,
-                package,
-                None,
-                now,
-                RewardBundle::new(delivery.id, delivery.quantity, delivery.ty),
-                false,
-            )?
-        } else {
-            BuyOutcome::accepted(Vec::new())
-        };
+        let outcome = grant_single_shop_reward(
+            candidate,
+            package,
+            None,
+            now,
+            RewardBundle::new(delivery.id, delivery.quantity, delivery.ty),
+            false,
+        )?;
         if shared.is_some() {
             crate::crisis::shop::refresh_contracts(candidate, package)?;
         }

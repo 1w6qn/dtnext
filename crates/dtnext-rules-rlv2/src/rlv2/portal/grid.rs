@@ -922,10 +922,10 @@ fn plan_vehicle(
         .get(inst_id).or_bad_request("当前载具已不在零件箱中")?;
     let definition = item.field_str("id")
         .and_then(|id| scrap::move_definition(pkg, id)).or_bad_request("当前加工品不能用于移动")?;
-    let count = definition.i64_or_zero("Count");
+    let count = definition.require_i64("Count")?;
     let used = item.field_i64("useCnt")
         .filter(|used| (0..count).contains(used)).or_bad_request("当前加工品没有可用次数")?;
-    let cost = definition.i64_or_zero("Step");
+    let cost = definition.require_i64("Step")?;
     RuleError::internal_if(cost < 0, "加工品行动力配置无效")?;
     // 2.7.91 的该效果只配置 LAST_CHANCE；先算实际成本，再校验行动力。
     let cost =
@@ -934,17 +934,22 @@ fn plan_vehicle(
         } else {
             cost
         };
-    let range_type = definition.i64_or_zero("RangeType");
+    let range_type = definition.require_enum("RangeType", "enum__Torappu_RoguelikeMoveScrapRangeType")?;
     let offsets = match range_type {
-        0 => {
+        "RANGE" => {
             let module = scrap::module_definition(pkg).or_internal("零件模块配置缺失")?;
             let grids = definition
                 .str("Range")
                 .and_then(|id| module.dict_record("MoveScrapRangeData", id))
                 .and_then(|range| range.list("Grids")).or_internal("加工品移动范围配置无效")?;
-            Some(grids)
+            let mut offsets = BTreeSet::new();
+            for i in 0..grids.len() {
+                let grid = grids.table(i).or_internal("加工品移动范围坐标无效")?;
+                offsets.insert((grid.require_i64("Col")?, grid.require_i64("Row")?));
+            }
+            offsets
         }
-        1 | 2 => None, // FULL_MAP / FULL_ROW_COL
+        "FULL_MAP" | "FULL_ROW_COL" => BTreeSet::new(),
         _ => return Err(RuleError::internal("未知加工品移动范围")),
     };
     let filters = definition.list("Node").or_internal("加工品落点类型配置缺失")?;
@@ -973,17 +978,12 @@ fn plan_vehicle(
         let col = node["pos"]["x"].as_i64().expect("validated node position") - origin_x;
         let row = node["pos"]["y"].as_i64().expect("validated node position") - origin_y;
         match range_type {
-            1 => true,
-            2 => row == 0 || col == 0,
-            _ => offsets.is_some_and(|grids| {
-                grids.records().any(|grid| {
-                    grid.i64_or_zero("Col") == col
-                        && grid.i64_or_zero("Row") == row
-                })
-            }),
+            "FULL_MAP" => true,
+            "FULL_ROW_COL" => row == 0 || col == 0,
+            _ => offsets.contains(&(col, row)),
         }
     };
-    let random = definition.bool("IsRandomMove") == Some(true);
+    let random = definition.require_bool("IsRandomMove")?;
     let destination = if random {
         let mut candidates = map_nodes
             .iter()

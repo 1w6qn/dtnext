@@ -8,7 +8,7 @@ fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
     info
         .array_items()
         .filter(|row| row.field_str("id") == Some(good_id))
-        .filter_map(|row| field_i64(row, "count"))
+        .filter_map(|row| row.field_i64("count"))
         .fold(0, i64::max)
 }
 
@@ -18,7 +18,7 @@ pub(in crate::economy) fn gp_purchase_limit_reached(
     good_id: &str,
     pack: &Value,
 ) -> bool {
-    field_i64(pack, "availCount")
+    pack.field_i64("availCount")
         .is_some_and(|limit| limit > 0 && gp_purchase_count(state, sub, good_id) >= limit)
 }
 
@@ -58,15 +58,16 @@ pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<Re
             item.field_str("id").filter(|id| !id.is_empty()),
             return Vec::new()
         );
-        let count = field_i64(item, "count").unwrap_or(0);
-        let ty = item
-            .field_str("type")
-            .map(str::to_string)
-            .or_else(|| item_type_of(package, id))
-            .unwrap_or_default();
-        if count <= 0 || ty.is_empty() {
+        let Some(count) = item.field_i64("count").filter(|&count| count > 0) else {
             return Vec::new();
-        }
+        };
+        let ty = match item.get("type") {
+            Some(value) => value.as_str().map(str::to_owned),
+            None => item_type_of(package, id),
+        };
+        let Some(ty) = ty.filter(|ty| !ty.is_empty()) else {
+            return Vec::new();
+        };
         out.push(RewardBundle::new(id, count, ty));
     }
     out
@@ -78,7 +79,7 @@ pub(in crate::economy) fn gp_ticket_price(package: &Package, ticket_id: &str) ->
     if record.enum_name("ItemType", ITEM_TYPE_ENUM) != Some(GP_TICKET_TYPE) {
         return None;
     }
-    let usage = record.str("Usage").unwrap_or("");
+    let usage = record.str("Usage")?;
     let mut digits = String::new();
     let mut seen = false;
     for ch in usage.chars() {
@@ -133,16 +134,13 @@ pub(in crate::economy) fn buy_cash_good(
         });
     let good = some_or!(good, return Ok(BuyOutcome::rejected()));
     // 历史订单可能引用加载时已剔除的测试礼包，发货前复核。
-    if !crate::shop::cash_good_sellable(good) {
+    let Some((diamonds, plus, double_count)) = crate::shop::cash_good_amounts(good) else {
         return Ok(BuyOutcome::rejected());
-    }
+    };
     let raw_id = some_or!(good.field_str("goodId"), return Ok(BuyOutcome::rejected()));
     let canonical = strip_revision_suffix(raw_id);
     let mut history = PurchaseHistory::load(state, "CASH");
     let first_purchase = !history.contains_direct(canonical);
-    let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
-    let plus = field_i64(good, "plusNum").unwrap_or(0);
-    let double_count = field_i64(good, "doubleCount").unwrap_or(0);
     // PRTS 源石交易所的 doubleCount 已含首充赠送量，不能再加 plusNum。
     let amount = if first_purchase && double_count > 0 {
         double_count
@@ -187,7 +185,7 @@ pub(in crate::economy) fn diamond_level_gp_price(pack: &Value, sub: &str) -> Opt
 
 pub(in crate::economy) fn is_free_gp(pack: &Value) -> bool {
     pack.field_i64("price") == Some(0)
-        && field_i64(pack, "availCount").is_some_and(|count| count > 0)
+        && pack.field_i64("availCount").is_some_and(|count| count > 0)
 }
 
 #[derive(Clone, Copy)]
@@ -307,7 +305,7 @@ pub(in crate::economy) fn buy_gp_good(
         return Ok(BuyOutcome::accepted(items));
     }
     if let Some((pkg, id)) = ticket {
-        let Some(price) = field_i64(pack, "price") else {
+        let Some(price) = pack.field_i64("price") else {
             return Ok(BuyOutcome::rejected());
         };
         if gp_ticket_price(pkg, id) != Some(price) || !accepts_ticket(pack, id, price) {
@@ -322,7 +320,7 @@ pub(in crate::economy) fn buy_gp_good(
         return Ok(BuyOutcome::rejected());
     }
     // Payment eligibility is settled above; item lifetime depends on the verified SKU, not the payment method.
-    let avail = field_i64(pack, "availCount").unwrap_or(0);
+    let avail = pack.field_i64("availCount").or_internal("礼包缺少限购数量")?;
     let gift = Some(good_id);
     let settle = |candidate: &mut PlayerState| {
         let debit = match ticket {

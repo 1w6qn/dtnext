@@ -83,8 +83,8 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
 
 fn in_window(row: Option<Record<'_>>, now: i64) -> bool {
     row.is_none_or(|row| {
-        now >= row.i64_or_zero("StartTs")
-            && row.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
+        row.i64("StartTs").zip(row.i64("EndTs"))
+            .is_some_and(|(start, end)| now >= start && (end <= 0 || now <= end))
     })
 }
 
@@ -170,8 +170,8 @@ fn formation_size(
     let size = super::squad_size(state, package, squad, assist, [
         "逐影编队包含未拥有的干员", "逐影编队包含重复干员", "逐影编队干员形态未解锁",
     ])?;
-    let minimum = config.i64("FormationLeastNum").unwrap_or(1);
-    let maximum = config.i64_or_zero("FormationMostNum");
+    let minimum = config.require_i64("FormationLeastNum")?;
+    let maximum = config.require_i64("FormationMostNum")?;
     RuleError::reject_if(!(minimum..=maximum).contains(&(size as i64)), "逐影编队人数不符")?;
     Ok(size)
 }
@@ -266,24 +266,24 @@ fn settle_points(
     previous: i64,
 ) -> RuleResult<i64> {
     let drop = some_or!(activity.detail.dict_record("StageDropDataMap", stage_id), return Ok(0));
-    let drop_count = |field| drop.i64(field).unwrap_or(0).max(0);
-    let mut points = drop_count("RetryCount");
+    let mut points = drop.require_i64("RetryCount")?.max(0);
     if previous < 2 {
-        points += drop_count("FirstCount");
+        points += drop.require_i64("FirstCount")?.max(0);
     }
     if rank >= 3 {
-        points += drop_count("CompleteCount");
+        points += drop.require_i64("CompleteCount")?.max(0);
         if previous < 3 {
-            points += drop_count("OnceCompleteCount");
+            points += drop.require_i64("OnceCompleteCount")?.max(0);
         }
     }
     let path = ["activity", TYPE, activity.id, "milestone", "point"];
     let current = state.get_i64_or_zero(&path).max(0);
     let cap = activity
         .detail.records("MilestoneList")
-        .filter_map(|row| row.i64("TokenNum"))
-        .max()
-        .unwrap_or(0);
+        .try_fold(None, |cap, row| -> RuleResult<_> {
+            Ok(cap.max(Some(row.require_i64("TokenNum")?)))
+        })?
+        .or_internal("逐影之礼缺少里程碑档位")?;
     let granted = points.min(cap.saturating_sub(current).max(0));
     if granted > 0 {
         state.set_i64(&path, current + granted)?;
@@ -421,19 +421,16 @@ pub fn claim(
         .find(|a| a.id == id && a.schedule.rewarding(now))
         .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
-    let mut available: Vec<_> = activity
-        .detail.records("MilestoneList")
-        .filter_map(|row| {
-            let key = row.str("MilestoneId")?;
-            let needed = row.i64("TokenNum")?;
-            let avail_time = row.i64("AvailTime").unwrap_or(activity.schedule.start);
-            (needed > 0
-                && needed <= point
-                && now >= avail_time
-                && milestone_id.is_none_or(|id| id == key))
-            .then(|| (row.i64_or_zero("OrderId"), key, row.table("Reward")))
-        })
-        .collect();
+    let mut available = Vec::new();
+    for row in activity.detail.records("MilestoneList") {
+        let key = row.require_str("MilestoneId")?;
+        if milestone_id.is_none_or(|id| id == key)
+            && (1..=point).contains(&row.require_i64("TokenNum")?)
+            && now >= row.require_i64("AvailTime")?
+        {
+            available.push((row.require_i64("OrderId")?, key, row.table("Reward")));
+        }
+    }
     RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "逐影之礼奖励尚未达成")?;
     available.sort_by_key(|(order, id, _)| (*order, *id));
     let path = ["activity", TYPE, id, "milestone", "got"];
@@ -448,7 +445,7 @@ pub fn claim(
             continue;
         }
         let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
-        let bundle = RewardBundle::from_record(package, reward);
+        let bundle = RewardBundle::from_record(package, reward)?;
         RuleError::internal_if(bundle.id.is_empty() || bundle.count <= 0, "逐影之礼奖励配置无效")?;
         bundles.push(bundle);
         got.push(json!(key));

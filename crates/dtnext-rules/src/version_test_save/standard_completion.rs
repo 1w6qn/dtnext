@@ -116,15 +116,14 @@ fn settle_welcome_check_in(state: &mut PlayerState, package: &Package, now: i64)
         .max(game_day_key(registered));
     let unlock_start = package
         .record("stage_table", "StageValidInfo", v3::UNLOCK_STAGE)
-        .and_then(|row| row.i64("StartTs"))
-        .unwrap_or(0);
+        .map(|row| row.require_i64("StartTs"))
+        .transpose()?;
     for key in first..=day {
         let time = if key == day {
             now
         } else {
             game_day_start_from_key(key)
-                .max(unlock_start)
-                .max(registered)
+                .max(unlock_start.map_or(registered, |start| registered.max(start)))
         };
         if time > now
             || game_day_key(time) != key
@@ -217,7 +216,7 @@ fn settle_standard_missions(
         if !changed {
             for weekly in [false, true] {
                 let period = RewardPeriod::current(package, now, weekly);
-                for (_, tier) in period_rewards_for_group(package, weekly, &period.group, now) {
+                for (_, tier) in period_rewards_for_group(package, weekly, &period.group, now)? {
                     let claimed = [
                         "mission",
                         "missionRewards",
@@ -362,7 +361,7 @@ fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, no
     let max_minutes = pool
         .table("RecruitConstants")
         .and_then(|constants| constants.i64("MaxRecruitTime"))
-        .unwrap_or(0);
+        .or_internal("公开招募时长上限缺失")?;
     let Some(duration) = pool.list("RecruitTimeTable").and_then(|times| {
         times
             .records()

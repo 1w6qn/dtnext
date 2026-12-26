@@ -150,15 +150,12 @@ pub fn compile(package: &Package) -> Option<Config> {
                     order: spread.i64("SortId")?,
                     stage: spread.nonempty_str("UnlockStageId").map(str::to_owned),
                     previous: spread.nonempty_str("UnlockSpreadId").map(str::to_owned),
-                    rewards: spread
-                        .list("Rewards")
-                        .map(|list| RewardBundle::from_list(package, list))
-                        .unwrap_or_default(),
+                    rewards: RewardBundle::from_list(package, spread.table_list_or_empty("Rewards")?).ok()?,
                 },
             ))
         })
         .collect::<Option<_>>()?;
-    let final_reward = RewardBundle::from_record(package, constants.table("FinalReward")?);
+    let final_reward = RewardBundle::from_record(package, constants.table("FinalReward")?).ok()?;
     let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
     if cards.is_empty()
         || !spreads.values().any(|spread| !spread.repeatable)

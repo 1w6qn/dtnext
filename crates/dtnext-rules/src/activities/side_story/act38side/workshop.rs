@@ -85,7 +85,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult<
         state.set_value(&["firework", "plate", "slots"], json!([]))?;
     }
     for plate in plates.records().filter_map(|entry| entry.table("Value")) {
-        if !plate.bool("IsCraft").unwrap_or(false) || !unlocked(state, plate) {
+        if !plate.require_bool("IsCraft")? || !unlocked(state, plate) {
             continue;
         }
         if let Some(id) = plate.str("PlateId") {
@@ -111,7 +111,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult<
                     unlocks.animals.push(id.to_owned());
                 }
             }
-            let candidate = (animal.i64("SortId").unwrap_or(i64::MAX), id);
+            let candidate = (animal.require_i64("SortId")?, id);
             if default_animal.is_none_or(|current| candidate < current) {
                 default_animal = Some(candidate);
             }
@@ -141,16 +141,13 @@ pub fn apply(state: &mut PlayerState, package: &Package, now: i64, action: Actio
             let plates = definitions(config, "PlateData")?;
             let mut seen = HashSet::new();
             for slot in slots {
-                let valid = plates.records()
+                let plate = plates.records()
                     .find(|row| row.str("Key") == Some(slot.id.as_str()))
                     .and_then(|entry| entry.table("Value"))
-                    .filter(|row| row.bool("IsCraft").unwrap_or(false))
-                    .filter(|&row| {
-                        unlocked(state, row)
-                            || state.contains(&["firework", "plate", "unlock", &slot.id])
-                    })
-                    .and_then(|row| row.list("PlateContents"))
-                    .is_some_and(|contents| {
+                    .or_bad_request("烟花样片不存在")?;
+                let valid = plate.require_bool("IsCraft")?
+                    && (unlocked(state, plate) || state.contains(&["firework", "plate", "unlock", &slot.id]))
+                    && plate.list("PlateContents").is_some_and(|contents| {
                         usize::try_from(slot.idx).is_ok_and(|idx| idx < contents.len())
                     });
                 RuleError::reject_if(!valid, "样片尚未解锁或旋转角度无效")?;

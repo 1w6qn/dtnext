@@ -7,10 +7,8 @@ const RANK_SIZE: usize = 20;
 
 fn stage_rewards(package: &Package, stage: &str) -> RuleResult<Vec<RewardBundle>> {
     let record = dict(fun_data(package)?, "Stages", stage).or_internal("愚人节关卡定义缺失")?;
-    Ok(record
-        .list("StageDropInfo")
-        .map(|list| RewardBundle::from_list(package, list))
-        .unwrap_or_default())
+    let list = record.table_list_or_empty("StageDropInfo").or_internal("愚人节关卡掉落列表无效")?;
+    RewardBundle::from_list(package, list)
 }
 
 pub(super) fn finish(

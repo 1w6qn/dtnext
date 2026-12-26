@@ -134,7 +134,7 @@ pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
             })
         }
     }
-    let fi = crate::load_furniture_index(pkg);
+    let fi = crate::load_furniture_index(pkg)?;
     if let Some(rows) = t.furni["goods"].as_array_mut() {
         rows.retain(|r| r.field_str("furniId").is_some_and(|id| fi.contains(id)))
     }
@@ -188,8 +188,7 @@ pub(super) fn low(pattern: &Value, now: i64) -> Value {
         else {
             continue;
         };
-        let slot = q["slotId"].i64_or_zero();
-        if slot <= 0 {
+        if q.field_i64("slotId").is_none_or(|n| n <= 0) {
             continue;
         }
         let Some(serial) = q
@@ -327,8 +326,8 @@ fn red(t: &ShopTables, pkg: &Package) -> Value {
 pub(super) fn native_offers(
     t: &ShopTables,
     pkg: &Package,
-) -> Option<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
-    let shop = pkg.root(SHOP_TABLE)?;
+) -> RuleResult<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
+    let shop = pkg.root(SHOP_TABLE).or_internal("缺少原包商店表")?;
     let mut skins = BTreeMap::new();
     let mut gifts = BTreeMap::new();
     let mut pieces = BTreeMap::new();
@@ -350,13 +349,15 @@ pub(super) fn native_offers(
         let Some(name) = display.nonempty_str("SkinName") else {
             continue;
         };
-        let first = display.i64_or_zero("GetTime");
+        let first = display.require_i64("GetTime")?;
+        let sort = display.require_i64("SortId")?;
+        let char_id = raw.require_str("CharId")?;
         for &[start, end, price] in windows {
             if start <= 0 || end != -1 && end < start || price < 0 || first > start {
                 continue;
             }
-            let mut row = json!({"goodId":format!("SS_{id}"),"skinId":id,"charId":raw.str("CharId"),"skinName":name,
-                "price":price,"originPrice":price,"discount":0,"slotId":display.i64_or_zero("SortId"),"startDateTime":start,
+            let mut row = json!({"goodId":format!("SS_{id}"),"skinId":id,"charId":char_id,"skinName":name,
+                "price":price,"originPrice":price,"discount":0,"slotId":sort,"startDateTime":start,
                 "endDateTime":end,"currencyUnit":"DIAMOND","desc1":null,"desc2":null});
             if first == start {
                 let desc = format!("购买首次发售时装【{name}】获得");
@@ -375,30 +376,31 @@ pub(super) fn native_offers(
             skins.insert((id.to_owned(), start), row);
         }
     }
-    for tag in shop.records("RecommendList") {
-        let Some((s, e)) = tag
-            .i64("StartDatetime")
-            .zip(tag.i64("EndDatetime"))
-            .filter(|(s, e)| *s > 0 && *s < *e)
-        else {
+    let recommendations = shop.list("RecommendList").or_internal("缺少商店推荐列表")?;
+    for i in 0..recommendations.len() {
+        let tag = recommendations.table(i).or_internal("商店推荐记录无效")?;
+        let s = tag.require_i64("StartDatetime")?;
+        let e = tag.require_i64("EndDatetime")?;
+        if s <= 0 || e <= s {
             continue;
-        };
+        }
+        let order = tag.require_i64("OrderNum")?;
         let tmpl = tag.table("TemplateParam");
         for rec in tag.records("GroupList").flat_map(|g| g.records("DataList")) {
             let Some(id) = rec.nonempty_str("Param1") else {
                 continue;
             };
-            match rec.i64("Cmd") {
-                Some(3) => {
+            match rec.require_enum("Cmd", "enum__Torappu_ShopRouteTarget")? {
+                "SKINSHOP" => {
                     if let Some(row) = rec
                         .nonempty_str("SkinId")
                         .and_then(|skin| skins.get_mut(&(skin.to_owned(), s)))
                     {
                         row["goodId"] = json!(id);
-                        row["slotId"] = json!(tag.i64_or_zero("OrderNum"));
+                        row["slotId"] = json!(order);
                     }
                 }
-                Some(2) => {
+                "GIFTPACKAGE" => {
                     let Some(terms) = t.exchange_facts["giftContents"]
                         .get(id)
                         .and_then(Value::as_object)
@@ -430,10 +432,10 @@ pub(super) fn native_offers(
                         continue;
                     };
                     gifts.insert(id.to_owned(),json!({"goodId":id,"giftPackageId":def.str("GiftPackageId"),"displayName":def.str("DisplayName"),
-                    "priority":tag.i64_or_zero("OrderNum"),"availCount":limit,"currencyUnit":"CASH","currencyAvailableList":["CASH"],"price":price,"originPrice":price,
-                    "discount":0,"items":items,"specialItemInfos":{},"tab":[],"startDateTime":param.i64("ShowStartTs"),"endDateTime":param.i64("ShowEndTs")}));
+                    "priority":order,"availCount":limit,"currencyUnit":"CASH","currencyAvailableList":["CASH"],"price":price,"originPrice":price,
+                    "discount":0,"items":items,"specialItemInfos":{},"tab":[],"startDateTime":param.require_i64("ShowStartTs")?,"endDateTime":param.require_i64("ShowEndTs")?}));
                 }
-                Some(8) => {
+                "FURNSHOP" => {
                     let Some((b, param)) = b.zip(tmpl.and_then(|p| p.table("NormalFurnParam")))
                     else {
                         continue;
@@ -448,25 +450,18 @@ pub(super) fn native_offers(
                     let mut members = Vec::new();
                     let mut event = Vec::new();
                     let mut decor = 0;
-                    let Some(ids) = theme.list("Furnitures") else {
-                        continue;
-                    };
+                    let ids = theme.list("Furnitures").or_internal("家具主题缺少成员列表")?;
                     let mut complete = true;
                     for i in 0..ids.len() {
-                        let Some(fid) = ids.str(i) else { continue };
-                        let Some(m) = b.dict_record("Furnitures", fid) else {
-                            complete = false;
-                            break;
-                        };
-                        let group = m
-                            .nonempty_str("GroupId")
-                            .and_then(|id| b.dict_record("Groups", id));
-                        let section = group.and_then(|g| g.str("Name"));
-                        let seq = group.and_then(|g| g.i64("SortId")).unwrap_or(0);
-                        let quantity = m.i64_or_zero("Quantity").max(1);
-                        decor += m.i64_or_zero("Comfort") * quantity;
-                        if m.nonempty_str("ObtainApproach")
-                            .is_some_and(|a| a.contains("家具商店"))
+                        let fid = ids.str(i).or_internal("主题家具编号无效")?;
+                        let m = b.dict_record("Furnitures", fid).or_internal("主题家具缺少对应配置")?;
+                        let group = b.dict_record("Groups", m.require_str("GroupId")?)
+                            .or_internal("主题家具缺少对应套件")?;
+                        let section = group.require_str("Name")?;
+                        let seq = group.require_i64("SortId")?;
+                        let quantity = m.i64("Quantity").filter(|n| *n > 0).or_internal("主题家具件数无效")?;
+                        decor += m.require_i64("Comfort")? * quantity;
+                        if m.require_str("ObtainApproach")?.contains("家具商店")
                         {
                             let quote = &t.exchange_facts["furniturePrices"][fid];
                             let archived =
@@ -482,7 +477,7 @@ pub(super) fn native_offers(
                             };
                             let gid = format!("{id}_{fid}_{s}");
                             goods.push(json!({"goodId":gid,"furniId":fid,"shopDisplay":1,"displayName":m.str("Name"),"priceCoin":coin,"priceDia":dia,
-                            "discount":0,"originPriceCoin":coin,"originPriceDia":dia,"saleBegin":s,"end":e,"count":if m.i64_or_zero("IsOnly")>0{quantity}else{-1},"sequence":seq}));
+                            "discount":0,"originPriceCoin":coin,"originPriceDia":dia,"saleBegin":s,"end":e,"count":if m.require_i64("IsOnly")?>0{quantity}else{-1},"sequence":seq}));
                             members.push(
                                 json!({"goodId":gid,"count":quantity,"set":section,"sequence":seq}),
                             );
@@ -492,29 +487,28 @@ pub(super) fn native_offers(
                     }
                     if !complete
                         || members.is_empty()
-                        || members.len() != param.i64_or_zero("Count") as usize
+                        || members.len() != param.require_i64("Count")? as usize
                     {
                         continue;
                     }
-                    if let Some(gs) = theme.list("Groups") {
-                        for i in 0..gs.len() {
-                            if let Some(g) = gs.str(i).and_then(|id| b.dict_record("Groups", id)) {
-                                decor += g.i64_or_zero("Comfort");
-                            }
-                        }
+                    let gs = theme.list("Groups").or_internal("家具主题缺少套件列表")?;
+                    for i in 0..gs.len() {
+                        let group = gs.str(i).and_then(|id| b.dict_record("Groups", id))
+                            .or_internal("家具主题套件无效")?;
+                        decor += group.require_i64("Comfort")?;
                     }
                     for g in goods {
                         pieces.insert(g["goodId"].str_or_empty().to_owned(), g);
                     }
                     sets.insert((id.to_owned(),s),json!({"packageId":id,"icon":format!("icon_furngroup_{id}"),"name":theme.str("Name"),
-                   "description":theme.str("Desc"),"sequence":tag.i64_or_zero("OrderNum"),"saleBegin":s,"saleEnd":e,"decoration":decor,
+                   "description":theme.str("Desc"),"sequence":order,"saleBegin":s,"saleEnd":e,"decoration":decor,
                    "goodList":members,"eventGoodList":event,"imageList":[]}));
                 }
                 _ => {}
             }
         }
     }
-    Some((
+    Ok((
         skins.into_values().collect(),
         gifts.into_values().collect(),
         pieces.into_values().collect(),
@@ -522,9 +516,7 @@ pub(super) fn native_offers(
     ))
 }
 fn add_native_offers(t: &mut ShopTables, pkg: &Package) -> RuleResult {
-    let Some((skins, gifts, pieces, sets)) = native_offers(t, pkg) else {
-        return Ok(());
-    };
+    let (skins, gifts, pieces, sets) = native_offers(t, pkg)?;
     fn merge(table: &mut Value, field: &str, rows: Vec<Value>, key: &str) {
         if !table[field].is_array() {
             table[field] = json!([])
@@ -630,11 +622,11 @@ impl ShopTables {
         let (y, m, start, end) = month(now);
         let index = y * 12 + m;
         if kind == ShopListKind::Extra {
-            if let Some(old) = table["goodList"]
+            if let Some((old, anchor)) = table["goodList"]
                 .array_items()
                 .find(|r| r["item"]["id"] == "mod_unlock_token")
+                .and_then(|old| Some((old, old.field_i64("goodEndTime")?)))
             {
-                let anchor = old["goodEndTime"].i64_or_zero();
                 let (by, bm, _, _) = month(anchor);
                 let n = 22 + index - by * 12 - bm;
                 if n > 0 && !rows.iter().any(|r| r["item"]["id"] == "mod_unlock_token") {
@@ -844,8 +836,8 @@ impl ShopTables {
         });
         rows.sort_by_key(|r| {
             (
-                r["priority"].i64_or_zero(),
-                r["number"].i64_or_zero(),
+                r.field_i64("priority"),
+                r.field_i64("number"),
                 r["goodId"].str_or_empty().to_owned(),
             )
         });

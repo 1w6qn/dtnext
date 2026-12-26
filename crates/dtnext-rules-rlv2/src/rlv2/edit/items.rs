@@ -192,8 +192,8 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
                 let player = current["player"].take();
                 rogue_4_relics::project_layers(pkg, &detail, &mut current, &player);
                 current["player"] = player;
-                rogue_4_mechanics::refresh_fragment_weights(pkg, &mut current);
-                rogue_4_mechanics::update_troop_weights(state, pkg, &mut current);
+                rogue_4_mechanics::refresh_fragment_weights(pkg, &mut current)?;
+                rogue_4_mechanics::update_troop_weights(state, pkg, &mut current)?;
                 rogue_4_refresh::refresh_projection(state, pkg, &mut current);
                 state.save_present(&current, &["module", "map"])?;
             }

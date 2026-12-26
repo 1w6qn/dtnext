@@ -191,30 +191,30 @@ pub mod credit_shop {
         unlock: i64,
     }
 
-    fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
-        let package = some_or!(package, return Vec::new());
+    fn contract_tiers(package: &Package, now: i64) -> Option<Vec<ContractTier>> {
         let mut rows = Vec::new();
-        for (group, record) in package.records(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD) {
-            let started = record.i64_or_zero("StartDateTime");
+        for (group, record) in package.record_entries(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD)? {
+            let record = record?;
+            let started = record.i64("StartDateTime")?;
             if started > now {
                 continue;
             }
-            for entry in record.records("CharDict") {
-                let char_id = some_or!(entry.nonempty_str("CharId"), continue);
-                let sort_id = some_or!(entry.i64("SortId"), continue);
+            let entries = record.list("CharDict")?;
+            for i in 0..entries.len() {
+                let entry = entries.table(i)?;
                 rows.push((
                     started,
-                    sort_id,
+                    entry.i64("SortId")?,
                     ContractTier {
                         group: group.to_owned(),
-                        char_id: char_id.to_string(),
-                        unlock: entry.i64_or_zero("UnlockNum"),
+                        char_id: entry.nonempty_str("CharId")?.to_string(),
+                        unlock: entry.i64("UnlockNum")?,
                     },
                 ));
             }
         }
         rows.sort_by(|a, b| (a.0, &a.2.group, a.1).cmp(&(b.0, &b.2.group, b.1)));
-        rows.into_iter().map(|(_, _, tier)| tier).collect()
+        Some(rows.into_iter().map(|(_, _, tier)| tier).collect())
     }
 
     fn char_purchase(state: &mut PlayerState) -> Map<String, Value> {
@@ -279,7 +279,7 @@ pub mod credit_shop {
                 }
             }
         }
-        let tiers = contract_tiers(Some(package), now);
+        let tiers = contract_tiers(package, now).ok_or("信用合同分组或解锁条件无效。")?;
         let next = contract_progress(&tiers, &opening);
         let group = next
             .or_else(|| tiers.last())
@@ -342,7 +342,8 @@ pub mod credit_shop {
                 fields.remove("allow99");
             }
             row["discount"] = json!(off as f64 / 100.0);
-            row["price"] = json!(row["originPrice"].i64_or_zero() * (100 - off) / 100);
+            let price = row["originPrice"].as_i64().ok_or("信用商品原价无效。")?;
+            row["price"] = json!(price * (100 - off) / 100);
             selected.push((off, row));
         }
         selected.sort_by_key(|(off, _)| std::cmp::Reverse(*off));

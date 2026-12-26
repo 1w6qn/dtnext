@@ -421,8 +421,8 @@ pub fn apply_exchange(
             "CreatureData",
             creature.template_id,
         )
-        .and_then(|row| row.bool("UpWeightTagIsShow"))
-        .unwrap_or_default();
+        .or_internal("交易奇象缺少物种配置")?
+        .require_bool("UpWeightTagIsShow")?;
     let mut change = delete_creatures(&mut dex, &json!({"uniqueIds": [args["outgoing"]]}))?;
     dex.sequence = dex
         .sequence
@@ -693,8 +693,8 @@ fn item_effect(content: &Content<'_>, id: i64) -> RuleResult<Option<Effect>> {
     };
     for pair in row.records("Blackboard") {
         match pair.str("Key") {
-            Some("count") => effect.uses = pair.f32("Value").unwrap_or_default() as i64,
-            Some("trait_mask") => effect.trait_mask = pair.f32("Value").unwrap_or_default() as u32,
+            Some("count") => effect.uses = pair.require_f32("Value")? as i64,
+            Some("trait_mask") => effect.trait_mask = pair.require_f32("Value")? as u32,
             Some("id") => match pair.str("ValueStr") {
                 Some("pool_item_2") => effect.rarity = Some(1),
                 Some("pool_item_3") => effect.rarity = Some(2),
@@ -812,7 +812,7 @@ fn create_encounter(
         .collect();
     let mut pool = Vec::new();
     for (&template_id, row) in &definitions {
-        let level = row.i64_or_zero("Rarity");
+        let level = row.require_i64("Rarity")?;
         if !(1..=3).contains(&level)
             || (level == 3 && map_id != PROTECTED_MAP && rarity != Some(3) && !alter_only)
             || rarity.is_some_and(|rarity| rarity != level)
@@ -826,7 +826,7 @@ fn create_encounter(
         pool.push((
             template_id,
             level,
-            now >= super::PHASE_TWO && row.bool("UpWeightTagIsShow").unwrap_or_default(),
+            now >= super::PHASE_TWO && row.require_bool("UpWeightTagIsShow")?,
         ));
     }
     if pool.is_empty() {
@@ -1044,7 +1044,7 @@ fn start_pheromone_capture(
     let row = int_value(content.module, "CreatureData", template_id)
         .or_internal("信息素奇象生物缺少内容包定义")?;
     let persona = pheromone.persona;
-    let rarity = row.i64_or_zero("Rarity");
+    let rarity = row.require_i64("Rarity")?;
     Ok(Encounter {
         map_id: pheromone.map_id,
         area_id: None,
@@ -1066,7 +1066,7 @@ fn start_pheromone_capture(
             alter_of: values(content.module, "CreatureData")
                 .find(|base| base.i64("AlterNumId") == Some(template_id))
                 .and_then(|base| base.i64("CreatureNumId")),
-            active: now >= super::PHASE_TWO && row.bool("UpWeightTagIsShow").unwrap_or_default(),
+            active: now >= super::PHASE_TWO && row.require_bool("UpWeightTagIsShow")?,
             personas: BTreeSet::from([persona]),
         }],
         uses_lure: false,

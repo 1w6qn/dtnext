@@ -4,7 +4,6 @@ use dtnext_data::List;
 use crate::activity::stage_state;
 use crate::stage::required_state;
 use crate::favor::FAVOR_TABLE;
-use crate::reward::ITEM_TYPE_ENUM;
 
 mod profile;
 pub use profile::{char_row, clear_skill_training, ProfileRef, ProfileRow, ProfileSlot, SkillEdit};
@@ -31,7 +30,6 @@ pub fn character_rarity(record: &Record<'_>) -> Option<i64> {
 
 pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
     record.i64("MaxPotentialLevel")
-        .or_else(|| i64::try_from(record.list("PotentialRanks")?.len()).ok())
         .filter(|n| *n >= 0)
 }
 
@@ -223,13 +221,12 @@ pub fn template_unlocked(
     template_id: &str,
 ) -> bool {
     let record = some_or!(package.record(CHAR_PATCH_TABLE, "UnlockConds", template_id), return true);
-    let list = some_or!(record.list("Conds"), return true);
-    for cond in list.records() {
-        let stage_id = some_or!(cond.nonempty_str("StageId"), continue);
-        let raw = cond.i64_or_zero("CompleteState");
-        if required_state(package, raw)
-            .is_some_and(|need| need > 0 && stage_state(state, stage_id) < need)
-        {
+    let Some(list) = record.table_list_or_empty("Conds") else { return false };
+    for index in 0..list.len() {
+        let Some(cond) = list.table(index) else { return false };
+        let Some(stage_id) = cond.nonempty_str("StageId") else { return false };
+        let Some(need) = required_state(package, &cond) else { return false };
+        if need > 0 && stage_state(state, stage_id) < need {
             return false;
         }
     }
@@ -243,21 +240,14 @@ pub struct CharCostItem {
     pub count: i64,
 }
 
-pub fn cost_items<'a>(
-    package: &'a Package,
-    list: List<'a>,
-) -> impl Iterator<Item = CharCostItem> + 'a {
-    list.records().filter_map(move |item| {
-        let count = item.i64_or_zero("Count");
-        (count > 0).then(|| CharCostItem {
-            id: item.str("Id").unwrap_or_default().to_owned(),
-            ty: package
-                .enum_name(ITEM_TYPE_ENUM, item.i64_or_zero("Type"))
-                .unwrap_or("MATERIAL")
-                .to_owned(),
-            count,
-        })
-    })
+pub fn cost_items(package: &Package, list: List<'_>) -> RuleResult<Vec<CharCostItem>> {
+    RewardBundle::try_from_list(package, list)
+        .map_err(|error| RuleError::internal(format!("干员消耗条目无效 {error:?}")))
+        .map(|items| items.into_iter().map(|item| CharCostItem {
+            id: item.id,
+            ty: item.item_type,
+            count: item.count,
+        }).collect())
 }
 
 pub fn set_char_value(

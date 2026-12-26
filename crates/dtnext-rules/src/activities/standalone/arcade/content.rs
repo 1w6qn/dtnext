@@ -1,7 +1,6 @@
 use crate::activities::shared::content::Schedule;
 use crate::activities::shared::milestone::Milestone;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::item_type_name;
 use std::collections::BTreeMap;
 use crate::activities::shared::tables::dictionary;
 
@@ -164,13 +163,7 @@ fn read_activity(package: &Package, schedule: Schedule, data: Record<'_>) -> Opt
     let mut milestones: Vec<_> = (0..list.len())
         .map(|index| {
             let row = list.table(index)?;
-            let bundle = row.table("Reward")?;
-            let id = bundle.str("Id")?.to_owned();
-            let count = bundle.i64("Count")?;
-            if id.is_empty() || count <= 0 {
-                return None;
-            }
-            let reward = RewardBundle::new(id, count, item_type_name(package, bundle.i64("Type")?));
+            let reward = RewardBundle::try_from_record(package, row.table("Reward")?, |id| !id.is_empty()).ok()?;
             Some(Milestone {
                 id: row.str("MileStoneId")?.to_owned(),
                 points: row.i64("NeedPointCnt")?,

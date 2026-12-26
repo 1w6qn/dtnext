@@ -41,12 +41,12 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
     dorms.sort_unstable();
     if dorms.is_empty() { return Err(missing("no completed dormitories")); }
 
-    let index=load_furniture_index(package);
+    let index = load_furniture_index(package)?;
     let mut candidates=Vec::new();
     for i in 0..themes.len() {
         let Some((id, theme))=themes.table(i).and_then(|kv|Some((kv.str("Key")?,kv.table("Value")?))) else { continue };
         if theme.i64("EnableRoomType").is_none_or(|mask|mask&room_type==0) { continue; }
-        let Some((solution,counts))=native_layout(package,&theme,&defs,room_type) else { continue; };
+        let Some((solution,counts))=native_layout(&theme,&defs,room_type) else { continue; };
         let value=counts.iter().fold(index.room_group_comfort(&counts), |value,(item,copies)|
             value.saturating_add(index.comfort(item).saturating_mul((*copies).min(duplicate))));
         if dorms.iter().all(|(_,cap)|value>=*cap) { candidates.push((id,solution,counts)); }
@@ -75,7 +75,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
 }
 
 fn native_layout(
-    package: &Package, theme: &Record<'_>, defs: &BTreeMap<&str,Record<'_>>, room_type: i64,
+    theme: &Record<'_>, defs: &BTreeMap<&str,Record<'_>>, room_type: i64,
 ) -> Option<(Value,BTreeMap<String,i64>)> {
     let items=theme.list("QuickSetup")?;
     let mut wall=None;
@@ -89,7 +89,7 @@ fn native_layout(
         let def=defs.get(id)?;
         if def.i64("EnableRoomType").is_some_and(|mask|mask>0 && mask&room_type==0) { return None; }
         *counts.entry(id.to_owned()).or_default()+=1;
-        let kind=package.enum_name(FURNITURE_TYPE,def.i64_or_zero("Type"))?;
+        let kind = def.enum_name("Type", FURNITURE_TYPE)?;
         match kind {
             "WALLPAPER" if wall.is_none() => wall=Some(id),
             "FLOOR" if floor.is_none() => floor=Some(id),
@@ -97,8 +97,8 @@ fn native_layout(
             kind => {
                 // PC 2.8.01 直接取 Pos0 为 x、Pos1 为 y、Dir 为朝向。FlatBuffers 省略零值。
                 let piece=json!({"id":id,"coordinate":{
-                    "x":item.i64("Pos0").unwrap_or(0),"y":item.i64("Pos1").unwrap_or(0),
-                    "dir":item.i64("Dir").unwrap_or(0)}});
+                    "x":item.i64("Pos0")?,"y":item.i64("Pos1")?,
+                    "dir":item.i64("Dir")?}});
                 if kind=="CARPET" { carpet.push(piece); } else { other.push(piece); }
             }
         }

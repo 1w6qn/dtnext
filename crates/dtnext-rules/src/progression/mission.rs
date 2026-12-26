@@ -165,8 +165,8 @@ pub mod cross_app_share {
             row.str("ShareMissionId") != Some(mission_id),
             "分享任务配置主键不一致",
         )?;
-        let start = row.i64_or_zero("StartTime");
-        let end = row.i64_or_zero("EndTime");
+        let start = row.require_i64("StartTime")?;
+        let end = row.require_i64("EndTime")?;
         RuleError::reject_if(
             now < start || (end >= 0 && now > end),
             "分享任务不在开放时间内",
@@ -177,7 +177,7 @@ pub mod cross_app_share {
         {
             return Err(RuleError::internal("分享任务包含未支持的条件"));
         }
-        let limit = row.i64_or_zero("LimitCount");
+        let limit = row.require_i64("LimitCount")?;
         RuleError::internal_if(limit < 0, "分享任务次数上限无效")?;
 
         let count_path = ["share", "shareMissions", mission_id, "counter"];

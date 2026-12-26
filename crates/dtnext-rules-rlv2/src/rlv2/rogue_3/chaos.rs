@@ -19,7 +19,7 @@ fn chaos_ranges(pkg:&Package, chaos:&Record<'_>, mode:&str, grade:i64, predefine
         .is_some_and(|r| dtnext_data::record::strings(r.list("ChallengeConditionDes"))
             .any(|line|line.contains("坍缩范式初始较难获得，但后续非常容易加深")));
     let threshold = difficulty_effects::at(pkg,THEME,mode,grade).count("chaos.deepen");
-    let choices: Vec<Vec<_>> = chaos.records("LevelInfoDict").filter_map(|entry| {
+    let choices: Vec<Vec<_>> = chaos.records("LevelInfoDict").map(|entry| {
         let mut rows = entry.list("Value")?.records().map(|row| {
             let bounds = row.table("Value")?;
             Some((row.i64("Key")?, bounds.i64("ChaosLevelBeginNum")?, bounds.i64("ChaosLevelEndNum")?))
@@ -27,11 +27,11 @@ fn chaos_ranges(pkg:&Package, chaos:&Record<'_>, mode:&str, grade:i64, predefine
         rows.sort_unstable_by_key(|row|row.0);
         (rows.first().is_some_and(|r|r.0==0 && r.1==0) && rows.iter().all(|r|r.2>r.1)
             && rows.windows(2).all(|r|r[1].0==r[0].0+1 && r[1].1==r[0].2)).then_some(rows)
-    }).collect();
+    }).collect::<Option<Vec<_>>>()?;
     let baseline = choices.iter().filter(|x|choices.iter().all(|y|x[0].2<=y[0].2))
         .filter(|x|choices.iter().filter(|y|x[0].2==y[0].2).all(|y|
             x.len()==y.len() && x.iter().zip(y).all(|(a,b)|a.2>=b.2)));
-    let unique = |mut list:Vec<Vec<(i64,i64,i64)>>| (list.len()==1).then(||list.pop().unwrap());
+    let unique = |mut list: Vec<Vec<(i64, i64, i64)>>| if list.len() == 1 { list.pop() } else { None };
     let base = unique(baseline.cloned().collect())?;
     if unusual {
         return unique(choices.into_iter().filter(|y|y.len()==base.len() && y[0].2>base[0].2
@@ -54,19 +54,22 @@ struct Paradigm<'a> {
     previous: Option<&'a str>,
 }
 
-fn paradigms<'a>(chaos: &Record<'a>) -> Vec<Paradigm<'a>> {
-    let rows = some_or!(chaos.list("ChaosDatas"), return Vec::new());
-    (0..rows.len())
-        .filter_map(|i| {
-            let entry = rows.table(i)?;
-            let row = entry.table("Value")?;
-            Some(Paradigm {
-                id: entry.str("Key")?,
-                next: row.nonempty_str("NextChaosId"),
-                previous: row.nonempty_str("PrevChaosId"),
-            })
+fn max_chaos_slots(chaos: &Record<'_>) -> RuleResult<usize> {
+    let slots = chaos.table("ModuleConsts").or_internal("缺少坍缩模块常量")?.require_i64("MaxChaosSlot")?;
+    usize::try_from(slots).map_err(|_| RuleError::internal("坍缩槽位上限无效"))
+}
+
+fn paradigms<'a>(chaos: &Record<'a>) -> RuleResult<Vec<Paradigm<'a>>> {
+    let rows = chaos.list("ChaosDatas").or_internal("缺少坍缩范式配置")?;
+    (0..rows.len()).map(|i| {
+        let entry = rows.table(i).or_internal("坍缩范式配置无效")?;
+        let row = entry.table("Value").or_internal("缺少坍缩范式内容")?;
+        Ok(Paradigm {
+            id: entry.require_str("Key")?,
+            next: row.nonempty_str("NextChaosId"),
+            previous: row.nonempty_str("PrevChaosId"),
         })
-        .collect()
+    }).collect()
 }
 
 fn rng_for(current: &Value, salt: &str) -> SeededRng {
@@ -121,19 +124,19 @@ impl ChoiceDequantization {
     pub(in crate::rlv2) fn finish(
         mut self, state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value,
         paid: bool, collapse_growth_already_rewarded: bool,
-    ) {
+    ) -> RuleResult {
         let before_bonus = current["module"]["chaos"]["value"].i64_or_zero();
         let grew_during_choice = before_bonus > self.before_value;
         if (!paid && !grew_during_choice) || before_bonus == i64::MAX
             || !rng_chance(&mut self.rng, self.chance)
         {
-            return;
+            return Ok(());
         }
         let prior_delta = grew_during_choice.then(|| current["module"]["chaos"]["deltaChaos"].clone());
-        change(current, pkg, self.extra);
+        change(current, pkg, self.extra)?;
         let after = current["module"]["chaos"]["value"].i64_or_zero();
         if after <= before_bonus {
-            return;
+            return Ok(());
         }
         if let Some(prior) = prior_delta {
             // The client receives one option result, so retain any paradigms
@@ -148,6 +151,7 @@ impl ChoiceDequantization {
         if !collapse_growth_already_rewarded {
             growth_reward(state, pkg, current, player, before_bonus);
         }
+        Ok(())
     }
 }
 
@@ -188,17 +192,15 @@ fn next_paradigm<'a>(
         .copied()
 }
 
-pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
-    let data = some_or!(chaos_data(pkg), return);
+pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
+    let data = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
     let mode = current["game"]["mode"].str_or_empty();
-    let ranges = some_or!(chaos_ranges(pkg,&data, mode, grade(current), current["game"]["predefined"].as_str()), return);
-    let slots = data
-        .table("ModuleConsts")
-        .and_then(|c| c.i64("MaxChaosSlot"))
-        .unwrap_or(4);
-    let data = paradigms(&data);
+    let ranges = chaos_ranges(pkg, &data, mode, grade(current), current["game"]["predefined"].as_str())
+        .or_internal("坍缩等级配置无效")?;
+    let slots = max_chaos_slots(&data)?;
+    let data = paradigms(&data)?;
     let mut rng = rng_for(current, &format!("chaos|{delta}"));
-    let chaos = some_or!(current.pointer_mut("/module/chaos").filter(|c| c.is_object()), return);
+    let chaos = current.pointer_mut("/module/chaos").filter(|c| c.is_object()).or_internal("缺少本局坍缩状态")?;
     let before = chaos["value"].i64_or_zero().max(0);
     let value = before.saturating_add(delta).max(0);
     let previous_level = chaos["level"].i64_or_zero()
@@ -208,7 +210,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
         .rev()
         .find(|row| value >= row.1)
         .copied()
-        .unwrap_or(ranges[0]);
+        .or_internal("坍缩区间缺失")?;
     let mut list: Vec<_> = chaos["chaosList"].array_items()
         .filter_map(Value::as_str)
         .map(str::to_owned)
@@ -216,7 +218,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     let mut predict = chaos["predict"].str_or_empty().to_owned();
     let mut changed = Vec::new();
     for _ in previous_level..level {
-        let (index, id) = some_or!(next_paradigm(&data, &list, slots as usize, &predict, &mut rng), break);
+        let (index, id) = some_or!(next_paradigm(&data, &list, slots, &predict, &mut rng), break);
         match index {
             Some(index) => list[index] = id.to_owned(),
             None => list.push(id.to_owned()),
@@ -262,6 +264,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     chaos["curMaxValue"] = json!(end);
     chaos["chaosList"] = json!(list);
     chaos["predict"] = json!(predict);
+    Ok(())
 }
 
 pub(in crate::rlv2) fn growth_reward(
@@ -281,10 +284,11 @@ pub(in crate::rlv2) fn growth_reward(
     }
 }
 
-pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) {
-    let chaos = some_or!(chaos_data(pkg), return);
+pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
+    let chaos = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
     let mode = current["game"]["mode"].str_or_empty();
-    let ranges = some_or!(chaos_ranges(pkg,&chaos, mode, grade(current), current["game"]["predefined"].as_str()), return);
+    let ranges = chaos_ranges(pkg, &chaos, mode, grade(current), current["game"]["predefined"].as_str())
+        .or_internal("坍缩等级配置无效")?;
     let chaos = &current["module"]["chaos"];
     let level = chaos["level"].i64_or_zero();
     let value = chaos["value"].i64_or_zero();
@@ -294,8 +298,9 @@ pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i
     if target != level {
         let (_, start, end) = ranges[target as usize];
         let new_value = if delta > 0 { start } else { end - 1 };
-        change(current, pkg, new_value.saturating_sub(value));
+        change(current, pkg, new_value.saturating_sub(value))?;
     }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn record_changes(
@@ -386,14 +391,16 @@ fn has_paradigm(current: &Value, id: &str) -> bool {
 
 fn totem_options(pkg: &Package) -> Option<Vec<&str>> {
     let data = pkg.rogue_module(THEME)?.table("TotemBuff")?.list("TotemBuffDatas")?;
-    Some((0..data.len())
-        .filter_map(|i| {
-            let entry = data.table(i)?;
-            let id = entry.str("Key")?;
-            let row = entry.table("Value")?;
-            (row.i64_or_zero("Color") > 0 && !id.contains("_boss")).then_some(id)
-        })
-        .collect())
+    let mut options = Vec::new();
+    for i in 0..data.len() {
+        let entry = data.table(i)?;
+        let id = entry.nonempty_str("Key")?;
+        let row = entry.table("Value")?;
+        if row.enum_value("Color")? > 0 && !id.contains("_boss") {
+            options.push(id);
+        }
+    }
+    Some(options)
 }
 
 pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) -> Option<String> {
@@ -429,9 +436,9 @@ pub(in crate::rlv2) fn take_prediction(current: &mut Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64) {
+pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64) -> RuleResult {
     if current["game"]["theme"].as_str() != Some(THEME) || !(1..=7).contains(&zone) {
-        return;
+        return Ok(());
     }
     let buffs = difficulty_effects::current(pkg, current);
     let destination = format!("zone_{zone}");
@@ -447,10 +454,10 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     } else {
         0
     };
-    change(current, pkg, added);
+    change(current, pkg, added)?;
     match rogue_3_modes::investigation(current) {
         Some(11) => change_vision(current, pkg, -2),
-        Some(13) if zone == 1 => change(current, pkg, 12),
+        Some(13) if zone == 1 => change(current, pkg, 12)?,
         _ => {}
     }
     let view = View::new(THEME).with_package(pkg).with_current(current);
@@ -463,20 +470,18 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         current["module"]["chaos"]["predict"] = json!("");
         current["module"]["totem"]["predictTotemId"] =
             json!(random_totem(current, pkg, &format!("predict|{zone}")).unwrap_or_default());
-    } else if let Some(data) = chaos_data(pkg) {
-        let slots = data
-            .table("ModuleConsts")
-            .and_then(|c| c.i64("MaxChaosSlot"))
-            .unwrap_or(4);
+    } else {
+        let data = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
+        let slots = max_chaos_slots(&data)?;
         let list: Vec<_> = current["module"]["chaos"]["chaosList"].array_items()
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
         let old = current["module"]["chaos"]["predict"].str_or_empty();
         let next = next_paradigm(
-            &paradigms(&data),
+            &paradigms(&data)?,
             &list,
-            slots as usize,
+            slots,
             old,
             &mut rng_for(current, &format!("predict|{zone}")),
         )
@@ -485,6 +490,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         current["module"]["chaos"]["predict"] = json!(next);
         current["module"]["totem"]["predictTotemId"] = Value::Null;
     }
+    Ok(())
 }
 
 fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
@@ -494,15 +500,16 @@ fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
         .sum()
 }
 
-pub(in crate::rlv2) fn battle_result(current: &mut Value, pkg: &Package, perfect: bool) {
+pub(in crate::rlv2) fn battle_result(current: &mut Value, pkg: &Package, perfect: bool) -> RuleResult {
     let extra = difficulty_effects::current(pkg, current).count("chaos.imperfect");
     let delta = if perfect {
         -count_buff(pkg, current, "gain_on_perfect")
     } else {
         1 + extra + count_buff(pkg, current, "cost_on_imperfect")
     };
-    change(current, pkg, delta);
+    change(current, pkg, delta)?;
     current["module"]["chaos"]["lastBattleGain"] = json!(delta.max(0));
+    Ok(())
 }
 
 pub(in crate::rlv2) fn battle_node(
@@ -745,7 +752,7 @@ pub(in crate::rlv2) fn node_rewards(
     let vision = exploration::vision_value(&current["module"]);
     let direction = current["player"]["cursor"]["position"]["x"].as_i64()
         .map(|old| if old == x { "VERTICAL" } else { "HORIZONTAL" });
-    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type).unwrap_or_default();
+    let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     let mut grants = Vec::new();
     if node_type == EV_PORTAL && rogue_3_modes::investigation(current) == Some(4) {
         grants.push(("rogue_3_vision".to_owned(), 1));
@@ -767,7 +774,7 @@ pub(in crate::rlv2) fn node_rewards(
                 grants.extend(move_reward(pkg, current, &buff, &salt));
             }
         } else if buff.text("node").is_some_and(|types| types.split(',').any(|ty| {
-            ty == node || (ty == "NOBAT" && node_type != 0 && node_type & (7 | EV_BATTLE_SHOP | 134_217_728) == 0)
+            Some(ty) == node || (ty == "NOBAT" && node_type != 0 && node_type & (7 | EV_BATTLE_SHOP | 134_217_728) == 0)
         })) {
             if let (Some(id), Some(count)) = (buff.text("id"), buff.num("count")) {
                 grants.push((id, count as i64));

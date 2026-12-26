@@ -19,7 +19,7 @@ mod material_vouchers {
 
     use dtnext_data::Package;
 
-    use super::{item_type_name, real_type, VoucherItem, ITEMS_CONTAINER, ITEM_TABLE};
+    use super::{item_type_name, VoucherItem, ITEMS_CONTAINER, ITEM_TABLE};
     use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
     pub(super) struct MaterialVoucherPools {
@@ -27,39 +27,35 @@ mod material_vouchers {
     }
 
     impl MaterialVoucherPools {
-        pub(super) fn compile(package: &Package) -> Self {
+        pub(super) fn compile(package: &Package) -> Option<Self> {
             let mut candidates: HashMap<String, Vec<(i64, VoucherItem)>> = HashMap::new();
             let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
             for (item_id, row) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
                 let Some(relations) = row.list("VoucherRelateList") else {
                     continue;
                 };
-                let Some(reward_type) = real_type(package, item_id) else {
-                    continue;
-                };
+                let reward_type = row.enum_name("ItemType", ITEM_TYPE_ENUM)?;
+                let sort_id = row.i64("SortId")?;
                 for relation in relations.records() {
-                    let Some(voucher_id) = relation.str("VoucherId") else {
-                        continue;
-                    };
+                    let voucher_id = relation.nonempty_str("VoucherId")?;
                     // VoucherItemType describes the source voucher, not the reward.
-                    let Some(expected_type) = item_type_name(package, voucher_id) else {
-                        continue;
-                    };
-                    if relation.enum_name("VoucherItemType", ITEM_TYPE_ENUM)
-                        != Some(expected_type.as_str())
-                        || !seen
-                            .entry(voucher_id.to_owned())
-                            .or_default()
-                            .insert(item_id.to_owned())
+                    let expected_type = item_type_name(package, voucher_id)?;
+                    if relation.enum_name("VoucherItemType", ITEM_TYPE_ENUM)? != expected_type {
+                        return None;
+                    }
+                    if !seen
+                        .entry(voucher_id.to_owned())
+                        .or_default()
+                        .insert(item_id.to_owned())
                     {
                         continue;
                     }
                     candidates.entry(voucher_id.to_owned()).or_default().push((
-                        row.i64("SortId").unwrap_or(i64::MAX),
+                        sort_id,
                         VoucherItem {
                             id: item_id.to_owned(),
                             count: 1,
-                            ty: reward_type.clone(),
+                            ty: reward_type.to_owned(),
                         },
                     ));
                 }
@@ -71,7 +67,7 @@ mod material_vouchers {
                     (id, items.into_iter().map(|(_, item)| item).collect())
                 })
                 .collect();
-            Self { pools }
+            Some(Self { pools })
         }
 
         pub(super) fn items(&self, voucher_id: &str) -> &[VoucherItem] {
@@ -291,11 +287,9 @@ fn redeem_voucher<T>(
     })
 }
 
-fn material_pool(package: &Package, voucher_id: &str) -> Vec<VoucherItem> {
-    package
-        .cached_projection(|| material_vouchers::MaterialVoucherPools::compile(package))
-        .items(voucher_id)
-        .to_vec()
+fn material_pool(package: &Package, voucher_id: &str) -> Option<Vec<VoucherItem>> {
+    let pools = package.cached_projection(|| material_vouchers::MaterialVoucherPools::compile(package));
+    Some(pools.as_ref().as_ref()?.items(voucher_id).to_vec())
 }
 
 // CharVoucherItems 仅含 Id 和 DisplayType，自选范围优先取 VoucherRelateList。
@@ -412,11 +406,11 @@ fn pick_info(
     } else {
         // VoucherRelateList proves membership, not quantity. These two closed
         // original descriptions explicitly grant one piece or one portion.
-        let usage = item.str("Usage").unwrap_or_default();
+        let usage = item.str("Usage")?;
         let unit = usage.ends_with("一块。")
             || usage.contains("凭此券可领取一份")
             || usage.contains("凭此券可限时领取一份");
-        let mut items = material_pool(package, id);
+        let mut items = material_pool(package, id)?;
         let quantity = supply_choice_unit(id, ty);
         if let Some(quantity) = quantity {
             for item in &mut items {
@@ -535,9 +529,11 @@ pub fn material_info_json_with_table(
         info.clone()
     } else {
         let rolls = observed_material_pool(package, id)?;
-        let pool:Vec<_>=rolls.items.iter().map(|(entry,_)| json!({"itemId":entry.id,"itemType":entry.ty,
-            "itemNum":entry.count,"groupId":"1","sortId":package.record(ITEM_TABLE, ITEMS_CONTAINER, &entry.id)
-                .and_then(|r|r.i64("SortId")).unwrap_or(0)})).collect();
+        let pool = rolls.items.iter().map(|(entry, _)| {
+            let sort = package.record(ITEM_TABLE, ITEMS_CONTAINER, &entry.id)?.i64("SortId")?;
+            Some(json!({"itemId":entry.id,"itemType":entry.ty,"itemNum":entry.count,
+                "groupId":"1","sortId":sort}))
+        }).collect::<Option<Vec<_>>>()?;
         json!({"voucherId":id,"pickNum":1,"pool":pool})
     };
     for row in info.get_mut("pool")?.as_array_mut()? {

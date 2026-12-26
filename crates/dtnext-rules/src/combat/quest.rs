@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
-use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome};
+use dtnext_rules_core::item::item_type_name;
 use dtnext_rules_core::squad::{parse_slots, slots_json};
-use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_state::DungeonStageField;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -132,42 +133,6 @@ pub fn unlock_hide_stage(
     })
 }
 
-fn item_table_type(package: &Package, item_id: &str) -> Option<String> {
-    let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
-    let raw = record.i64("ItemType")?;
-    package.enum_name(ITEM_TYPE_ENUM, raw).map(str::to_string)
-}
-
-fn bundle_from_record(package: &Package, record: &Record) -> Option<RewardBundle> {
-    let id = record.str("Id").unwrap_or("").to_string();
-    if id.is_empty() {
-        return None;
-    }
-    let count = record.i64("Count").unwrap_or(1).max(1);
-    let item_type = item_table_type(package, &id).or_else(|| {
-        record
-            .i64("Type")
-            .and_then(|raw| package.enum_name(ITEM_TYPE_ENUM, raw))
-            .map(str::to_string)
-    })?;
-    Some(RewardBundle::new(id, count, item_type))
-}
-
-/// 主线记录奖励须完整解析；空展示档位不发奖，坏奖励不允许部分领取后写标记。
-fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<Vec<RewardBundle>> {
-    let list = some_or!(list, return Some(Vec::new()));
-    let mut out = Vec::new();
-    for index in 0..list.len() {
-        let record = list.table(index)?;
-        if record.i64_or_zero("Count") <= 0 {
-            return None;
-        }
-        out.push(bundle_from_record(package, &record)?);
-    }
-    Some(out)
-}
-
-
 fn normalize_bundle(
     package: Option<&Package>,
     item: &Value,
@@ -186,7 +151,7 @@ fn normalize_bundle(
     };
     let item_type = match declared {
         Some(text) => text,
-        None => item_table_type(package?, &id)?,
+        None => item_type_name(package?, &id)?,
     };
     Some(RewardBundle::new(id, count, item_type))
 }
@@ -340,23 +305,8 @@ pub fn cow_level_reward(
     let extra_info = some_or!(record.list("S_extraInfo"), return Ok(Vec::new()));
     let first = some_or!(extra_info.table(0), return Ok(Vec::new()));
     let reward_list = some_or!(first.list("Rewards"), return Ok(Vec::new()));
-    let mut rewards = Vec::with_capacity(reward_list.len());
-    for index in 0..reward_list.len() {
-        let bundle = some_or!(reward_list.table(index), return Ok(Vec::new()));
-        let id = bundle.str("Id").unwrap_or("").to_string();
-        if id.is_empty() {
-            return Ok(Vec::new());
-        }
-        let Some(item_type) = item_table_type(package, &id) else {
-            tracing::warn!(stage_id, item = %id, "cow level reward item is missing from ItemTable; skipped");
-            return Ok(Vec::new());
-        };
-        let count = bundle.i64_or_zero("Count");
-        if count <= 0 {
-            return Ok(Vec::new());
-        }
-        rewards.push(RewardBundle::new(id, count, item_type));
-    }
+    let rewards = RewardBundle::try_from_list(package, reward_list)
+        .map_err(|_| RuleError::internal("隐藏关奖励无效"))?;
     if rewards.is_empty() {
         return Ok(Vec::new());
     }
@@ -482,10 +432,9 @@ pub fn mainline_record_rewards(
                     resolvable = false;
                     break;
                 }
-                let Some(entry_rewards) = bundles_of(package, entry.list("RecordReward")) else {
-                    resolvable = false;
-                    break;
-                };
+                let list = entry.table_list_or_empty("RecordReward").or_internal("主线记录奖励列表无效")?;
+                let entry_rewards = RewardBundle::try_from_list(package, list)
+                    .map_err(|_| RuleError::internal("主线记录奖励无效"))?;
                 rewards.extend(entry_rewards);
             }
             if !resolvable {

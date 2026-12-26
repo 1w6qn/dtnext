@@ -74,9 +74,8 @@ pub mod battle {
         match fog_config(package, base) {
             Some((_, row)) => {
                 state.contains(&["dungeon", "stages", base])
-                    || row.str("UnlockItemId").is_some_and(|key| {
-                        state.inventory_count(key) >= row.i64("UnlockItemNum").unwrap_or(1)
-                    })
+                    || row.str("UnlockItemId").zip(row.i64("UnlockItemNum"))
+                        .is_some_and(|(key, count)| state.inventory_count(key) >= count)
             }
             None => true,
         }
@@ -276,7 +275,7 @@ pub mod content {
             .map(|index| {
                 let parse = || {
                     let row = rows.table(index)?;
-                    let reward = RewardBundle::from_record(package, row.table("Item")?);
+                    let reward = RewardBundle::from_record(package, row.table("Item")?).ok()?;
                     Some(Milestone {
                         id: row.str("MileStoneId")?,
                         order: row.i64("OrderId")?,
@@ -301,7 +300,7 @@ pub mod content {
         Some(
             match (
                 edition,
-                row.i64_or_zero("Rarity"),
+                row.i64("Rarity")?,
                 row.str("Id")?,
             ) {
                 (ORIGINAL, 1, _) => 20,
@@ -323,7 +322,7 @@ pub mod content {
                 if item.str("Id") != Some(item_id) || item.i64("Count")? < count {
                     return None;
                 }
-                let mut reward = RewardBundle::from_record(package, entry.table("ReplicateTokenItem")?);
+                let mut reward = RewardBundle::from_record(package, entry.table("ReplicateTokenItem")?).ok()?;
                 if reward.id != "REP_COIN" || reward.item_type != "REP_COIN" || reward.count <= 0 {
                     return None;
                 }

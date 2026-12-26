@@ -98,8 +98,8 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
             Some((
                 key.to_owned(),
                 Choice {
-                    trust: value.i64_or_zero("TrustValue"),
-                    attention: value.i64_or_zero("AttentionValue"),
+                    trust: value.i64("TrustValue")?,
+                    attention: value.i64("AttentionValue")?,
                     patience: positive(value, "PatienceValue")?,
                 },
             ))
@@ -229,7 +229,7 @@ fn categories(list: List<'_>) -> Option<(Vec<String>, Vec<String>)> {
         if value.str("Id") != Some(id) {
             return None;
         }
-        let category = if value.bool("IsSp").unwrap_or_default() {
+        let category = if value.bool("IsSp")? {
             &mut special
         } else {
             &mut regular

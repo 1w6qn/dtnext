@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use super::{battle, economy, flag, list, number, Context};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -52,7 +53,7 @@ const READING_ARCHIVE: i64 = 3;
 const ARCHIVE_COOLDOWN: i64 = 30;
 
 pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
-    let squad_count = number(&ctx.data["basicConst"]["totalSquadCnt"]).clamp(0, 32) as usize;
+    let squad_count = ctx.data["basicConst"].config_count("totalSquadCnt")?.clamp(0, 32) as usize;
     ctx.save = json!({
         "status": {"ver":3,"state":INACTIVE,"ts":0,"isRift":false,"isGuide":false,"exploreMode":true,"isChallenge":false,"mode":1},
         "base": {"baseLv":0,"portableUnlock":false,"outpostUnlock":false,"trapLimit":{},"upgradeProgress":[],"repairDiscount":0,"bossKill":[]},
@@ -152,9 +153,9 @@ pub(super) fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
         "sandbox is on its final day"
     );
     let next = from_day.checked_add(1).context("sandbox day overflow")?;
-    let assessment_interval = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
+    let assessment_interval = ctx.data["gameConst"].config_positive("daysBetweenAssessment")?;
     let ordinary = ctx.ordinary_main(dungeon);
-    let assessment = ordinary && assessment_interval > 0 && from_day % assessment_interval == 0;
+    let assessment = ordinary && from_day % assessment_interval == 0;
     ctx.save[dungeon]["game"]["day"] = json!(next);
     ctx.save[dungeon]["game"]["ap"] = ctx.save[dungeon]["game"]["maxAp"].clone();
     ctx.save["troop"]["usedChar"] = json!([]);
@@ -175,7 +176,7 @@ pub(super) fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
             runes.remove(&id);
         }
     }
-    let season_changed = advance_season(ctx, dungeon);
+    let season_changed = advance_season(ctx, dungeon)?;
     battle::advance_day(ctx, dungeon)?;
     let (mission, production) = if dungeon == "main" {
         let mission = events::advance(ctx, from_day, assessment)?;
@@ -235,10 +236,7 @@ pub(super) fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
         }
     }
     ctx.save["troop"]["squad"] = previous["troop"]["squad"].take();
-    let refunded = previous["tech"]["unlock"].array_items()
-        .filter_map(Value::as_str)
-        .map(|id| report::tech_cost(&ctx.data["developmentData"][id]))
-        .sum::<i64>();
+    let refunded = ctx.technology_cost(previous["tech"]["unlock"].array_items().filter_map(Value::as_str))?;
     ctx.save["tech"]["token"] = json!(number(&previous["tech"]["token"]).saturating_add(refunded));
     // 新局的首日、节点和队伍编号可能与中断的上一局完全相同；保留递增序号而非未结凭证。
     ctx.private["battle"] = Value::Null;
@@ -247,31 +245,33 @@ pub(super) fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> bool {
+fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> Result<bool> {
     if dungeon == "rift" {
-        return false;
+        return Ok(false);
     }
     let season = &mut ctx.save[dungeon]["map"]["season"];
     let remain = number(&season["remain"]);
     if remain > 1 {
         season["remain"] = json!(remain - 1);
-        return false;
+        return Ok(false);
     }
     if flag(&ctx.save["status"]["isChallenge"]) {
-        return false;
+        return Ok(false);
     }
-    let series = &ctx.data["gameConst"]["seasonTransitionLoop"];
-    let types = some_or!(series.as_array().filter(|items| !items.is_empty()), return false);
+    let config = &ctx.data["gameConst"];
+    let types = config["seasonTransitionLoop"].as_array()
+        .filter(|items| !items.is_empty())
+        .context("缺少生息演算季节循环")?;
     let season = &mut ctx.save[dungeon]["map"]["season"];
     let old = number(&season["type"]);
-    let i = (types
-        .iter()
-        .position(|value| number(value) == old)
-        .map_or(0, |i| i + 1))
-        % types.len();
-    let total = number(&ctx.data["gameConst"]["seasonDurationLoop"][i]).max(1);
-    *season = json!({"type":types[i],"remain":total,"total":total});
-    true
+    let i = types.iter().position(|value| value.as_i64() == Some(old))
+        .map_or(0, |i| i + 1) % types.len();
+    let kind = types[i].as_i64().context("生息演算季节类型无效")?;
+    let total = config["seasonDurationLoop"][i].as_i64()
+        .filter(|days| *days > 0)
+        .context("生息演算季节持续天数无效")?;
+    *season = json!({"type":kind,"remain":total,"total":total});
+    Ok(true)
 }
 
 pub(super) fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
@@ -351,7 +351,7 @@ fn save_archive(ctx: &mut Context<'_>, assessment: bool) -> Result<()> {
     let day = number(&ctx.save["main"]["game"]["day"]);
     let synopsis = json!({"slot":0,"day":day,"maxAp":ctx.save["main"]["game"]["maxAp"],"season":ctx.save["main"]["map"]["season"],"ts":ctx.now});
     if assessment {
-        let limit = number(&ctx.data["gameConst"]["maxSaveCnt"]).clamp(1, 8) as usize;
+        let limit = ctx.data["gameConst"].config_count("maxSaveCnt")?.clamp(1, 8) as usize;
         let saves = ctx.save["archive"]["save"]
             .as_array_mut()
             .context("invalid sandbox assessment archives")?;

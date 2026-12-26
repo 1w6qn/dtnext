@@ -124,7 +124,7 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
         if let Some(icon) = row.nonempty_str("IconId").filter(|icon| *icon != id) {
             item_icons.insert(id.clone(), icon);
         }
-        if let Some(kind) = package.enum_name(dtnext_data::enums::ITEM_TYPE, row.i64_or_zero("ItemType")) {
+        if let Some(kind) = row.enum_name("ItemType", dtnext_data::enums::ITEM_TYPE) {
             item_types.insert(id, kind);
         }
     }

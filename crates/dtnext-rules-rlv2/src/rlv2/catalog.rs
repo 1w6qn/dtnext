@@ -204,6 +204,22 @@ impl Catalog {
         RuleError::internal_if(support.as_object().is_none_or(|m| m.len() != 1)
             || support["offerCount"].as_u64().and_then(|n| usize::try_from(n).ok()).is_none_or(|n| n == 0),
             "data/rlv2.json: openingSupport.offerCount 需要为正整数")?;
+        let copper = &tables["rogue_5.localDifficultyCopper"];
+        RuleError::internal_if(
+            !copper["wrathFloors"].as_array().is_some_and(|groups| {
+                groups.len() == 2 && groups.iter().all(|group| group.as_array().is_some_and(|floors| {
+                    floors.iter().all(|floor| floor.as_i64().is_some())
+                }))
+            }) || !fields(&copper["gildChance"], |rate| rate.as_f64().is_some()),
+            "data/rlv2.json 的岁时楼层或通宝鎏金概率无效",
+        )?;
+        let weather = &tables["rogue_6.localDifficultyWeatherByPhase"];
+        RuleError::internal_if(
+            ["early", "middle", "late"].into_iter().any(|phase| {
+                !(0usize..6).all(|floor| weather[phase].get(floor).and_then(Value::as_f64).is_some())
+            }),
+            "data/rlv2.json 的理念各阶段楼层概率缺失或无效",
+        )?;
         let shop = &tables["rogue_5.shopRefresh"];
         RuleError::internal_if(
             !shop["fees"].as_array().is_some_and(|fees| {

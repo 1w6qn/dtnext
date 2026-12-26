@@ -194,7 +194,7 @@ pub mod content {
         };
         let reward = row
             .table("Reward")
-            .map(|record| RewardBundle::from_record(package, record));
+            .map(|record| RewardBundle::from_record(package, record)).transpose()?;
         Ok(Investigation {
             kind,
             story_id: text(row, "StoryId")?,
@@ -203,9 +203,11 @@ pub mod content {
     }
 
     fn sorted_ids(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
-        let mut entries = records(row, field)?;
-        entries.sort_by_key(|(id, row)| (row.i64_or_zero("SortId"), *id));
-        Ok(entries.into_iter().map(|(id, _)| id.to_owned()).collect())
+        let mut entries = records(row, field)?.into_iter()
+            .map(|(id, row)| Ok((row.require_i64("SortId")?, id)))
+            .collect::<RuleResult<Vec<_>>>()?;
+        entries.sort_unstable();
+        Ok(entries.into_iter().map(|(_, id)| id.to_owned()).collect())
     }
 
     fn records<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<(&'a str, Record<'a>)>> {

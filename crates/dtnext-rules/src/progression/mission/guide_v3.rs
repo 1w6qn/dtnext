@@ -11,14 +11,15 @@ use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
 
-fn records<'a>(data: Record<'a>, field: &str) -> Vec<Record<'a>> {
-    let entries = some_or!(data.list(field), return Vec::new());
-    let mut records: Vec<_> = entries
-        .records()
-        .filter_map(|item| item.table("Value"))
-        .collect();
-    records.sort_by_key(|item| (item.i64_or_zero("SortId"), item.str("Id")));
-    records
+fn records<'a>(data: Record<'a>, field: &str) -> RuleResult<Vec<Record<'a>>> {
+    let entries = data.list(field).or_internal("见习任务配置缺失")?;
+    let mut records = (0..entries.len()).map(|index| {
+        let row = entries.table(index).and_then(|entry| entry.table("Value"))
+            .or_internal("见习任务配置条目无效")?;
+        Ok((row.require_i64("SortId")?, row.require_str("Id")?, row))
+    }).collect::<RuleResult<Vec<_>>>()?;
+    records.sort_by_key(|(order, id, _)| (*order, *id));
+    Ok(records.into_iter().map(|(_, _, row)| row).collect())
 }
 
 struct GuideMission {
@@ -41,35 +42,40 @@ struct GuideData {
 }
 
 impl GuideData {
-    fn load(data: Record<'_>) -> Self {
-        let missions = records(data, "MissionData");
+    fn load(data: Record<'_>) -> RuleResult<Self> {
+        let missions = records(data, "MissionData")?;
         let mut groups = Vec::new();
-        for group in records(data, "MissionGroupData") {
-            let Some(id) = group.str("Id") else { continue };
-            let members = missions
-                .iter()
-                .filter(|row| row.str("MissionGroup") == Some(id))
-                .filter_map(|row| {
-                    Some(GuideMission {
-                        id: row.str("Id")?.to_owned(),
-                        required: row.i64("OpenServerMissionType")? == 0,
-                        jump_type: row.i64("JumpType")?,
-                        place: row.str("JumpPlace").unwrap_or("").to_owned(),
-                        description: row.str("Description").unwrap_or("").to_owned(),
-                    })
-                })
-                .collect();
+        for group in records(data, "MissionGroupData")? {
+            let id = group.require_str("Id")?;
+            let mut members = Vec::new();
+            for row in &missions {
+                if row.require_str("MissionGroup")? != id {
+                    continue;
+                }
+                let jump_type = row.require_enum_value("JumpType")?;
+                let place = match jump_type {
+                    1 | 4 | 6 => row.require_str("JumpPlace")?.to_owned(),
+                    _ => String::new(),
+                };
+                members.push(GuideMission {
+                    id: row.require_str("Id")?.to_owned(),
+                    required: row.require_enum_value("OpenServerMissionType")? == 0,
+                    jump_type,
+                    place,
+                    description: row.require_str("Description")?.to_owned(),
+                });
+            }
             groups.push(GuideGroup {
                 id: id.to_owned(),
                 missions: members,
             });
         }
         let active = [0, 1].map(|value| mission_node(MISSION_STATE_ACTIVE, 1, value));
-        Self {
+        Ok(Self {
             groups,
             active,
             locked: [0, 1].map(|value| mission_node(MISSION_STATE_LOCKED, 1, value)),
-        }
+        })
     }
 }
 
@@ -355,6 +361,7 @@ pub(crate) fn project_initial_guide(
     data: Record<'_>,
 ) -> RuleResult<usize> {
     let guide = package.cached_projection(|| GuideData::load(data));
+    let guide = guide.as_ref().as_ref().map_err(Clone::clone)?;
     let mut touched = 0;
     let mut group_open = true;
     for group in &guide.groups {
@@ -425,7 +432,7 @@ pub(super) fn confirm(
     }
     let rewards = definition
         .list("Rewards")
-        .map(|list| RewardBundle::from_list(package, list))
+        .map(|list| RewardBundle::from_list(package, list)).transpose()?
         .filter(|rewards| !rewards.is_empty())
         .or_internal("见习任务奖励配置缺失")?;
     let mut prepared = state.fork();

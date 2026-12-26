@@ -1,7 +1,6 @@
 use dtnext_rules_core::some_or;
 use dtnext_data::enums::PROFESSION_ID;
 use dtnext_rules_core::character::{PATCH_CHARS_CONTAINER, record_profession, skill_unlock_requirement};
-use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
 pub(super) const AMIYA: &str = "char_002_amiya";
@@ -112,14 +111,10 @@ fn cap_skill_profile(
         .or_else(|| skills.iter().position(unlocked))
         .map_or(-1, |index| index as i64);
     profile["defaultSkillIndex"] = json!(selected);
-    if let Some(equip) = profile["currentEquip"].as_str()
-        .and_then(|id| pkg.record(UNIEQUIP_TABLE, "EquipDict", id))
-    {
-        let required = (
-            equip.i64_or_zero("UnlockEvolvePhase"),
-            equip.i64_or_zero("UnlockLevel"),
-        );
-        if effective_level < required {
+    if let Some(id) = profile["currentEquip"].as_str().filter(|id| !id.is_empty()) {
+        let unlocked = dtnext_rules_core::equipment::lookup(pkg, id)
+            .is_some_and(|(equip, _)| effective_level >= (equip.unlock_phase, equip.unlock_level));
+        if !unlocked {
             profile["currentEquip"] = Value::Null;
         }
     }
@@ -331,7 +326,7 @@ pub(in crate::rlv2) fn build_recruit_candidate(
     rarity_idx: i64,
     population: i64,
     max_levels: &[Vec<i64>],
-) -> Value {
+) -> Option<Value> {
     let source_evolve = source.field_i64("evolvePhase")
         .unwrap_or(0);
     let mut evolve_phase = source_evolve;
@@ -341,13 +336,7 @@ pub(in crate::rlv2) fn build_recruit_candidate(
     if source_evolve == 2 {
         evolve_phase = 1;
         exp = 0;
-        if rarity_idx >= 0 {
-            level = max_levels
-                .get(rarity_idx as usize)
-                .and_then(|row| row.get(1))
-                .copied()
-                .unwrap_or(1);
-        }
+        level = *max_levels.get(usize::try_from(rarity_idx).ok()?)?.get(1)?;
     }
     let mut obj = Map::new();
     obj.insert("instId".into(), json!(index.to_string()));
@@ -416,7 +405,7 @@ pub(in crate::rlv2) fn build_recruit_candidate(
             }
         }
     }
-    Value::Object(obj)
+    Some(Value::Object(obj))
 }
 
 pub(super) fn temporary_chance(pkg: &Package, current: &Value, theme: &str) -> f64 {
@@ -486,7 +475,7 @@ pub(super) fn temporary_recruit_candidate(
     let mut candidate = if direct_upgrade {
         source
     } else {
-        let mut candidate = build_recruit_candidate(&source, index, rarity, 0, max_levels);
+        let mut candidate = build_recruit_candidate(&source, index, rarity, 0, max_levels)?;
         candidate["skin"] = json!(format!("{char_id}#1"));
         candidate
     };
@@ -494,10 +483,7 @@ pub(super) fn temporary_recruit_candidate(
         pkg, theme, &mut candidate, crate::rlv2::starting_character::Member { id: char_id, template: None },
         direct_upgrade, true,
     )?;
-    let potential = pkg
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .and_then(|row| row.i64("MaxPotentialLevel"))
-        .unwrap_or(6);
+    let potential = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?.i64("MaxPotentialLevel")?;
     candidate["instId"] = json!(index.to_string());
     candidate["type"] = json!("FREE");
     candidate["favorPoint"] = json!(dtnext_rules_core::character::load_max_favor(pkg)?);
@@ -570,7 +556,7 @@ pub(in crate::rlv2) mod assist {
         let max_levels = pkg
             .root(GAME_DATA_TABLE)
             .and_then(|record| record.int_lists("MaxLevel"))
-            .unwrap_or_default();
+            .or_internal("干员等级上限配置缺失")?;
         let band_effects = band_recruit_effect(state, pkg, &current);
         let ticket_direct = activation::native_ticket_direct_upgrade(&detail, &theme, &ticket_id);
         let initial = ticket["from"].as_str() == Some("initial");
@@ -578,7 +564,7 @@ pub(in crate::rlv2) mod assist {
             .root(GAME_DATA_TABLE)
             .and_then(|record| record.i64("MaxSquadAssistDisplayNum"))
             .and_then(|limit| usize::try_from(limit).ok())
-            .unwrap_or(0);
+            .or_internal("助战干员展示上限无效")?;
         let mut normal = Vec::new();
         let mut stars = Vec::new();
         let mut used = BTreeSet::new();
@@ -724,11 +710,7 @@ pub(in crate::rlv2) mod assist {
         let mut level = source.field_i64("level").unwrap_or(1);
         if source_evolve == 2 {
             evolve_phase = 1;
-            level = max_levels
-                .get(usize::try_from(rarity).ok()?)
-                .and_then(|row| row.get(1))
-                .copied()
-                .unwrap_or(1);
+            level = *max_levels.get(usize::try_from(rarity).ok()?)?.get(1)?;
         }
         let mut candidate = json!({
             "instId": index.to_string(),

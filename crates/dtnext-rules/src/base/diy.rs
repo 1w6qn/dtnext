@@ -79,8 +79,8 @@ pub fn change_diy_solution(
     let comfort = if meeting {
         0
     } else if room == "DORMITORY" {
-        let basis = dorm_comfort(furniture, package, &wanted);
-        let effective = clamp_dorm_comfort(package, completed_dorm_level(state, room_slot_id), basis);
+        let basis = dorm_comfort(furniture, package, &wanted)?;
+        let effective = clamp_dorm_comfort(package, completed_dorm_level(state, room_slot_id), basis)?;
         crate::ext::ext_remove(state, &["building", "dormComfortBasis", room_slot_id])?;
         effective
     } else {
@@ -115,11 +115,11 @@ pub fn change_diy_solution_at(
             != clamp_dorm_comfort(
                 package,
                 completed_dorm_level(state, room_slot_id),
-                solution_counts(solution).map_or_else(
-                    || furniture.solution_comfort(solution),
-                    |parts| dorm_comfort(furniture, package, &parts),
-                ),
-            );
+                match solution_counts(solution) {
+                    Some(parts) => dorm_comfort(furniture, package, &parts)?,
+                    None => return change_diy_solution(state, furniture, room_slot_id, solution, package),
+                },
+            )?;
     let Some(package) = package.filter(|_| changes_comfort) else {
         return change_diy_solution(state, furniture, room_slot_id, solution, package);
     };
@@ -160,16 +160,18 @@ fn dorm_comfort(
     furniture: &FurnitureIndex,
     package: Option<&Package>,
     counts: &BTreeMap<String, i64>,
-) -> i64 {
-    let limit = package
-        .and_then(|pkg| pkg.root(BUILDING_TABLE))
-        .and_then(|row| row.i64("FurniDuplicationLimit"))
-        .filter(|limit| *limit > 0)
-        .unwrap_or(i64::MAX);
+) -> RuleResult<i64> {
+    let limit = match package {
+        Some(pkg) => pkg.root(BUILDING_TABLE)
+            .and_then(|row| row.i64("FurniDuplicationLimit"))
+            .filter(|limit| *limit > 0)
+            .or_internal("宿舍缺少家具重复计分上限")?,
+        None => i64::MAX,
+    };
     let groups = furniture.room_group_comfort(counts);
-    counts.iter().fold(groups, |total, (id, &count)| {
+    Ok(counts.iter().fold(groups, |total, (id, &count)| {
         total.saturating_add(furniture.comfort(id).saturating_mul(count.min(limit)))
-    })
+    }))
 }
 
 // 旧档布局不完整时无法重算原始氛围，只能按新上限限制已知值。
@@ -191,13 +193,13 @@ pub fn reproject_dorm_comfort(
         let parts = solution_counts(solution)?;
         parts.keys().all(|id| furniture.contains(id))
             .then(|| dorm_comfort(furniture, Some(package), &parts))
-    });
+    }).transpose()?;
     let fallback = ["building", "dormComfortBasis", slot];
     let known = crate::ext::ext_get_i64(state, &fallback);
     let path = ["building", "rooms", "DORMITORY", slot, "comfort"];
     let basis = raw.or(known).or_else(|| room["comfort"].as_i64());
     let Some(basis) = basis else { return Ok(()); };
-    let effective = clamp_dorm_comfort(Some(package), Some(level), basis);
+    let effective = clamp_dorm_comfort(Some(package), Some(level), basis)?;
     if raw.is_some() {
         crate::ext::ext_remove(state, &fallback)?;
     } else if known.is_none() && effective < basis {

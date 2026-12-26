@@ -166,7 +166,7 @@ impl<'a> CampaignSchedule<'a> {
             // 公共／回流全开只包含已结束轮换的委托，当前委托和未来关卡保持原规则。
             if let Some(list) = data.list("CampaignRotateStageOpenTimes") {
                 for entry in list.records() {
-                    let end = entry.i64_or_zero("EndTs");
+                    let end = entry.require_i64("EndTs")?;
                     if end > 0 && end < now {
                         if let Some(stage_id) = entry.str("StageId") {
                             training_stages.insert(stage_id.to_string());
@@ -218,39 +218,44 @@ impl<'a> CampaignSchedule<'a> {
     }
 }
 
-#[derive(Default)]
 struct MissionConfig {
-    standard_target: Option<i64>,
-    small_target: Option<i64>,
+    standard_target: i64,
+    small_target: i64,
     fee_add: i64,
 }
 
 impl MissionConfig {
-    fn read(row: Record<'_>) -> Self {
-        let target = |index| row.list("Param")?.str(index)?.parse::<i64>().ok().filter(|n| *n > 0);
-        Self {
-            standard_target: target(0),
-            small_target: target(1),
-            fee_add: row.i64_or_zero("BreakFeeAdd").max(0),
-        }
+    fn read(row: Record<'_>) -> RuleResult<Self> {
+        let params = row.list("Param").or_internal("剿灭任务目标缺失")?;
+        let target = |index| params.str(index)
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|n| *n > 0)
+            .or_internal("剿灭任务目标无效");
+        Ok(Self {
+            standard_target: target(0)?,
+            small_target: target(1)?,
+            fee_add: row.require_i64("BreakFeeAdd")?.max(0),
+        })
     }
 
-    fn target(&self, small_scale: bool) -> Option<i64> {
+    fn target(&self, small_scale: bool) -> i64 {
         if small_scale { self.small_target } else { self.standard_target }
     }
 }
 
 struct MissionTable(BTreeMap<String, MissionConfig>);
 
-fn mission_table(package: &Package) -> Arc<MissionTable> {
+fn mission_table(package: &Package) -> RuleResult<Arc<MissionTable>> {
     package.cached_projection(|| {
-        let ids = package.keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER).unwrap_or_default();
-        MissionTable(ids.into_iter().map(|id| {
-            let config = package.record(CAMPAIGN_TABLE, MISSIONS_CONTAINER, &id)
-                .map(MissionConfig::read).unwrap_or_default();
-            (id, config)
-        }).collect())
-    })
+        let entries = package.record_entries(CAMPAIGN_TABLE, MISSIONS_CONTAINER)
+            .or_internal("剿灭任务索引缺失")?;
+        let mut table = BTreeMap::new();
+        for (id, row) in entries {
+            let config = MissionConfig::read(row.or_internal("剿灭任务记录无效")?)?;
+            table.insert(id.to_owned(), config);
+        }
+        Ok(Arc::new(MissionTable(table)))
+    }).as_ref().clone()
 }
 
 #[derive(Clone, Copy)]
@@ -312,24 +317,26 @@ impl<'a> CampaignPeriod<'a> {
         Ok(CampaignStage { kind, gains })
     }
 
-    fn refresh_missions(&mut self, state: &mut PlayerState) {
+    fn refresh_missions(&mut self, state: &mut PlayerState) -> RuleResult {
         let stage_id = self.schedule.rotate;
         if rotation_active(self.package, self.now, stage_id) {
             let kills = state.get_i64_or_zero(&[CAMPAIGN, "instances", stage_id, "maxKills"]);
-            self.advance_missions(state, stage_id, kills.max(0));
+            self.advance_missions(state, stage_id, kills.max(0))?;
         }
+        Ok(())
     }
 
-    pub(super) fn advance_missions(&mut self, state: &mut PlayerState, stage_id: &str, kills: i64) {
-        let Some(row) = self.package.record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id) else { return };
-        let small = row.i64_or_zero("IsSmallScale") != 0;
-        for (id, config) in &mission_table(self.package).0 {
-            if config.target(small).is_some_and(|target| kills >= target)
+    pub(super) fn advance_missions(&mut self, state: &mut PlayerState, stage_id: &str, kills: i64) -> RuleResult {
+        let row = campaign(self.package, stage_id)?;
+        let small = row.require_i64("IsSmallScale")? != 0;
+        for (id, config) in &mission_table(self.package)?.0 {
+            if kills >= config.target(small)
                 && state.get_i64_or_zero(&[CAMPAIGN, "missions", id]) == 0
             {
                 self.mission_changes.insert(id.clone(), MissionStatus::Earned);
             }
         }
+        Ok(())
     }
 
     fn claim(&mut self, state: &mut PlayerState, id: &str, config: &MissionConfig) -> Option<i64> {
@@ -370,7 +377,7 @@ impl<'a> CampaignPeriod<'a> {
         }
         changed |= self.budget.store(state)?;
         changed |= self.schedule.store(state)?;
-        for id in mission_table(self.package).0.keys() {
+        for id in mission_table(self.package)?.0.keys() {
             if let Some(status) = self.mission_changes.get(id) {
                 changed |= write(state, &["missions", id], json!(*status as i64))?;
             } else if !state.contains(&[CAMPAIGN, "missions", id]) {
@@ -387,7 +394,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     }
     let Some(budget) = CampaignBudget::read(state, package, now) else { return Ok(false) };
     let mut period = CampaignPeriod::prepare(state, package, now, budget)?;
-    period.refresh_missions(state);
+    period.refresh_missions(state)?;
     period.commit(state)
 }
 
@@ -407,12 +414,12 @@ pub fn ex_mission_reward(
     now: i64,
     mission_id: &str,
 ) -> RuleResult<i64> {
-    let table = mission_table(package);
-    let Some(config) = table.0.get(mission_id).filter(|cfg| cfg.standard_target.is_some()) else {
+    let table = mission_table(package)?;
+    let Some(config) = table.0.get(mission_id) else {
         return Ok(0);
     };
     let mut period = CampaignPeriod::load(state, package, now)?;
-    period.refresh_missions(state);
+    period.refresh_missions(state)?;
     let fee = period.claim(state, mission_id, config).unwrap_or(0);
     period.commit(state)?;
     Ok(fee)
@@ -423,15 +430,15 @@ pub fn settle_earned_ex_missions(
     package: &Package,
     now: i64,
 ) -> RuleResult<usize> {
-    let table = mission_table(package);
+    let table = mission_table(package)?;
     if table.0.is_empty() {
         return Ok(0);
     }
     let mut period = CampaignPeriod::load(state, package, now)?;
-    period.refresh_missions(state);
+    period.refresh_missions(state)?;
     let mut claimed = 0;
     for (id, config) in &table.0 {
-        if config.standard_target.is_some() && period.claim(state, id, config).is_some() {
+        if period.claim(state, id, config).is_some() {
             claimed += 1;
         }
     }

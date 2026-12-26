@@ -391,11 +391,9 @@ fn validate_squad(state: &mut PlayerState, package: &Package, squad: &[String]) 
     RuleError::reject_if(squad.len() > limit, &format!("最多配置 {limit} 个标志物"))?;
     let mut used = BTreeSet::new();
     for id in squad {
-        let class = content::charm(package, id)
-            .filter(|row| row.i64_or_zero("Rarity") > 0)
-            .and_then(|row| row.str("CharmType"))
-            .filter(|class| !class.is_empty() && owned(state, id) > 0)
-            .or_bad_request("标志物不可用或未持有")?;
+        let row = content::charm(package, id).or_bad_request("标志物不可用或未持有")?;
+        RuleError::reject_if(row.require_enum_value("Rarity")? <= 0 || owned(state, id) <= 0, "标志物不可用或未持有")?;
+        let class = row.nonempty_str("CharmType").or_internal("标志物缺少分类")?;
         RuleError::reject_if(!used.insert(class), "不可配置同类标志物")?;
     }
     Ok(())

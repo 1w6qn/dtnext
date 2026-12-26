@@ -61,7 +61,7 @@ fn open_retro_blocks(state: &mut PlayerState, package: &Package, now: i64) -> Ru
     ids.sort_unstable();
     for id in ids {
         let row = some_or!(package.record(RETRO_TABLE, "RetroActList", &id), continue);
-        let kind = package.enum_name("enum__Torappu_RetroType", row.i64_or_zero("Type"));
+        let kind = row.enum_name("Type", "enum__Torappu_RetroType");
         if !matches!(kind, Some("SIDESTORY" | "BRANCHLINE"))
             || !row
                 .i64("StartTime")

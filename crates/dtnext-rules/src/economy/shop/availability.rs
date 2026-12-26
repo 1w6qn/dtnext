@@ -77,10 +77,11 @@ pub(crate) fn eligible_group<'a>(
         let prev = pair[0].as_str()?;
         let mut goods = table["goodList"].array_items().filter(|row| row["groupId"] == prev).peekable();
         if goods.peek().is_none() || !goods.all(|row| {
-            let limit = row["availCount"].i64_or_zero();
-            limit > 0 && row.field_str("goodId")
-                .and_then(|id| purchased.get(id))
-                .is_some_and(|count| *count >= limit)
+            row["availCount"].as_i64().is_some_and(|limit| {
+                limit > 0 && row.field_str("goodId")
+                    .and_then(|id| purchased.get(id))
+                    .is_some_and(|count| *count >= limit)
+            })
         }) {
             break;
         }
@@ -99,9 +100,7 @@ pub(super) struct CreditShelf {
 impl super::ShopTables {
     pub fn bind_skin_windows(&mut self, package: &Package) -> RuleResult {
         if self.skin.get("windows").is_some() {
-            let Some((skins, _, _, _)) = super::recurring::native_offers(self, package) else {
-                return Err(RuleError::internal("时装售价表缺原包商店表"));
-            };
+            let (skins, _, _, _) = super::recurring::native_offers(self, package)?;
             self.skin["goodList"] = Value::Array(skins);
             self.skin.as_object_mut().unwrap().remove("windows");
         }

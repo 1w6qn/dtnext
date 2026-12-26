@@ -102,10 +102,10 @@ fn select_nodes(
     let blur = |name| pkg.enum_value("enum__Torappu_RoguelikeTotemBlurNodeType", name)
         .is_some_and(|member| blur_types.contains(&member));
     let (blur_battle, blur_nonbattle) = (blur("BATTLE"), blur("NO_BATTLE"));
-    let min = layout.i64_or_zero("DistanceMin");
-    let max = layout.i64_or_zero("DistanceMax");
-    let vertical = layout.bool("VertPassable").unwrap_or(false);
-    let only_vertical = layout.bool("OnlyForVert").unwrap_or(false);
+    let min = layout.require_i64("DistanceMin")?;
+    let max = layout.require_i64("DistanceMax")?;
+    let vertical = layout.require_bool("VertPassable")?;
+    let only_vertical = layout.require_bool("OnlyForVert")?;
     let candidates: Vec<String> = reachable_nodes(nodes, origin, vertical)
         .into_iter()
         .filter_map(|(id, node, distance)| {
@@ -125,7 +125,7 @@ fn select_nodes(
         })
         .collect();
 
-    let manual = layout.bool("IsManual").unwrap_or(false);
+    let manual = layout.require_bool("IsManual")?;
     let mut targets = if manual {
         let [selected] = requested else {
             return Err(RuleError::bad_request("这块布局需要选择一个目标节点"));
@@ -259,15 +259,18 @@ pub fn use_totem(
     };
     let mut layout = piece(first).or_bad_request("密文板不存在或已使用")?;
     let mut cause = piece(second).or_bad_request("密文板不存在或已使用")?;
-    if layout.3.i64_or_zero("Pos") == 1 {
-        std::mem::swap(&mut layout, &mut cause);
+    const POSITION: &str = "enum__Torappu_RoguelikeTotemPosType";
+    match (layout.3.require_enum("Pos", POSITION)?, cause.3.require_enum("Pos", POSITION)?) {
+        ("LOCATION", "EFFECT") => {}
+        ("EFFECT", "LOCATION") => std::mem::swap(&mut layout, &mut cause),
+        _ => return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因")),
     }
-    RuleError::reject_if(layout.3.i64_or_zero("Pos") != 0 || cause.3.i64("Pos") != Some(1), "密文宣告需要一块布局和一块本因")?;
     let boss = layout.1 == "boss2_a" && cause.1 == "boss2_b";
     RuleError::reject_if(!boss && (layout.1 == "boss2_a" || cause.1 == "boss2_b"), "伤痕只能与空无组合")?;
-    let layout_color = layout.3.i64_or_zero("Color");
-    let cause_color = cause.3.i64_or_zero("Color");
-    let synergy = boss || layout_color == 4 || (layout_color > 0 && layout_color == cause_color);
+    const COLOR: &str = "enum__Torappu_RoguelikeTotemColorType";
+    let layout_color = layout.3.require_enum("Color", COLOR)?;
+    let cause_color = cause.3.require_enum("Color", COLOR)?;
+    let synergy = boss || layout_color == "ALL" || (layout_color != "NONE" && layout_color == cause_color);
     let affixes = [layout.2, cause.2];
     let has_affix = |id| affixes.contains(&id);
     let (layout_slot, cause_slot, cause_id) = (layout.0, cause.0, cause.1.to_owned());
@@ -364,7 +367,7 @@ pub fn use_totem(
         "G_E4" if synergy => 2,
         _ => 1,
     } + i64::from(cycle);
-    super::super::rogue_3_chaos::change(&mut current, pkg, -reduction);
+    super::super::rogue_3_chaos::change(&mut current, pkg, -reduction)?;
     let changes = &current["module"]["chaos"]["deltaChaos"]["dChaos"];
     let pushes = changes
         .as_array()

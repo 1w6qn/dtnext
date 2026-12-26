@@ -169,7 +169,7 @@ fn apply_dice_choice(
         "REROLL" => {
             let reroll_count = dice.field_i64("rerollCount").unwrap_or(0);
             RuleError::reject_if(
-                projected_reroll_count(pkg, &theme, &old_result, reroll_count, false) <= 0,
+                projected_reroll_count(pkg, &theme, &old_result, reroll_count)? <= 0,
                 "当前骰子没有可重投次数",
             )?;
             let quote = ResourceQuote::single(SpendKind::Reroll, 1)?;
@@ -190,12 +190,12 @@ fn apply_dice_choice(
                 &detail,
                 &old_result,
                 pool_config.as_ref(),
-            );
+            )?;
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].i64_or_zero();
                 new_result["reward"] = json!(rolls::wish_rewards(state, pkg, &detail, &current, chosen, roll, now, &event_index));
             }
-            let left = projected_reroll_count(pkg, &theme, &new_result, reroll_count - 1, false);
+            let left = projected_reroll_count(pkg, &theme, &new_result, reroll_count - 1)?;
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
             dice["rerollCount"] = json!(left);
@@ -273,49 +273,25 @@ fn apply_dice_mutation(
     Ok(changed)
 }
 
-pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
-    if dice_id.is_empty() {
-        return 6;
-    }
-    if let Some(module) = pkg.rogue_module(theme) {
-        if let Some(dice) = module.table("Dice") {
-            if let Some(rows) = dice.list("Dice") {
-                for row in rows.records() {
-                    if row.str("Key") != Some(dice_id) {
-                        continue;
-                    }
-                    if let Some(face) = row
-                        .table("Value")
-                        .and_then(|value| value.i64("DiceFaceCount"))
-                    {
-                        if face > 0 {
-                            return face;
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    6
+pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> RuleResult<i64> {
+    let id = if dice_id.is_empty() { "rogue_2_dice_1" } else { dice_id };
+    pkg.rogue_module(theme).and_then(|module| module.table("Dice")?.dict_record("Dice", id))
+        .and_then(|dice| dice.i64("DiceFaceCount")).filter(|face| *face > 0)
+        .or_internal("骰子面数配置无效")
 }
 
-const DICE_SHOW_MUTATION: i64 = 1;
-const DICE_SHOW_VIRTUE: i64 = 2;
-const DICE_CLASS_VERYBAD: i64 = 0;
 /// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
 pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
     let module = pkg.rogue_module(theme)?;
     let ranges = module.table("SanCheck")?.list("SanRanges")?;
     let mut best: Option<(i64, String)> = None;
     for row in ranges.records() {
-        let group = some_or!(row.str("DiceGroupId"), continue);
-        // 内容包把 SanMax=0 这一档编码成 null（enum 默认值不落盘），按 0 处理。
-        let max_san = row.i64_or_zero("SanMax");
+        let group = row.nonempty_str("DiceGroupId")?;
+        let max_san = row.i64("SanMax")?;
         if max_san < san {
             continue;
         }
-        if best.as_ref().map(|(max, _)| max_san < *max).unwrap_or(true) {
+        if best.as_ref().is_none_or(|(max, _)| max_san < *max) {
             best = Some((max_san, group.to_string()));
         }
     }
@@ -343,7 +319,7 @@ pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Opti
     let choices = module.table("Dice")?.list("DiceChoices")?;
     for row in choices.records() {
         if row.str("Key") == Some(choice) {
-            return row.str("Value").map(str::to_string);
+            return row.nonempty_str("Value").map(str::to_string);
         }
     }
     None
@@ -355,16 +331,6 @@ pub(super) fn free_reroll_available(pkg: &Package, unlocked: Option<&Value>, pla
     }
     !player.field_bool("diceRerollUsed")
         .unwrap_or(false)
-}
-
-fn current_dice_id(current: &Value) -> String {
-    current
-        .get("module")
-        .and_then(|module| module.get("dice"))
-        .and_then(|dice| dice.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// 排异候选干员：troop.chars 中 charBuff 为空的 instId（每人最多一种、永久）。
@@ -434,22 +400,21 @@ pub(super) fn grant_immediate_virtues(
     }
 }
 fn dice_event_rule<'p>(dice: &Record<'p>, id: &str) -> Option<Record<'p>> {
-    dice.list("DiceEvents")?.records()
-        .filter_map(|row| row.table("Value"))
-        .find(|rule| rule.str("DiceEventId") == Some(id))
+    dice.dict_record("DiceEvents", id).filter(|rule| rule.str("DiceEventId") == Some(id))
 }
 
 fn dice_point_rule<'p>(dice: &Record<'p>, group: &str, roll: i64) -> Option<Record<'p>> {
     // Keep package order on equal bounds, including the high-point fallback.
     let mut best: Option<(i64, Record<'p>)> = None;
     let mut fallback: Option<(i64, Record<'p>)> = None;
-    for rule in dice.list("DiceEvents")?.records().filter_map(|row| row.table("Value")) {
-        if rule.str("DiceGroupId") != Some(group) || rule.str("DiceEventId").is_none() {
+    for row in dice.list("DiceEvents")?.records() {
+        let rule = row.table("Value")?;
+        if rule.nonempty_str("DiceGroupId")? != group {
             continue;
         }
-        let max = rule.i64_or_zero("DicePointMax");
+        let max = rule.i64("DicePointMax")?;
         if max >= roll && best.as_ref().is_none_or(|(previous, _)| max < *previous) {
-            best = Some((max, rule.clone()));
+            best = Some((max, rule));
         }
         if fallback.as_ref().is_none_or(|(previous, _)| max > *previous) {
             fallback = Some((max, rule));
@@ -458,45 +423,24 @@ fn dice_point_rule<'p>(dice: &Record<'p>, group: &str, roll: i64) -> Option<Reco
     best.or(fallback).map(|(_, rule)| rule)
 }
 
-fn native_reroll_permission(dice: &Record<'_>, result: &Value) -> Option<bool> {
-    let rule = if let Some(id) = result.field_str("diceEventId").filter(|id| !id.is_empty()) {
-        dice_event_rule(dice, id)
-    } else {
-        // Older saves may only carry the group and the already rolled point.
-        // This is the same lookup used by projection, not another roll.
-        let group = result.field_str("diceRuleGroupId").filter(|id| !id.is_empty())?;
-        let roll = result.field_i64("diceRoll").filter(|&point| point > 0)?;
-        dice_point_rule(dice, group, roll)
-    }?;
-    // CanReroll is a native bool; a known row that omits it has the default false.
-    Some(rule.bool("CanReroll").unwrap_or(false))
-}
-
-/// An outcome may veto offered attempts, but cannot grant them. Wish and
-/// growth decide the budget. A legacy outcome with no native row keeps its
-/// persisted budget, and new legacy sanity projections retain their old gate.
 pub(super) fn projected_reroll_count(
-    pkg: &Package, theme: &str, result: &Value, offered: i64, new_sancheck: bool,
-) -> i64 {
-    if offered <= 0 {
-        return 0;
+    pkg: &Package, theme: &str, result: &Value, offered: i64,
+) -> RuleResult<i64> {
+    if offered <= 0 || theme != Topic::Rogue2.id() {
+        return Ok(offered.max(0));
     }
-    if theme != Topic::Rogue2.id() {
-        return offered;
-    }
-    let dice = pkg.rogue_module(theme).and_then(|module| module.table("Dice"));
-    match dice.as_ref().and_then(|table| native_reroll_permission(table, result)) {
-        Some(true) => offered,
-        Some(false) => 0,
-        None if new_sancheck => {
-            let good = result.field_str("diceRuleGroupId")
-                .and_then(|group| dice.as_ref()?.dict_record("DiceRuleGroups", group))
-                .and_then(|row| row.i64("MinGoodNum"))
-                .unwrap_or(6);
-            if result["diceRoll"].i64_or_zero() < good { offered } else { 0 }
-        }
-        None => offered,
-    }
+    let dice = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
+        .or_internal("骰子模块缺失")?;
+    let rule = if let Some(id) = result.field_str("diceEventId").filter(|id| !id.is_empty()) {
+        dice_event_rule(&dice, id)
+    } else if let (Some(group), Some(roll)) = (result.field_str("diceRuleGroupId"), result.field_i64("diceRoll")) {
+        dice_point_rule(&dice, group, roll)
+    } else {
+        // 早期存档可能仅保留重投次数，无法还原对应档位。
+        return Ok(offered);
+    };
+    let rule = rule.or_internal("缺少对应点数的骰子事件")?;
+    Ok(if rule.require_bool("CanReroll")? { offered } else { 0 })
 }
 
 /// 19 份抓包均命中首个覆盖骰点的 DicePointMax 档位。同一事件的排异共用一个 ID。
@@ -509,61 +453,57 @@ pub(super) fn roll_dice_result(
     group: &str,
     seed_key: &str,
     pool_config: Option<&RunPoolConfig>,
-) -> (i64, Map<String, Value>) {
-    let face = dice_face_count(pkg, theme, &current_dice_id(current));
+) -> RuleResult<(i64, Map<String, Value>)> {
+    let face = dice_face_count(pkg, theme, current["module"]["dice"]["id"].str_or_empty())?;
     let mut rng = SeededRng::new(seed(now, theme, seed_key));
-    let roll = 1 + rng_below(&mut rng, face.max(1) as usize) as i64;
-    let selected = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
-        .and_then(|dice| dice_point_rule(&dice, group, roll));
+    let roll = 1 + rng_below(&mut rng, face as usize) as i64;
+    let rule = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
+        .and_then(|dice| dice_point_rule(&dice, group, roll))
+        .or_internal("缺少对应点数的骰子事件")?;
+    let class = rule.require_enum("DiceResultClass", "enum__Torappu_DiceResultClass")?;
+    let show = rule.require_enum("ShowType", "enum__Torappu_DiceResultShowType")?;
+    let id = rule.nonempty_str("DiceEventId").or_internal("骰子事件编号缺失")?;
     let mut result = Map::new();
     result.insert("diceRoll".into(), json!(roll));
-    if let Some(rule) = selected {
-        // A native enum at 0 (VERYBAD) is omitted by the pack serializer.
-        let class = rule.i64_or_zero("DiceResultClass");
-        let show = rule.i64_or_zero("ShowType");
-        result.insert("diceEventId".into(), json!(rule.str("DiceEventId").unwrap_or_default()));
-        result.insert("diceRuleGroupId".into(), json!(group));
-        if show == DICE_SHOW_MUTATION {
-            let count = if class == DICE_CLASS_VERYBAD { 2 } else { 1 };
-            let candidates = mutation_candidates(current);
-            let chars = pick_n(
-                seed(now, theme, &format!("dice-mutation|{seed_key}")),
-                &candidates,
-                count,
+    result.insert("diceEventId".into(), json!(id));
+    result.insert("diceRuleGroupId".into(), json!(group));
+    if show == "MUTATION" {
+        let count = if class == "VERYBAD" { 2 } else { 1 };
+        let candidates = mutation_candidates(current);
+        let chars = pick_n(
+            seed(now, theme, &format!("dice-mutation|{seed_key}")),
+            &candidates,
+            count,
+        );
+        let pool = super::difficulty_effects::mutations(pkg,current,detail);
+        let started = current["game"]["start"].as_i64().unwrap_or(now);
+        let mutation = pick_pool_n(
+            seed(started, theme, "run-mutation"),
+            &pool,
+            1,
+            pool_config,
+            PoolKind::DiceMutation,
+        );
+        if let (Some(mutation_id), false) = (mutation.first(), chars.is_empty()) {
+            result.insert(
+                "mutation".into(),
+                json!({ "id": mutation_id, "chars": chars }),
             );
-            let pool = super::difficulty_effects::mutations(pkg,current,detail);
-            let started = current["game"]["start"].as_i64().unwrap_or(now);
-            let mutation = pick_pool_n(
-                seed(started, theme, "run-mutation"),
-                &pool,
-                1,
-                pool_config,
-                PoolKind::DiceMutation,
-            );
-            if let (Some(mutation_id), false) = (mutation.first(), chars.is_empty()) {
-                result.insert(
-                    "mutation".into(),
-                    json!({ "id": mutation_id, "chars": chars }),
-                );
-            }
-        } else if show == DICE_SHOW_VIRTUE {
-            let pool = virtue_pool(detail, theme, current);
-            let virtue = pick_pool_n(
-                seed(now, theme, &format!("dice-virtue|{seed_key}")),
-                &pool,
-                1,
-                pool_config,
-                PoolKind::DiceVirtue,
-            );
-            if let Some(virtue_id) = virtue.first() {
-                result.insert("virtue".into(), json!([virtue_id]));
-            }
         }
-    } else {
-        result.insert("diceEventId".into(), json!(""));
-        result.insert("diceRuleGroupId".into(), json!(group));
+    } else if show == "VIRTUE" {
+        let pool = virtue_pool(detail, theme, current);
+        let virtue = pick_pool_n(
+            seed(now, theme, &format!("dice-virtue|{seed_key}")),
+            &pool,
+            1,
+            pool_config,
+            PoolKind::DiceVirtue,
+        );
+        if let Some(virtue_id) = virtue.first() {
+            result.insert("virtue".into(), json!([virtue_id]));
+        }
     }
-    (roll, result)
+    Ok((roll, result))
 }
 
 /// REROLL 的新 result：同规则组重投；旧 result 的 reward 原样保留（WISH 透传奖励）。
@@ -577,21 +517,13 @@ fn dice_reroll_result(
     detail: &Record<'_>,
     old_result: &Value,
     pool_config: Option<&RunPoolConfig>,
-) -> Value {
-    let old_event = old_result.field_str("diceEventId")
-        .unwrap_or_default()
-        .to_string();
-    let mut group = old_result.field_str("diceRuleGroupId")
-        .unwrap_or_default()
-        .to_string();
-    if group.is_empty() {
-        group = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
-            .and_then(|dice| dice_event_rule(&dice, &old_event))
-            .and_then(|rule| rule.str("DiceGroupId")).unwrap_or_default().to_owned();
-    }
-    if group.is_empty() {
-        return old_result.clone();
-    }
+) -> RuleResult<Value> {
+    let group = old_result.field_str("diceRuleGroupId").filter(|id| !id.is_empty())
+        .or_else(|| {
+            let id = old_result.field_str("diceEventId")?;
+            let dice = pkg.rogue_module(theme)?.table("Dice")?;
+            dice_event_rule(&dice, id)?.nonempty_str("DiceGroupId")
+        }).or_internal("无法确定重投的骰子规则组")?;
     let seed_key = format!("dice-reroll|{event_index}|{history_len}|{group}");
     let (_, mut result) = roll_dice_result(
         pkg,
@@ -599,14 +531,14 @@ fn dice_reroll_result(
         now,
         current,
         detail,
-        &group,
+        group,
         &seed_key,
         pool_config,
-    );
+    )?;
     if let Some(reward) = old_result.get("reward") {
         result.insert("reward".into(), reward.clone());
     }
-    Value::Object(result)
+    Ok(Value::Object(result))
 }
 
 pub(in crate::rlv2) mod rolls {

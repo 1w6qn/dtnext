@@ -76,7 +76,7 @@ pub(super) mod claims {
                 // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
                 // 批量确认有 items 回执，可在同一次事务中兑换。
                 let tiers = if matches!(period_claim, PeriodClaim::ExchangeTiers) && !period.group.is_empty() {
-                    period_rewards_for_group(pkg, is_weekly, &period.group, now)
+                    period_rewards_for_group(pkg, is_weekly, &period.group, now)?
                 } else {
                     Vec::new()
                 };

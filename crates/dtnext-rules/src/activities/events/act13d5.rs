@@ -8,7 +8,6 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
-use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
@@ -26,27 +25,20 @@ pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
     passed(state, MAIN_ENTRY)
 }
 
-fn favor_chars(detail: Record<'_>, now: i64) -> Vec<&str> {
+fn favor_chars(detail: Record<'_>, now: i64) -> RuleResult<Vec<&str>> {
     if detail
         .list("FavorUpList")
         .is_some_and(|entries| !entries.is_empty())
     {
-        return dictionary(detail, "FavorUpList")
-            .filter(|(_, entry)| {
-                let start = entry.i64_or_zero("DisplayStartTime");
-                let end = entry.i64_or_zero("DisplayEndTime");
-                now >= start && (end <= 0 || now <= end)
-            })
-            .map(|(key, entry)| entry.str("CharId").unwrap_or(key))
-            .collect();
+        return crate::activities::shared::stages::favor_chars(detail, now);
     }
     // 两期客户端表均未列出信赖名单，按当期公告补充加成干员。
-    vec![
+    Ok(vec![
         "char_265_sophia",
         "char_423_blemsh",
         "char_346_aosta",
         "char_381_bubble",
-    ]
+    ])
 }
 
 fn refresh_state(
@@ -71,7 +63,7 @@ fn refresh_state(
     }
     state.set_i64(&coin_path, coin)?;
     let active_favor = if edition_at(package, now, false) == Some(id) {
-        favor_chars(detail, now)
+        favor_chars(detail, now)?
     } else {
         Vec::new()
     };
@@ -205,13 +197,13 @@ pub(crate) fn battle_favor<'a>(
     package: Option<&'a Package>,
     now: i64,
     stage: &str,
-) -> Vec<&'a str> {
+) -> RuleResult<Vec<&'a str>> {
     if !stage.starts_with("act13d5_") {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let package = some_or!(package, return Vec::new());
-    let id = some_or!(edition_at(package, now, false), return Vec::new());
-    detail(package, id).map_or_else(Vec::new, |detail| favor_chars(detail, now))
+    let package = some_or!(package, return Ok(Vec::new()));
+    let id = some_or!(edition_at(package, now, false), return Ok(Vec::new()));
+    favor_chars(detail(package, id).or_internal("玛莉娅·临光活动配置缺失")?, now)
 }
 
 pub(crate) mod mission_rules {

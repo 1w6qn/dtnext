@@ -76,7 +76,7 @@ fn native_images(package: &Package) -> BTreeMap<String, Vec<Value>> {
                 continue;
             };
             images.entry(pool.to_owned()).or_default().push(json!({
-                "spriteId":sprite, "index":row.i64_or_zero("Index"),
+                "spriteId":sprite, "index":row.i64("Index"),
                 "startsAt":positive_time(&row,"StartTime"), "endsAt":positive_time(&row,"EndTime"),
             }));
         }
@@ -133,11 +133,9 @@ pub(super) fn build(
             let rule = if newbee {
                 "NEWBEE".to_owned()
             } else {
-                let code = row.i64_or_zero("GachaRuleType");
-                package
-                    .enum_name(dtnext_data::enums::GACHA_RULE_TYPE, code)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| code.to_string())
+                row.enum_name("GachaRuleType", dtnext_data::enums::GACHA_RULE_TYPE)
+                    .with_context(|| format!("卡池 {id} 的规则类型无效"))?
+                    .to_owned()
             };
             let valid = rules.detail(&id).is_some();
             let published = rules.uses_published_rules(&id);
@@ -162,7 +160,7 @@ pub(super) fn build(
             let carousels = images.remove(&id).unwrap_or_default();
             item.pool_data = Some(json!({
                 "table":container, "summary":row.nonempty_str("GachaPoolSummary"),
-                "nativeIndex":row.i64_or_zero("GachaIndex"), "guaranteeName":row.nonempty_str("GuaranteeName"),
+                "nativeIndex":row.i64("GachaIndex"), "guaranteeName":row.nonempty_str("GuaranteeName"),
                 "guarantee5Count":row.i64("Guarantee5Count"), "guarantee5Avail":row.i64("Guarantee5Avail"),
                 "newbeeDraws":row.i64("GachaTimes"), "newbeePrice":row.i64("GachaPrice"),
                 "knownMain6":rules.pool(&id).and_then(|p| (!p.main_6_rarity_char_id.is_empty()).then_some(&p.main_6_rarity_char_id)),

@@ -311,8 +311,8 @@ impl ShardResources {
                     Some(detail) => Arc::new(dtnext_rules::GachaTables::load_with_detail(
                         package,
                         Some(detail),
-                    )),
-                    None => dtnext_rules::GachaTables::native(package),
+                    )?),
+                    None => dtnext_rules::GachaTables::native(package)?,
                 };
                 tracing::info!(
                     pools = tables.pool_count(),
@@ -328,6 +328,7 @@ impl ShardResources {
                 .package
                 .as_deref()
                 .map(dtnext_rules::RecalRuneTables::load)
+                .transpose()?
                 .unwrap_or_default(),
         );
         if recal_rune.season_count() > 0 {
@@ -341,6 +342,7 @@ impl ShardResources {
                 .package
                 .as_deref()
                 .map(dtnext_rules::TrainingGroundTables::load)
+                .transpose()?
                 .unwrap_or_default(),
         );
         if training_ground.stage_count() > 0 {
@@ -459,6 +461,7 @@ impl ShardResources {
             package
                 .as_deref()
                 .map(dtnext_rules::load_furniture_index)
+                .transpose()?
                 .unwrap_or_default(),
         );
         let max_favor = package.as_deref().and_then(dtnext_rules::load_max_favor);

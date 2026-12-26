@@ -13,7 +13,7 @@ use crate::gacha::TicketSource;
 use standard::uni_collection_contents;
 
 pub use dtnext_rules_core::reward::{
-    item_type_name, merge_item, merge_items, GrantOutcome, RewardBundle, RewardDecodeError,
+    merge_item, merge_items, GrantOutcome, RewardBundle, RewardDecodeError,
 };
 
 pub(super) const MAX_CHAR_GRANTS_PER_BUNDLE: i64 = 8;

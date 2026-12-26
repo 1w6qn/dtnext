@@ -122,7 +122,7 @@ pub(super) mod authored {
     ) -> RuleResult<Option<(i64, i64)>> {
         if good["goodType"] == "NORMAL" {
             // Nonpositive stock is unlimited; never consume it in a template.
-            let limit = good["availCount"].i64_or_zero();
+            let limit = good["availCount"].as_i64().or_internal("模板商店库存无效")?;
             let bought = bought_count(entry, good_id);
             if !(1..=i64::from(i32::MAX)).contains(&limit) || bought < 0 || bought >= limit {
                 return Ok(None);
@@ -178,12 +178,10 @@ pub(super) mod act13side {
                 super::super::matching_replication_items(entries, &reward.id).next(),
                 continue
             );
-            let cap = item.i64_or_zero("Count");
-            if cap <= 0 {
-                continue;
-            }
+            let cap = item.i64("Count").filter(|n| *n > 0)
+                .or_internal("长夜临光家具的复刻数量上限无效")?;
             let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"]);
-            let purchased = original_purchases(state, original_shop, &reward.id);
+            let purchased = original_purchases(state, original_shop, &reward.id)?;
             let to_convert =
                 dtnext_rules_core::reward::duplicate_count(reward.count, owned.max(purchased), cap);
             if to_convert == 0 {
@@ -209,22 +207,23 @@ pub(super) mod act13side {
         Ok(())
     }
 
-    fn original_purchases(state: &mut PlayerState, shop: Option<&Value>, item_id: &str) -> i64 {
-        let entry = some_or!(state.get(&[super::super::ROOT, ORIGINAL]), return 0);
-        let entry = some_or!(entry.as_object(), return 0);
+    fn original_purchases(state: &mut PlayerState, shop: Option<&Value>, item_id: &str) -> RuleResult<i64> {
+        let entry = some_or!(state.get(&[super::super::ROOT, ORIGINAL]), return Ok(0));
+        let entry = entry.as_object().or_internal("长夜临光首开商店购买存档无效")?;
         shop.and_then(|shop| shop["shopGroup"].as_object())
             .into_iter()
             .flat_map(|groups| groups.values())
             .filter_map(|group| group["shopGood"].as_object())
             .flat_map(|goods| goods.iter())
             .filter(|(_, good)| good["item"]["id"].as_str() == Some(item_id))
-            .fold(0i64, |sum, (id, good)| {
-                let quantity = good["item"]["count"].i64_or_zero().max(0);
-                sum.saturating_add(
+            .try_fold(0i64, |sum, (id, good)| {
+                let quantity = good["item"]["count"].as_i64().filter(|n| *n > 0)
+                    .or_internal("长夜临光首开商店家具数量无效")?;
+                Ok(sum.saturating_add(
                     super::super::bought_count(entry, id)
                         .max(0)
                         .saturating_mul(quantity),
-                )
+                ))
             })
     }
 }
@@ -520,7 +519,7 @@ pub(super) mod preview {
                 let mut active = self
                     .shops
                     .iter()
-                    .filter(|(id, shop)| valid_id(id) && shop_open(id, shop, Some(package), now))
+                    .filter(|(id, shop)| valid_id(id) && matches!(shop_open(id, shop, Some(package), now), Ok(true)))
                     .map(|(id, shop)| json!({"id":id,"name":name(id,shop)}))
                     .collect::<Vec<_>>();
                 active.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -534,7 +533,7 @@ pub(super) mod preview {
                 .ok()
                 .filter(|v| *v <= 999_999 && *v % PAGE == 0)?;
             let shop = self.shops.get(id)?;
-            if !valid_id(id) || !shop_open(id, shop, Some(package), now) {
+            if !valid_id(id) || !shop_open(id, shop, Some(package), now).ok()? {
                 return None;
             }
             let mut goods = Vec::new();

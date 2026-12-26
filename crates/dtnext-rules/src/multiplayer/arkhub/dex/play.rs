@@ -355,7 +355,7 @@ pub(super) fn join_duel(
                 || duel_table.and_then(|table| table.i64("ModeNumId")) == Some(mode))
         })
     } else if let Some(config) = duel_config {
-        npc_battle_id = config.i64_or_zero("NpcBattleId");
+        npc_battle_id = config.require_i64("NpcBattleId")?;
         let expected_map = match npc_battle_id {
             1..=6 => -1_520_665_757,
             7 | 10 => -820_616_879,
@@ -376,7 +376,7 @@ pub(super) fn join_duel(
         return Ok(json!({"code": 301}));
     };
     let mode = mode_config.i64("ModeNumId").or_internal("奇象拟合模式缺少编号")?;
-    let multiplayer = mode_config.bool("IsMultiplayer").unwrap_or_default();
+    let multiplayer = mode_config.require_bool("IsMultiplayer")?;
     let sequence = dex
         .sequence
         .checked_add(1).or_internal("奇象对局编号耗尽")?;
@@ -387,7 +387,7 @@ pub(super) fn join_duel(
         .list("StageIds")
         .filter(|list| list.len() > 0)
         .and_then(|list| list.str(random_index(&mut rng, list.len()))).or_internal("奇象拟合模式缺少关卡")?;
-    let npc_count = mode_config.i64_or_zero("BattleNpcCount")
+    let npc_count = mode_config.require_i64("BattleNpcCount")?
         .clamp(0, 3) as usize;
     let mut opponents = Vec::with_capacity(npc_count);
     let mut selected = BTreeSet::new();
@@ -459,7 +459,7 @@ pub(super) fn join_duel(
         "players": [{"uid": uid, "nickname": nickname, "creatures": creatures}],
         "loadingMs": loading_ms, "prepareMs": prepare_ms, "battleMs": battle_ms,
         "npcInfo": opponents, "multiplayer": multiplayer,
-        "matching": mode_config.bool("IsMatching").unwrap_or_default(),
+        "matching": mode_config.require_bool("IsMatching")?,
         "playersRequired": mode_config.i64("NumMax"), "characterLimit": character_limit,
     }))
 }

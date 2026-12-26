@@ -98,7 +98,8 @@ pub(super) fn for_package(pkg: &Package) -> Arc<BandRules> {
                 }
             }
             let items: BTreeMap<_, _> = key_values(detail.list("Items")).collect();
-            let refs: BTreeMap<_, _> = band_ref_rows(&detail).into_iter().collect();
+            let Ok(refs) = band_ref_rows(&detail) else { continue; };
+            let refs: BTreeMap<_, _> = refs.into_iter().collect();
             let mut bands = BTreeMap::new();
             for (&id, row) in &items {
                 if super::content::item_type_name(row) != Some("BAND") {
@@ -219,10 +220,10 @@ impl BandRules {
     pub(super) fn opening(
         &self, theme: &str, detail: &Record<'_>, init: &Record<'_>, outer: &Value,
         now: i64, mastery: Option<&str>,
-    ) -> Vec<String> {
-        let refs: BTreeMap<_, _> = band_ref_rows(detail).into_iter().collect();
+    ) -> RuleResult<Vec<String>> {
+        let refs: BTreeMap<_, _> = band_ref_rows(detail)?.into_iter().collect();
         let candidates = super::content::vec_strings(init, "InitialBandRelic");
-        let grade = init.i64_or_zero("ModeGrade");
+        let grade = init.require_i64("ModeGrade")?;
         let accessible = |id: &str| {
             let slot = &outer["collect"]["band"][id];
             let saved = slot["state"].i64_or_zero() > 0;
@@ -238,7 +239,7 @@ impl BandRules {
         let mut best = BTreeMap::<&str, (i64, &str)>::new();
         for id in &candidates {
             let reference = refs.get(id);
-            let family = reference.map(|r| r.normal_band_id.as_str()).filter(|id| !id.is_empty()).unwrap_or(id);
+            let family = reference.map_or(id.as_str(), |r| r.normal_band_id.as_str());
             let rank = reference.map_or(0, |r| r.band_level);
             if rank == 0 && family != id || !accessible(id) || (family != id && !accessible(family)) {
                 continue;
@@ -250,7 +251,7 @@ impl BandRules {
         let mut choices = Vec::new();
         for id in &candidates {
             let reference = refs.get(id);
-            let family = reference.map(|r| r.normal_band_id.as_str()).filter(|id| !id.is_empty()).unwrap_or(id);
+            let family = reference.map_or(id.as_str(), |r| r.normal_band_id.as_str());
             if id == family {
                 if let Some((_, choice)) = best.remove(family) {
                     choices.push(choice.to_owned());
@@ -264,7 +265,7 @@ impl BandRules {
                 choices.push(id.clone());
             }
         }
-        choices
+        Ok(choices)
     }
 
     pub(super) fn sync_outer(

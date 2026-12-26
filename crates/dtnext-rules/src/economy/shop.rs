@@ -484,13 +484,15 @@ impl ShopTables {
                 .and_then(|pkg| pack_offer(state, pkg, now, good_id))
                 .is_some_and(|offer| match offer {
                     PackOffer::Once { bought, .. } => {
-                        value_i64(&pack["availCount"]).is_some_and(|max| max > bought)
+                        pack.field_i64("availCount").is_some_and(|max| max > bought)
                     }
                     PackOffer::Progress { .. } => true,
                 }),
             "level" => {
                 let player_level = state.get_i64_or_zero(&["status", "level"]);
-                let required = pack.get("playerLevel").and_then(value_i64).unwrap_or(0);
+                let Some(required) = pack.field_i64("playerLevel") else {
+                    return false;
+                };
                 if required > player_level {
                     return false;
                 }
@@ -504,7 +506,7 @@ impl ShopTables {
                     .filter_map(|row| {
                         Some((
                             row["goodId"].as_str()?,
-                            value_i64(&row["playerLevel"])?,
+                            row.field_i64("playerLevel")?,
                             row,
                         ))
                     })
@@ -583,29 +585,20 @@ impl ShopTables {
 }
 
 // PRTS「源石交易所」的 doubleCount 是首充总量。6 元档为 1+2，其余翻倍档为基础量的两倍。
-pub(crate) fn cash_good_sellable(good: &Value) -> bool {
-    let diamonds = good.get("diamondNum").and_then(value_i64).unwrap_or(0);
-    let plus = good.get("plusNum").and_then(value_i64).unwrap_or(0);
-    let double = good.get("doubleCount").and_then(value_i64).unwrap_or(0);
+pub(crate) fn cash_good_amounts(good: &Value) -> Option<(i64, i64, i64)> {
+    let diamonds = good.field_i64("diamondNum")?;
+    let plus = good.field_i64("plusNum")?;
+    let double = good.field_i64("doubleCount")?;
     // 单档基础量与赠送量上限：官方最大 130/55，留一个数量级余量但仍拒绝 99999 这类测试值。
     const MAX_CASH_DIAMONDS: i64 = 1_000;
     const MAX_CASH_BONUS: i64 = 1_000;
-    if diamonds <= 0 || diamonds > MAX_CASH_DIAMONDS {
-        return false;
+    if !(1..=MAX_CASH_DIAMONDS).contains(&diamonds)
+        || !(0..=MAX_CASH_BONUS).contains(&plus)
+        || (double != 0 && double != diamonds * 2 && !(diamonds == 1 && double == 3))
+    {
+        return None;
     }
-    if plus < 0 || plus > MAX_CASH_BONUS {
-        return false;
-    }
-    if double < 0 {
-        return false;
-    }
-    if double > 0 {
-        let doubled = diamonds.saturating_mul(2);
-        if double != doubled && !(diamonds == 1 && double == 3) {
-            return false;
-        }
-    }
-    true
+    Some((diamonds, plus, double))
 }
 
 pub(super) fn value_i64(value: &Value) -> Option<i64> {
@@ -619,7 +612,7 @@ fn sanitize_cash_goods(cash: &mut Value) {
         cash.get_mut("goodList").and_then(Value::as_array_mut),
         return
     );
-    goods.retain(cash_good_sellable);
+    goods.retain(|row| cash_good_amounts(row).is_some());
 }
 
 fn load_source(src: &ConfigBlobs, name: &str) -> RuleResult<Value> {
@@ -647,8 +640,7 @@ fn load_schedule(src: &ConfigBlobs) -> RuleResult<Option<ShopSchedule>> {
 fn shop_window_ended(value: &Value, now: i64) -> bool {
     value
         .get("shopEndTime")
-        .and_then(value_i64)
-        .is_some_and(|end| end > 0 && now > end)
+        .is_some_and(|value| value.as_i64().is_none_or(|end| end > 0 && now > end))
 }
 
 fn default_list_window(kind: ShopListKind) -> ListWindowPolicy {
@@ -674,27 +666,20 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
     }
 }
 
-fn first_time(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter()
-        .find_map(|key| value.get(*key).and_then(value_i64))
+fn in_window(good: &Value, start: &[&str], end: &[&str], now: i64) -> bool {
+    let field = |keys: &[&str]| keys.iter().find_map(|key| good.get(*key));
+    field(start).is_none_or(|v| v.as_i64().is_some_and(|t| t <= 0 || now >= t))
+        && field(end).is_none_or(|v| v.as_i64().is_some_and(|t| t <= 0 || now <= t))
 }
 
 /// 商品窗口的 -1、0 或缺失值表示该侧无期限。
 pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
-    first_time(
+    in_window(
         good,
         &["goodStartTime", "startTime", "startDateTime", "saleBegin"],
-    )
-    .is_none_or(|start| start <= 0 || now >= start)
-        && !good_window_ended(good, now)
-}
-
-fn good_window_ended(good: &Value, now: i64) -> bool {
-    first_time(
-        good,
         &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"],
+        now,
     )
-    .is_some_and(|end| end > 0 && now > end)
 }
 
 fn retain_open_goods(value: &mut Value, now: i64) {
@@ -722,8 +707,7 @@ fn ensure_gp_group(group: &mut Value) {
 }
 
 fn gp_window_open(value: &Value, now: i64) -> bool {
-    value_i64(&value["startDateTime"]).is_none_or(|start| start <= 0 || now >= start)
-        && value_i64(&value["endDateTime"]).is_none_or(|end| end <= 0 || now <= end)
+    in_window(value, &["startDateTime"], &["endDateTime"], now)
 }
 
 pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
@@ -767,8 +751,7 @@ pub(crate) fn active_unlocked_low_groups(
     now: i64,
 ) -> Vec<String> {
     let low = tables.low_at(now);
-    let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
-    if end > 0 && now > end {
+    if shop_window_ended(&low, now) {
         return Vec::new();
     }
     let Some(group) = state.get_str(&["shop", "LS", "curGroupId"]) else {
@@ -853,8 +836,7 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
         let Some(&count) = bought.get(id) else {
             continue;
         };
-        let static_avail = map.field_i64("availCount").unwrap_or(0);
-        if static_avail > 0 && count > static_avail {
+        if map.field_i64("availCount").is_some_and(|cap| cap > 0 && count > cap) {
             map.insert("availCount".to_string(), json!(count));
         }
     }

@@ -58,8 +58,8 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
             "col": position.as_ref().and_then(|pos| pos.i64("Col")),
             "completion": completion,
             "choices": choices,
-            "maxLevel": package.map(|pkg| rules::room_max_level(pkg, room_id)),
-            "degradable": package.is_some_and(|pkg| rules::room_can_level_down(pkg, room_id)),
+            "maxLevel": package.and_then(|pkg| rules::room_max_level(pkg, room_id)),
+            "degradable": package.and_then(|pkg| rules::room_can_level_down(pkg, room_id)) == Some(true),
             "demolishable": package.is_some() && state == 2 && level == 1
                 && staff.is_empty() && REMOVABLE.contains(&room_id),
             "electricity": current_phase.map(|p| p.electricity),

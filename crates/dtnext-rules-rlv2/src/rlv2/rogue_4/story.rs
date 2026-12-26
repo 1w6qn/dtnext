@@ -569,7 +569,7 @@ pub(in crate::rlv2) fn battle_story(
             relics.retain(|_, item| item["id"].as_str() != Some(PREMONITION));
         }
         super::super::rogue_4_mechanics::add_fragment(state, pkg, current, DESPAIR, now)?;
-        super::super::rogue_4_mechanics::refresh_fragment_weights(pkg, current);
+        super::super::rogue_4_mechanics::refresh_fragment_weights(pkg, current)?;
     }
     Ok(Vec::new())
 }

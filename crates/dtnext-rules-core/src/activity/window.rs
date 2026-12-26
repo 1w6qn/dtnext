@@ -115,10 +115,9 @@ pub fn latest_edition_at<'a>(
         .map(|(_, id)| id)
 }
 
-/// 0 或缺失的边界表示该侧不受限。
+/// 只有读到非正边界才表示该侧不受限。
 pub fn in_activity_window(record: Record<'_>, now: i64) -> bool {
-    let start = record.i64_or_zero("StartTime");
-    let end = record.i64_or_zero("EndTime");
+    let Some((start, end)) = record.i64("StartTime").zip(record.i64("EndTime")) else { return false };
     (start <= 0 || now >= start) && (end <= 0 || now <= end)
 }
 

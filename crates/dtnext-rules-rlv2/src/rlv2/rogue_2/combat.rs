@@ -161,10 +161,10 @@ pub(in crate::rlv2) fn start_values(
         pkg,
         THEME,
         current["module"]["dice"]["id"].str_or_empty(),
-    );
+    )?;
     let count = super::super::rogue_2_difficulty::battle_dice_limit(pkg, current);
     let rolls = (0..count)
-        .map(|_| json!(1 + rng_below(&mut rng, face.max(1) as usize)))
+        .map(|_| json!(1 + rng_below(&mut rng, face as usize)))
         .collect::<Vec<_>>();
     let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut rng, 1.0, false)?;
     Ok((json!(rolls), boxes))
@@ -451,10 +451,9 @@ pub(in crate::rlv2) fn treasure_action(
 }
 
 fn parse_treasure_action(detail: &Record<'_>, row: Record<'_>) -> RuleResult<TreasureAction> {
-    let usage = row.str("Usage").unwrap_or_default();
     match row.str("TreasureId") {
         Some("rogue_2_treasure_use_key") => {
-            let amount = usage.strip_prefix("消耗").and_then(|rest| rest.strip_suffix("钥匙"))
+            let amount = row.require_str("Usage")?.strip_prefix("消耗").and_then(|rest| rest.strip_suffix("钥匙"))
                 .and_then(|value| value.parse::<i64>().ok()).filter(|count| *count > 0);
             RuleError::reject_if(amount.is_none()
                 || amount != detail.table("GameConst").and_then(|row| row.i64("ChestKeyCnt")),
@@ -462,7 +461,7 @@ fn parse_treasure_action(detail: &Record<'_>, row: Record<'_>) -> RuleResult<Tre
             Ok(TreasureAction::Key)
         }
         Some("rogue_2_treasure_use_dice") => {
-            let (cost, minimum) = usage.strip_prefix("消耗").and_then(|text| text.strip_suffix('）'))
+            let (cost, minimum) = row.require_str("Usage")?.strip_prefix("消耗").and_then(|text| text.strip_suffix('）'))
                 .and_then(|text| text.split_once("掷骰次数（需要掷骰点数至少为"))
                 .and_then(|(cost, minimum)| Some((cost.parse::<i64>().ok()?, minimum.parse::<i64>().ok()?)))
                 .filter(|(cost, minimum)| *cost > 0 && *minimum > 0)

@@ -232,7 +232,8 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
             // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
             state_of(state, &meta.ty, pre)
         } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
-            state_of(state, definitions::mission_type(&row), pre)
+            let Some(ty) = definitions::mission_type(&row) else { return false };
+            state_of(state, ty, pre)
         } else {
             return false;
         };
@@ -628,7 +629,7 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
         let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
         for (mission_id, row) in pkg.records(MISSION_TABLE, "Missions") {
-            let meta = meta_from_record(mission_id, &row, None);
+            let Some(meta) = meta_from_record(mission_id, &row, None) else { continue };
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
                 groups
                     .entry(meta.mission_group.clone())
@@ -845,9 +846,9 @@ pub fn group_mission_rows<'a>(
 }
 
 fn activity_definition(pkg: &Package, row: &Record<'_>, with_rewards: bool) -> Option<MissionDef> {
-    let mut meta = meta_from_record(row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
+    let mut meta = meta_from_record(row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE))?;
     if with_rewards {
-        meta.rewards = rewards_of(pkg, row);
+        meta.rewards = definitions::rewards_of(pkg, row).ok()?;
     }
     Some(meta)
 }
@@ -872,7 +873,7 @@ pub fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<Mission
 
 pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let group = pkg.record(ACTIVITY_TABLE, "MissionGroup", group_id)?;
-    Some(GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE))
+    GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE)
 }
 
 pub fn activity_missions(pkg: &Package, group_id: &str) -> Option<(GroupDef, Vec<MissionDef>)> {

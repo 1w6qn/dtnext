@@ -44,7 +44,7 @@ fn receive_bonuses(root: Record<'_>) -> Option<BTreeMap<i64, i64>> {
     for index in 0..rows.len() {
         let row = rows.table(index)?;
         let nth = row.i64("ReceiveTimes").filter(|n| *n > 0)?;
-        let bonus = row.i64_or_zero("ReceiveBonus");
+        let bonus = row.i64("ReceiveBonus")?;
         if bonus < 0 || bonuses.insert(nth, bonus).is_some() {
             return None;
         }
@@ -205,11 +205,11 @@ fn local_day(now: i64) -> i64 {
 }
 
 /// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
-fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
+fn char_rarity_index(package: &Package, char_id: &str) -> RuleResult<i64> {
     package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .and_then(|record| record.i64("Rarity"))
-        .unwrap_or(0)
+        .and_then(|record| record.enum_value("Rarity"))
+        .or_internal("会客室干员稀有度无效")
 }
 
 fn comfort_clue_bonus(total_comfort: i64) -> f64 {
@@ -1053,7 +1053,7 @@ fn meeting_speed_at(
         let Some(operator) = Operator::read(state, &key) else { continue };
         let ap = read_building_ap(state, &key).unwrap_or(1.0);
         let dispersed = ap <= 0.0;
-        deficit += char_clue_bonus(char_rarity_index(package, &operator.id), operator.phase, dispersed);
+        deficit += char_clue_bonus(char_rarity_index(package, &operator.id)?, operator.phase, dispersed);
         let buffs = operator.buffs(package, "MEETING", dispersed, elapsed_clock_active);
         let control_condition_active = buffs
             .iter()

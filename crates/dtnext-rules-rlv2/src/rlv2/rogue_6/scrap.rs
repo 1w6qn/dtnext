@@ -87,15 +87,13 @@ fn vehicle_change() -> Value {
     push::empty("rlv2VehicleChange")
 }
 
-fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> i64 {
+fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> RuleResult<i64> {
     let table = match kind {
         Kind::Move => "MoveScrapData",
         Kind::Goods => "GoodsScrapData",
         Kind::Passive => "PassiveScrapData",
     };
-    data.dict_record(table, id)
-        .and_then(|row| row.i64("SellPrice"))
-        .unwrap_or(0)
+    data.dict_record(table, id).or_internal("零件定义缺失")?.require_i64("SellPrice")
 }
 
 fn relic_ids(current: &Value) -> impl Iterator<Item = &str> {
@@ -125,11 +123,11 @@ pub(in crate::rlv2) fn candidates(pkg: &Package, filter: impl Fn(Kind) -> bool) 
     (0..list.len())
         .filter_map(|i| {
             let row = list.table(i)?;
-            filter(kind_from_entry(row)?).then(|| row.str("Key").unwrap_or_default().to_string())
+            let id = row.nonempty_str("Key")?;
+            filter(kind_from_entry(row)?).then(|| id.to_owned())
         })
         .filter(|id| {
-            !id.is_empty()
-                && (kind(pkg, id) != Some(Kind::Move) || move_definition(pkg, id).is_some())
+            kind(pkg, id) != Some(Kind::Move) || move_definition(pkg, id).is_some()
         })
         .collect()
 }
@@ -203,7 +201,6 @@ pub(in crate::rlv2) fn gain(
     let definition =
         module_definition(pkg).or_internal("黑流树海零件定义缺失")?;
     let kind = kind(pkg, id).or_bad_request("未知零件")?;
-    let extra_value = 0;
     let mut pushes = Vec::new();
     let bonus = if id == "rogue_6_scrap_G_07" { 3 } else { 0 };
     for next in std::iter::once(id).chain(std::iter::repeat_n("rogue_6_scrap_G_08", bonus)) {
@@ -222,7 +219,7 @@ pub(in crate::rlv2) fn gain(
         }
         let inst = format!("s_{slot}");
         RuleError::internal_if(items.contains_key(&inst), "零件实例编号已耗尽")?;
-        let value = base_value(&definition, next, candidate_kind).saturating_add(extra_value);
+        let value = base_value(&definition, next, candidate_kind)?;
         items.insert(
             inst.clone(),
             json!({"instId":inst,"id":next,"value":value,"useCnt":0,"ts":now}),
@@ -354,7 +351,7 @@ pub fn scrap_change_vehicle(
         let def = item.field_str("id")
             .and_then(|id| move_definition(pkg, id)).or_bad_request("只有加工品可以搭载")?;
         let used = item.field_i64("useCnt").unwrap_or(0);
-        RuleError::reject_if(used < 0 || used >= def.i64_or_zero("Count"), "加工品已耗尽")?;
+        RuleError::reject_if(used < 0 || used >= def.require_i64("Count")?, "加工品已耗尽")?;
         json!({"instId":inst,"isWalk":false})
     } else {
         json!({"isWalk":true})
@@ -583,7 +580,7 @@ pub fn scrap_identify(
             let (Some(id), Some(data)) = (row.str("Key"), row.table("Value")) else {
                 continue;
             };
-            if data.bool("HideLegacyItem") != Some(true) && find_relic(pkg, THEME, id).is_some() {
+            if data.bool("HideLegacyItem") == Some(false) && find_relic(pkg, THEME, id).is_some() {
                 pool.push((id.to_string(), true));
             }
         }
@@ -890,7 +887,7 @@ pub(in crate::rlv2) fn movement_effects(
     let def =
         move_definition(pkg, &id).or_bad_request("加工品定义不存在")?;
     let used = active.field_i64("useCnt").unwrap_or(0);
-    let count = def.i64_or_zero("Count");
+    let count = def.require_i64("Count")?;
     RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
     match id.as_str() {
         "rogue_6_scrap_M_09" => {
@@ -968,7 +965,7 @@ pub(in crate::rlv2) fn movement_effects(
     {
         let id = some_or!(item.field_str("id"), continue);
         let def = some_or!(data.dict_record("PassiveScrapData", id), continue);
-        let filter = def.i64_or_zero("Node");
+        let filter = def.enum_value("Node").or_internal("被动加工品节点类型配置无效")?;
         if !matches_node(filter, node_kind) || !activated.insert(id.to_string()) {
             continue;
         }

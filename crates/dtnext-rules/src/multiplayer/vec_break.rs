@@ -258,12 +258,10 @@ fn stage_open(
     if package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)
         .is_some_and(|row| {
-            now < row.i64("StartTs").unwrap_or(season.start)
-                || now
-                    > row
-                        .i64("EndTs")
-                        .filter(|end| *end > 0)
-                        .unwrap_or(season.end)
+            row.i64("StartTs").zip(row.i64("EndTs")).is_none_or(|(start, end)| {
+                let end = if end > 0 { end } else { season.end };
+                !(start..=end).contains(&now)
+            })
         })
     {
         return false;
@@ -688,9 +686,9 @@ pub fn finish_battle(
         let first = previous < 2
             && stat_number(node["defendStages"][&battle.stage_id].get("recvNormal")) == 0;
         stage.set(DungeonStageField::CompleteTimes, stage.get(DungeonStageField::CompleteTimes).saturating_add(1));
-        let (points, timed) = season.points(&battle.stage_id, first, now);
+        let (points, timed) = season.points(&battle.stage_id, first, now)?;
         let cap = season
-            .milestones(package)
+            .milestones(package)?
             .iter()
             .filter(|row| row.available <= now)
             .map(|row| row.points)
@@ -704,7 +702,7 @@ pub fn finish_battle(
         node["milestone"]["point"] = json!(outcome.ms_after);
         if let Some(item) = season.original_point_item() {
             let earned = outcome.ms_after - point;
-            let normal = season.points(&battle.stage_id, false, now).0.min(earned);
+            let normal = season.points(&battle.stage_id, false, now)?.0.min(earned);
             let first_bonus = earned - normal;
             if normal > 0 {
                 outcome
@@ -783,7 +781,7 @@ pub fn claim(
         .cloned()
         .unwrap_or_default();
     let available: Vec<_> = season
-        .milestones(package)
+        .milestones(package)?
         .into_iter()
         .filter(|row| {
             row.available <= now

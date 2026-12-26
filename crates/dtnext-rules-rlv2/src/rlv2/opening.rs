@@ -218,33 +218,36 @@ pub(super) fn find_init_row<'a>(
 ) -> Option<Record<'a>> {
     let want = mode_id(mode);
     detail.records("Init").find(|row| {
-        row.i64("ModeId") == Some(want)
+        row.enum_value("ModeId") == Some(want)
             && if matches!(want, 1 | 2) {
-                row.i64_or_zero("ModeGrade") == mode_grade
+                row.i64("ModeGrade") == Some(mode_grade)
             } else {
-                row.str("PredefinedId").unwrap_or("") == predefined.unwrap_or("")
+                row.nonempty_str("PredefinedId") == predefined.filter(|id| !id.is_empty())
             }
     })
 }
 
 pub(super) fn init_property(detail: &Record<'_>, init: &Record<'_>, previous: Option<&Value>) -> RuleResult<Value> {
-    let hp = init.i64_or_zero("InitialHp");
+    let hp = init.require_i64("InitialHp")?;
     // 古堡的生命上限均为 0，部分预设队伍的人口上限也为 0。
-    let max_hp = init.i64("InitialMaxHp").filter(|&limit| limit != 0).unwrap_or(hp);
-    let gold = init.i64_or_zero("InitialGold");
+    let max_hp = match init.require_i64("InitialMaxHp")? { 0 => hp, limit => limit };
+    let gold = init.require_i64("InitialGold")?;
     let initial_limit = |field| {
-        let limit = init.i64(field).filter(|&value| value != 0).or_else(|| {
-            let mut ordinary = detail.records("Init").filter(|row| row.i64("ModeId") == Some(mode_id("NORMAL")));
-            let value = ordinary.next()?.i64(field)?;
+        let value = init.require_i64(field)?;
+        let limit = if value == 0 {
+            let mut ordinary = detail.records("Init").filter(|row| row.enum_value("ModeId") == Some(mode_id("NORMAL")));
+            let value = ordinary.next().or_internal("缺少常规探索开局配置")?.require_i64(field)?;
             ordinary.all(|row| row.i64(field) == Some(value)).then_some(value)
-        });
+        } else {
+            Some(value)
+        };
         limit.filter(|value| *value > 0).ok_or_else(|| {
             RuleError::bad_request(format!("当前内容包无法确定集成战略开局限制：{field}"))
         })
     };
     let population = initial_limit("InitialPopulation")?;
     let capacity = initial_limit("InitialSquadCapacity")?;
-    let shield = init.i64_or_zero("InitialShield");
+    let shield = init.require_i64("InitialShield")?;
     let level = previous.and_then(|p| p.field_i64("level")).unwrap_or(1);
     let exp = previous.and_then(|p| p.field_i64("exp")).unwrap_or(0);
     Ok(json!({
@@ -260,10 +263,9 @@ pub(super) fn init_property(detail: &Record<'_>, init: &Record<'_>, previous: Op
     }))
 }
 
-pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
+pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> RuleResult<i64> {
     super::common::difficulty(detail, mode, mode_grade)
-        .and_then(|row| row.i64("EquivalentGrade"))
-        .unwrap_or(mode_grade)
+        .or_internal("缺少难度配置")?.require_i64("EquivalentGrade")
 }
 
 /// 归航信标的支援资格从历史关卡编号推断。
@@ -325,7 +327,7 @@ pub fn ensure_outer_theme(
     let mut band = collect.field_object("band")
         .cloned()
         .unwrap_or_default();
-    let band_refs = band_ref_rows(detail);
+    let band_refs = band_ref_rows(detail)?;
     let mut band_ids: Vec<String> = vec_strings(init, "InitialBandRelic");
     for (id, _) in &band_refs {
         if !band_ids.contains(id) {
@@ -456,18 +458,18 @@ pub(super) fn init_relic_items(
     init: &Record<'_>,
     mode: &str,
     now: i64,
-) -> Value {
+) -> RuleResult<Value> {
     if mode == "NORMAL" && super::growth_bands::uses_authored_bands(theme) {
         let outer = state.get(&["rlv2", "outer", theme]).unwrap_or_default();
         let mastery = training_effects::account_band(state, pkg, theme, "rogue_5_band_3");
-        return band_options(super::growth_bands::for_package(pkg).opening(theme, detail, init, &outer, now, mastery));
+        return super::growth_bands::for_package(pkg).opening(theme, detail, init, &outer, now, mastery).map(band_options);
     }
     let ids = vec_strings(init, "InitialBandRelic");
     let band = state
         .get(&["rlv2", "outer", theme, "collect", "band"])
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    let band_refs = band_ref_rows(detail);
+    let band_refs = band_ref_rows(detail)?;
     let special = theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
     let available = |id: &str| {
         if special && !band_refs.iter().any(|(key, row)| key == id && row.band_level > 0) {
@@ -477,13 +479,13 @@ pub(super) fn init_relic_items(
     };
     let mut max_level = std::collections::HashMap::<&str, i64>::new();
     for (id, row) in &band_refs {
-        if !row.normal_band_id.is_empty() && available(id) && ids.contains(id) {
+        if available(id) && ids.contains(id) {
             max_level.entry(&row.normal_band_id)
                 .and_modify(|level| *level = (*level).max(row.band_level))
                 .or_insert(row.band_level);
         }
     }
-    band_options(ids.into_iter().filter_map(|id| {
+    Ok(band_options(ids.into_iter().filter_map(|id| {
         match (theme, mode, id.as_str()) {
             ("rogue_5", _, "rogue_5_band_4") => return None,
             ("rogue_5", _, "rogue_5_band_3") => {
@@ -504,7 +506,7 @@ pub(super) fn init_relic_items(
             }
         }
         Some(id)
-    }))
+    })))
 }
 
 pub(super) fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> Vec<Value> {
@@ -603,24 +605,26 @@ pub(super) fn module_state(
     predefined: Option<&str>,
     unlocked: Option<&Value>,
     hooks: ModuleHooks,
-) -> Value {
-    let Some(module) = pkg.rogue_module(theme) else {
-        return json!({});
-    };
+) -> RuleResult<Value> {
+    let module = pkg.rogue_module(theme).or_internal("缺少集成战略主题模块配置")?;
     let mut out = Map::new();
-    if let Some(full_light) = module.table("SanCheck")
-        .and_then(|san|san.records("SanRanges").filter_map(|row|row.i64("SanMax")).max()) {
+    if let Some(san) = module.table("SanCheck") {
+        let ranges = san.list("SanRanges").or_internal("缺少灯火区间配置")?;
+        let mut full_light = None;
+        for row in ranges.records() {
+            full_light = full_light.max(Some(row.require_i64("SanMax")?));
+        }
+        let full_light = full_light.or_internal("灯火区间为空")?;
         out.insert("san".into(), json!({ "sanity": full_light }));
     }
     if let Some(dice) = module.table("Dice") {
         // 官方 createGame 2/2：predefine 1 + 已解锁 outbuff 的 display_dice_point。
-        let count = dice_predefine_count(&dice, mode, mode_grade, predefined)
+        let count = dice_predefine_count(&dice, mode, mode_grade, predefined)?
             + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
-    if let Some(threshold) = hooks.chaos_threshold
-        .filter(|_| module.table("Chaos").is_some())
-        .and_then(|threshold| threshold(pkg, mode, mode_grade, predefined)) {
+    if let Some(threshold) = hooks.chaos_threshold {
+        let threshold = threshold(pkg, mode, mode_grade, predefined).or_internal("缺少初始坍缩等级配置")?;
         out.insert(
             "chaos".into(),
             json!({
@@ -644,8 +648,8 @@ pub(super) fn module_state(
         out.insert("vision".into(), json!({ "value": 0, "isMax": false }));
     }
     if let Some(fragment) = module.table("Fragment") {
-        let limit = fragment.table("ModuleConsts")
-            .and_then(|row| row.i64("LimitWeightThresholdValue")).unwrap_or(5);
+        let limit = fragment.table("ModuleConsts").or_internal("缺少思绪模块常量")?
+            .require_i64("LimitWeightThresholdValue")?;
         out.insert(
             "fragment".into(),
             json!({
@@ -705,7 +709,7 @@ pub(super) fn module_state(
             }),
         );
     }
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 fn dice_predefine_count(
@@ -713,16 +717,16 @@ fn dice_predefine_count(
     mode: &str,
     mode_grade: i64,
     predefined: Option<&str>,
-) -> i64 {
+) -> RuleResult<i64> {
     let want = mode_id(mode);
     dice.records("DicePredefines")
         .find(|row| {
-            row.i64("ModeId") == Some(want)
-                && row.i64_or_zero("ModeGrade") == mode_grade
-                && row.str("PredefinedId").unwrap_or("") == predefined.unwrap_or("")
+            row.enum_value("ModeId") == Some(want)
+                && row.i64("ModeGrade") == Some(mode_grade)
+                && row.nonempty_str("PredefinedId") == predefined.filter(|id| !id.is_empty())
         })
-        .and_then(|row| row.i64("InitialDiceCount"))
-        .unwrap_or(1)
+        .or_internal("缺少对应模式的骰子开局配置")?
+        .require_i64("InitialDiceCount")
 }
 
 pub(super) fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {

@@ -40,7 +40,7 @@ fn visible_and_available(
     links: &ActivityLinks,
     now: i64,
 ) -> bool {
-    if definition.i64("DisplayTime").is_some_and(|ts| ts > now) {
+    if definition.i64("DisplayTime").is_none_or(|ts| ts > now) {
         return false;
     }
     if definition.str("MedalType") == Some("activityMedal") {
@@ -59,8 +59,7 @@ fn visible_and_available(
     }
     if let Some(ranges) = definition.list("ExpireTimes").filter(|ranges| ranges.len() > 0) {
         return ranges.records().any(|range| {
-            let start = range.i64_or_zero("Start");
-            let end = range.i64_or_zero("End");
+            let Some((start, end)) = range.i64("Start").zip(range.i64("End")) else { return false };
             (start <= 0 || start <= now) && (end <= 0 || now <= end)
                 && (start > 0 || end > 0)
         });
@@ -105,7 +104,7 @@ fn run_ordinary_recruitments(
     let Some(pool) = package.root(GACHA_TABLE)
         .and_then(|root| root.table("RecruitPool")) else { return Ok(()); };
     let max_minutes = pool.table("RecruitConstants")
-        .and_then(|rules| rules.i64("MaxRecruitTime")).unwrap_or(0);
+        .and_then(|rules| rules.i64("MaxRecruitTime")).or_internal("公开招募时长上限缺失")?;
     let Some(duration) = pool.list("RecruitTimeTable").and_then(|times| {
         times.records().filter_map(|row| row.i64("TimeLength"))
             .filter(|minutes| (60..=max_minutes).contains(minutes))
@@ -289,7 +288,7 @@ fn historically_collectible(
     {
         return false;
     }
-    let display = definition.i64_or_zero("DisplayTime");
+    let Some(display) = definition.i64("DisplayTime") else { return false };
     let group_date = public.group_dates.get(id).copied().unwrap_or(0);
     if display > now || group_date > now { return false; }
     if category != "activityMedal" { return true; }
@@ -300,8 +299,7 @@ fn historically_collectible(
     if display > 0 || group_date > 0 { return true; }
     definition.list("ExpireTimes").is_some_and(|ranges| {
         ranges.records().any(|range| {
-            let start = range.i64_or_zero("Start");
-            let end = range.i64_or_zero("End");
+            let Some((start, end)) = range.i64("Start").zip(range.i64("End")) else { return false };
             (0 < start && start <= now) || (0 < end && end <= now)
         })
     })

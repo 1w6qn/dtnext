@@ -197,7 +197,8 @@ pub(crate) fn idle(
     } else {
         state.get_str(&path(slot, "formulaId"))
             .and_then(|id| package.record(BUILDING_TABLE, MANUFACT_FORMULAS_FIELD, &id))
-            .and_then(|row| row.i64("Weight")).unwrap_or(0)
+            .or_internal("生产中的制造站缺少对应配方")?
+            .require_i64("Weight")?
     };
     Ok(warehouse_by_weight(state, slot, now, weight) == Some(0))
 }

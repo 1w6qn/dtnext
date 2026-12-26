@@ -104,7 +104,7 @@ mod rogue_4 {
         crate::rlv2::map::custom_floor_config(state, pkg, "rogue_4", source_floor, "萨卡兹隐藏地图")?;
         let mut relics = hidden_relic_candidates(detail)?;
         let zone_data = detail.dict_record("Zones", target).or_bad_request("隐藏区域不在内容包中")?;
-        RuleError::reject_if(!zone_data.bool("IsHiddenZone").unwrap_or(false), "目标区域不是隐藏区域")?;
+        RuleError::reject_if(!zone_data.require_bool("IsHiddenZone")?, "目标区域不是隐藏区域")?;
         let zones = detail
             .table("GameConst")
             .and_then(|constant| constant.list("PortalZones")).or_internal("隐藏区域索引表缺失")?;

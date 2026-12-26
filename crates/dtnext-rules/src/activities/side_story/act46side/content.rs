@@ -116,10 +116,7 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
         task_required_amount,
         base_yield,
         max_card,
-        rewards: stage
-            .list("RewardList")
-            .map(|list| RewardBundle::from_list(package, list))
-            .unwrap_or_default(),
+        rewards: RewardBundle::from_list(package, stage.table_list_or_empty("RewardList")?).ok()?,
         buff_ids: stage
             .list("BuffIdList")
             .map_or_else(|| Some(Vec::new()), strings)?,

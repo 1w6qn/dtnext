@@ -344,7 +344,7 @@ pub(crate) fn settle_missions(
             task["value"] = json!(value);
             if value >= target {
                 task["state"] = json!(if theme == ROGUE_4 { 1 } else { 2 });
-                earned = earned.saturating_add(row.i64_or_zero("TokenRewardNum"));
+                earned = earned.saturating_add(row.require_i64("TokenRewardNum")?);
             }
         }
     }

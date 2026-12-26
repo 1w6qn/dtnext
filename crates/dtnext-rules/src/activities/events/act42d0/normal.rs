@@ -2,14 +2,12 @@ use super::{Activity, Battle, Finish, TYPE, rows};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeSet;
 
-fn sort_id(record: Record<'_>) -> i64 {
-    record.i64_or_zero("SortId")
-}
-
-pub(super) fn areas(activity: Activity<'_>) -> Vec<(&str, Record<'_>)> {
-    let mut areas: Vec<_> = activity.entries("AreaInfoData").collect();
-    areas.sort_by_key(|(id, row)| (sort_id(*row), *id));
-    areas
+pub(super) fn areas(activity: Activity<'_>) -> RuleResult<Vec<(&str, Record<'_>)>> {
+    let mut areas = activity.entries("AreaInfoData")
+        .map(|(id, row)| Ok((row.require_i64("SortId")?, id, row)))
+        .collect::<RuleResult<Vec<_>>>()?;
+    areas.sort_by_key(|(sort, id, _)| (*sort, *id));
+    Ok(areas.into_iter().map(|(_, id, row)| (id, row)).collect())
 }
 
 pub(super) fn open_area(
@@ -41,11 +39,14 @@ fn ratings<'a>(
     )
 }
 
-fn rating_at_cost(activity: Activity<'_>, stage_id: &str, cost: i64) -> Option<i64> {
-    ratings(activity, stage_id)
-        .filter(|row| cost <= row.i64_or_zero("CostUpLimit"))
-        .filter_map(|row| row.i64("RatingLevel"))
-        .max()
+fn rating_at_cost(activity: Activity<'_>, stage_id: &str, cost: i64) -> RuleResult<Option<i64>> {
+    let mut best = None;
+    for row in ratings(activity, stage_id) {
+        if cost <= row.require_i64("CostUpLimit")? {
+            best = best.max(Some(row.require_i64("RatingLevel")?));
+        }
+    }
+    Ok(best)
 }
 
 pub(super) fn start_rating(
@@ -59,7 +60,7 @@ pub(super) fn start_rating(
         .entry("StageInfoData", stage_id)
         .and_then(|row| row.str("AreaId")).or_bad_request("拟构战场关卡不存在")?;
     if !state.contains(&["activity", TYPE, activity.id, "areas", area])
-        && !areas(activity)
+        && !areas(activity)?
             .first()
             .is_some_and(|(first, _)| *first == area)
     {
@@ -81,9 +82,9 @@ pub(super) fn start_rating(
             .or_bad_request("战备增益不存在或未开放")?;
         let group = effect.str("EffectGroupId").zip(effect.i64("Row")).or_internal("战备增益缺少分组配置")?;
         RuleError::reject_if(!used.insert(group), "同一分支的战备增益不可叠加")?;
-        cost = cost.saturating_add(effect.i64_or_zero("Cost"));
+        cost = cost.saturating_add(effect.require_i64("Cost")?);
     }
-    rating_at_cost(activity, stage_id, cost).map(Some).or_bad_request("战备增益超出区域拟真度上限")
+    rating_at_cost(activity, stage_id, cost)?.map(Some).or_bad_request("战备增益超出区域拟真度上限")
 }
 
 fn improve_stage(
@@ -107,13 +108,12 @@ fn improve_stage(
     if rating <= previous {
         return Ok(0);
     }
-    let points = ratings(activity, stage_id)
-        .filter(|row| {
-            row.i64("RatingLevel")
-                .is_some_and(|level| (previous + 1..=rating).contains(&level))
-        })
-        .filter_map(|row| row.i64("MilestoneCount"))
-        .sum();
+    let mut points = 0;
+    for row in ratings(activity, stage_id) {
+        if (previous + 1..=rating).contains(&row.require_i64("RatingLevel")?) {
+            points += row.require_i64("MilestoneCount")?;
+        }
+    }
     state.set_i64(&path, rating)?;
     Ok(points)
 }
@@ -121,7 +121,7 @@ fn improve_stage(
 fn stage_order(activity: Activity<'_>, id: &str) -> Option<(i64, i64)> {
     let stage = activity.entry("StageInfoData", id)?;
     let area = activity.entry("AreaInfoData", stage.str("AreaId")?)?;
-    Some((sort_id(area), sort_id(stage)))
+    Some((area.i64("SortId")?, stage.i64("SortId")?))
 }
 
 pub(super) fn settle(
@@ -148,11 +148,12 @@ pub(super) fn settle(
 
     outcome.rating = battle.rating;
     outcome.milestone_got = improve_stage(state, activity, area, stage_id, battle.rating)?;
-    for (id, _) in activity
-        .entries("StageInfoData")
-        .filter(|(_, row)| row.str("AreaId") == Some(area) && sort_id(*row) < sort_id(stage))
-    {
-        if let Some(max) = rating_at_cost(activity, id, 0) {
+    let order = stage.require_i64("SortId")?;
+    for (id, row) in activity.entries("StageInfoData") {
+        if row.require_str("AreaId")? != area || row.require_i64("SortId")? >= order {
+            continue;
+        }
+        if let Some(max) = rating_at_cost(activity, id, 0)? {
             outcome.milestone_got += improve_stage(state, activity, area, id, max)?;
         }
     }
@@ -161,11 +162,12 @@ pub(super) fn settle(
     let hardest = state
         .get_str(&hardest_path)
         .and_then(|id| stage_order(activity, &id));
-    if stage_order(activity, stage_id) > hardest {
+    let order = stage_order(activity, stage_id).or_internal("拟构战场关卡顺序无效")?;
+    if Some(order) > hardest {
         state.set_value(&hardest_path, json!(stage_id))?;
     }
-    if battle.buffs.is_empty() && rating_at_cost(activity, stage_id, 0) == Some(battle.rating) {
-        let areas = areas(activity);
+    if battle.buffs.is_empty() && rating_at_cost(activity, stage_id, 0)? == Some(battle.rating) {
+        let areas = areas(activity)?;
         let next = areas
             .windows(2)
             .find(|pair| pair[0].0 == area && pair[0].1.str("NextAreaStage") == Some(stage_id));

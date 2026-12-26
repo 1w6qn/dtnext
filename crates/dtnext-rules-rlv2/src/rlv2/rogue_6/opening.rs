@@ -192,7 +192,7 @@ fn pending_band_items(
     detail: &Record<'_>,
     init: &Record<'_>,
     game: &Value,
-) -> Value {
+) -> RuleResult<Value> {
     let ids = vec_strings(init, "InitialBandRelic");
     if game["mode"].as_str() == Some("MONTH_TEAM") {
         let opening = game["predefined"].str_or_empty();
@@ -201,15 +201,15 @@ fn pending_band_items(
             "month_team_5" => "rogue_6_band_17",
             _ => "",
         };
-        return band_options(ids.into_iter().filter(|id| id != superseded));
+        return Ok(band_options(ids.into_iter().filter(|id| id != superseded)));
     }
     let band = state
         .get(&["rlv2", "outer", THEME, "collect", "band"])
         .unwrap_or_default();
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    let refs = band_ref_rows(detail);
+    let refs = band_ref_rows(detail)?;
     let rules = super::super::growth_bands::for_package(pkg);
-    band_options(
+    Ok(band_options(
         ids.iter()
             .filter(|id| {
                 refs.iter()
@@ -222,7 +222,7 @@ fn pending_band_items(
                     .or_else(|| rules.upgrade(THEME, id, &refs, &ids, unlocked.as_ref(), game))
                     .unwrap_or(id.as_str()).to_owned()
             }),
-    )
+    ))
 }
 
 pub(in crate::rlv2) fn prepare(
@@ -275,7 +275,7 @@ pub(in crate::rlv2) fn prepare(
         }));
         crate::ext::ext_set(state, PRACTITIONER, character)?;
     }
-    let bands = pending_band_items(state, pkg, detail, init, game);
+    let bands = pending_band_items(state, pkg, detail, init, game)?;
     RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "黑流树海没有可选分队")?;
     events.bands(bands);
     events.gifts(init_gift_items(pkg, THEME, &legacy));

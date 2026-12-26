@@ -38,6 +38,7 @@ mod achievement {
 mod base;
 mod kitchen;
 
+use crate::game_modes::sandbox::ConfigValue;
 use super::{array_mut, number, Context};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -160,9 +161,9 @@ fn unlock_hunting_recipe(ctx: &mut Context<'_>, animal: &str) {
 }
 
 pub(super) fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
-    base::sync_unlocks(ctx);
+    base::sync_unlocks(ctx)?;
     let id = string(req, "itemId")?;
-    let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
+    let count = quantity(req, ctx.data["basicConst"].config_count("workbenchMakeLimit")?)?;
     let recipe = &ctx.data["craftItemData"][id];
     ensure!(recipe.is_object(), "unknown sandbox V2 craft recipe");
     ensure!(
@@ -174,12 +175,12 @@ pub(super) fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         "sandbox V2 item is only available through an in-place upgrade"
     );
     let costs = material_costs(&recipe["materialItems"], count)?;
-    let output = multiply(number(&recipe["outputRatio"]), count)?;
+    let output = multiply(recipe.config_count("outputRatio")?, count)?;
     ensure!(output > 0, "sandbox V2 craft recipe has no output");
     spend_items(ctx, &costs)?;
     change_item(ctx, id, output)?;
     record_crafted(ctx, id, output)?;
-    let to_squad = (req["autoSquad"] == true || req["autoSquad"] == 1) && add_squad_tool(ctx, id);
+    let to_squad = (req["autoSquad"] == true || req["autoSquad"] == 1) && add_squad_tool(ctx, id)?;
     let kind = ctx.items[id]["itemType"]
         .as_str()
         .context("sandbox V2 craft has no item type")?;
@@ -192,14 +193,14 @@ pub(super) fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     Ok(json!({"item":{"id":id,"count":output},"toSquad":to_squad}))
 }
 
-fn add_squad_tool(ctx: &mut Context<'_>, id: &str) -> bool {
-    let limit = number(&ctx.data["basicConst"]["toolboxCapacity"]) as usize;
-    let count = number(&ctx.data["basicConst"]["toolCntLimitInSquad"]);
+fn add_squad_tool(ctx: &mut Context<'_>, id: &str) -> Result<bool> {
+    let limit = ctx.data["basicConst"].config_count("toolboxCapacity")? as usize;
+    let count = ctx.data["basicConst"].config_count("toolCntLimitInSquad")?;
     let building = ctx.trap_type(&ctx.data["itemTrapData"][id]);
     if !matches!(building, Some("BATTLE" | "TACTICAL")) || count <= 0 {
-        return false;
+        return Ok(false);
     }
-    let squads = some_or!(ctx.save["troop"]["squad"].as_array_mut(), return false);
+    let squads = some_or!(ctx.save["troop"]["squad"].as_array_mut(), return Ok(false));
     let mut added = false;
     for squad in squads {
         let tools = array_mut(&mut squad["tools"]);
@@ -208,7 +209,7 @@ fn add_squad_tool(ctx: &mut Context<'_>, id: &str) -> bool {
             added = true;
         }
     }
-    added
+    Ok(added)
 }
 
 fn record_crafted(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
@@ -218,9 +219,9 @@ fn record_crafted(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
 }
 
 pub(super) fn alchemy(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
-    base::sync_unlocks(ctx);
+    base::sync_unlocks(ctx)?;
     let id = string(req, "recipeId")?;
-    let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
+    let count = quantity(req, ctx.data["basicConst"].config_count("workbenchMakeLimit")?)?;
     let recipe = &ctx.data["alchemyRecipeData"][id];
     ensure!(
         recipe.is_object() && contains(&ctx.save["bank"]["book"], id),
@@ -235,10 +236,10 @@ pub(super) fn alchemy(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         accumulate(
             &mut costs,
             string(item, "itemId")?,
-            multiply(number(&item["count"]), count)?,
+            multiply(item.config_count("count")?, count)?,
         )?;
     }
-    let produced = multiply(number(&recipe["onceAlchemyRatio"]), count)?;
+    let produced = multiply(recipe.config_count("onceAlchemyRatio")?, count)?;
     ensure!(produced > 0, "sandbox V2 alchemy recipe has no output");
     spend_items(ctx, &costs)?;
     change_item(ctx, output, produced)?;
@@ -283,8 +284,9 @@ fn accumulate<'a>(items: &mut BTreeMap<&'a str, i64>, id: &'a str, count: i64) -
 }
 
 fn material_costs(items: &Value, count: i64) -> Result<BTreeMap<&str, i64>> {
-    members(items)
-        .map(|(id, value)| Ok((id.as_str(), multiply(number(value), count)?)))
+    items.as_object().context("生息演算材料消耗表缺失或无效")?
+        .keys()
+        .map(|id| Ok((id.as_str(), multiply(items.config_count(id)?, count)?)))
         .collect()
 }
 

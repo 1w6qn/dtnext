@@ -144,8 +144,8 @@ fn start_battle_for_landing(
             RouteKeySpend::Vision => {
                 state.save_present(&current, &["module"])?;
             }
-            RouteKeySpend::Consumable => {
-                hooks.spent_route_item(pkg, &detail, &current, &mut player);
+            RouteKeySpend::Consumable(count) => {
+                hooks.spent_route_item(pkg, *count, &current, &mut player);
                 state.save_present(&current, &["inventory"])?;
             }
         }
@@ -440,7 +440,7 @@ fn build_reward_event(
     };
     let mut property = award.player.get_mut("property").map(Value::take).unwrap_or_else(|| json!({}));
     let mut earn = if r.victory || hooks.draws_earn_experience() && r.verdict.special.is_draw(b.outcome) {
-        let rows = hooks.level_rows(&award);
+        let rows = hooks.level_rows(&award)?;
         let xp = hooks.experience(&mut award)?;
         let earn = apply_battle_exp(&mut property, &rows, perfect, &xp.bonuses, xp.base);
         hooks.record_gain(&mut award, &property, &earn)?;
@@ -616,24 +616,28 @@ pub(in crate::rlv2) fn apply_battle_exp(
     })
 }
 
-pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
-    detail.table("DetailConst").and_then(|data| data.list("PlayerLevelTable"))
-        .map(level_rows).unwrap_or_default()
+pub(super) fn player_level_table(detail: &Record<'_>) -> RuleResult<Vec<LevelRow>> {
+    let levels = detail.table("DetailConst").and_then(|data| data.list("PlayerLevelTable"))
+        .or_internal("缺少当前主题的指挥等级表")?;
+    level_rows(levels)
 }
 
-pub(super) fn level_rows(levels: dtnext_data::List<'_>) -> Vec<LevelRow> {
-    let mut out: Vec<_> = levels.records().filter_map(|entry| {
-        let value = entry.table("Value")?;
-        Some(LevelRow {
-            level: entry.i64("Key")?,
-            exp: value.i64_or_zero("Exp"),
-            population_up: value.i64_or_zero("PopulationUp"),
-            squad_capacity_up: value.i64_or_zero("SquadCapacityUp"),
-            max_hp_up: value.i64_or_zero("MaxHpUp"),
-        })
-    }).collect();
+pub(super) fn level_rows(levels: dtnext_data::List<'_>) -> RuleResult<Vec<LevelRow>> {
+    RuleError::internal_if(levels.is_empty(), "指挥等级表为空")?;
+    let mut out = Vec::with_capacity(levels.len());
+    for i in 0..levels.len() {
+        let entry = levels.table(i).or_internal("指挥等级配置无效")?;
+        let value = entry.table("Value").or_internal("缺少指挥等级配置")?;
+        out.push(LevelRow {
+            level: entry.require_i64("Key")?,
+            exp: value.require_i64("Exp")?,
+            population_up: value.require_i64("PopulationUp")?,
+            squad_capacity_up: value.require_i64("SquadCapacityUp")?,
+            max_hp_up: value.require_i64("MaxHpUp")?,
+        });
+    }
     out.sort_by_key(|row| row.level);
-    out
+    Ok(out)
 }
 
 /// 官服开战时才补齐节点关卡，选关规则未知。这里按时间、主题、层与坐标从对应前缀池抽取。

@@ -539,9 +539,7 @@ pub(in crate::rlv2) mod predefined {
         state: &mut PlayerState, pkg: &crate::Context<'_>, theme: &str, now: i64,
         row: &Record<'_>, field: &str,
     ) -> RuleResult<Vec<Value>> {
-        let rewards = row.list(field)
-            .map(|list| RewardBundle::from_list(pkg, list))
-            .unwrap_or_default();
+        let rewards = RewardBundle::from_list(pkg, row.list(field).or_internal("缺少预设模式奖励列表")?)?;
         let granted = (pkg.services.grant)(state, pkg, now, &rewards)?;
         if theme == "rogue_1" {
             return Ok(granted.reward_items);
@@ -631,7 +629,7 @@ pub(in crate::rlv2) mod predefined {
             }
             match theme {
                 "rogue_2" => rogue_2_modes::sync_outer(pkg, outer, now),
-                "rogue_5" => rogue_5_progress::sync_challenges(&detail, outer),
+                "rogue_5" => rogue_5_progress::sync_challenges(&detail, outer)?,
                 _ => {}
             }
             let mut score = 0;
@@ -662,7 +660,7 @@ pub(in crate::rlv2) mod predefined {
             let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
             let start = current["game"]["start"].as_i64().unwrap_or(now);
             if monthly::month_available(pkg, theme, &row, start) {
-                monthly::project_chat(state, pkg, theme, &detail, &row, current, outer);
+                monthly::project_chat(state, pkg, theme, &detail, &row, current, outer)?;
             }
             let floor = || current["map"]["zones"].object_values()
                 .filter_map(|zone| zone["id"].as_str()?.strip_prefix("zone_")?.parse::<i64>().ok())
@@ -682,7 +680,8 @@ pub(in crate::rlv2) mod predefined {
                 outer["monthTeam"]["mission"][id] = json!([progress, target]);
                 (progress, target)
             } else {
-                let target = row.str("ZoneId").and_then(|id| id.strip_prefix("zone_")?.parse::<i64>().ok()).unwrap_or(3);
+                let target = row.str("ZoneId").and_then(|id| id.strip_prefix("zone_")?.parse::<i64>().ok())
+                    .or_internal("月度小队目标区域无效")?;
                 let reached = if theme == "rogue_1" { current["player"]["cursor"]["zone"].i64_or_zero() } else { floor() };
                 if theme == "rogue_2" {
                     rogue_2_modes::sync_outer(pkg, outer, now);
@@ -704,8 +703,7 @@ pub(in crate::rlv2) mod predefined {
                         && row.i64("EndTime").is_some_and(|end| now < end),
                 };
                 if active {
-                    let limit = if theme == "rogue_1" { sample_cap(pkg, theme, now).unwrap_or(i64::MAX) } else { cap };
-                    to = points.saturating_add(row.i64_or_zero("TokenRewardNum")).min(limit).max(points);
+                    to = points.saturating_add(row.require_i64("TokenRewardNum")?).min(cap).max(points);
                 }
             }
             let process = if theme == "rogue_6" { json!([progress]) } else { json!([progress, target]) };

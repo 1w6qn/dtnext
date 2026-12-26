@@ -94,6 +94,7 @@ fn draw_reward<'a>(
         .and_then(|rows| rows.find_by_str("Key", group))
         .and_then(|entry| entry.list("Value"))
         .filter(|pool| !pool.is_empty()).or_internal("洽谈会签约奖励池缺失")?;
+    let adjustments = tactic.list("RewardVar").or_internal("洽谈会策略权重表缺失")?;
     let mut outcomes = BTreeMap::new();
     for index in 0..pool.len() {
         let Some((event_id, reward)) = pool
@@ -103,11 +104,10 @@ fn draw_reward<'a>(
             return Err(RuleError::internal("洽谈会签约奖励池条目无效"));
         };
         // 客户端只提供变化量。等基础权重与两期公开的策略收益相符。
-        let weight = 1.0
-            + tactic.list("RewardVar")
-                .and_then(|rows| rows.find_by_str("Key", event_id))
-                .and_then(|row| row.f32("Value"))
-                .map_or(0.0, f64::from);
+        let weight = match adjustments.find_by_str("Key", event_id) {
+            Some(row) => 1.0 + f64::from(row.require_f32("Value")?),
+            None => 1.0,
+        };
         if !weight.is_finite()
             || weight <= 0.0
             || outcomes.insert(event_id, (weight, reward)).is_some()

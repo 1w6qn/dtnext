@@ -96,7 +96,7 @@ fn read(package: &Package, schedule: Schedule, row: Record<'_>) -> Option<Activi
         .map(|entry| {
             let entry = entry?;
             Some((
-                usize::try_from(entry.i64_or_zero("CompletedCnt")).ok()?,
+                usize::try_from(entry.i64("CompletedCnt")?).ok()?,
                 read_reward(package, entry.table("Reward")?)?,
             ))
         })

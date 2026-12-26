@@ -107,7 +107,7 @@ fn sweep_plan(
     let sweep_start = campaign_root(package)
         .and_then(|root| root.table("CampaignConstTable"))
         .and_then(|table| table.i64("SweepStartTime"))
-        .unwrap_or(i64::MAX);
+        .ok_or("剿灭代理开放时间缺失")?;
     if stage.kind == CampaignStageKind::Training {
         return Err("演习委托不可扫荡");
     }
@@ -123,7 +123,7 @@ fn sweep_plan(
     }
     let card = selection.resolve(state, package, now)?;
     let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id).ok_or("内容包缺少此委托")?;
-    let ap_cost = record.i64_or_zero("ApCost").max(0);
+    let ap_cost = record.i64("ApCost").filter(|&n| n >= 0).ok_or("剿灭理智消耗无效")?;
     if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
         return Err("理智不足，需先达到本关开战消耗");
     }

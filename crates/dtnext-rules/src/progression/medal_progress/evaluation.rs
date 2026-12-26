@@ -3,12 +3,12 @@
 pub(super) mod conditions {
     use super::super::*;
 
-    fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
+    fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> Option<i64> {
         let Some(owned) = state.object_rows(&["building", "furniture"]) else {
-            return 0;
+            return Some(0);
         };
         let index = pkg.cached_projection(|| crate::furniture::load_furniture_index(pkg));
-        index.complete_theme_count(owned.map(|(id, _)| id.as_ref()))
+        Some(index.as_ref().as_ref().ok()?.complete_theme_count(owned.map(|(id, _)| id.as_ref())))
     }
 
     pub(in super::super) fn evaluate(
@@ -225,9 +225,10 @@ pub(super) mod conditions {
             }
             "BuildingGotFurnitureThemeCount" => {
                 let target = positive_param(param, 0)?;
-                let progress = *ctx
-                    .completed_furniture_themes
-                    .get_or_insert_with(|| furniture_theme_count(state, pkg));
+                if ctx.completed_furniture_themes.is_none() {
+                    ctx.completed_furniture_themes = furniture_theme_count(state, pkg);
+                }
+                let progress = ctx.completed_furniture_themes?;
                 Some(Derived::Progress { progress, target })
             }
             _ => evaluate_progress(pkg, ctx, state, template, param, now),
@@ -265,7 +266,7 @@ pub(super) mod progress {
                 return Some((i64::from(hit), 1));
             }
             "GotChars" if !raw.contains(';') => count(chars, |entry| {
-                entry.id.as_deref().is_some_and(|id| char_rarity(pkg, id) >= need)
+                entry.id.as_deref().and_then(|id| char_rarity(pkg, id)).is_some_and(|rank| rank >= need)
             }),
             "GotChars" | "CharPotential" => {
                 let ids: Vec<_> = raw.split(';').filter(|s| !s.is_empty()).collect();

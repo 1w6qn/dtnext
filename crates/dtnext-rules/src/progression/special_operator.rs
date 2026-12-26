@@ -80,8 +80,8 @@ pub fn unlock_training_node(
         }
         "SKILL" => {
             let row = detail.dict_record("SkillNodeData", id).or_internal("特勤技能节点缺少配置")?;
-            let level = row.i64("SkillLevel").unwrap_or(1);
-            let specialization = row.i64_or_zero("SkillSpLevel");
+            let level = row.require_i64("SkillLevel")?;
+            let specialization = row.require_i64("SkillSpLevel")?;
             let existing = character["mainSkillLvl"].as_i64().unwrap_or(1);
             if level > existing {
                 candidate.set_i64(&["troop", "chars", inst, "mainSkillLvl"], level)?;
@@ -169,7 +169,7 @@ fn sync_automatic_equips(
         let level = current["level"]
             .as_i64()
             .unwrap_or(1)
-            .max(row.i64("EquipLevel").unwrap_or(1));
+            .max(row.require_i64("EquipLevel")?);
         state.set_value(&path, json!({"hide":0,"locked":0,"level":level}))?;
     }
     Ok(())

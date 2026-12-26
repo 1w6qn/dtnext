@@ -110,12 +110,12 @@ impl<'a> Activity<'a> {
             .find_by_str("Key", stage)?
             .list("Value")?;
         let row =
-            rows(Some(progress)).find(|row| row.i64_or_zero("KillCnt") == count as i64)?;
+            rows(Some(progress)).find(|row| row.i64("KillCnt") == Some(count as i64))?;
         Some(Progress {
-            ap: row.i64_or_zero("ApCost"),
-            favor: row.i64_or_zero("Favor"),
-            exp: row.i64_or_zero("Exp"),
-            gold: row.i64_or_zero("Gold"),
+            ap: row.i64("ApCost")?,
+            favor: row.i64("Favor")?,
+            exp: row.i64("Exp")?,
+            gold: row.i64("Gold")?,
         })
     }
 

@@ -29,16 +29,16 @@ fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<
     dtnext_data::record::key_values(detail.list("Challenges"))
 }
 
-fn challenge_status(detail: &Record<'_>, outer: &Value, id: &str, challenge: &Record<'_>) -> i64 {
+fn challenge_status(detail: &Record<'_>, outer: &Value, id: &str, challenge: &Record<'_>) -> RuleResult<i64> {
     let saved = outer["challenge"]["grade"][id].i64_or_zero();
     if saved > 0 {
-        return saved;
+        return Ok(saved);
     }
-    let group = challenge.i64("ChallengeGroup").unwrap_or(1);
-    i64::from(group <= 1 || challenges(detail).any(|(prior_id, prior)| {
+    let group = challenge.require_i64("ChallengeGroup")?;
+    Ok(i64::from(group <= 1 || challenges(detail).any(|(prior_id, prior)| {
         prior.i64("ChallengeGroup") == Some(group - 1)
             && outer["challenge"]["grade"][prior_id].as_i64() == Some(2)
-    }))
+    })))
 }
 
 pub(in crate::rlv2) fn check_entry(
@@ -80,7 +80,7 @@ pub(in crate::rlv2) fn check_entry(
             }
             let challenge = detail.dict_record("Challenges", predefined)
                 .or_bad_request("未知界园探索条目")?;
-            RuleError::reject_if(challenge_status(detail, &outer, predefined, &challenge) == 0, "请先完成上一类的一个探索条目")?;
+            RuleError::reject_if(challenge_status(detail, &outer, predefined, &challenge)? == 0, "请先完成上一类的一个探索条目")?;
         }
         _ => return Err(RuleError::bad_request("未知界园行动模式")),
     }
@@ -183,11 +183,12 @@ pub(in crate::rlv2) fn settled_tasks(state: &mut PlayerState, row: &Record<'_>) 
     }).collect()
 }
 
-pub(in crate::rlv2) fn sync_challenges(detail: &Record<'_>, outer: &mut Value) {
+pub(in crate::rlv2) fn sync_challenges(detail: &Record<'_>, outer: &mut Value) -> RuleResult {
     for (id, row) in challenges(detail) {
-        let status = challenge_status(detail, outer, id, &row);
+        let status = challenge_status(detail, outer, id, &row)?;
         outer["challenge"]["grade"][id] = json!(status);
     }
+    Ok(())
 }
 
 pub(crate) fn settle_normal(
@@ -248,7 +249,7 @@ pub(crate) fn settle_normal(
         }
         trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
-    sync_modes(outer, &detail, now);
+    sync_modes(outer, &detail, now)?;
     Ok(())
 }
 
@@ -259,7 +260,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         return Ok(());
     }
     let before = outer.clone();
-    sync_modes(&mut outer, &detail, now);
+    sync_modes(&mut outer, &detail, now)?;
     super::super::growth_bands::for_package(pkg).sync_outer(THEME, &detail, &mut outer, now);
     if outer != before {
         state.set_value(OUTER, outer)?;
@@ -270,7 +271,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     Ok(())
 }
 
-fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
+fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) -> RuleResult {
     let cleared = highest_clear(outer);
     for ((mode, grade), row) in common::difficulty_rows(*detail) {
         if !common::enrollment_open(detail, row.str("EnrollId"), now) { continue; }
@@ -284,12 +285,10 @@ fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
             5 => outer["collect"]["modeGrade"]["MONTH_TEAM"][grade.to_string()]["state"] = json!(1),
             6 if cleared.is_some() => {
                 outer["collect"]["modeGrade"]["CHALLENGE"][grade.to_string()]["state"] = json!(1);
-                for (id, challenge) in challenges(detail) {
-                    let status = challenge_status(detail, outer, id, &challenge);
-                    outer["challenge"]["grade"][id] = json!(status);
-                }
+                sync_challenges(detail, outer)?;
             }
             _ => {}
         }
     }
+    Ok(())
 }

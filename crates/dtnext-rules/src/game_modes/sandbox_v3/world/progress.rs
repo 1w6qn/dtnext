@@ -322,25 +322,28 @@ fn quest_npc(id: &str) -> String {
 fn unlock_difficulty(ctx: &mut Context<'_>) -> Result<()> {
     let rows = rows(&ctx.data["exploreStageDifficultyData"])?;
     for (id, row) in rows {
-        let level = number(&row["difficultyLevel"]);
+        let level = row.config_count("difficultyLevel")?;
         if level == 0 {
             continue;
         }
         let prev = rows
             .iter()
-            .find(|(_, row)| number(&row["difficultyLevel"]) == level - 1)
+            .find(|(_, row)| row["difficultyLevel"].as_i64() == Some(level - 1))
             .map(|(id, _)| id.as_str())
-            .unwrap_or("");
+            .context("缺少前置建设难度配置")?;
         let passed = number(&ctx.save["dungeon"]["difficulty"][prev]["state"]) >= 2;
         let zone_rank = match level {
             1 | 2 => 3,
             3 => 4,
             _ => 5,
         };
-        let region = ctx.data["mainMapData"]["zones"].object_entries()
-            .any(|(id, data)| {
-                number(&data["sortId"]) == zone_rank && ctx.save["map"]["zone"][id].is_object()
-            });
+        let mut region = false;
+        for (id, data) in super::rows(&ctx.data["mainMapData"]["zones"])? {
+            if data.config_count("sortId")? == zone_rank && ctx.save["map"]["zone"][id].is_object() {
+                region = true;
+                break;
+            }
+        }
         let unlock = passed && region;
         let record = &mut ctx.save["dungeon"]["difficulty"][id];
         if number(&record["state"]) == 0 && unlock {
@@ -639,7 +642,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
             .as_str()
             .filter(|id| !id.is_empty());
         if let Some(id) = dungeon {
-            let level = number(&ctx.data["exploreStageDifficultyData"][id]["difficultyLevel"]);
+            let level = ctx.data["exploreStageDifficultyData"][id].config_count("difficultyLevel")?;
             if bosses > 0 {
                 let key = level.to_string();
                 let count = number(&ctx.private["dungeonBossKills"][&key]);
@@ -693,7 +696,7 @@ fn refresh_music(ctx: &mut Context<'_>, action: Action) -> Result<()> {
         Action::ChooseBand => "music_sandbox_v3_3",
         Action::HomeEnter
             if number(&ctx.save["base"]["level"])
-                >= number(&ctx.data["gameConst"]["basementMapUnlockLevel"]) =>
+                >= ctx.data["gameConst"].config_count("basementMapUnlockLevel")? =>
         {
             "music_sandbox_v3_4"
         }

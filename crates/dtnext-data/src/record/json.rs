@@ -5,8 +5,8 @@ use crate::schema::{FieldType, Kind, SchemaField};
 
 /// 业务层只负责需要领域知识的记录和枚举替换。
 pub trait JsonProjection {
-    fn record(&self, row: Record<'_>) -> Option<Value>;
-    fn integer(&self, row: Record<'_>, field: &str, value: i64) -> Value;
+    fn record(&self, row: Record<'_>) -> Result<Option<Value>, ()>;
+    fn integer(&self, row: Record<'_>, field: &str, value: i64) -> Option<Value>;
 }
 
 #[derive(Clone, Copy)]
@@ -15,7 +15,7 @@ pub enum JsonFormat<'a> {
     Default,
     /// 小驼峰字段，区分未写入与空向量，拒绝坏行、未知类型和重复键。
     Strict,
-    /// 保留 schema 字段名，字典只收字符串键，跳过无法读取的行。
+    /// 保留 schema 字段名，支持字符串和整数键，遇到坏行或重复键时失败。
     Projection(&'a dyn JsonProjection),
 }
 
@@ -49,9 +49,9 @@ impl Reader<'_> {
         match self.format {
             JsonFormat::Default if depth >= JSON_MAX_DEPTH => return None,
             JsonFormat::Strict if depth > 64 => return None,
-            JsonFormat::Projection(_) if depth > 32 => return Some(Value::Null),
+            JsonFormat::Projection(_) if depth > 32 => return None,
             JsonFormat::Projection(projection) => {
-                if let Some(value) = projection.record(row) {
+                if let Some(value) = projection.record(row).ok()? {
                     return Some(value);
                 }
             }
@@ -89,7 +89,7 @@ impl Reader<'_> {
             FieldType::Scalar(Kind::Int(_)) => {
                 let value = row.integer(field)?;
                 match self.format {
-                    JsonFormat::Projection(projection) => projection.integer(row, name, value),
+                    JsonFormat::Projection(projection) => projection.integer(row, name, value)?,
                     _ => Value::from(value),
                 }
             }
@@ -146,29 +146,12 @@ impl Reader<'_> {
         self.remaining = self.remaining.checked_sub(list.len())?;
         let mut values = Map::new();
         for i in 0..list.len() {
-            let (row, key, field) = match self.format {
-                JsonFormat::Projection(_) => {
-                    let Some(row) = list.table(i) else { continue };
-                    let Some(key) = row.str("Key") else { continue };
-                    let Some(field) = row.class().field("Value") else {
-                        continue;
-                    };
-                    if depth > 32 {
-                        continue;
-                    }
-                    (row, key.to_owned(), field)
-                }
-                JsonFormat::Default | JsonFormat::Strict => {
-                    let row = list.table(i)?;
-                    let key = row
-                        .str("Key")
-                        .map(str::to_owned)
-                        .or_else(|| row.i64("Key").map(|key| key.to_string()))?;
-                    (row, key, row.class().field("Value")?)
-                }
-            };
+            let row = list.table(i)?;
+            let key = row.str("Key").map(str::to_owned)
+                .or_else(|| row.i64("Key").map(|key| key.to_string()))?;
+            let field = row.class().field("Value")?;
             let value = self.field(row, field, depth + 1)?;
-            if values.insert(key, value).is_some() && matches!(self.format, JsonFormat::Strict) {
+            if values.insert(key, value).is_some() && !matches!(self.format, JsonFormat::Default) {
                 return None;
             }
         }
@@ -188,11 +171,7 @@ impl Reader<'_> {
                 Kind::F64 => list.f64(i).map(Value::from),
                 Kind::Unknown => None,
             };
-            match value {
-                Some(value) => rows.push(value),
-                None if matches!(self.format, JsonFormat::Projection(_)) => continue,
-                None => return None,
-            }
+            rows.push(value?);
         }
         Some(Value::Array(rows))
     }

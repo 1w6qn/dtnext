@@ -61,7 +61,7 @@ pub(super) fn unlock(
         .constants
         .str("TechCostItemId")
         .and_then(|id| content.item_key(id)).or_internal("次生预案缺少营建策略消耗道具")?;
-    let cost = config.i64_or_zero("TokenCost");
+    let cost = config.require_i64("TokenCost")?;
     RuleError::internal_if(cost < 0, "次生预案营建策略消耗配置无效")?;
     let stock = progress
         .inventory

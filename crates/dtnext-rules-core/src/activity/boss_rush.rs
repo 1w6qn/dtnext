@@ -1,7 +1,7 @@
 use dtnext_data::record::{rows, strings};
 use crate::prelude::*;
 use super::is_boss_rush;
-use crate::reward::{item_type_name, RewardBundle};
+use crate::reward::ITEM_TYPE_ENUM;
 use crate::tables::ACTIVITY_TABLE as TABLE;
 
 pub const TYPE: &str = "BOSS_RUSH";
@@ -125,7 +125,7 @@ impl<'a> Season<'a> {
         rows(self.detail.list("MileStoneList")).filter_map(|row| {
             Some((
                 row.str("MileStoneId")?,
-                row.i64_or_zero("NeedPointCnt"),
+                row.i64("NeedPointCnt")?,
                 row.table("RewardItem")?,
             ))
         })
@@ -157,26 +157,29 @@ impl<'a> Season<'a> {
     }
 }
 
-pub fn wave_rewards(package: &Package, drop: Record<'_>, first: bool) -> Vec<RewardBundle> {
+pub fn wave_rewards(package: &Package, drop: Record<'_>, first: bool) -> RuleResult<Vec<RewardBundle>> {
     let field = if first {
         "FirstPassRewards"
     } else {
         "PassRewards"
     };
-    let bundles = drop
-        .list(field)
-        .map(|list| RewardBundle::from_list(package, list));
-    if let Some(bundles) = bundles.filter(|bundles| !bundles.is_empty()) {
-        return bundles;
+    let list = drop.list(field).or_internal("试炼之路波次奖励表缺失")?;
+    if !list.is_empty() {
+        return RewardBundle::from_list(package, list);
     }
     let drop_type = if first { 1 } else { 2 };
-    rows(drop.list("DisplayDetailRewards"))
-        .filter(|row| row.i64("DropType") == Some(drop_type))
-        .filter_map(|row| {
-            let id = row.str("Id")?;
-            let count = row.i64("DropCount")?;
-            let item_type = item_type_name(package, row.i64_or_zero("Type"));
-            (count > 0).then(|| RewardBundle::new(id, count, item_type))
-        })
-        .collect()
+    let display = drop.list("DisplayDetailRewards").or_internal("试炼之路掉落展示表缺失")?;
+    let mut rewards = Vec::new();
+    for index in 0..display.len() {
+        let row = display.table(index).or_internal("试炼之路掉落展示条目无效")?;
+        if row.enum_value("DropType").or_internal("试炼之路掉落类型无效")? != drop_type {
+            continue;
+        }
+        let count = row.require_i64("DropCount")?;
+        if count > 0 {
+            let id = row.nonempty_str("Id").or_internal("试炼之路掉落物品缺失")?;
+            rewards.push(RewardBundle::new(id, count, row.require_enum("Type", ITEM_TYPE_ENUM)?));
+        }
+    }
+    Ok(rewards)
 }

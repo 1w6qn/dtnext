@@ -445,9 +445,8 @@ pub mod content {
     }
 
     fn window_open(row: Record<'_>, now: i64) -> bool {
-        let start = row.i64_or_zero("StartTs");
-        let end = row.i64_or_zero("EndTs");
-        start > 0 && now >= start && (end <= 0 || now <= end)
+        row.i64("StartTs").zip(row.i64("EndTs"))
+            .is_some_and(|(start, end)| start > 0 && now >= start && (end <= 0 || now <= end))
     }
 }
 
@@ -545,7 +544,8 @@ pub(crate) mod mission_rules {
             {
                 continue;
             }
-            let meta = meta_from_record(id, &row, Some(ACTIVITY_MISSION_TYPE));
+            let meta = meta_from_record(id, &row, Some(ACTIVITY_MISSION_TYPE))
+                .or_internal("愚人号任务定义无效")?;
             if (activity_id == DEEPSEA_RETRO && meta.template == "ActivityCoinGain")
                 || (meta.count_end_ts >= 0 && now > meta.count_end_ts)
                 || !conditions_met(state, pkg, &meta)

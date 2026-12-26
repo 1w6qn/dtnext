@@ -125,8 +125,8 @@ pub fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<bool> {
     }
     let validity = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage);
     Some(validity.is_none_or(|window| {
-        window.i64("StartTs").is_none_or(|start| now >= start)
-            && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
+        window.i64("StartTs").is_some_and(|start| now >= start)
+            && window.i64("EndTs").is_some_and(|end| end <= 0 || now <= end)
     }))
 }
 

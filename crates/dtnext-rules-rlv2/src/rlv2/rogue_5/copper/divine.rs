@@ -822,8 +822,7 @@ pub(in crate::rlv2) fn followup(
     RuleError::reject_if(choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current), "需要招募至少四名炎国阵营干员")?;
     if let Some(row) = detail.dict_record("Choices", choice) {
         let alias = row.table("DisplayData").and_then(|data| data.nonempty_str("ItemId"));
-        let text = row.str("Description").unwrap_or_default();
-        if let Some(alias) = alias.filter(|_| text.ends_with("获得并替换通宝")) {
+        if let (Some(alias), Some(text)) = (alias, row.str("Description").filter(|text| text.ends_with("获得并替换通宝"))) {
             use crate::rlv2::economy::{ResourceQuote, SpendKind};
             let module = document(pkg, "Copper").or_bad_request("原包缺少通宝置换目录")?;
             RuleError::reject_if(copper_replacement(&module, alias).is_none(), "原包缺少选项指定的通宝置换映射")?;
@@ -866,7 +865,7 @@ pub(in crate::rlv2) fn followup(
                 .or_bad_request("当前内容缺少隐藏岁时类型")?;
             let mut rows = dtnext_data::record::key_values(wrath_data.list("WrathData"))
                 .filter(|(_,row)|row.str("Group")==Some(hidden) && row.i64("Level")==Some(phase)
-                    && row.bool("IsPacified")!=Some(true));
+                    && row.bool("IsPacified")==Some(false));
             let (wrath,_) = rows.next().or_bad_request("当前内容缺少本档隐藏岁时")?;
             if rows.next().is_some() {return Err(RuleError::bad_request("当前内容不能唯一确定隐藏岁时"));}
             gain_wrath(state, pkg, current, wrath)?;

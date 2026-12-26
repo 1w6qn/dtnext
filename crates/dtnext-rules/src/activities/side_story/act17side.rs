@@ -240,16 +240,15 @@ fn node_unlockable(
         return ready(state, rule) || incoming.any(|rule| ready(state, rule));
     }
     // The last map tracks its exploration through choices at the same place.
-    if let Some(rule) = group
-        .nodes
-        .values()
-        .filter(|candidate| {
-            candidate.str("PlaceId") == row.str("PlaceId")
-                && candidate.i64_or_zero("SortId")
-                    < row.i64_or_zero("SortId")
-        })
-        .max_by_key(|candidate| candidate.i64_or_zero("SortId"))
-    {
+    let Some((place, rank)) = row.str("PlaceId").zip(row.i64("SortId")) else { return false };
+    let mut previous = None;
+    for candidate in group.nodes.values().filter(|node| node.str("PlaceId") == Some(place)) {
+        let Some(order) = candidate.i64("SortId") else { return false };
+        if order < rank && previous.is_none_or(|(best, _)| order >= best) {
+            previous = Some((order, candidate));
+        }
+    }
+    if let Some((_, rule)) = previous {
         return rule
             .str("NodeId")
             .is_some_and(|id| cleared_node(state, group, id));
@@ -298,7 +297,7 @@ fn mirror_node_ready(
     node: &str,
     row: Record<'_>,
 ) -> bool {
-    let rank = row.i64_or_zero("SortId");
+    let Some(rank) = row.i64("SortId") else { return false };
     if rank >= 45 {
         return match rank {
             45 => {
@@ -442,11 +441,10 @@ fn refresh_logs(state: &mut PlayerState, group: &Group<'_>) -> RuleResult {
     let mut chapters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (&id, row) in &group.archives {
         let chapter = some_or!(row.nonempty_str("ChapterId"), continue);
-        let target = row.str("NodeId").unwrap_or_default();
-        let unlocked = match row.enum_name("UnlockCondition", "enum__Torappu_Act17sideData_ArchiveItemUnlockCondition") {
-            Some("NONE") => true,
-            Some("STAGE") => row.enum_value("StageParam").is_some_and(|min| stage_state(state, target) >= min),
-            Some("NODE") => cleared_node(state, group, target),
+        let unlocked = match row.require_enum("UnlockCondition", "enum__Torappu_Act17sideData_ArchiveItemUnlockCondition")? {
+            "NONE" => true,
+            "STAGE" => stage_state(state, row.require_str("NodeId")?) >= row.require_enum_value("StageParam")?,
+            "NODE" => cleared_node(state, group, row.require_str("NodeId")?),
             _ => false,
         };
         if unlocked {
@@ -770,8 +768,8 @@ pub(crate) fn convert_repeat_reward(
     package: &Package,
     activity_id: &str,
     reward: &RewardBundle,
-) -> Vec<RewardBundle> {
-    let unchanged = || vec![reward.clone()];
+) -> RuleResult<Vec<RewardBundle>> {
+    let unchanged = || Ok(vec![reward.clone()]);
     if activity_id != REISSUE || !matches!(reward.item_type.as_str(), "FURN" | "CHAR_SKIN") {
         return unchanged();
     }
@@ -781,11 +779,10 @@ pub(crate) fn convert_repeat_reward(
     else {
         return unchanged();
     };
-    let Some((item, token)) = list.records()
+    let Some((item, entry)) = list.records()
         .find_map(|entry| {
             let item = entry.table("Item")?;
-            (item.str("Id") == Some(reward.id.as_str())).then_some(())?;
-            Some((item, entry.table("ReplicateTokenItem")?))
+            (item.str("Id") == Some(reward.id.as_str())).then_some((item, entry))
         })
     else {
         return unchanged();
@@ -795,20 +792,19 @@ pub(crate) fn convert_repeat_reward(
     } else {
         i64::from(flag(state, &["skin", "characterSkins", &reward.id]))
     };
-    let missing = item
-        .i64("Count")
-        .unwrap_or(1)
+    let missing = item.require_i64("Count")?
         .saturating_sub(owned)
         .clamp(0, reward.count);
-    let mut token = RewardBundle::from_record(package, token);
+    let token = entry.table("ReplicateTokenItem").or_internal("愚人号复刻兑换物缺失")?;
+    let mut token = RewardBundle::from_record(package, token)?;
     token.count = token.count.saturating_mul(reward.count - missing);
-    [
+    Ok([
         RewardBundle::new(&reward.id, missing, &reward.item_type),
         token,
     ]
     .into_iter()
     .filter(|reward| reward.count > 0)
-    .collect()
+    .collect())
 }
 
 fn open_treasure(
@@ -838,10 +834,9 @@ fn open_treasure(
     let mut rewards = Vec::new();
     if matches!(group.source, Source::Activity { .. }) {
         let list = row.list("RewardList").or_internal("愚人号宝箱缺少奖励")?;
-        rewards = RewardBundle::from_list(package, list)
-            .iter()
-            .flat_map(|reward| convert_repeat_reward(state, package, group.id, reward))
-            .collect();
+        for reward in RewardBundle::from_list(package, list)? {
+            rewards.extend(convert_repeat_reward(state, package, group.id, &reward)?);
+        }
     }
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     for item in &granted.items {

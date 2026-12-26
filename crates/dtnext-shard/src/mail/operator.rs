@@ -45,9 +45,9 @@ impl ShardWorker {
                 .package
                 .as_deref()
                 .ok_or(MailError::Unavailable)?;
-            let rows = dtnext_rules::mail::manual_templates(package);
+            let rows = dtnext_rules::mail::manual_templates(package).map_err(storage)?;
             return Ok(
-                json!({"archiveOpensAt":dtnext_rules::mail::archive_catalog(package).opens_at,"entries":rows}),
+                json!({"archiveOpensAt":dtnext_rules::mail::archive_catalog(package).map_err(storage)?.opens_at,"entries":rows}),
             );
         }
         if let MailOperation::List { offset } = op {

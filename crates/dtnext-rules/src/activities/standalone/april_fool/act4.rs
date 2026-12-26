@@ -44,7 +44,7 @@ fn mission_target(id: &str, stage_count: i64) -> RuleResult<i64> {
 }
 
 fn stage_ids(data: Record<'_>) -> RuleResult<Vec<String>> {
-    let study = constant(data)?.str("StudyStageId").unwrap_or("");
+    let study = constant(data)?.require_str("StudyStageId")?;
     Ok(entries(data, "StageExtraDatas")
         .into_iter()
         .map(|(id, _)| id)
@@ -222,8 +222,8 @@ pub(super) fn battle_finish(
     } else {
         Vec::new()
     };
-    let study = constants.str("StudyStageId").unwrap_or("");
-    let minimum = constants.i64_or_zero("LiveMatAmtLowerLimit");
+    let study = constants.require_str("StudyStageId")?;
+    let minimum = constants.require_i64("LiveMatAmtLowerLimit")?;
     let can_live = stage_id != study && minimum > 0 && materials.len() as i64 >= minimum;
     let live_id = if can_live { battle_id } else { "" };
     // 新一场结算取代之前未完成的直播，避免旧素材跨战斗复用。
@@ -278,7 +278,7 @@ fn material_effect(data: Record<'_>, material: &Value) -> RuleResult<[i64; 3]> {
     if integer(material, "materialType")? == 1 {
         let info =
             dict(data, "SpMatDict", id).or_internal("特殊素材配置缺失")?;
-        return effect(data, info.str("ValueEffectId").unwrap_or(""));
+        return effect(data, info.require_str("ValueEffectId")?);
     }
     let info =
         dict(data, "NormalMatDict", id).or_internal("普通素材配置缺失")?;
@@ -385,29 +385,31 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResu
             if ending.is_none() {
                 apply_effect(
                     &mut values,
-                    effect(data, info.str("ValueEffectId").unwrap_or(""))?,
+                    effect(data, info.require_str("ValueEffectId")?)?,
                 )?;
                 ending = break_ending(data, values, limit)?;
             }
         }
     }
+    let mut good_endings = Vec::new();
+    for (id, info) in entries(data, "EndingDict") {
+        if info.require_bool("IsGoodEnding")? {
+            good_endings.push(id);
+        }
+    }
     let ending = match ending {
         Some(ending) => ending,
-        None if process.len() == max_turn => entries(data, "EndingDict")
-            .into_iter()
-            .find(|(_, info)| info.bool("IsGoodEnding").unwrap_or(false))
-            .map(|(id, _)| id).or_internal("缺少正常直播结局")?,
+        None if process.len() == max_turn => good_endings.first().cloned().or_internal("缺少正常直播结局")?,
         // 3–7 张照片全部用完且无属性越界时，客户端直接下播。
         None if process.len() == materials.len() => {
             return Err(RuleError::bad_request("素材耗尽时直播未完播"));
         }
         None => return Err(RuleError::bad_request("直播未达到结束条件")),
     };
-    let ending_data = dict(data, "EndingDict", &ending).or_internal("未知直播结局")?;
-    let first_good = ending_data.bool("IsGoodEnding") == Some(true)
-        && !entries(data, "EndingDict").into_iter().any(|(id, entry)| {
-            entry.bool("IsGoodEnding") == Some(true)
-                && state.get_i64_or_zero(&[USER[0], USER[1], "liveEndings", &id]) > 0
+    dict(data, "EndingDict", &ending).or_internal("未知直播结局")?;
+    let first_good = good_endings.contains(&ending)
+        && !good_endings.iter().any(|id| {
+            state.get_i64_or_zero(&[USER[0], USER[1], "liveEndings", id]) > 0
         });
     let posts = state
         .get_i64_or_zero(&[USER[0], USER[1], "posts"]).checked_add(1).or_bad_request("直播次数溢出")?;
@@ -465,7 +467,7 @@ fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<
             continue;
         }
         let list = mission.list("Rewards").or_internal("主播 U 任务缺少奖励表")?;
-        rewards.extend(RewardBundle::from_list(pkg, list));
+        rewards.extend(RewardBundle::from_list(pkg, list)?);
         collected.push(id);
     }
     let items = grant(state, pkg, now, &rewards)?;

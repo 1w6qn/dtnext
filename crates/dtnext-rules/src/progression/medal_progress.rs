@@ -361,10 +361,9 @@ pub use battle::{record_battle_stats, BattleMedalOutcome, BattleMedalStats};
 const CAMPAIGN_FULL_KILLS: i64 = 400;
 
 // GotChars 的 UnlockParam[1] 与内容包 Rarity 使用相同的零基索引。
-fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
-    pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
-        .and_then(|rec| rec.i64("Rarity"))
-        .unwrap_or(0)
+fn char_rarity(pkg: &Package, char_id: &str) -> Option<i64> {
+    let row = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)?;
+    dtnext_rules_core::character::character_rarity(&row)
 }
 
 struct MedalChar {

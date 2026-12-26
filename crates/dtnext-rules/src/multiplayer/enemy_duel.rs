@@ -128,13 +128,10 @@ fn available_mode(
     id: &str,
 ) -> RuleResult<Mode> {
     let row = activity.mode(id).or_bad_request("未知的争锋频道模式")?;
-    let start = row
-        .i64("StartTs")
-        .unwrap_or(activity.start)
-        .max(activity.start);
-    let end = row.i64("EndTs").unwrap_or(activity.end).min(activity.end);
+    let start = row.require_i64("StartTs")?.max(activity.start);
+    let end = row.require_i64("EndTs")?.min(activity.end);
     RuleError::reject_if(!entry_unlocked(state) || !(start..=end).contains(&now), "争锋频道模式未开放")?;
-    if row.bool("IsMultiPlayer").unwrap_or(false)
+    if row.require_bool("IsMultiPlayer")?
         && state
             .get(&["activity", TYPE, activity.id, "globalBan"])
             .as_ref()

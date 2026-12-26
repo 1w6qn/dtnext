@@ -159,11 +159,8 @@ fn game_settle_inner(
     } else {
         0
     };
-    let bp_cap = crate::rlv2::sample_cap(pkg, &theme, now);
-    let bp_to = match bp_cap {
-        Some(cap) => bp_from.saturating_add(bp_gain).min(cap).max(bp_from),
-        None => bp_from.saturating_add(bp_gain),
-    };
+    let cap = crate::rlv2::sample_cap(pkg, &theme, now).or_internal("里程碑上限配置无效")?;
+    let bp_to = bp_from.saturating_add(bp_gain).min(cap).max(bp_from);
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
         if policy.reports_applied_sample_count() {
@@ -176,7 +173,6 @@ fn game_settle_inner(
     )?;
     let mut final_points = bp_to;
     let mut mission_samples = 0;
-    let cap = bp_cap.unwrap_or(i64::MAX);
     if policy.tracks_monthly_objectives(pkg, &current["game"]) {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
         mission_samples = super::monthly::settle_missions(
@@ -288,7 +284,7 @@ fn apply_growth(
             .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
             .map(|ratio| ratio as i64)
             .filter(|ratio| *ratio > 0)
-            .unwrap_or(10);
+            .or_internal("蜡烛兑换比例无效")?;
         let path = ["rlv2", "progress", theme, "candleRemainder"];
         let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
         let candles = remainder.saturating_add(bp_to - bp_from);

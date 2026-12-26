@@ -82,6 +82,25 @@ impl<'de> serde::Deserialize<'de> for RelicBuff {
     }
 }
 impl RelicBuff {
+    fn from_record(buff: Record<'_>) -> Option<Self> {
+        let key = buff.nonempty_str("Key")?.to_owned();
+        let board = buff.table_list_or_empty("Blackboard")?;
+        let mut entries = Vec::with_capacity(board.len());
+        for index in 0..board.len() {
+            let pair = board.table(index)?;
+            let name = pair.nonempty_str("Key")?;
+            let text = pair.str("ValueStr");
+            // 仅文本参数没有数值，纯数值参数省略的 Value 仍是 0。
+            let number = if text.is_some() && !pair.has("Value") {
+                None
+            } else {
+                Some(f64::from(pair.f32("Value")?))
+            };
+            entries.push((name.to_owned(), number, text.map(str::to_owned)));
+        }
+        Some(Self { key, entries })
+    }
+
     pub(super) fn scalar(key:&str, param:&str, value:f64) -> Self {
         Self { key:key.to_owned(), entries:vec![(param.to_owned(),Some(value),None)] }
     }
@@ -131,13 +150,17 @@ pub(super) struct BandRefRow {
 
 pub(super) use dtnext_rules_core::str_list as vec_strings;
 
-pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
-    dtnext_data::record::key_values(detail.list("BandRef")).map(|(id, value)| {
+pub(super) fn band_ref_rows(detail: &Record<'_>) -> RuleResult<Vec<(String, BandRefRow)>> {
+    let refs = detail.list("BandRef").or_internal("分队关联表缺失")?;
+    (0..refs.len()).map(|i| {
+        let entry = refs.table(i).or_internal("分队关联记录无效")?;
+        let id = entry.nonempty_str("Key").or_internal("分队编号缺失")?;
+        let value = entry.table("Value").or_internal("分队关联配置缺失")?;
         let band = BandRefRow {
-            band_level: value.i64_or_zero("BandLevel"),
-            normal_band_id: value.str("NormalBandId").unwrap_or_default().to_owned(),
+            band_level: value.require_i64("BandLevel")?,
+            normal_band_id: value.nonempty_str("NormalBandId").or_internal("基础分队编号缺失")?.to_owned(),
         };
-        (id.to_owned(), band)
+        Ok((id.to_owned(), band))
     }).collect()
 }
 
@@ -301,28 +324,27 @@ pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<
     Some(set.into_buffs().collect())
 }
 
-pub(super) fn dispatch_relic(pkg: &Package, theme: &str, relic_id:&str, phase:&str, owner:&str,
-    effects:&mut super::buffs::BuffSet) -> Option<()> {
+pub(super) fn dispatch_relic(
+    pkg: &Package,
+    theme: &str,
+    relic_id: &str,
+    phase: &str,
+    owner: &str,
+    effects: &mut super::buffs::BuffSet,
+) -> Option<()> {
     let idx = native_index(pkg);
     let slot = idx.0.get(theme)?.relics.get(relic_id)?;
     let native = slot.buffs.get_or_init(|| {
         let row = pkg.rogue_detail(theme)?.list("Relics")?.table(slot.ordinal)?.table("Value")?;
-        Some(row.list("Buffs")?.records().filter_map(|buff| {
-            let key = buff.str("Key")?.to_owned();
-            let entries = buff.records("Blackboard").filter_map(|pair| {
-                let text = pair.str("ValueStr");
-                // 纯文本参数不参与数值运算。没有文本时，省略的 Value 是数值 0。
-                let number = if text.is_some() && !pair.has("Value") {
-                    None
-                } else {
-                    pair.f32("Value").map(f64::from)
-                };
-                Some((pair.str("Key")?.to_owned(), number, text.map(str::to_owned)))
-            }).collect();
-            Some(RelicBuff { key, entries })
-        }).collect())
+        if row.str("Id")? != relic_id {
+            return None;
+        }
+        let buffs = row.list("Buffs")?;
+        (0..buffs.len())
+            .map(|index| RelicBuff::from_record(buffs.table(index)?))
+            .collect()
     }).as_ref()?;
-    effects.extend_source(phase,owner,native.iter().cloned());
+    effects.extend_source(phase, owner, native.iter().cloned());
     Some(())
 }
 

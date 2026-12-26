@@ -6,7 +6,7 @@ use dtnext_rules_core::character::{
 use std::collections::BTreeSet;
 
 fn recruitable(id: &str, row: &Record<'_>) -> bool {
-    id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true)
+    id.starts_with("char_") && row.bool("IsNotObtainable") == Some(false)
 }
 
 pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> Value {
@@ -57,7 +57,7 @@ fn add(state: &mut PlayerState, pkg: &Package, current: &Value, action: &Value) 
             let rarity = character::character_rarity(&row).or_bad_request("缺少干员稀有度")?;
             let levels = pkg.root(character::GAME_DATA_TABLE)
                 .and_then(|row| row.int_lists("MaxLevel")).or_bad_request("缺少干员等级表")?;
-            let mut op = recruit::build_recruit_candidate(&source, 0, rarity, 0, &levels);
+            let mut op = recruit::build_recruit_candidate(&source, 0, rarity, 0, &levels).or_internal("干员精一等级上限缺失")?;
             if source["evolvePhase"] == 2 {
                 recruit::project_direct_upgrade(&source, &mut op);
             }
@@ -97,12 +97,17 @@ fn remove(state: &mut PlayerState, pkg: &Package, now: i64, current: &Value, ins
     Ok(())
 }
 
-fn skill_cap(row: &Record<'_>, phase: i64, level: i64) -> i64 {
-    1 + row.records("AllSkillLvlup").take_while(|entry| {
-        entry.table("UnlockCond").is_none_or(|cond| {
-            (phase, level) >= (cond.i64_or_zero("Phase"), cond.i64_or_zero("Level"))
-        })
-    }).count() as i64
+fn skill_cap(row: &Record<'_>, phase: i64, level: i64) -> Option<i64> {
+    let mut cap = 1;
+    for entry in row.records("AllSkillLvlup") {
+        if let Some(cond) = entry.table("UnlockCond") {
+            if (phase, level) < (cond.enum_value("Phase")?, cond.i64("Level")?) {
+                break;
+            }
+        }
+        cap += 1;
+    }
+    Some(cap)
 }
 
 fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleResult {
@@ -114,7 +119,7 @@ fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleRe
     op["exp"] = json!(0);
     op["upgradePhase"] = json!(i64::from(target == 2));
     op["upgradeLimited"] = json!(target < 2 && row.list("Phases").is_some_and(|list| list.len() > 2));
-    op["mainSkillLvl"] = json!(op["mainSkillLvl"].i64_or_zero().clamp(1, skill_cap(row, target, level)));
+    op["mainSkillLvl"] = json!(op["mainSkillLvl"].i64_or_zero().clamp(1, skill_cap(row, target, level).or_internal("技能解锁条件无效")?));
     if target < 2 {
         recruit::project_capped_skills(pkg, op);
     } else {
@@ -139,7 +144,7 @@ fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleRe
 
 fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target: i64) -> RuleResult {
     let phase = op["evolvePhase"].i64_or_zero();
-    let cap = skill_cap(row, phase, op["level"].i64_or_zero());
+    let cap = skill_cap(row, phase, op["level"].i64_or_zero()).or_internal("技能解锁条件无效")?;
     if action["op"] == "level" {
         RuleError::reject_if(!(1..=cap).contains(&target), &format!("当前技能等级须为 1 到 {cap}"))?;
         if target < cap {

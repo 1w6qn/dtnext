@@ -121,21 +121,22 @@ fn initialize(
         .i64("TaskDays").filter(|d| (1..=90).contains(d)).or_internal("回归任务期限无效")?;
     let start = latest_game_day_start(now);
     let end = start + duration * DAY;
-    let resource_days = cfg.i64_or_zero("AllOpenDays").clamp(0, 90);
-    let campaign_days = cfg.i64_or_zero("CampAllOpenDays").clamp(0, 90);
-    let price_slots = cfg
-        .str("PriceGroupId")
-        .and_then(|id| lookup(data, "PriceDataMap", id))
+    let resource_days = cfg.require_i64("AllOpenDays")?.clamp(0, 90);
+    let campaign_days = cfg.require_i64("CampAllOpenDays")?.clamp(0, 90);
+    let price_slots = lookup(data, "PriceDataMap", cfg.require_str("PriceGroupId")?)
         .and_then(|entry| entry.list("Content"))
-        .map_or(0, |slots| slots.len());
-    let login_pack = cfg.nonempty_str("CheckinGpId")
-        .and_then(|id| lookup(data, "CheckinGpData", id).map(|row| (id,row)))
-        .map(|(id,row)| json!({
+        .or_internal("缺少回归馈赠配置")?
+        .len();
+    let login_pack = if let Some(id) = cfg.nonempty_str("CheckinGpId") {
+        let row = lookup(data, "CheckinGpData", id).or_internal("缺少回归累计登录礼包配置")?;
+        json!({
             "hasBought":false, "groupId":id, "loginRecord":0, "recvStage":0,
-            "checkinFinTs":start + row.i64("GetTime").unwrap_or(0).clamp(0,90) * DAY,
+            "checkinFinTs":start + row.require_i64("GetTime")?.clamp(0,90) * DAY,
             "gpSaleEndAt":start + 14 * DAY
-        }))
-        .unwrap_or_else(|| json!({"hasBought":false,"groupId":"","loginRecord":0,"recvStage":0,"checkinFinTs":0,"gpSaleEndAt":0}));
+        })
+    } else {
+        json!({"hasBought":false,"groupId":"","loginRecord":0,"recvStage":0,"checkinFinTs":0,"gpSaleEndAt":0})
+    };
     let pool = cfg.nonempty_str("GachaPoolId")
         .unwrap_or("");
     let pool_end = if pool.is_empty() { 0 } else { end };
@@ -152,7 +153,7 @@ fn initialize(
         json!({
             "open":true, "version":1, "currentV2":{
                 "start":start, "finishTs":end, "lastOnlineTs":last, "groupId":id, "reward":false,
-                "checkIn":{"groupId":cfg.str("CheckinGroupId").unwrap_or(""),"history":[]},
+                "checkIn":{"groupId":cfg.require_str("CheckinGroupId")?,"history":[]},
                 "fullOpen":{"last":resource_days,"remain":resource_days,"today":false},
                 "campaignFullOpen":{"remain":campaign_days,"today":false},
                 "gacha":{"poolId":pool,"endTs":pool_end},
@@ -292,7 +293,7 @@ fn claim_inner(
                 .str("OnceGroupId")
                 .and_then(|id| lookup(data, "OnceDataMap", id))
                 .and_then(|row| row.list("RewardList")).or_internal("缺少回归欢迎奖励")?;
-            selected.extend(RewardBundle::from_list(pkg, items));
+            selected.extend(RewardBundle::from_list(pkg, items)?);
             cur["reward"] = json!(true);
         }
         "checkIn" => {
@@ -311,7 +312,7 @@ fn claim_inner(
                     rows.records().find(|item| item.i64("Order") == Some(index as i64 + 1))
                 })
                 .and_then(|row| row.list("RewardList")).or_internal("缺少回归签到奖励")?;
-            selected.extend(RewardBundle::from_list(pkg, items));
+            selected.extend(RewardBundle::from_list(pkg, items)?);
             *slot = json!(0);
         }
         "mission" | "missionGroup" | "allMissions" => {
@@ -335,7 +336,7 @@ fn claim_inner(
                             .and_then(|rows| rows.records().find(|row|
                                 row.str("MissionId") == Some(mission_id)))
                             .and_then(|row| row.list("RewardList")).or_internal("缺少回归任务奖励")?;
-                        selected.extend(RewardBundle::from_list(pkg, items));
+                        selected.extend(RewardBundle::from_list(pkg, items)?);
                         slot["status"] = json!(MISSION_CLAIMED);
                         if kind == "mission" { break; }
                     }
@@ -355,11 +356,11 @@ fn claim_inner(
                     .and_then(|row| row.list("Content"))
                     .and_then(|rows| rows.records().find(|row|
                         row.i64("SortId") == Some(slot_index as i64 + 1))).or_internal("缺少回归馈赠配置")?;
-                if row.i64("PointRequire").is_none_or(|need| points < need) {
+                if points < row.require_i64("PointRequire")? {
                     continue;
                 }
                 let items = row.list("RewardList").or_internal("缺少回归馈赠奖励")?;
-                selected.extend(RewardBundle::from_list(pkg, items));
+                selected.extend(RewardBundle::from_list(pkg, items)?);
                 *slot = json!(0);
             }
         }
@@ -372,14 +373,14 @@ fn claim_inner(
                 .as_str()
                 .and_then(|id| lookup(data, "CheckinGpData", id))
                 .or_internal("缺少回归累计登录礼包配置")?;
-            let cap = rows.i64_or_zero("TotalCheckInDay");
+            let cap = rows.require_i64("TotalCheckInDay")?;
             let received = value_i64(&pack["recvStage"]).clamp(0, cap.max(0));
             let target = value_i64(&pack["loginRecord"]).clamp(0, cap.max(0));
             let defs = rows.list("RewardDict").or_internal("缺少回归累计登录奖励")?;
             for day in (received + 1)..=target {
                 let items = defs.find_by_i64("Key", day)
                     .and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
-                selected.extend(RewardBundle::from_list(pkg, items));
+                selected.extend(RewardBundle::from_list(pkg, items)?);
             }
             pack["recvStage"] = json!(target);
         }

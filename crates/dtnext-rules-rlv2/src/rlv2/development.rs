@@ -363,8 +363,7 @@ pub fn unlock_buff(
     unlock_difficulty_links(list, &mut unlocked);
     let require_all = pkg.rogue_detail(theme)
         .and_then(|detail| detail.table("DetailConst"))
-        .and_then(|constants| constants.bool("NeedAllFrontNode"))
-        .unwrap_or(false);
+        .or_internal("主题成长配置缺失")?.require_bool("NeedAllFrontNode")?;
     if !front_reached(&node, &unlocked, true, require_all) {
         return Ok(false);
     }

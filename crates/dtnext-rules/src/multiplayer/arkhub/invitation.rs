@@ -24,11 +24,12 @@ pub(super) fn execute(
 ) -> RuleResult<Value> {
     let constants = package
         .and_then(super::configuration)
-        .and_then(|row| row.table("ConstData"));
+        .and_then(|row| row.table("ConstData"))
+        .or_internal("集成大厅缺少常量配置")?;
     let ttl = constants
-        .and_then(|row| row.i64("InvitationValidityPeriod"))
+        .i64("InvitationValidityPeriod")
         .filter(|&n| n > 0)
-        .unwrap_or(180);
+        .or_internal("集成大厅邀请有效期无效")?;
     let sender = || {
         args["fromUid"].as_str()
             .filter(|uid| !uid.is_empty() && uid.len() <= 64)
@@ -60,9 +61,9 @@ pub(super) fn execute(
                 return Ok(json!({"result": 3}));
             }
             let cooldown = constants
-                .and_then(|row| row.i64("InvitationSendCd"))
+                .i64("InvitationSendCd")
                 .filter(|&n| n > 0)
-                .unwrap_or(10);
+                .or_internal("集成大厅邀请冷却时间无效")?;
             let mut sent = invitation_map(state, SEND_AT)?;
             sent.retain(|_, ts| {
                 ts.as_i64()

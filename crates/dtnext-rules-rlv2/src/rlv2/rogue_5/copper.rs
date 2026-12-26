@@ -482,8 +482,8 @@ fn draw_count(module: &Record<'_>, current: &Value) -> RuleResult<usize> {
         + inventory["rogue_5_draw_number"].i64_or_zero()
         + inventory["rogue_5_copper_draw_num"].i64_or_zero();
     Ok(count
-        .max(consts.i64("CopperDrawMinNum").unwrap_or(1))
-        .min(consts.i64("CopperDrawMaxNum").unwrap_or(6))
+        .max(consts.require_i64("CopperDrawMinNum")?)
+        .min(consts.require_i64("CopperDrawMaxNum")?)
         .max(0) as usize)
 }
 
@@ -659,11 +659,9 @@ fn draw(
                 .as_str()
                 .and_then(|id| coins.get(id))
                 .is_some_and(|coin| {
-                    coin.bool("IsAllLuckyLevel").unwrap_or(false)
-                        || coin
-                            .i64("LuckyLevel")
-                            .and_then(|v| pkg.enum_name(enum_name, v))
-                            == Some(lucky)
+                    coin.bool("IsAllLuckyLevel").is_some_and(|all| {
+                        all || coin.enum_name("LuckyLevel", enum_name) == Some(lucky)
+                    })
                 })
         };
         result.copper.len() >= 3
@@ -850,7 +848,7 @@ pub(in crate::rlv2) fn gain_wrath(
             .and_then(|id| rows.get(id))
             .is_some_and(|old| old.str("Group") == row.str("Group"))
     }) {
-        if row.bool("IsPacified") != Some(true) {
+        if !row.require_bool("IsPacified")? {
             return Ok(());
         }
         active[index] = json!(id);
@@ -877,7 +875,7 @@ pub(in crate::rlv2) fn pacify(
     let rows = records(&module, "WrathData");
     let group = current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|v| rows.get(v.as_str()?))
-        .find(|row| row.bool("IsPacified") != Some(true))
+        .find(|row| row.bool("IsPacified") == Some(false))
         .and_then(|row| row.str("Group"));
     if let Some((id, _)) = rows.iter().find(|(_, row)| {
         group.is_some() && row.str("Group") == group && row.bool("IsPacified") == Some(true)
@@ -911,7 +909,11 @@ pub(in crate::rlv2) fn offer_coin(
         &format!("copper-gain|{id}|{}", next_event_index(state)?),
     ));
     let difficulty = difficulty_effects::current(pkg,current);
-    let rate = difficulty.gild_grade().and_then(|label|local_copper(pkg)?["gildChance"].get(label)?.as_f64());
+    let rate = match (difficulty.gild_grade(), local_copper(pkg)) {
+        (Some(label), Some(profile)) => Some(profile["gildChance"].get(label).and_then(Value::as_f64)
+            .or_internal("缺少当前难度的通宝鎏金概率")?),
+        _ => None,
+    };
     let mut proposed = id;
     let fixed = match current["game"]["predefined"].as_str() {
         Some("rogue_5_challenge_05") => Some('i'),
@@ -1780,7 +1782,7 @@ pub(in crate::rlv2) fn stock_coin_options(
             if !id.starts_with("rogue_5_copper_")
                 || !id.ends_with("_a")
                 || id.starts_with("rogue_5_copper_B_")
-                || !row.bool("CanSacrifice").unwrap_or(false)
+                || !row.bool("CanSacrifice")?
             {
                 return None;
             }

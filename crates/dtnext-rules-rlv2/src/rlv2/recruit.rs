@@ -157,7 +157,7 @@ fn prepare_candle(state:&mut PlayerState,current:&Value,candidate:&mut Value)->R
 fn prepare_band_recruit(state:&mut PlayerState,pkg:&Package,current:&Value,result:&mut Value)->RuleResult {
     let effects=band_recruit_effect(state,pkg,current);
     if let Some(source)=owned_operator(state,result) {
-        effects.reconcile_direct_recruit(pkg,&source,result);
+        effects.reconcile_direct_recruit(pkg,&source,result)?;
         // 招募成功后才提交次数，进阶、助战和临时招募不扣。
         if effects.allows_direct_recruit(pkg,result) {
             effects.project_direct_recruit(pkg,&source,result);

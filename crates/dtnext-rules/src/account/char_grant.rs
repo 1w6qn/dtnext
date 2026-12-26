@@ -246,7 +246,8 @@ fn grant_char_inner(
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
-    let rarity = record.i64_or_zero("Rarity").max(0);
+    let rarity = dtnext_rules_core::character::character_rarity(&record)
+        .or_internal("干员稀有度无效")?;
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
     let max_potential = (source == GrantSource::Ordinary && !is_new)
@@ -304,7 +305,7 @@ fn grant_char_inner(
             "PotentialItemId"
         };
         if let Some(potent_item) = record.nonempty_str(token_field) {
-            let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_owned());
+            let ty = item_type_name(package, potent_item).or_internal("干员信物类型无效")?;
             credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
         if let Some(max_potential) = max_potential {

@@ -86,12 +86,10 @@ pub(crate) fn skill_upgrade_plan(
     let mut required_phase = 0;
     for level in from_level..target_level {
         let entry = levels.table((level - 1) as usize)?;
-        if let Some(phase) = entry.table("UnlockCond").and_then(|cond| cond.i64("Phase")) {
-            required_phase = required_phase.max(phase);
-        }
-        if let Some(items) = entry.list("LvlUpCost") {
-            merge_costs(&mut costs, cost_items(package, items));
-        }
+        let phase = entry.table("UnlockCond")?.enum_value("Phase")?;
+        required_phase = required_phase.max(phase);
+        let items = entry.table_list_or_empty("LvlUpCost")?;
+        merge_costs(&mut costs, cost_items(package, items).ok()?);
     }
     Some(SkillUpgradePlan { costs, required_phase })
 }

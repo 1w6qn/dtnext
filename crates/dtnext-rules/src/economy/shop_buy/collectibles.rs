@@ -12,7 +12,7 @@ fn furniture_price(good: &Value, cost_type: Option<&str>) -> RuleResult<(Currenc
             ))
         }
     };
-    let price = field_i64(good, key)
+    let price = good.field_i64(key)
         .filter(|price| *price > 0)
         .or_bad_request("商品不支持该支付方式")?;
     Ok((currency, price))
@@ -42,7 +42,7 @@ pub(super) fn buy_furni_good(
         count: buy_count,
         price,
         currency,
-        avail: field_i64(good, "count").unwrap_or(-1),
+        avail: good.field_i64("count").or_internal("家具商品缺少限购数量")?,
         delivery: Delivery {
             id,
             ty: "FURN",
@@ -87,7 +87,7 @@ pub(super) fn buy_furni_group(
         {
             return Ok(BuyOutcome::rejected());
         }
-        let count = positive_count(field_i64(entry, "count").unwrap_or(0))?;
+        let count = positive_count(entry.field_i64("count").or_bad_request("家具数量无效")?)?;
         let total = counts.entry(id).or_insert(0i64);
         *total = positive_count(total.checked_add(count).or_bad_request("家具数量溢出")?)?;
     }
@@ -100,7 +100,8 @@ pub(super) fn buy_furni_group(
             open_good(table, "goods", id, now),
             return Ok(BuyOutcome::rejected())
         );
-        if history.exceeds(id, count, field_i64(good, "count").unwrap_or(-1)) {
+        let cap = good.field_i64("count").or_internal("家具商品缺少限购数量")?;
+        if history.exceeds(id, count, cap) {
             return Ok(BuyOutcome::rejected());
         }
         let furni = good
@@ -175,7 +176,7 @@ pub(super) fn buy_skin_good(
         return Ok(BuyOutcome::rejected());
     }
     let skin_id = some_or!(good.field_str("skinId"), return Ok(BuyOutcome::rejected()));
-    let price = field_i64(good, "price").or_internal("皮肤商品缺少价格")?;
+    let price = good.field_i64("price").or_internal("皮肤商品缺少价格")?;
     RuleError::internal_if(price < 0, "皮肤商品价格无效")?;
     if !dtnext_rules_core::activity::stage_cleared(state, "main_00-11") {
         return Ok(BuyOutcome::rejected());
@@ -289,11 +290,19 @@ pub(in crate::economy) fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
     state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0
 }
 
+struct Blindbox<'a> {
+    options: Vec<(&'a str, u64)>,
+    price: i64,
+    cap: i64,
+}
+
 fn blindbox_options<'a>(
     package: &Package,
     row: &'a Value,
     now: i64,
-) -> Option<Vec<(&'a str, u64)>> {
+) -> Option<Blindbox<'a>> {
+    let price = row.field_i64("price")?;
+    let cap = row.field_i64("count")?;
     let start = row["startDateTime"].as_i64()?;
     let end = row["endDateTime"].as_i64()?;
     if start <= 0
@@ -302,8 +311,8 @@ fn blindbox_options<'a>(
         || now > end
         || row["goodId"].str_or_empty().is_empty()
         || row["currencyUnit"] != "DIAMOND_SHD"
-        || !(1..=i64::from(i32::MAX)).contains(&row["price"].as_i64()?)
-        || !(1..=100).contains(&row["count"].as_i64()?)
+        || !(1..=i64::from(i32::MAX)).contains(&price)
+        || !(1..=100).contains(&cap)
         || row["gachaItemInfo"]["chooseSkinVoucherId"] != REVIEW_SKIN_VOUCHER
     {
         return None;
@@ -327,7 +336,7 @@ fn blindbox_options<'a>(
             .filter(|n| (1..=1_000_000_000).contains(n))?;
         options.push((id, weight));
     }
-    Some(options)
+    Some(Blindbox { options, price, cap })
 }
 
 pub(crate) fn blindbox_open(package: Option<&Package>, row: &Value, now: i64) -> bool {
@@ -355,18 +364,17 @@ pub(super) fn buy_gacha_skin_good(
         rows.next().filter(|_| rows.next().is_none()),
         return Ok(BuyOutcome::rejected())
     );
-    let pool = some_or!(
+    let Blindbox { options, price, cap } = some_or!(
         blindbox_options(package, row, now),
         return Ok(BuyOutcome::rejected())
     );
-    let cap = row["count"].i64_or_zero();
     let mut history = PurchaseHistory::load(state, "SKIN");
     if history.exceeds(good_id, 1, cap)
         || review_skin_voucher_detail(Some(package), tables, now).is_none()
     {
         return Ok(BuyOutcome::rejected());
     }
-    let eligible: Vec<_> = pool
+    let eligible: Vec<_> = options
         .into_iter()
         .filter(|(id, _)| !owns_skin(state, id))
         .collect();
@@ -396,7 +404,7 @@ pub(super) fn buy_gacha_skin_good(
         Some(package),
         now,
         &Currency::item("4003", Some("DIAMOND_SHD")),
-        row["price"].i64_or_zero(),
+        price,
     )? {
         return Ok(BuyOutcome::rejected());
     }

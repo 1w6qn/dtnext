@@ -114,7 +114,7 @@ pub(super) fn receive_reward(
         state,
         package,
         now,
-        &[RewardBundle::from_record(package, bundle)],
+        &[RewardBundle::from_record(package, bundle)?],
     )?;
     received.push(json!(id));
     state.set_value(received_path, Value::Array(received))?;

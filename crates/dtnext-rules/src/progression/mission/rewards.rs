@@ -24,10 +24,9 @@ fn consumable_expiry(
             .and_then(|value| pkg.enum_name(dtnext_data::enums::ITEM_TYPE, value));
         RuleError::internal_if(item_type != Some(reward.item_type.as_str()), "任务消耗品类型与内容包不一致")?;
         if weekly_ap {
-            let feature = pkg.record(ITEM_TABLE, "ApSupplies", &reward.id);
-            if !feature.is_some_and(|feature| {
-                feature.bool("HasTs") == Some(true) && feature.i64_or_zero("Ap") > 0
-            }) {
+            let feature = pkg.record(ITEM_TABLE, "ApSupplies", &reward.id)
+                .or_internal("周常理智补给缺少物品定义")?;
+            if !feature.require_bool("HasTs")? || feature.require_i64("Ap")? <= 0 {
                 return Err(RuleError::internal("周常理智补给缺少有效限时物品定义"));
             }
         }

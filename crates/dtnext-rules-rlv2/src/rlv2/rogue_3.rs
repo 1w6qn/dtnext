@@ -117,7 +117,7 @@ pub(in crate::rlv2) mod battle_finish {
             perfect &= r.victory;
             r.perfect_override = Some(perfect);
             let before = current["module"]["chaos"]["value"].i64_or_zero();
-            chaos::battle_result(&mut current, p.pkg, perfect);
+            chaos::battle_result(&mut current, p.pkg, perfect)?;
             chaos::growth_reward(p.state, p.pkg, &current, p.player, before);
             chaos::record_changes(p.state, p.pkg, &current, b.now)?;
             p.state.save_part("module", &current["module"])?;
@@ -180,7 +180,7 @@ pub(in crate::rlv2) mod battle_finish {
         if r.victory && !r.verdict.final_battle || modes::investigation(current).is_none() { return Ok(None); }
         let b = p.battle;
         let detail = p.pkg.rogue_detail(b.theme).or_internal("缺少萨米主题内容")?;
-        let rows = modes::level_table(&detail, current).or_internal("缺少调查等级表")?;
+        let rows = modes::level_table(&detail, current)?;
         let exp = modes::battle_exp(p.state, p.pkg, current, b.kind, b.outcome, r.victory, b.stage).or_internal("缺少调查击杀熟练度配置")?;
         let exp = progress::battle_exp(p.state, p.pkg, current, exp);
         let bonuses = experience::held_experience(p.pkg, current, "rogue_3_exp");
@@ -191,14 +191,21 @@ pub(in crate::rlv2) mod battle_finish {
     }
 
     impl RewardRules for Rogue3 {
-        fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> Vec<LevelRow> {
-            modes::level_table(p.detail, &p.current)
-                .unwrap_or_else(|| crate::rlv2::battle::player_level_table(p.detail))
+        fn level_rows(&self, p: &RewardPhase<'_, '_, '_>) -> RuleResult<Vec<LevelRow>> {
+            if modes::investigation(&p.current).is_some() {
+                modes::level_table(p.detail, &p.current)
+            } else {
+                crate::rlv2::battle::player_level_table(p.detail)
+            }
         }
         fn experience(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Experience> {
             let b = p.battle;
-            let base = modes::battle_exp(p.state, p.pkg, &p.current, b.kind, b.outcome, p.result.victory, b.stage)
-                .unwrap_or_else(|| chaos::battle_exp(&p.current, b.zone, b.kind, b.stage));
+            let base = if modes::investigation(&p.current).is_some() {
+                modes::battle_exp(p.state, p.pkg, &p.current, b.kind, b.outcome, p.result.victory, b.stage)
+                    .or_internal("缺少调查击杀熟练度配置")?
+            } else {
+                chaos::battle_exp(&p.current, b.zone, b.kind, b.stage)
+            };
             let bonuses = experience::held_experience(p.pkg, &p.current, "rogue_3_exp");
             Ok(Experience { base: Some(progress::battle_exp(p.state, p.pkg, &p.current, base)), bonuses })
         }

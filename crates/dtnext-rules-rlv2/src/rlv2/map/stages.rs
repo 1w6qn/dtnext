@@ -24,14 +24,14 @@ pub(in crate::rlv2) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<Stri
     let normal_stages: BTreeSet<_> = detail.records("Stages").filter_map(|entry| {
         let id = entry.str("Key")?;
         let stage = entry.table("Value")?;
-        (stage.i64_or_zero("IsElite") == 0 && stage.i64_or_zero("IsBoss") == 0
+        (stage.i64("IsElite")? == 0 && stage.i64("IsBoss")? == 0
             && base_prefix.as_ref().is_none_or(|path| id.starts_with(path))).then_some(id)
     }).collect();
     detail.records("Stages").filter_map(|entry| {
         let id = entry.str("Key")?;
         let stage = entry.table("Value")?;
         let normal = stage.nonempty_str("LinkedStageId")?;
-        (stage.i64_or_zero("IsElite") != 0
+        (stage.i64("IsElite")? != 0
             && normal_stages.contains(normal)
             // A full emergency pool retains the older family boundary.
             && (!route.is_empty() || id.starts_with(prefix)))
@@ -46,7 +46,7 @@ struct WeightedStages<'a> {
 }
 
 fn native_boss(detail: &Record<'_>, id: &str) -> bool {
-    detail.dict_record("Stages", id).is_some_and(|row| row.i64_or_zero("IsBoss") != 0)
+    detail.dict_record("Stages", id).and_then(|row| row.i64("IsBoss")).is_some_and(|flag| flag != 0)
 }
 
 /// Apply the selected map Buff only during first publication. Both map views share
@@ -109,7 +109,7 @@ pub(in crate::rlv2) mod bosses {
                 let n = id.strip_prefix(prefix.as_str())?;
                 let (ordinal, variant) = n.split_once('_').unwrap_or((n, ""));
                 let value = row.table("Value")?;
-                (value.i64_or_zero("IsBoss") > 0
+                (value.i64("IsBoss")? > 0
                     && !ordinal.is_empty()
                     && ordinal.bytes().all(|c| c.is_ascii_digit()))
                 .then_some((id, variant, value))

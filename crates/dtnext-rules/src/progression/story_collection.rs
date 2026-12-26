@@ -73,7 +73,7 @@ pub mod legacy {
         check_threshold(state, id, &row)?;
         let reward = row
             .table("Item")
-            .map(|item| RewardBundle::from_record(package, item))
+            .map(|item| RewardBundle::from_record(package, item)).transpose()?
             .filter(|item| !item.id.is_empty() && item.count > 0).or_internal("旧故事集奖励缺少道具配置")?;
         let output = if reward.item_type == "CHAR" {
             grant_rewards_with_chars(state, package, now, std::slice::from_ref(&reward))?
@@ -234,18 +234,7 @@ pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     windows.0.iter().any(|window| window.contains(&now))
 }
 
-fn favor_chars<'a>(data: &Record<'a>, now: i64) -> Vec<&'a str> {
-    let list = some_or!(data.list("FavorUpList"), return Vec::new());
-    list.records()
-        .filter_map(|row| {
-            let value = row.table("Value")?;
-            let start = value.i64_or_zero("DisplayStartTime");
-            let end = value.i64_or_zero("DisplayEndTime");
-            (now >= start && (end <= 0 || now <= end))
-                .then(|| value.nonempty_str("CharId"))?
-        })
-        .collect()
-}
+use crate::activities::shared::stages::favor_chars;
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     legacy::refresh(state, package, now)?;
@@ -262,7 +251,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
             if let Some(token) = data.str("TokenItemId") {
                 wallet(id, shop, token).credit(state, 0)?;
                 let path = ["activity", TYPE, id, "favorList"];
-                let favor = json!(favor_chars(&data, now));
+                let favor = json!(favor_chars(data, now)?);
                 if state.get(&path).as_ref() != Some(&favor) {
                     state.set_value(&path, favor)?;
                 }
@@ -377,9 +366,9 @@ pub(crate) fn battle_favor<'a>(
     package: Option<&'a Package>,
     now: i64,
     stage: &str,
-) -> Vec<&'a str> {
-    let package = some_or!(package, return Vec::new());
-    let record = some_or!(package.record(STAGE_TABLE, "Stages", stage), return Vec::new());
+) -> RuleResult<Vec<&'a str>> {
+    let package = some_or!(package, return Ok(Vec::new()));
+    let record = some_or!(package.record(STAGE_TABLE, "Stages", stage), return Ok(Vec::new()));
     let zone = record.str("ZoneId");
     let mut boosted = Vec::new();
     for row in detail_rows(package) {
@@ -393,8 +382,8 @@ pub(crate) fn battle_favor<'a>(
                         (0..zones.len()).any(|index| zones.str(index) == zone)
                     })))
         {
-            boosted.extend(favor_chars(&data, now));
+            boosted.extend(favor_chars(data, now)?);
         }
     }
-    boosted
+    Ok(boosted)
 }

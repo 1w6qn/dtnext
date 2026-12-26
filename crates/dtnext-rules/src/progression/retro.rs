@@ -8,20 +8,18 @@ use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 pub use dtnext_rules_core::tables::RETRO_TABLE;
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
 
-const DEFAULT_UNLOCK_COST: i64 = 1;
-
 #[derive(Debug, Clone)]
 pub struct RetroUnlockOutcome {
     pub unlocked: bool,
     pub coin: i64,
 }
 
-pub fn retro_unlock_cost(package: &Package) -> i64 {
+pub fn retro_unlock_cost(package: &Package) -> RuleResult<i64> {
     package
         .root(RETRO_TABLE)
         .and_then(|root| root.i64("RetroUnlockCost"))
-        .map(|v| v.max(0))
-        .unwrap_or(DEFAULT_UNLOCK_COST)
+        .filter(|&cost| cost >= 0)
+        .or_internal("别传解锁消耗配置无效")
 }
 
 pub fn unlock_retro_block(
@@ -62,7 +60,7 @@ pub fn unlock_retro_block(
             coin,
         });
     }
-    let cost = retro_unlock_cost(package);
+    let cost = retro_unlock_cost(package)?;
     if cost > 0 && coin < cost {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
@@ -109,22 +107,20 @@ pub fn unlock_retro_block(
 }
 
 /// 官方 StageList 中 NORMAL 最高 3 星、FOUR_STAR 最高 1 星；失败过的 PLAYED=1 不计星。
-fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i64 {
+fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> RuleResult<i64> {
     let progress = stage_state(state, stage_id);
     if progress < 2 {
-        return 0;
+        return Ok(0);
     }
-    let stage = some_or!(package.record(RETRO_TABLE, "StageList", stage_id), return 0);
-    if stage.bool("IsStoryOnly").unwrap_or(false)
-        || stage.i64_or_zero("AppearanceStyle") == 3
-    {
-        return 0;
+    let stage = package.record(RETRO_TABLE, "StageList", stage_id).or_internal("记录修复缺少关卡配置")?;
+    if stage.require_bool("IsStoryOnly")? || stage.require_enum_value("AppearanceStyle")? == 3 {
+        return Ok(0);
     }
-    match stage.i64_or_zero("Difficulty") {
+    Ok(match stage.require_enum_value("Difficulty")? {
         1 => progress.min(3),
         2 => 1,
         _ => 0,
-    }
+    })
 }
 
 /// 唯一物品上限。该标量字典必须遍历根向量，不能把索引偏移当成记录或整数值。
@@ -152,30 +148,24 @@ fn trail_reward_bundles(
     state: &mut PlayerState,
     package: &Package,
     mut reward: RewardBundle,
-) -> Vec<RewardBundle> {
+) -> RuleResult<Vec<RewardBundle>> {
     match reward.item_type.as_str() {
-        "CHAR" if owns_char(state, &reward.id) => return Vec::new(),
-        "CHAR_SKIN" if flag(state, &["skin", "characterSkins", &reward.id]) => return Vec::new(),
+        "CHAR" if owns_char(state, &reward.id) => return Ok(Vec::new()),
+        "CHAR_SKIN" if flag(state, &["skin", "characterSkins", &reward.id]) => return Ok(Vec::new()),
         "UNI_COLLECTION" => {
-            let Some(list) = package
+            let list = package
                 .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
                 .and_then(|record| record.list("UniqueItem"))
-            else {
-                return Vec::new();
-            };
+                .filter(|list| !list.is_empty())
+                .or_internal("记录修复收藏包缺少物品")?;
             let mut bundles = Vec::new();
             for index in 0..list.len() {
-                let item = some_or!(list.table(index), return Vec::new());
-                let id = some_or!(item.str("Id"), return Vec::new());
-                let Some(ty) = item.enum_name("Type", ITEM_TYPE_ENUM) else {
-                    return Vec::new();
-                };
-                // 当前官方全部收藏包均为家具；新类型需要明确其持有量口径后再放行。
-                if ty != "FURN" {
-                    return Vec::new();
-                }
-                let target = item.i64_or_zero("Count")
-                    .max(0)
+                let item = list.table(index).or_internal("记录修复收藏包条目无效")?;
+                let id = item.require_str("Id")?;
+                let ty = item.require_enum("Type", ITEM_TYPE_ENUM)?;
+                RuleError::internal_if(ty != "FURN", "记录修复收藏包包含非家具物品")?;
+                let target = item.i64("Count").filter(|n| *n > 0)
+                    .or_internal("记录修复收藏包物品数量无效")?
                     .saturating_mul(reward.count)
                     .min(9999);
                 let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
@@ -186,7 +176,7 @@ fn trail_reward_bundles(
                     bundles.push(RewardBundle::new(id, count, ty));
                 }
             }
-            return bundles;
+            return Ok(bundles);
         }
         "FURN" => {
             if let Some(cap) = unique_item_cap(package, &reward.id) {
@@ -197,11 +187,11 @@ fn trail_reward_bundles(
         }
         _ => {}
     }
-    if reward.count <= 0 {
+    Ok(if reward.count <= 0 {
         Vec::new()
     } else {
         vec![reward]
-    }
+    })
 }
 
 /// A no-op grant is only settled if the entire authoritative reward is
@@ -284,7 +274,7 @@ pub(crate) fn grant_restore_reward(
             push_messages: vec![message],
         }
     } else {
-        let bundles = trail_reward_bundles(state, package, reward);
+        let bundles = trail_reward_bundles(state, package, reward)?;
         RestoreRewardOutcome {
             items: crate::grant::grant_rewards(state, Some(package), now, &bundles)?,
             push_messages: Vec::new(),
@@ -315,14 +305,14 @@ pub fn retro_trail_reward(
     let Some(trail) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
         return Ok(RetroTrailRewardOutcome::default());
     };
-    if !act.bool("HaveTrail").unwrap_or(false)
+    if !act.require_bool("HaveTrail")?
         || [
-            act.i64("StartTime"),
-            act.i64("TrailStartTime"),
-            trail.i64("TrailStartTime"),
+            act.require_i64("StartTime")?,
+            act.require_i64("TrailStartTime")?,
+            trail.require_i64("TrailStartTime")?,
         ]
-        .iter()
-        .any(|start| !start.is_some_and(|start| start > 0 && now >= start))
+        .into_iter()
+        .any(|start| start <= 0 || now < start)
         || !block_open(state, retro_id)
     {
         return Ok(RetroTrailRewardOutcome::default());
@@ -335,8 +325,10 @@ pub fn retro_trail_reward(
     let star_need = tier.i64("StarCount").or_internal("记录修复奖励缺少星数要求")?;
     if star_need > 0 {
         let mut stars: i64 = 0;
-        for stage in dtnext_data::record::strings(trail.list("StageList")) {
-            stars += stage_stars(state, package, stage);
+        let stages = trail.list("StageList").or_internal("记录修复缺少关卡清单")?;
+        for index in 0..stages.len() {
+            let stage = stages.str(index).or_internal("记录修复关卡编号无效")?;
+            stars += stage_stars(state, package, stage)?;
         }
         if stars < star_need {
             return Ok(RetroTrailRewardOutcome::default());

@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 use super::*;
@@ -96,8 +97,8 @@ pub(super) fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
             "建设难度尚未解锁"
         );
         ensure!(
-            number(&ctx.data["exploreStageDifficultyData"][id]["difficultyLevel"])
-                <= number(&explore["stageDifficultyMax"]),
+            ctx.data["exploreStageDifficultyData"][id].config_count("difficultyLevel")?
+                <= explore.config_count("stageDifficultyMax")?,
             "难度超过此建设节点的上限"
         );
         id
@@ -144,8 +145,8 @@ pub(super) fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
             "day": 1, "weather": weather, "windDir": wind(ctx, run, 1), "power": 0, "pros": 0, "aesth": 0},
         "map": map,
         "band": {"id": "", "level": 0},
-        "troop": {"slots": [], "chars": {}, "food": {}, "maxRecruit": stage["squadMax"],
-            "canRecruit": stage["initialRecruitNum"], "currentRecruit": [], "removeChar": [],
+        "troop": {"slots": [], "chars": {}, "food": {}, "maxRecruit": stage.config_count("squadMax")?,
+            "canRecruit": stage.config_count("initialRecruitNum")?, "currentRecruit": [], "removeChar": [],
             "defend": {"mainIds": [], "otherIds": []}, "refreshPrice": 0},
         "dailyReport": null, "event": null, "save": null,
         "bag": super::bag::empty(),
@@ -156,7 +157,7 @@ pub(super) fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     });
     ctx.private["weather"] = json!([weather]);
     for item in list(&stage["initialItemData"]) {
-        run_item(ctx, string(item, "itemId")?, number(&item["count"]))?;
+        run_item(ctx, string(item, "itemId")?, item.config_count("count")?)?;
     }
     effects::apply_tech(ctx)?;
     effects::apply_base(ctx)?;
@@ -183,6 +184,12 @@ fn build_map(ctx: &Context<'_>, stage: &str, run: i64) -> Result<Value> {
         }
     }
     ensure!(!edges.is_empty(), "建设区块池为空");
+    let mut starts = std::collections::BTreeSet::new();
+    for &id in edges.keys() {
+        if ctx.data["subStageData"][id].config_i64("typeMask")? & 1 != 0 {
+            starts.insert(id);
+        }
+    }
     let mut random = seed(ctx.uid, ctx.topic, run, stage);
     let mut map = [""; 9];
     let order = [4, 1, 3, 5, 7, 0, 2, 6, 8];
@@ -194,14 +201,8 @@ fn build_map(ctx: &Context<'_>, stage: &str, run: i64) -> Result<Value> {
             ((index % 3 > 0).then(|| index - 1), "right"),
             ((index % 3 < 2).then(|| index + 1), "left"),
         ];
-        let start_configured = index == 4
-            && edges
-                .keys()
-                .any(|id| number(&ctx.data["subStageData"][*id]["typeMask"]) & 1 != 0);
         for candidate in edges.keys().filter(|id| !map.contains(id)) {
-            if start_configured
-                && number(&ctx.data["subStageData"][*candidate]["typeMask"]) & 1 == 0
-            {
+            if index == 4 && !starts.is_empty() && !starts.contains(candidate) {
                 continue;
             }
             let weight = neighbors
@@ -248,10 +249,13 @@ fn weighted<'a>(values: &[(&'a str, u64)], random: &mut u64) -> Option<&'a str> 
 
 pub(super) fn weather(ctx: &Context<'_>, run: i64, day: i64) -> Result<Value> {
     let mut random = seed(ctx.uid, ctx.topic, run, &format!("weather:{day}"));
-    let weights: Vec<_> = rows(&ctx.data["basementWeatherWeights"])?
+    let weights = rows(&ctx.data["basementWeatherWeights"])?
         .iter()
-        .map(|(id, value)| (id.as_str(), number(value).max(0) as u64))
-        .collect();
+        .map(|(id, value)| {
+            let weight = value.as_u64().context("建设天气权重无效")?;
+            Ok((id.as_str(), weight))
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(json!(weighted(&weights, &mut random).context("建设天气权重无效")?))
 }
 
@@ -306,26 +310,24 @@ pub(super) fn give_up(ctx: &mut Context<'_>) -> Result<()> {
 
 pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let id = string(req, "techId")?;
-    let row = ctx.data["developmentData"]
-        .get(id)
-        .context("未知统筹节点")?;
+    let node = ctx.technology(id)?;
     let unlock = &ctx.save["tech"]["unlock"];
     if list(unlock).contains(&json!(id)) {
         return Ok(());
     }
-    if let Some(before) = row["frontNodeId"].as_str().filter(|s| !s.is_empty()) {
+    if let Some(before) = node.prerequisite {
         ensure!(
             list(unlock).contains(&json!(before)),
             "前置统筹节点尚未解锁"
         );
     }
     ensure!(
-        number(&ctx.save["base"]["level"]) >= number(&row["limitBaseLevel"]),
+        number(&ctx.save["base"]["level"]) >= node.base_level,
         "基地等级不足"
     );
-    let cost = number(&row["tokenCost"]);
+    let cost = node.cost;
     let balance = number(&ctx.save["tech"]["token"]);
-    ensure!(cost >= 0 && balance >= cost, "统筹点数不足");
+    ensure!(balance >= cost, "统筹点数不足");
     add_unique(&mut ctx.save["tech"]["unlock"], json!(id))?;
     ctx.save["tech"]["token"] = json!(balance - cost);
     effects::refresh_band_levels(ctx);
@@ -335,7 +337,7 @@ pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
 pub(super) fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(ctx.save["current"].is_null(), "建设期间不能更换驻扎干员");
     ensure!(
-        number(&ctx.save["base"]["level"]) >= number(&ctx.data["gameConst"]["defendUnlockLevel"]),
+        number(&ctx.save["base"]["level"]) >= ctx.data["gameConst"].config_count("defendUnlockLevel")?,
         "驻扎系统尚未解锁"
     );
     let zone = string(req, "zoneId")?;
@@ -347,7 +349,7 @@ pub(super) fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let entries = list(&req["chars"]);
     let operate = req["operate"].as_i64().context("缺少驻扎操作")?;
     ensure!((0..=1).contains(&operate), "未知驻扎操作");
-    let max = number(&ctx.data["gameConst"]["maxDefendCount"]).max(0) as usize;
+    let max = ctx.data["gameConst"].config_count("maxDefendCount")? as usize;
     ensure!(
         entries.len() <= if operate == 0 { 1 } else { max },
         "驻扎编队人数超限"
@@ -466,20 +468,14 @@ fn generate_event(ctx: &Context<'_>, run: i64, day: i64) -> Result<Value> {
             .is_some_and(|id| !id.is_empty())
         {
             let pool = pools[roll(&mut random, pools.len() as u64) as usize];
-            let rows = list(&pool["normalItemList"]);
-            let weights: Vec<_> = rows
-                .iter()
-                .filter_map(|item| {
-                    item["itemId"]
-                        .as_str()
-                        .map(|id| (id, number(&item["weight"]).max(0) as u64))
-                })
-                .collect();
-            if let Some(item) = weighted(&weights, &mut random)
-                .and_then(|id| rows.iter().find(|item| item["itemId"] == id))
-            {
-                reward.push(json!({"id": item["itemId"], "count": item["count"]}));
-            }
+            let items = pool["normalItemList"].as_array().context("缺少外勤物资池")?;
+            let weights = items.iter()
+                .map(|item| Ok((string(item, "itemId")?, item.config_count("weight")? as u64)))
+                .collect::<Result<Vec<_>>>()?;
+            let item = weighted(&weights, &mut random)
+                .and_then(|id| items.iter().find(|item| item["itemId"] == id))
+                .context("外勤物资池权重无效")?;
+            reward.push(json!({"id": item["itemId"], "count": item.config_count("count")?}));
         }
         choices.insert(id.to_owned(), json!(reward));
     }
@@ -506,7 +502,7 @@ pub(super) fn event_choice(ctx: &mut Context<'_>, req: &Value) -> Result<Value> 
     let items = list(&event["choiceReward"][id]).to_vec();
     recruit::validate_expedition(ctx, rule, chars)?;
     for item in &items {
-        run_item(ctx, string(item, "id")?, number(&item["count"]))?;
+        run_item(ctx, string(item, "id")?, item.config_count("count")?)?;
     }
     ctx.save["current"]["event"] = Value::Null;
     ctx.save["current"]["state"] = json!(NORM_GAP);

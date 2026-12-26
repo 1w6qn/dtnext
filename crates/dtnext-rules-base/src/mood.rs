@@ -333,7 +333,7 @@ fn project_mood(
     let control_relief = root
         .and_then(|root| root.table("ControlData"))
         .and_then(|control| control.i64("BasicCostBuff"))
-        .unwrap_or(-5)
+        .or_internal("缺少控制中枢心情消耗加成")?
         .saturating_neg()
         .saturating_mul(
             control_members
@@ -601,7 +601,7 @@ fn project_mood(
                 let slot_id = &info.slot_id;
                 match info.room_type.as_str() {
                     "CONTROL" if highest_per_slot || control_static_skill_scope => control_scale(state, inst),
-                    "RECYCLE" if crate::recycle::working(state, package, slot_id, now) => {
+                    "RECYCLE" if crate::recycle::working(state, package, slot_id, now)? => {
                         -STANDARD_WORK_COST + control_relief
                             - active
                                 .get(&inst)
@@ -625,7 +625,7 @@ fn project_mood(
                     "DORMITORY" => dorm_scale(
                         state, package, info, inst, &char_ids,
                         dorm_info.get(slot_id), &dorm_control,
-                    ),
+                    )?,
                     "WORKSHOP" if highest_per_slot => 0,
                     "MANUFACTURE" | "TRADING" if production_idle[*index] => 0,
                     "HIRE" if hire_idle_mood && crate::accrue::hire_stock_full(state, package, slot_id) => 0,

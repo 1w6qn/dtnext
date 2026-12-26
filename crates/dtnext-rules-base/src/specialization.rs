@@ -120,13 +120,8 @@ pub fn spec_cond(
     let data = skill.list("SpecializeLevelUpData")?;
     let entry = data.table((target_level - 1) as usize)?;
     let lvl_up_time = entry.i64("LvlUpTime").filter(|value| *value > 0)?;
-    let phase_need = entry
-        .table("UnlockCond")
-        .and_then(|cond| cond.i64("Phase"))
-        .unwrap_or(0)
-        .max(0);
-    let costs = entry.list("LevelUpCost").into_iter()
-        .flat_map(|list| crate::character::cost_items(package, list)).collect();
+    let phase_need = entry.table("UnlockCond")?.enum_value("Phase")?;
+    let costs = crate::character::cost_items(package, entry.list("LevelUpCost")?).ok()?;
     Some(SpecCond {
         lvl_up_time,
         costs,

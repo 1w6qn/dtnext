@@ -83,7 +83,7 @@ pub(super) fn historical_ap(id: &str) -> Option<i64> {
 }
 
 pub fn archive_entry(package: &Package, id: &str) -> Option<MailArchiveItem> {
-    archive_catalog(package)
+    archive_catalog(package).ok()?
         .entries
         .iter()
         .find(|entry| entry.id == id)
@@ -152,8 +152,8 @@ impl TemplateRow {
     }
 }
 
-pub fn manual_templates(package: &Package) -> Vec<TemplateRow> {
-    let mut rows: Vec<_> = archive_catalog(package)
+pub fn manual_templates(package: &Package) -> RuleResult<Vec<TemplateRow>> {
+    let mut rows: Vec<_> = archive_catalog(package)?
         .entries
         .iter()
         .map(TemplateRow::from_archive)
@@ -217,7 +217,7 @@ pub fn manual_templates(package: &Package) -> Vec<TemplateRow> {
                 }
             }),
     );
-    rows
+    Ok(rows)
 }
 
 /// The fullmax template is an explicit fictional history, not an official import.
@@ -229,7 +229,7 @@ pub fn seed_template_archive(
     registered_at: i64,
     now: i64,
 ) -> RuleResult {
-    let catalog = archive_catalog(package);
+    let catalog = archive_catalog(package)?;
     if catalog.opens_at <= 0 || now < catalog.opens_at {
         return Ok(());
     }

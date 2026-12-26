@@ -465,8 +465,9 @@ pub(in crate::rlv2) mod quest {
         let item = detail.dict_record("Choices", id)?;
         match item.enum_name("Type", CHOICE_ENUM)? {
             "MOVE" => Some(Err(RuleError::bad_request("原包未提供剧情前往的路径或行动力规则"))),
-            "VISION" => Some(reveal(&detail, current, player, item.str("Description").unwrap_or_default())
-                .or_bad_request("当前区域没有可以明确标记的目标")),
+            "VISION" => Some(item.require_str("Description").and_then(|text| {
+                reveal(&detail, current, player, text).or_bad_request("当前区域没有可以明确标记的目标")
+            })),
             _ => None,
         }
     }

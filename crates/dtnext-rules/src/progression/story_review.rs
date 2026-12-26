@@ -109,14 +109,13 @@ pub(crate) fn chapter_archive_available(group: &Record<'_>, now: i64) -> bool {
         Some(_) => return true,
         None => return false,
     }
-    group
-        .i64("StartShowTime")
-        .filter(|start| *start > 0)
-        .unwrap_or_else(|| group.i64_or_zero("StartTime"))
-        <= now
-        && group
-            .i64("EndShowTime")
-            .is_none_or(|end| end < 0 || now <= end)
+    let Some(show) = group.i64("StartShowTime") else { return false };
+    let started = if show > 0 {
+        show <= now
+    } else {
+        group.i64("StartTime").is_some_and(|start| start <= now)
+    };
+    started && group.i64("EndShowTime").is_some_and(|end| end < 0 || now <= end)
 }
 
 fn collection_archive_open(group_id: &str, group: &Record<'_>, now: i64) -> bool {
@@ -127,7 +126,7 @@ fn collection_archive_open(group_id: &str, group: &Record<'_>, now: i64) -> bool
             .is_some_and(|start| start > 0 && start <= now)
         && group
             .i64("EndShowTime")
-            .is_none_or(|end| end < 0 || now <= end)
+            .is_some_and(|end| end < 0 || now <= end)
 }
 
 fn review_group_available(
@@ -137,8 +136,10 @@ fn review_group_available(
     group: &Record<'_>,
     now: i64,
 ) -> bool {
-    if !is_story_collection(group) {
-        return group.i64_or_zero("StartTime") <= now;
+    match story_review_entry_type(group) {
+        Some("MINI_ACTIVITY") => {}
+        Some(_) => return group.i64("StartTime").is_some_and(|start| start <= now),
+        None => return false,
     }
     if collection_archive_open(group_id, group, now) {
         return true;
@@ -172,7 +173,7 @@ fn character_story_unlocked(
 ) -> Option<bool> {
     package.records(HANDBOOK_TABLE, "HandbookDict").find_map(|(char_id, character)| {
         let group = character.list("HandbookAvgList")?.find_by_str("StorySetId", group_id)?;
-        Some(group.i64("StoryGetTime").is_none_or(|start| start <= now)
+        Some(group.i64("StoryGetTime")? <= now
             && state.get_i64_or_zero(&["troop", "addon", char_id, "story", group_id, "fts"]) > 0)
     })
 }
@@ -281,7 +282,7 @@ pub(crate) fn seed_authored_template_plot(
     }
     let Some(script) = plot.nonempty_str("StoryTxt") else { return Ok(false); };
     let authored = some_or!(package.record(STORY_TABLE, STORIES_CONTAINER, script), return Ok(false));
-    if authored.bool("Disabled") == Some(true)
+    if authored.require_bool("Disabled")?
         || authored.table("Condition").and_then(|condition| condition.list("ExcludedFlags"))
             .is_some_and(|flags| !flags.is_empty())
     {
@@ -296,7 +297,7 @@ pub(crate) fn seed_authored_template_plot(
         return Ok(false);
     }
     let mut candidate = state.fork();
-    if authored.bool("NeedCommit") == Some(true) {
+    if authored.require_bool("NeedCommit")? {
         finish_story(&mut candidate, Some(package), now, script)?;
         if candidate.get_i64(&["status", "flags", script]).unwrap_or(0) <= 0 {
             return Ok(false);
@@ -338,9 +339,7 @@ pub(crate) fn settle_template_collection_archives(
                 }
                 match row.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM) {
                     Some("USE_ITEM") => {
-                        let Some((item, count)) = coin_cost(row) else {
-                            continue;
-                        };
+                        let (item, count) = coin_cost(row)?;
                         if state.inventory_count(item) >= count {
                             unlock_story_by_coin(state, Some(package), now, id)?;
                         }
@@ -477,8 +476,8 @@ pub(crate) fn record_completed_activity_plot(
     let story_id = some_or!(story.nonempty_str("StoryId"), return Ok(false));
     let story_txt = some_or!(story.nonempty_str("StoryTxt"), return Ok(false));
     let authored = some_or!(package.record(STORY_TABLE, STORIES_CONTAINER, story_txt), return Ok(false));
-    if authored.bool("Disabled").unwrap_or(false)
-        || (authored.bool("NeedCommit").unwrap_or(false)
+    if authored.require_bool("Disabled")?
+        || (authored.require_bool("NeedCommit")?
             && !state.get(&["status", "flags"]).is_some_and(|flags| {
                 flags.get(story_txt).and_then(Value::as_i64).is_some_and(|n| n > 0)
             }))
@@ -570,12 +569,10 @@ pub fn read_story(
 
 pub const STORY_REVIEW_UNLOCK_ENUM: &str = "enum__Torappu_StoryReviewUnlockType";
 
-fn coin_cost(entry: Record<'_>) -> Option<(&str, i64)> {
-    if entry.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM) != Some("USE_ITEM") {
-        return None;
-    }
-    let item = entry.nonempty_str("CostItemId").unwrap_or(STORY_REVIEW_COIN);
-    Some((item, entry.i64_or_zero("CostItemCount").max(1)))
+fn coin_cost(entry: Record<'_>) -> RuleResult<(&str, i64)> {
+    let item = entry.nonempty_str("CostItemId").or_internal("剧情解锁缺少消耗物品")?;
+    let count = entry.i64("CostItemCount").filter(|n| *n > 0).or_internal("剧情解锁消耗数量无效")?;
+    Ok((item, count))
 }
 
 // 仅 USE_ITEM 可扣碎片解锁，不能用碎片绕过关卡或时间门槛。
@@ -590,7 +587,10 @@ pub fn unlock_story_by_coin(
     if !review_exchange_available(state, package, &group_key, &group_def, now) {
         return Ok(None);
     }
-    let Some((item, count)) = coin_cost(story) else { return Ok(None) };
+    if story.require_enum("UnLockType", STORY_REVIEW_UNLOCK_ENUM)? != "USE_ITEM" {
+        return Ok(None);
+    }
+    let (item, count) = coin_cost(story)?;
     let mut saved = ReviewGroup::load(state, &group_key);
     if !saved.seed(story_id, now, 0) {
         return Ok(None);
@@ -634,8 +634,8 @@ pub fn reward_group(
             return Ok(Vec::new());
         }
     }
-    let rewards = definition.list("Rewards")
-        .map(|list| RewardBundle::from_list(package, list)).unwrap_or_default();
+    let list = definition.table_list_or_empty("Rewards").or_internal("剧情组奖励列表无效")?;
+    let rewards = RewardBundle::from_list(package, list)?;
     if rewards.is_empty() {
         return Ok(Vec::new());
     }
@@ -653,7 +653,7 @@ pub fn trail_reward(
 ) -> RuleResult<RestoreRewardOutcome> {
     let package = some_or!(package, return Ok(RestoreRewardOutcome::default()));
     let trial = some_or!(trial_group(package, group_id), return Ok(RestoreRewardOutcome::default()));
-    if trial.i64("RewardStartTime").unwrap_or(i64::MAX) > now {
+    if trial.require_i64("RewardStartTime")? > now {
         return Ok(RestoreRewardOutcome::default());
     }
     let reward_defs = some_or!(trial.list("RewardList"), return Ok(RestoreRewardOutcome::default()));
@@ -686,19 +686,20 @@ pub fn trail_reward(
             .collect();
         let mut requested = BTreeSet::new();
         for reward in reward_defs.records() {
-            let trial_id = some_or!(reward.str("TrialRewardId"), continue);
+            let trial_id = reward.require_str("TrialRewardId")?;
             if !reward_ids.iter().any(|id| id == trial_id)
                 || claimed.contains(trial_id)
                 || !requested.insert(trial_id)
             {
                 continue;
             }
-            let target = some_or!(reward.i64("TargetStoryCount").filter(|count| *count >= 0), continue);
+            let target = reward.i64("TargetStoryCount").filter(|count| *count >= 0)
+                .or_internal("故事集记录修复目标无效")?;
             if unlocked.len() < target as usize {
                 continue;
             }
-            let item = some_or!(reward.table("Item"), continue);
-            pending.push((trial_id, RewardBundle::from_record(package, item)));
+            let item = reward.table("Item").or_internal("故事集记录修复缺少奖励")?;
+            pending.push((trial_id, RewardBundle::from_record(package, item)?));
         }
         if pending.is_empty() {
             return Ok(RestoreRewardOutcome::default());
@@ -734,52 +735,55 @@ fn story_condition_met(
     state: &mut PlayerState,
     condition: &Record<'_>,
     flags: &Map<String, Value>,
-) -> bool {
+) -> RuleResult<bool> {
     let progress = state.get_i64_or_zero(&["status", "progress"]);
-    let min = condition.i64_or_zero("MinProgress");
-    let max = condition.i64_or_zero("MaxProgress");
+    let min = condition.require_i64("MinProgress")?;
+    let max = condition.require_i64("MaxProgress")?;
     if (min >= 0 && progress < min) || (max >= 0 && progress > max) {
-        return false;
+        return Ok(false);
     }
     if state.get_i64_or_zero(&["status", "level"])
-        < condition.i64_or_zero("MinPlayerLevel")
+        < condition.require_i64("MinPlayerLevel")?
     {
-        return false;
+        return Ok(false);
     }
     let has_flag = |flag: &str| flags.field_i64(flag).unwrap_or(0) > 0;
     for (field, required) in [("RequiredFlags", true), ("ExcludedFlags", false)] {
         if let Some(flags) = condition.list(field) {
-            if (0..flags.len()).any(|i| flags.str(i).is_some_and(has_flag) != required) {
-                return false;
+            for index in 0..flags.len() {
+                let flag = flags.str(index).or_internal("剧情标记条件无效")?;
+                if has_flag(flag) != required {
+                    return Ok(false);
+                }
             }
         }
     }
-    condition.list("RequiredStages").is_none_or(|stages| {
+    Ok(condition.list("RequiredStages").is_none_or(|stages| {
         (0..stages.len()).all(|i| stages.table(i).is_some_and(|row| stage_matches(state, row)))
-    })
+    }))
 }
 
-fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> bool {
-    let trigger = some_or!(story.table("Trigger"), return true);
-    let trigger_type = trigger.enum_name("Type", "enum__Torappu_StoryData_Trigger_TriggerType");
-    if trigger_type != Some("ACTIVITY_ANNOUNCE") {
-        return true;
+fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> RuleResult<bool> {
+    let trigger = story.table("Trigger").or_internal("剧情缺少触发配置")?;
+    let trigger_type = trigger.require_enum("Type", "enum__Torappu_StoryData_Trigger_TriggerType")?;
+    if trigger_type != "ACTIVITY_ANNOUNCE" {
+        return Ok(true);
     }
-    let id = some_or!(trigger.str("Key"), return true);
-    let row = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id), return true);
-    match row.enum_name("Type", ACTIVITY_ENUM) {
-        Some("AVG_ONLY") => {
+    let id = trigger.require_str("Key")?;
+    let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id).or_internal("剧情公告缺少活动配置")?;
+    Ok(match row.require_enum("Type", ACTIVITY_ENUM)? {
+        "AVG_ONLY" => {
             ActivityPeriod::Play.contains_with_positive_start(row, now)
                 || (id == "act8d2" && april_fool::archive_open_since_2021(package, now))
         }
-        Some("TYPE_ACT17D7") if id == april_fool::RAP_ACTIVITY => {
+        "TYPE_ACT17D7" if id == april_fool::RAP_ACTIVITY => {
             april_fool::archive_open_since_2021(package, now)
         }
-        Some("APRIL_FOOL") if april_fool::FAMILIES.contains(&id) => {
+        "APRIL_FOOL" if april_fool::FAMILIES.contains(&id) => {
             april_fool::family_open(package, id, now, ActivityPeriod::Play)
         }
         _ => true,
-    }
+    })
 }
 
 // Repeatable 只允许重复播放，CompletedRewards 仍只发一次。
@@ -798,14 +802,14 @@ pub fn finish_story(
         .unwrap_or_else(|| Value::Object(Map::new()));
     let map = flags.as_object_mut().or_internal("剧情完成标记不是对象")?;
     if map.get(story_id).and_then(Value::as_i64).unwrap_or(0) > 0
-        || story.bool("Disabled").unwrap_or(false)
-        || !story.bool("NeedCommit").unwrap_or(false)
-        || !announcement_open(package, story, now)
+        || story.require_bool("Disabled")?
+        || !story.require_bool("NeedCommit")?
+        || !announcement_open(package, story, now)?
     {
         return Ok(Vec::new());
     }
     if let Some(condition) = story.table("Condition") {
-        if !story_condition_met(state, &condition, map) {
+        if !story_condition_met(state, &condition, map)? {
             return Ok(Vec::new());
         }
     }
@@ -813,13 +817,12 @@ pub fn finish_story(
     for flag in dtnext_data::record::strings(story.list("SetFlags")).filter(|flag| !flag.is_empty()) {
         map.insert(flag.to_string(), json!(1));
     }
-    let rewards = story
-        .list("CompletedRewards")
-        .map(|list| RewardBundle::from_list(package, list))
-        .unwrap_or_default();
+    let list = story.table_list_or_empty("CompletedRewards").or_internal("剧情完成奖励列表无效")?;
+    let rewards = RewardBundle::from_list(package, list)?;
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     let progress = state.get_i64_or_zero(&["status", "progress"]);
-    if let Some(target) = story.i64("SetProgress").filter(|target| *target > progress) {
+    let target = story.require_i64("SetProgress")?;
+    if target > progress {
         state.set_i64(&["status", "progress"], target)?;
     }
     state.set_value(&["status", "flags"], flags)?;

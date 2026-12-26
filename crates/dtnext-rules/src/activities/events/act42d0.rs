@@ -89,7 +89,7 @@ fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Rule
             }
         }
     }
-    if let Some((first, _)) = normal::areas(activity).first() {
+    if let Some((first, _)) = normal::areas(activity)?.first() {
         normal::open_area(state, activity, first)?;
     }
     challenge::refresh(state, activity, now)
@@ -291,27 +291,26 @@ pub fn claim(
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
     let requested: BTreeSet<_> = milestones.iter().map(String::as_str).collect();
-    let mut selected: Vec<_> = activity
-        .milestones()
-        .filter_map(|row| Some((row.str("MilestoneId")?, row)))
-        .filter(|(id, _)| requested.contains(id))
-        .collect();
+    let mut selected = Vec::new();
+    for row in activity.milestones() {
+        let id = row.require_str("MilestoneId")?;
+        if requested.contains(id) {
+            selected.push((row.require_i64("OrderId")?, id, row));
+        }
+    }
     RuleError::reject_if(selected.len() != requested.len(), "思维下潜奖励不存在")?;
-    selected.sort_by_key(|(id, row)| (row.i64_or_zero("OrderId"), *id));
+    selected.sort_by_key(|(order, id, _)| (*order, *id));
     let mut bundles = Vec::new();
-    for (id, row) in selected {
+    for (_, id, row) in selected {
         if got.iter().any(|value| value.as_str() == Some(id)) {
             continue;
         }
-        if !row
-            .i64("TokenNum")
-            .is_some_and(|needed| (1..=points).contains(&needed))
-        {
+        if !(1..=points).contains(&row.require_i64("TokenNum")?) {
             return Err(RuleError::bad_request("思维下潜奖励尚未达成"));
         }
         let bundle = row
             .table("Item")
-            .map(|item| RewardBundle::from_record(package, item))
+            .map(|item| RewardBundle::from_record(package, item)).transpose()?
             .filter(|bundle| !bundle.id.is_empty() && bundle.count > 0)
             .or_internal("思维下潜奖励配置无效")?;
         bundles.push(bundle);

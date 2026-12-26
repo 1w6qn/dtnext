@@ -2,7 +2,6 @@ use dtnext_data::record::{key_values, strings};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::reward::item_type_name;
 use serde::{Deserialize, Serialize};
 
 pub(super) const TYPE: &str = "ENEMY_DUEL";
@@ -147,8 +146,8 @@ impl<'a> Activity<'a> {
     }
 
     pub fn stage_windows(self, row: Record<'a>) -> Option<Vec<StageWindow>> {
-        let start = row.i64("StartTs").unwrap_or(self.start).max(self.start);
-        let end = row.i64("EndTs").unwrap_or(self.end).min(self.end);
+        let start = row.i64("StartTs")?.max(self.start);
+        let end = row.i64("EndTs")?.min(self.end);
         strings(row.list("StageIds"))
             .map(|id| {
                 let time = self.package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)?;
@@ -166,8 +165,8 @@ impl<'a> Activity<'a> {
         let constants = self.constants;
         let stage_windows = self.stage_windows(row)?;
         let stage_id = active_stage(&stage_windows, now.min(self.end))?.to_owned();
-        let is_multi_player = row.bool("IsMultiPlayer").unwrap_or(false);
-        let kind = match row.i64_or_zero("ModeType") {
+        let is_multi_player = row.bool("IsMultiPlayer")?;
+        let kind = match row.i64("ModeType")? {
             0 => ModeKind::Operation,
             1 => ModeKind::Stand,
             _ => return None,
@@ -196,8 +195,8 @@ impl<'a> Activity<'a> {
         };
         let mut rounds: Vec<_> = key_values(self.row.list("RoundData"))
             .filter(|(_, rule)| rule.str("ModeId") == Some(id))
-            .filter_map(|(_, rule)| Some((rule.i64("Round")?, rule)))
-            .collect();
+            .map(|(_, rule)| Some((rule.i64("Round")?, rule)))
+            .collect::<Option<_>>()?;
         rounds.sort_by_key(|(round, _)| *round);
         let max_players = row.i64("MaxPlayer")?;
         let start_score = constants.i64("ModeOperationInitialScore")?;
@@ -228,16 +227,16 @@ impl<'a> Activity<'a> {
             stage_seconds: seconds(constants, "StageTimeMax").filter(|&n| n > 0)?,
             kind,
             is_multi_player,
-            is_room: row.bool("IsRoom").unwrap_or(false),
+            is_room: row.bool("IsRoom")?,
             max_players,
             min_room_players: constants.i64("MinRoomNum")?,
             max_rounds,
-            entry_seconds: constants.i64_or_zero("TimeBeforeSelectAfterRoundBegin"),
+            entry_seconds: constants.i64("TimeBeforeSelectAfterRoundBegin")?,
             select_seconds,
             round_select_seconds: rounds
                 .iter()
-                .map(|(_, r)| r.i64_or_zero("GuessTime"))
-                .collect(),
+                .map(|(_, r)| r.i64("GuessTime"))
+                .collect::<Option<_>>()?,
             select_final_seconds,
             battle_seconds: constants.i64("BattlePhaseTimeMax")?,
             settle_seconds: constants.i64("BattleFinishToSettleTimeMax")?,
@@ -259,16 +258,16 @@ impl<'a> Activity<'a> {
             all_in_multiplier: constants.i64("ModeOperationRewardMultiplierAllin")?,
             bet_scores: rounds
                 .iter()
-                .map(|(_, r)| r.i64_or_zero("RoundScore"))
-                .collect(),
+                .map(|(_, r)| r.i64("RoundScore"))
+                .collect::<Option<_>>()?,
             can_skip: rounds
                 .iter()
-                .map(|(_, r)| r.bool("CanSkip").unwrap_or(false))
-                .collect(),
+                .map(|(_, r)| r.bool("CanSkip"))
+                .collect::<Option<_>>()?,
             can_all_in: rounds
                 .iter()
-                .map(|(_, r)| r.bool("CanAllIn").unwrap_or(false))
-                .collect(),
+                .map(|(_, r)| r.bool("CanAllIn"))
+                .collect::<Option<_>>()?,
             npc_ids,
             emoticon_themes: strings(self.row.list("EnabledEmoticonThemeIdList"))
                 .map(str::to_owned)
@@ -282,21 +281,13 @@ impl<'a> Activity<'a> {
             .map(|i| {
                 let row = list.table(i)?;
                 let reward = row.table("Reward")?;
-                let id = reward.str("Id")?;
-                let count = reward.i64("Count")?;
-                if id.is_empty() || count <= 0 {
-                    return None;
-                }
+                let reward = RewardBundle::try_from_record(package, reward, |id| !id.is_empty()).ok()?;
                 Some(Milestone {
                     id: row.str("MilestoneId")?.to_owned(),
                     order: row.i64("OrderId")?,
                     points: row.i64("TokenNum")?,
-                    available_at: row.i64("AvailTime").unwrap_or(self.start),
-                    reward: RewardBundle::new(
-                        id.to_owned(),
-                        count,
-                        item_type_name(package, reward.i64("Type")?),
-                    ),
+                    available_at: row.i64("AvailTime")?,
+                    reward,
                 })
             })
             .collect();
@@ -311,17 +302,18 @@ impl<'a> Activity<'a> {
         (0..list.len()).map(|i| list.i64(i)).collect()
     }
 
-    pub fn bonus(self, mode: &Mode, rank: i64) -> i64 {
-        key_values(self.row.list("ExtraScoreData"))
-            .find_map(|(id, row)| (id == mode.mode_id).then_some(row))
-            .into_iter()
-            .flat_map(|row| row.records("Data"))
-            .filter_map(|row| {
-                let range = row.i64("RankMin")?..=row.i64("RankMax")?;
-                range.contains(&rank).then(|| row.i64("TokenNum")).flatten()
-            })
-            .max()
-            .unwrap_or(0)
+    pub fn bonus(self, mode: &Mode, rank: i64) -> RuleResult<i64> {
+        let Some(data) = self.row.dict_record("ExtraScoreData", &mode.mode_id) else {
+            return Ok(0);
+        };
+        let mut best = 0;
+        for row in data.records("Data") {
+            let range = row.require_i64("RankMin")?..=row.require_i64("RankMax")?;
+            if range.contains(&rank) {
+                best = best.max(row.require_i64("TokenNum")?);
+            }
+        }
+        Ok(best)
     }
 
     pub fn comments(self, kind: ModeKind) -> impl Iterator<Item = Record<'a>> {

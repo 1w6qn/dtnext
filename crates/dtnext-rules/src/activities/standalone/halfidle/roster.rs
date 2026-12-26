@@ -507,19 +507,18 @@ struct TrainingDiscount {
 }
 
 impl TrainingDiscount {
-    fn for_operator(content: &Content<'_>, owned: Option<&Value>, mobile: bool) -> Self {
+    fn for_operator(content: &Content<'_>, owned: Option<&Value>, mobile: bool) -> RuleResult<Self> {
         if mobile {
-            return Self {
-                phase: content.constants.i64("MaxEvolvePhase"),
-                skill: content
-                    .constants.i64_or_zero("NpcMaxDiscountSkillLevel"),
-            };
+            return Ok(Self {
+                phase: Some(content.constants.require_i64("MaxEvolvePhase")?),
+                skill: content.constants.require_i64("NpcMaxDiscountSkillLevel")?,
+            });
         }
         let Some(owned) = owned else {
-            return Self {
+            return Ok(Self {
                 phase: None,
                 skill: 0,
-            };
+            });
         };
         let max_spec = std::iter::once(owned)
             .chain(
@@ -535,15 +534,14 @@ impl TrainingDiscount {
             .clamp(0, 3);
         let main_skill = owned.field_i64("mainSkillLvl")
             .unwrap_or(0);
-        let minimum = content
-            .constants.i64_or_zero("DefaultMaxDiscountSkillLevel");
-        Self {
+        let minimum = content.constants.require_i64("DefaultMaxDiscountSkillLevel")?;
+        Ok(Self {
             phase: Some(
                 owned.field_i64("evolvePhase")
                     .unwrap_or(0),
             ),
             skill: (main_skill.saturating_add(max_spec)).max(minimum),
-        }
+        })
     }
 }
 
@@ -703,7 +701,7 @@ pub(super) fn upgrade(
         content,
         profile.as_ref(),
         progress.troop.npc.iter().any(|id| id == char_id),
-    );
+    )?;
     let (item_field, cost) = match kind {
         Upgrade::Level => {
             RuleError::reject_if(dest <= operator.level || dest > cap.level, "次生预案目标培训等级无效")?;

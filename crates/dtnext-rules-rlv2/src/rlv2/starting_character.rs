@@ -54,9 +54,9 @@ impl UpgradeProfile {
             .find_by_i64("Key", i64::from(promoted))?
             .table("Value")?;
         Some(Self {
-            phase: row.i64_or_zero("EvolvePhase"),
+            phase: row.enum_value("EvolvePhase")?,
             skill_level: row.i64("SkillLevel")?.max(1),
-            specialization: row.i64_or_zero("SkillSpecializeLevel"),
+            specialization: row.i64("SkillSpecializeLevel")?,
         })
     }
 }
@@ -93,14 +93,9 @@ pub(super) fn apply(
 ) -> Option<()> {
     let (base, active) = member.definitions(pkg)?;
     let before_phase = character["evolvePhase"].i64_or_zero();
-    let profile = UpgradeProfile::load(pkg, theme, promoted);
-    let phase = profile.map_or(before_phase, |profile| {
-        let cap = active
-            .list("Phases")
-            .map(|phases| phases.len().saturating_sub(1) as i64)
-            .unwrap_or(before_phase);
-        profile.phase.clamp(0, cap)
-    });
+    let profile = UpgradeProfile::load(pkg, theme, promoted)?;
+    let cap = active.list("Phases")?.len().checked_sub(1)? as i64;
+    let phase = profile.phase.clamp(0, cap);
     if phase != before_phase {
         let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&base)?).ok()?;
         let max_levels = pkg
@@ -132,9 +127,7 @@ pub(super) fn apply(
         character["equip"] = Value::Object(module_rows);
     }
 
-    let specialization = profile
-        .filter(|row| row.phase == phase)
-        .map(|row| row.specialization);
+    let specialization = (profile.phase == phase).then_some(profile.specialization);
     if member.form() != member.id {
         let mut source = character.as_object()?.clone();
         // The active form needs its own native skills, skin and equipment profile.
@@ -170,16 +163,11 @@ pub(super) fn apply(
             list_modules,
         )?;
     }
-    if let Some(profile) = profile {
-        character["mainSkillLvl"] = json!(if character["skills"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-        {
-            profile.skill_level
-        } else {
-            1
-        });
-    }
+    character["mainSkillLvl"] = json!(if character["skills"].as_array().is_some_and(|rows| !rows.is_empty()) {
+        profile.skill_level
+    } else {
+        1
+    });
     Some(())
 }
 

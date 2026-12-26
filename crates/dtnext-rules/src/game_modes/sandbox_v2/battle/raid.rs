@@ -1,3 +1,4 @@
+use crate::game_modes::sandbox::ConfigValue;
 use std::collections::{BTreeMap, VecDeque};
 use anyhow::{Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -578,18 +579,17 @@ fn emergency_supply(ctx: &mut Context<'_>) -> Result<()> {
     }
     ctx.private["world"]["raid"]["emergencySupply"] = json!(true);
     let config = &ctx.data["basicConst"];
-    let energy_unit = num(&config["drinkCostOnce"]);
+    let energy_unit = config.config_positive("drinkCostOnce")?;
     let drink = field(config, "staminaItemId")?.to_owned();
-    let can_make = ctx.data["drinkMatData"].object_entries()
-        .map(|(id, row)| {
-            economy::item_count(ctx, id)
-                .unwrap_or(0)
-                .saturating_mul(num(&row["count"]))
-        })
-        .fold(0_i64, i64::saturating_add);
+    let materials = ctx.data["drinkMatData"].as_object().context("缺少体力饮料原料表")?;
+    let mut can_make = 0_i64;
+    for (id, row) in materials {
+        let count = economy::item_count(ctx, id)?;
+        can_make = can_make.saturating_add(count.saturating_mul(row.config_count("count")?));
+    }
     let energy = economy::item_count(ctx, &drink)?;
     if energy.saturating_add(can_make)
-        < energy_unit.saturating_mul(num(&config["emptySquadDrinkCost"]))
+        < energy_unit.saturating_mul(config.config_count("emptySquadDrinkCost")?)
     {
         economy::change_item(ctx, &drink, energy_unit.saturating_mul(4))?;
     }

@@ -128,7 +128,7 @@ pub(crate) fn configure(
     record: &Record<'_>,
     edition: BattleEdition,
     _now: i64,
-) -> BattleEntry {
+) -> Option<BattleEntry> {
     let items = edition.items();
     let allowed = |id: &str| !is_currency(id)
         || items.as_ref().is_some_and(|items| [items.ticket, items.obsidian, items.coin].contains(&id));
@@ -136,16 +136,16 @@ pub(crate) fn configure(
     stage.drop_entries.retain(|StageDropEntry { item_id, .. }| allowed(item_id));
 
     let ticket_cost = if items.as_ref().is_some_and(|items| record.str("EtItemId") == Some(items.ticket)) {
-        record.i64_or_zero("EtCost").max(0)
+        record.i64("EtCost")?.max(0)
     } else {
         0
     };
-    let ticket_fail_return = record.i64_or_zero("EtFailReturn").clamp(0, ticket_cost);
-    BattleEntry {
+    let ticket_fail_return = record.i64("EtFailReturn")?.clamp(0, ticket_cost);
+    Some(BattleEntry {
         edition,
         ticket_cost,
         ticket_fail_return,
-    }
+    })
 }
 
 fn is_currency(id: &str) -> bool {
@@ -215,10 +215,10 @@ pub(crate) fn favor_boost(
                 key == char_id
                     && row
                         .i64("DisplayStartTime")
-                        .is_none_or(|start| started_at >= start)
+                        .is_some_and(|start| started_at >= start)
                     && row
                         .i64("DisplayEndTime")
-                        .is_none_or(|end| started_at <= end)
+                        .is_some_and(|end| started_at <= end)
             })
         }),
         BattleEdition::Permanent => false,

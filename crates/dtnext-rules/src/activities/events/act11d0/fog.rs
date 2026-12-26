@@ -80,7 +80,7 @@ pub fn prepare_unlock(
     }
 
     let record = fog_record(package, lock)?;
-    let cost = record.i64_or_zero("UnlockItemNum");
+    let cost = record.require_i64("UnlockItemNum")?;
     let item_type = record
         .i64("UnlockItemType")
         .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));

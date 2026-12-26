@@ -265,7 +265,7 @@ fn check_entry(
     let start = event.i64("StartTime").or_internal("奇象巡展开始时间缺失")?;
     let end = event.i64("EndTime").or_internal("奇象巡展结束时间缺失")?;
     let deadline = if reward_period {
-        event.i64("RewardEndTime").unwrap_or(end).max(end)
+        event.require_i64("RewardEndTime")?.max(end)
     } else {
         end
     };

@@ -12,8 +12,24 @@ pub(crate) struct SpecialDraw {
     members: [Vec<String>; 4],
     rates: [u64; 4],
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferConfig {
+    #[serde(rename = "type")]
+    kind: i64,
+    price: i64,
+    limit: i64,
+    registered_from: Option<i64>,
+    registered_before: Option<i64>,
+    open: Option<i64>,
+    end: Option<i64>,
+    offer_days: Option<i64>,
+    expires: Option<i64>,
+    valid_days: Option<i64>,
+}
+
 pub(crate) struct Offer {
-    config: Value,
+    config: OfferConfig,
     name: String,
     native_id: String,
     parent: String,
@@ -107,8 +123,11 @@ fn build(pkg: &Package) -> Catalog {
                 children.push((sku.to_owned(), voucher));
             }
             if children.len() == list.len() {
+                let Ok(config) = serde_json::from_value::<OfferConfig>(config.clone()) else {
+                    continue;
+                };
                 result.offers.push(Offer {
-                    config: config.clone(),
+                    config,
                     name: name.into(),
                     native_id: native_id.into(),
                     parent: id.into(),
@@ -132,7 +151,7 @@ impl Catalog {
 }
 impl Offer {
     pub(crate) fn ledger(&self) -> &'static str {
-        if self.config["type"].i64_or_zero() > 0 {
+        if self.config.kind > 0 {
             "conditionChoose"
         } else {
             "choose"
@@ -142,28 +161,19 @@ impl Offer {
         let reg = state.get_i64_or_zero(&["status", "registerTs"]);
         if reg <= 0
             || reg > now
-            || self
-                .config
-                .field_i64("registeredFrom")
-                .is_some_and(|ts| reg < ts)
-            || self
-                .config
-                .field_i64("registeredBefore")
-                .is_some_and(|ts| reg >= ts)
+            || self.config.registered_from.is_some_and(|ts| reg < ts)
+            || self.config.registered_before.is_some_and(|ts| reg >= ts)
         {
             return None;
         }
-        let start = self.config.field_i64("open").unwrap_or(reg);
-        let end = self
-            .config
-            .field_i64("end")
-            .or_else(|| reg.checked_add(self.config.field_i64("offerDays")?.checked_mul(86400)?))?;
+        let start = self.config.open.unwrap_or(reg);
+        let end = self.config.end
+            .or_else(|| reg.checked_add(self.config.offer_days?.checked_mul(86400)?))?;
         (now >= start && now < end).then_some((start, end))
     }
     pub(crate) fn expiry(&self, now: i64) -> Option<i64> {
-        self.config
-            .field_i64("expires")
-            .or_else(|| now.checked_add(self.config.field_i64("validDays")?.checked_mul(86400)?))
+        self.config.expires
+            .or_else(|| now.checked_add(self.config.valid_days?.checked_mul(86400)?))
     }
     pub(crate) fn can_choose(&self, state: &mut PlayerState, child: &str) -> bool {
         let info = state
@@ -184,7 +194,7 @@ impl Offer {
                 used = used.saturating_add(n);
             }
         }
-        self.config.field_i64("limit").is_some_and(|n| used < n)
+        used < self.config.limit
     }
     fn native_view(&self, pkg: &Package, state: &mut PlayerState, now: i64) -> Option<Value> {
         let (start, end) = self.window(state, now)?;
@@ -197,12 +207,11 @@ impl Offer {
         let first = options[0]["item"]["id"].as_str()?;
         let desc = pkg
             .record(ITEM_TABLE, ITEMS_CONTAINER, first)?
-            .str("Usage")
-            .unwrap_or("");
+            .str("Usage")?;
         Some(
             json!({"goodId":self.parent,"giftPackageId":self.native_id,"displayName":self.name,"options":options,
-            "type":self.config["type"],"price":self.config["price"],"originPrice":self.config["price"],"currencyUnit":"CASH","currencyAvailableList":["CASH"],
-            "availCount":self.config["limit"],"discount":0,"startDateTime":start,"endDateTime":end-1,"priority":0,"sortId":0,"tab":["Tab_permPackage_24"],
+            "type":self.config.kind,"price":self.config.price,"originPrice":self.config.price,"currencyUnit":"CASH","currencyAvailableList":["CASH"],
+            "availCount":self.config.limit,"discount":0,"startDateTime":start,"endDateTime":end-1,"priority":0,"sortId":0,"tab":["Tab_permPackage_24"],
             "items":[],"gpTicketIdList":[],"desc":desc,"itemDisplayDesc":desc,"itemDisplayNum":1,"specialItemInfos":{}}),
         )
     }
@@ -248,13 +257,16 @@ impl SpecialDraw {
 pub(crate) fn detail(pkg: &Package, id: &str) -> Option<Value> {
     let catalog = catalog(pkg);
     let draw = catalog.vouchers.get(id)?;
-    let pool:Vec<_>=draw.members.iter().enumerate().rev().flat_map(|(rank,ids)| ids.iter().filter_map(move |id|{
-        let ch=pkg.record(CHARACTER_TABLE,CHARS_CONTAINER,id)?;
-        let job=ch.enum_name("Profession",dtnext_data::enums::PROFESSION_CATEGORY).unwrap_or_default();
-        let rate=draw.rates[rank] as f64 / 100.0 / ids.len() as f64;
-        Some(json!({"charId":id,"charName":ch.str("Name"),"rarity":rank+2,"professionName":job,"weight":1,
-            "dedicatedRate":0.0,"rateLockRatio":0.0,"computedRate":rate}))
-    })).collect();
+    let pool = draw.members.iter().enumerate().rev().flat_map(|(rank, ids)| {
+        ids.iter().map(move |id| {
+            let ch = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
+            let job = ch.enum_name("Profession", dtnext_data::enums::PROFESSION_CATEGORY)?;
+            let name = ch.str("Name")?;
+            let rate = draw.rates[rank] as f64 / 100.0 / ids.len() as f64;
+            Some(json!({"charId":id,"charName":name,"rarity":rank+2,"professionName":job,"weight":1,
+                "dedicatedRate":0.0,"rateLockRatio":0.0,"computedRate":rate}))
+        })
+    }).collect::<Option<Vec<_>>>()?;
     let rates: Vec<_> = draw
         .rates
         .iter()

@@ -1,5 +1,6 @@
+use crate::game_modes::sandbox::ConfigValue;
 use super::{number, Context};
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use dtnext_rules_core::prelude::*;
 
 pub(super) fn add_score(ctx: &mut Context<'_>, key: &str, score: i64) {
@@ -7,10 +8,6 @@ pub(super) fn add_score(ctx: &mut Context<'_>, key: &str, score: i64) {
         let current = number(&ctx.private["world"]["score"][key]);
         ctx.private["world"]["score"][key] = json!(current.saturating_add(score));
     }
-}
-
-pub(super) fn tech_cost(row: &Value) -> i64 {
-    number(&row["tokenCost"]).max(0)
 }
 
 pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
@@ -47,15 +44,11 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let mut cent = number(&ctx.save["tech"]["cent"]);
     let mut coin = 0;
     if ctx.ordinary_mode() {
-        let threshold = number(&ctx.data["gameConst"]["techProgressScore"]).max(1);
+        let threshold = ctx.data["gameConst"].config_positive("techProgressScore")?;
         let bank = number(&ctx.save["tech"]["token"]);
-        let spent = ctx.save["tech"]["unlock"].array_items()
-            .filter_map(Value::as_str)
-            .map(|id| tech_cost(&ctx.data["developmentData"][id]))
-            .sum::<i64>();
-        let total_cost = ctx.data["developmentData"].object_entries()
-            .map(|(_, row)| tech_cost(row))
-            .sum::<i64>();
+        let spent = ctx.technology_cost(ctx.save["tech"]["unlock"].array_items().filter_map(Value::as_str))?;
+        let nodes = ctx.data["developmentData"].as_object().context("缺少生息演算科技树")?;
+        let total_cost = ctx.technology_cost(nodes.keys().map(String::as_str))?;
         let room = total_cost.saturating_sub(bank).saturating_sub(spent).max(0);
         let credit = cent
             .saturating_add(score)

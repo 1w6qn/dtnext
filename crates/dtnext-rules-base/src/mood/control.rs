@@ -595,7 +595,7 @@ pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKin
     match kind {
         FactionKind::Group => {
             if term.eq_ignore_ascii_case("sp") {
-                return rec.bool("IsSpChar").unwrap_or(false);
+                return rec.bool("IsSpChar") == Some(true);
             }
             rec.str("GroupId").is_some_and(|group| group.eq_ignore_ascii_case(term))
         }

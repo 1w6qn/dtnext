@@ -33,30 +33,30 @@ pub struct TrainingGroundTables {
 }
 
 impl TrainingGroundTables {
-    pub fn load(package: &Package) -> Self {
-        let mut tables = Self::default();
-        let root = some_or!(
-            package.root(STORY_REVIEW_META_TABLE),
-            return tables,
-        );
-        let camp = some_or!(root.table(TRAINING_CAMP_DATA), return tables);
-        if let Some(consts) = camp.table(CONSTS) {
-            tables.unlock_stage_id = consts.str("UnlockStageId").unwrap_or("").to_string();
-            tables.reward = consts.table(REWARD_ITEM)
-                .map(|bundle| RewardBundle::from_record(package, bundle))
-                .filter(|reward| !reward.id.is_empty() && reward.count > 0);
-        }
-        for entry in camp.records(STAGE_DATA) {
-            let value = some_or!(entry.table("Value"), continue);
-            let id = value.str("StageId").or_else(|| entry.str("Key"));
-            let id = some_or!(id.filter(|id| !id.is_empty()), continue);
+    pub fn load(package: &Package) -> RuleResult<Self> {
+        let Some(root) = package.root(STORY_REVIEW_META_TABLE) else { return Ok(Self::default()) };
+        let camp = root.table(TRAINING_CAMP_DATA).or_internal("训练场配置缺失")?;
+        let consts = camp.table(CONSTS).or_internal("训练场常量缺失")?;
+        let reward = consts.table(REWARD_ITEM).or_internal("训练场首通奖励缺失")?;
+        let mut tables = Self {
+            unlock_stage_id: consts.nonempty_str("UnlockStageId").or_internal("训练场解锁关卡无效")?.to_owned(),
+            reward: Some(RewardBundle::try_from_record(package, reward, |id| !id.is_empty())
+                .map_err(|_| RuleError::internal("训练场首通奖励无效"))?),
+            ..Self::default()
+        };
+        let stages = camp.list(STAGE_DATA).or_internal("训练场关卡列表缺失")?;
+        for index in 0..stages.len() {
+            let entry = stages.table(index).or_internal("训练场关卡记录无效")?;
+            let value = entry.table("Value").or_internal("训练场关卡配置缺失")?;
+            let id = entry.nonempty_str("Key").or_internal("训练场关卡键无效")?;
+            RuleError::internal_if(value.str("StageId") != Some(id), "训练场关卡键与编号不符")?;
             tables.stages.insert(id.to_owned(), TrainingCampStage {
                 stage_id: id.to_owned(),
                 code: value.str("Code").unwrap_or_default().to_owned(),
                 name: value.str("Name").unwrap_or_default().to_owned(),
             });
         }
-        tables
+        Ok(tables)
     }
 
     pub fn stage_count(&self) -> usize {
@@ -115,7 +115,7 @@ pub(crate) fn seed_template_completion(
     package: &Package,
     now: i64,
 ) -> RuleResult {
-    let tables = TrainingGroundTables::load(package);
+    let tables = TrainingGroundTables::load(package)?;
     if tables.stages.is_empty() || !entry_unlocked(state, &tables) {
         return Ok(());
     }

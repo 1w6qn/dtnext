@@ -153,7 +153,7 @@ fn resolve_uniform(
     entity_counts: &mut std::collections::HashMap<String, i64>,
     stationed: &[(i64, String)],
     package: &Package,
-    meta_cache: &mut std::collections::HashMap<String, (String, Option<String>)>,
+    meta_cache: &mut std::collections::HashMap<String, (Option<String>, Option<String>)>,
     extra_recruit_slots: i64,
 ) -> f64 {
     match &cond.kind {
@@ -186,23 +186,23 @@ fn count_entities(
     stationed: &[(i64, String)],
     keyword: &str,
     package: &Package,
-    meta_cache: &mut std::collections::HashMap<String, (String, Option<String>)>,
+    meta_cache: &mut std::collections::HashMap<String, (Option<String>, Option<String>)>,
 ) -> i64 {
     let mut count = 0;
     for (_, char_id) in stationed {
         let meta = meta_cache.entry(char_id.clone()).or_insert_with(|| {
             match package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) {
                 Some(rec) => (
-                    rec.str("SubProfessionId").unwrap_or_default().to_string(),
+                    rec.str("SubProfessionId").map(str::to_owned),
                     rec.str("GroupId").map(|group| group.to_ascii_lowercase()),
                 ),
-                None => (String::new(), None),
+                None => (None, None),
             }
         });
         let matched = if let Some(term) = keyword.strip_prefix("cc.g.") {
             meta.1.as_deref() == Some(term.to_ascii_lowercase().as_str())
         } else {
-            sub_profession_keyword(keyword) == Some(meta.0.as_str())
+            sub_profession_keyword(keyword).is_some_and(|sub| Some(sub) == meta.0.as_deref())
         };
         if matched {
             count += 1;
@@ -617,7 +617,7 @@ pub(super) struct DormCensus<'a> {
     stationed: Vec<(i64, String)>,
     room_counts: HashMap<&'static str, i64>,
     entity_counts: HashMap<String, i64>,
-    meta_cache: HashMap<String, (String, Option<String>)>,
+    meta_cache: HashMap<String, (Option<String>, Option<String>)>,
 }
 
 pub(super) fn dorm_census<'a>(
@@ -930,11 +930,11 @@ pub(super) fn dorm_scale(
     char_ids: &HashMap<i64, String>,
     dorm: Option<&DormInfo>,
     control: &DormControl,
-) -> i64 {
-    let comfort = crate::diy::effective_dorm_comfort(state, Some(package), &info.slot_id) as f64;
+) -> RuleResult<i64> {
+    let comfort = crate::diy::effective_dorm_comfort(state, Some(package), &info.slot_id)? as f64;
     if let Some(dorm) = dorm.filter(|dorm| dorm.exclude_other.contains(&inst)) {
         let self_points = dorm.self_of.get(&inst).copied().unwrap_or(0.0);
-        points_to_scale(self_points)
+        Ok(points_to_scale(self_points))
     } else {
         let mut points = DORM_BASE_POINTS
             + DORM_PER_LEVEL_POINTS * info.level as f64
@@ -977,6 +977,6 @@ pub(super) fn dorm_scale(
                 }
             }
         }
-        points_to_scale(points)
+        Ok(points_to_scale(points))
     }
 }

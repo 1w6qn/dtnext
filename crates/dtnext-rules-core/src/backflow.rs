@@ -148,7 +148,7 @@ pub fn build_missions(
         .filter_map(|i| {
             let id = groups.str(i)?;
             let group = lookup(data, "MissionDataMap", id)?;
-            if group.i64_or_zero("Type") != i64::from(!daily) { return None; }
+            if group.enum_value("Type")? != i64::from(!daily) { return None; }
             let rows: Vec<_> = group.list("MissionList")?.records()
                 .filter_map(|mission| {
                     let (_, target) = mission_spec(id, mission)?;
@@ -279,7 +279,7 @@ pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
             let cap = table(pkg)
                 .and_then(|d| lookup(d, "CheckinGpData", pack["groupId"].as_str()?))
                 .and_then(|row| row.i64("TotalCheckInDay"))
-                .unwrap_or(0);
+                .or_internal("回归签到天数上限缺失")?;
             pack["loginRecord"] = json!((value_i64(&pack["loginRecord"]) + 1).min(cap));
         }
         ext_set_i64(state, LOGIN_DAY, day)?;

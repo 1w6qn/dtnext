@@ -91,7 +91,7 @@ fn change(
     } else {
         current["module"]["disaster"] = json!({"curDisaster":null,"disperseStep":0});
     }
-    super::super::rogue_4_mechanics::refresh_fragment_weights(pkg, current);
+    super::super::rogue_4_mechanics::refresh_fragment_weights(pkg, current)?;
     Ok(pushes)
 }
 
@@ -201,23 +201,25 @@ fn roll(
         .unwrap_or(0);
     let difficulty = if grade > 0 { difficulty_effects::at(pkg,THEME,"NORMAL",grade) }
         else { difficulty_effects::current(pkg,current) };
-    let profile = if pkg.allows_custom_rlv2_rules() { Some(catalog::loaded(pkg)?.table("rogue_4.localDifficultyEra")) } else { None };
-    let base_rate = profile.and_then(|data|data["naturalRate"].as_f64());
-    if forced.is_none() && base_rate.is_none() { return Ok(Vec::new()); }
-    let mut rate = base_rate.unwrap_or_default();
-    if difficulty.enabled("era.rateUp") {
-        rate += profile.and_then(|data|data["rateByFloor"].get(position)?.as_f64()).unwrap_or_default();
-    }
-    if current["module"]["fragment"]["fragments"]
-        .as_object()
-        .is_some_and(|slots| {
+    let mut rate = if forced.is_some() {
+        0.0
+    } else {
+        if !pkg.allows_custom_rlv2_rules() { return Ok(Vec::new()); }
+        let profile = catalog::loaded(pkg)?.table("rogue_4.localDifficultyEra");
+        let mut natural = profile["naturalRate"].as_f64().or_internal("缺少时代自然发生概率")?;
+        if difficulty.enabled("era.rateUp") {
+            natural += profile["rateByFloor"].get(position).and_then(Value::as_f64)
+                .or_internal("缺少当前楼层的时代概率加成")?;
+        }
+        if current["module"]["fragment"]["fragments"].as_object().is_some_and(|slots| {
             slots.values().any(|slot| {
                 slot["id"].as_str() == Some("rogue_4_fragment_D_18") && slot["used"] != true
             })
-        })
-    {
-        rate += profile.and_then(|data|data["ropeRate"].as_f64()).unwrap_or_default();
-    }
+        }) {
+            natural += profile["ropeRate"].as_f64().or_internal("缺少思绪的时代概率加成")?;
+        }
+        natural
+    };
     let mut duration: i64 = if forced == Some(PROSPERITY) { 6 } else { 5 };
     if let Some(items) = current["inventory"]["relic"].as_object() {
         for item in items.values().filter_map(|item| item["id"].as_str()) {
@@ -320,7 +322,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
         );
     }
     let Some(row) = active_rule(pkg,current) else { return runes.entries; };
-    let text = row.str("FunctionDesc").unwrap_or_default();
+    let Some(text) = row.nonempty_str("FunctionDesc") else { return runes.entries; };
     let percent = |before| number_after(text,before,"%").map(|n|n as f64/100.0);
     let n = |before| number_after(text,before,"").map(|n|n as f64);
     if text.contains("出现额外的<年代之刺>") {

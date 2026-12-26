@@ -53,7 +53,7 @@ fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
 /// 推演动作必须属于同一关，且各级假设由低到高连续选择。
 pub(crate) fn valid_simulation_selection(package: &Package, stage: &str, tags: &[String]) -> bool {
     let record = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage), return false);
-    if package.enum_name(DIFFICULTY_ENUM, record.i64_or_zero("Difficulty")) != Some("SIX_STAR")
+    if record.enum_name("Difficulty", DIFFICULTY_ENUM) != Some("SIX_STAR")
         || milestone_group(package, stage).is_none()
     {
         return false;
@@ -95,7 +95,7 @@ pub fn edit_stage_six_star_tag(
     let stage_id = stage_id.trim();
     RuleError::reject_if(stage_id.is_empty(), "缺少关卡 id")?;
     let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id).or_bad_request("未知关卡")?;
-    if package.enum_name(DIFFICULTY_ENUM, record.i64_or_zero("Difficulty")) != Some("SIX_STAR")
+    if record.enum_name("Difficulty", DIFFICULTY_ENUM) != Some("SIX_STAR")
     {
         return Err(RuleError::bad_request("不是六星关卡"));
     }
@@ -162,7 +162,7 @@ pub fn accrue_six_star_point(
     if let Some(milestones) = group.list("MilestoneDataList") {
         for milestone in milestones.records() {
             let id = some_or!(milestone.nonempty_str("Id"), continue);
-            if milestone.i64_or_zero("NodePoint") > point {
+            if milestone.require_i64("NodePoint")? > point {
                 continue;
             }
             let state_path = [
@@ -212,7 +212,7 @@ pub fn confirm_six_star_reward(
         }
         let milestone = some_or!(found, continue);
         let invalid = || RuleError::internal(format!("六星里程碑奖励定义无效: {reward_id}"));
-        let needed = milestone.i64_or_zero("NodePoint");
+        let needed = milestone.require_i64("NodePoint")?;
         if needed < 0 {
             return Err(invalid());
         }
@@ -231,7 +231,7 @@ pub fn confirm_six_star_reward(
         if prepared.get_i64(&state_path).unwrap_or(0) >= 2 {
             continue;
         }
-        match package.enum_name(REWARD_ENUM, milestone.i64_or_zero("RewardType")) {
+        match milestone.enum_name("RewardType", REWARD_ENUM) {
             Some("REWARD") => {
                 let list = milestone.list("RewardList").filter(|rows| !rows.is_empty())
                     .ok_or_else(invalid)?;

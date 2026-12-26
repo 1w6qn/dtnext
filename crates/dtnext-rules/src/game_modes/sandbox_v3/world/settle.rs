@@ -18,13 +18,16 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     let current = &ctx.save["current"];
     let node = string(current, "nodeId")?.to_owned();
     let game = &current["game"];
-    let goal = number(&stage["targetPowerValue"]);
+    let goal = stage.config_count("targetPowerValue")?;
     let power = number(&game["power"]).max(0);
     let power_score = power.min(goal).saturating_mul(50);
     let difficulty = string(game, "difficultyId")?.to_owned();
     let explore = ctx.data["exploreStageData"][stage_id].is_object();
-    let difficulty_level =
-        number(&ctx.data["exploreStageDifficultyData"][&difficulty]["difficultyLevel"]);
+    let difficulty_level = if explore {
+        ctx.data["exploreStageDifficultyData"][&difficulty].config_count("difficultyLevel")?
+    } else {
+        0
+    };
     let factor = if explore {
         ctx.data["exploreStageDifficultyData"][&difficulty]["difficultyFactor"].as_f64()
     } else {
@@ -33,7 +36,7 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             .and_then(|id| ctx.data["modeDatas"][id]["difficultyFactor"].as_f64())
     }
     .context("缺少建设难度结算倍率")?;
-    let (quest, enemy, fight_score) = fight_score(ctx.data, stage_id, &current["save"]);
+    let (quest, enemy, fight_score) = fight_score(ctx.data, stage_id, &current["save"])?;
     let score = scale(power_score.saturating_add(fight_score), factor);
     let success = flag(&ctx.private["runSuccess"]);
     let first = success && number(&ctx.save["map"]["node"][&node]["state"]) < 2;
@@ -60,8 +63,8 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             json!(number(&ctx.save["band"]["band_merchant"]["level"]).max(1));
         effects::refresh_band_levels(ctx);
     }
-    let band_rank = number(&ctx.data["bandDataMap"][&band]["sortId"]);
-    let band_goal = number(&ctx.data["gameConst"]["bandAchievementScore"]);
+    let band_rank = ctx.data["bandDataMap"][&band].config_count("sortId")?;
+    let band_goal = ctx.data["gameConst"].config_count("bandAchievementScore")?;
     if (1..=6).contains(&band_rank) && band_goal > 0 {
         progress::record_achievement(
             ctx,
@@ -73,18 +76,20 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             ctx.save["band"][&band]["badge"] = json!(true);
         }
     }
-    let drop = &ctx.data["stageDropData"][stage_id];
+    let drop = ctx.data["stageDropData"].get(stage_id)
+        .filter(|row| row["stageId"] == stage_id)
+        .context("缺少建设关卡掉落配置或索引不符")?;
     let mut first_rewards = Vec::new();
     let mut score_rewards = Vec::new();
     let mut extra_rewards = Vec::new();
     let mut shop_coin_max = false;
     if first {
-        for (id, amount) in drop["rewardFirstItems"].object_entries() {
+        for (id, amount) in rows(&drop["rewardFirstItems"])? {
             let amount = amount.as_i64().context("首通奖励数量无效")?;
             grant(ctx, id, amount, &mut first_rewards, &mut shop_coin_max)?;
         }
     }
-    let hard = difficulty_level >= number(&ctx.data["gameConst"]["hardDifficultyLevel"]);
+    let hard = difficulty_level >= ctx.data["gameConst"].config_count("hardDifficultyLevel")?;
     for (key, enabled, rewards) in [
         ("rewardNormalItems", true, &mut score_rewards),
         ("rewardHardItems", hard, &mut extra_rewards),
@@ -92,16 +97,15 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
         if !enabled {
             continue;
         }
-        for (id, rate) in drop[key].object_entries() {
+        for (id, rate) in rows(&drop[key])? {
             let rate = rate.as_f64().context("建设评分奖励倍率无效")?;
             grant(ctx, id, scale(score, rate), rewards, &mut shop_coin_max)?;
         }
     }
     if explore {
         let decoration = format!("{}_building_base_decoration_5", ctx.topic);
-        let box_cap = number(&ctx.data["gameConst"]["luckyRewardMax"])
-            .max(0)
-            .saturating_mul(number(&stage["maxDay"]).max(0));
+        let box_cap = ctx.data["gameConst"].config_count("luckyRewardMax")?
+            .saturating_mul(stage.config_count("maxDay")?);
         let lucky = number(&ctx.private["boxDrop"]).clamp(0, box_cap);
         grant(ctx, &decoration, lucky, &mut extra_rewards, &mut shop_coin_max)?;
     }
@@ -124,17 +128,14 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(response)
 }
 
-fn fight_score(data: &Value, stage_id: &str, save: &Value) -> (Value, Value, i64) {
+fn fight_score(data: &Value, stage_id: &str, save: &Value) -> Result<(Value, Value, i64)> {
     let mut total = 0i64;
     let mut categories = BTreeMap::<i64, i64>::new();
     for task in list(&save["taskSave"]["finished"]) {
-        let difficulty = task
-            .as_str()
-            .map(|id| number(&data["taskData"][id]["difficulty"]))
-            .unwrap_or(0);
-        if (1..=3).contains(&difficulty) {
-            *categories.entry(difficulty).or_default() += 1;
-        }
+        let id = task.as_str().context("建设任务编号无效")?;
+        let difficulty = data["taskData"][id].config_i64("difficulty")?;
+        ensure!((1..=3).contains(&difficulty), "建设任务难度无效");
+        *categories.entry(difficulty).or_default() += 1;
     }
     let mut quest = Map::new();
     for (difficulty, count) in categories {
@@ -158,7 +159,7 @@ fn fight_score(data: &Value, stage_id: &str, save: &Value) -> (Value, Value, i64
             enemy.insert(key, json!({"count": count, "score": score}));
         }
     }
-    (Value::Object(quest), Value::Object(enemy), total)
+    Ok((Value::Object(quest), Value::Object(enemy), total))
 }
 
 fn scale(score: i64, rate: f64) -> i64 {
@@ -185,19 +186,17 @@ fn grant(
         }
         "TECHPOINT" => {
             let balance = number(&ctx.save["tech"]["token"]);
-            let spent: i64 = list(&ctx.save["tech"]["unlock"])
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|id| number(&ctx.data["developmentData"][id]["tokenCost"]))
-                .sum();
+            let spent = ctx.technology_cost(
+                list(&ctx.save["tech"]["unlock"]).iter().filter_map(Value::as_str),
+            )?;
             let cap =
-                number(&ctx.data["gameConst"]["developmentPointsTotal"]).saturating_sub(spent);
+                ctx.data["gameConst"].config_count("developmentPointsTotal")?.saturating_sub(spent);
             let granted = amount.min(cap.saturating_sub(balance).max(0));
             ctx.save["tech"]["token"] = json!(balance + granted);
             granted
         }
         "BASECOIN" => {
-            let max = number(&ctx.data["gameConst"]["baseCoinMax"]);
+            let max = ctx.data["gameConst"].config_count("baseCoinMax")?;
             add_count(&mut ctx.save["inventory"]["coin"], id, amount, max)?
         }
         "BASEBUILDING" => add_count(

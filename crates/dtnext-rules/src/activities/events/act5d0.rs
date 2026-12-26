@@ -107,7 +107,7 @@ pub fn claim_milestone(
     }
     let reward = milestone
         .table("NormalItem")
-        .map(|row| RewardBundle::from_record(package, row))
+        .map(|row| RewardBundle::from_record(package, row)).transpose()?
         .filter(|reward| !reward.id.is_empty() && reward.count > 0).or_internal("缺少喧闹法则里程碑奖励")?;
     let rewards = if id == RERUN && reward.item_type == "FURN" {
         replicate_furniture(state, package, id, &reward)?

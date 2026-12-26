@@ -85,7 +85,7 @@ pub(in crate::rlv2) mod surprise {
         event: &str,
     ) -> Option<String> {
         let mut pool = scrap::candidates(pkg, |kind| kind == scrap::Kind::Move);
-        pool.retain(|id| rarity(detail, id) >= 3);
+        pool.retain(|id| rarity(detail, id).is_some_and(|tier| tier >= 3));
         pool.sort_unstable();
         let mut rng = SeededRng::new(seed(now, THEME, &format!("quiet-room|vehicle|{event}")));
         let index = rng_below(&mut rng, pool.len());
@@ -463,10 +463,8 @@ pub(in crate::rlv2) fn reward_bonus(pkg: &Package, current: &Value, item: &str) 
         .collect()
 }
 
-pub(in crate::rlv2) fn rarity(detail: &Record<'_>, id: &str) -> i64 {
-    detail.dict_record("Items", base_id(id))
-        .and_then(|row| row.i64("Rarity"))
-        .unwrap_or(2)
+fn rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
+    detail.dict_record("Items", base_id(id))?.enum_value("Rarity")
 }
 
 pub(in crate::rlv2) fn shop_price(
@@ -475,9 +473,9 @@ pub(in crate::rlv2) fn shop_price(
     current: &Value,
     id: &str,
     price: i64,
-) -> i64 {
-    let kind = some_or!(roguelike_item_type(detail, id), return price);
-    let rarity = match rarity(detail, id) {
+) -> Option<i64> {
+    let kind = roguelike_item_type(detail, id)?;
+    let rarity = match rarity(detail, id)? {
         4 => "SUPER_RARE",
         3 => "RARE",
         _ => "NORMAL",
@@ -490,7 +488,7 @@ pub(in crate::rlv2) fn shop_price(
         })
         .filter_map(|buff| buff.num("ratio"))
         .fold(1., |acc, ratio| acc * ratio.clamp(0., 1.));
-    ((price as f64) * ratio).ceil() as i64
+    Some(((price as f64) * ratio).ceil() as i64)
 }
 
 pub(in crate::rlv2) fn encounter_pool(stem: &str, choice: &str) -> &'static str {

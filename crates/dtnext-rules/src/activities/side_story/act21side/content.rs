@@ -134,7 +134,7 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
                 3 => Logic::Or,
                 _ => return None,
             };
-            let reward = RewardBundle::from_record(package, row.table("Item")?);
+            let reward = RewardBundle::from_record(package, row.table("Item")?).ok()?;
             (!reward.id.is_empty() && reward.count > 0).then_some(Ring {
                 card: row.nonempty_str("CharCardId")?,
                 logic,
@@ -152,8 +152,8 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
             Some(OptionInfo {
                 script: row.nonempty_str("OptionScript")?,
                 next_script: row.nonempty_str("OptionGoToScript"),
-                leave: row.bool("IsLeaveOption").unwrap_or_default(),
-                need_comment_like: row.bool("NeedCommentLike").unwrap_or_default(),
+                leave: row.bool("IsLeaveOption")?,
+                need_comment_like: row.bool("NeedCommentLike")?,
                 require_card: row.nonempty_str("RequireCardId"),
             })
         })?,

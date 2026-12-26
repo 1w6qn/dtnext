@@ -13,7 +13,7 @@ fn weekly_board_stage(pkg: &Package) -> Option<&str> {
 }
 
 pub(super) fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bool {
-    let stage_id = some_or!(weekly_board_stage(pkg), return true);
+    let stage_id = some_or!(weekly_board_stage(pkg), return false);
     stage_cleared(state, stage_id) || stage_complete_times(state, stage_id) > 0
 }
 
@@ -56,27 +56,28 @@ struct SpecialOperatorMissions {
     weekly: Vec<WeeklyGroup>,
 }
 
-fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
-    pkg.cached_projection(|| {
+fn special_operator_missions(pkg: &Package) -> RuleResult<Arc<SpecialOperatorMissions>> {
+    pkg.cached_projection(|| -> RuleResult<Arc<SpecialOperatorMissions>> {
         // 同一轮播种可能满足后续任务的前置，保留表内顺序。
         let rows = pkg.root(SPECIAL_OPERATOR_TABLE)
-            .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD));
-        let training = dtnext_data::record::key_values(rows)
-            .map(|(id, row)| meta_from_record(id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
-            .collect();
+            .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD)).or_internal("缺少特勤训练任务")?;
+        let training = (0..rows.len()).map(|i| {
+            let entry = rows.table(i)?;
+            meta_from_record(entry.str("Key")?, &entry.table("Value")?, Some(SPECIAL_OPERATOR_MISSION_TYPE))
+        }).collect::<Option<Vec<_>>>().or_internal("特勤训练任务配置无效")?;
         let mut weekly = Vec::new();
         for (_, rec) in pkg.records(MISSION_TABLE, "SoCharMissionGroupInfo") {
-            let tasks = dtnext_data::record::strings(rec.list("MissionIds"))
-                .filter_map(|id| meta_of(pkg, id))
-                .collect();
+            let ids = rec.list("MissionIds").or_internal("特勤周常任务组缺少任务清单")?;
+            let tasks = (0..ids.len()).map(|i| meta_of(pkg, ids.str(i)?))
+                .collect::<Option<Vec<_>>>().or_internal("特勤周常任务配置无效")?;
             weekly.push(WeeklyGroup {
-                start: rec.i64_or_zero("StartTs"),
-                end: rec.i64("EndTs").unwrap_or(i64::MAX),
+                start: rec.require_i64("StartTs")?,
+                end: rec.require_i64("EndTs")?,
                 tasks,
             });
         }
-        SpecialOperatorMissions { training, weekly }
-    })
+        Ok(Arc::new(SpecialOperatorMissions { training, weekly }))
+    }).as_ref().clone()
 }
 
 impl SpecialOperatorMissions {
@@ -88,7 +89,7 @@ impl SpecialOperatorMissions {
 }
 
 pub(super) fn active_special_operator_weekly(pkg: &Package, now: i64, id: &str) -> bool {
-    special_operator_missions(pkg).weekly_at(now).any(|task| task.id == id)
+    special_operator_missions(pkg).is_ok_and(|missions| missions.weekly_at(now).any(|task| task.id == id))
 }
 
 pub(super) fn seed_special_operator_weekly(
@@ -112,7 +113,7 @@ pub(super) fn seed_special_operator_weekly(
         state.set_value(&path, json!({}))?;
         return Ok(1);
     }
-    let missions = special_operator_missions(pkg);
+    let missions = special_operator_missions(pkg)?;
     let weekly = missions.weekly_at(now);
     if reset {
         return reseed_group_bucket(state, pkg, bucket, weekly.map(|task| task.id.as_str()));
@@ -141,7 +142,7 @@ pub(super) fn seed_special_operator(
         return Ok(0);
     }
     let mut touched = 0;
-    for meta in &special_operator_missions(pkg).training {
+    for meta in &special_operator_missions(pkg)?.training {
         if meta.id.is_empty() || !owned.contains(&meta.mission_group)
             || state_of(state, &meta.ty, &meta.id) >= MISSION_STATE_ACTIVE
             || !conditions_met(state, pkg, meta)
@@ -162,14 +163,14 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
     seed_special_operator(state, pkg, &owned)?;
     let totals: std::collections::BTreeMap<_, _> = owned.iter()
         .map(|id| (id, dtnext_rules_rlv2::rlv2::training_progress(state, id))).collect();
-    for meta in &special_operator_missions(pkg).training {
+    for meta in &special_operator_missions(pkg)?.training {
         let Some(total) = totals.get(&meta.mission_group) else { continue };
         if !tracking(state, pkg, meta) {
             continue;
         }
         let target = target_of(meta);
         let value = saved_value(state, meta);
-        let available = training_value(pkg, meta, total);
+        let available = training_value(pkg, meta, total)?;
         if available > value {
             set_node(state, meta, MISSION_STATE_ACTIVE, target, available)?;
         }
@@ -211,7 +212,7 @@ pub(crate) fn on_rlv2_settled(
     }
     refresh_mission_period(state, pkg, now)?;
     seed_special_operator_weekly(state, pkg, now, false, &owned)?;
-    for meta in special_operator_missions(pkg).weekly_at(now) {
+    for meta in special_operator_missions(pkg)?.weekly_at(now) {
         if !(meta.template == "Rlv2SettleGameTimes"
             || (meta.template == "Rlv2SettleGame" && param_at(meta, 2) == theme))
             || state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
@@ -229,18 +230,18 @@ pub(crate) fn on_rlv2_settled(
 
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let row = pkg.record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_MISSION_FIELD, mission_id)?;
-    Some(meta_from_record(mission_id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
+    meta_from_record(mission_id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE))
 }
 
 /// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。
-fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
+fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> RuleResult<i64> {
     use std::collections::BTreeSet;
     let template = meta.template.as_str();
     let params = &meta.param;
-    let p = |i: usize| params.get(i).map(String::as_str).unwrap_or("");
-    let n = |i| p(i).parse::<i64>().unwrap_or(0);
-    if p(0) != "1" {
-        return 0;
+    let p = |i: usize| params.get(i).map(String::as_str).or_internal("特勤训练任务缺少参数");
+    let n = |i| p(i)?.parse::<i64>().map_err(|_| RuleError::internal("特勤训练任务参数无效"));
+    if p(0)? != "1" {
+        return Ok(0);
     }
     let normal_only = matches!(
         template,
@@ -250,27 +251,29 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
     let (mode, minimum) = if normal_only {
         ("NORMAL", 0)
     } else if by_band {
-        ("NORMAL", n(2))
+        ("NORMAL", n(2)?)
     } else {
-        (p(2), n(3))
+        (p(2)?, n(3)?)
     };
     let buckets = totals["modes"][mode].object_entries()
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);
     // 电弧的这条原包区域任务要求达成任意结局，不是中途从见字祠去下一层。
     let requires_ending = meta.id == "t_uniequip1_1" && template == "Rlv2PassZoneSpec"
-        && p(1) == "rogue_5" && p(5) == "zone_5";
-    let detail = (by_band || requires_ending)
-        .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
-        .flatten();
+        && p(1)? == "rogue_5" && p(5)? == "zone_5";
+    let detail = if by_band || requires_ending {
+        Some(pkg.record(RLV2_TABLE, "Details", p(1)?).or_internal("特勤训练任务缺少主题配置")?)
+    } else {
+        None
+    };
     let positive = |value: &Value| value.i64_or_zero() > 0;
     let mut bands = BTreeSet::new();
     let mut progress = 0_i64;
     for row in buckets {
         let count = |key| row[key].i64_or_zero();
         let delta = match template {
-            "Rlv2PassZoneSpec" if !requires_ending => row["zones"][p(5)].i64_or_zero(),
-            "Rlv2PassNodeSpec" => p(4)
+            "Rlv2PassZoneSpec" if !requires_ending => row["zones"][p(5)?].i64_or_zero(),
+            "Rlv2PassNodeSpec" => p(4)?
                 .split(',')
                 .map(|ty| row["nodes"][ty].i64_or_zero())
                 .fold(0, i64::saturating_add),
@@ -278,12 +281,12 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
             "Rlv2SpZoneSteps" => count("spZoneSteps"),
             "Rlv2MoveCostAp" => count("moveAp"),
             "Rlv2MeetBandit" => count("bandits"),
-            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)].i64_or_zero(),
-            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)].i64_or_zero(),
-            "Rlv2GainItem" => row["items"][p(2)].i64_or_zero(),
-            "Rlv2ShopRecycle" => row["recycles"][p(1)].i64_or_zero(),
-            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)].i64_or_zero(),
-            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)][p(5)].i64_or_zero(),
+            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)?].i64_or_zero(),
+            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)?].i64_or_zero(),
+            "Rlv2GainItem" => row["items"][p(2)?].i64_or_zero(),
+            "Rlv2ShopRecycle" => row["recycles"][p(1)?].i64_or_zero(),
+            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)?].i64_or_zero(),
+            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)?][p(5)?].i64_or_zero(),
             _ => 0,
         };
         progress = progress.saturating_add(delta);
@@ -297,11 +300,11 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
                     "Rlv2PassZoneSpec" if requires_ending && detail.as_ref()
                         .is_some_and(|rows| rows.dict_record("Endings", ending).is_some()) =>
                     {
-                        return 1;
+                        return Ok(1);
                     }
                     "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt"
                         if !band.is_empty()
-                            && (template == "Rlv2BandGradeCnt" || ending == p(4)) =>
+                            && (template == "Rlv2BandGradeCnt" || ending == p(4)?) =>
                     {
                         let base = detail
                             .as_ref()
@@ -311,23 +314,23 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
                             .unwrap_or(band);
                         bands.insert(base);
                     }
-                    "Rlv2EndingModeGrade" if ending == p(4) => progress = 1,
+                    "Rlv2EndingModeGrade" if ending == p(4)? => progress = 1,
                     "Rlv2EndingWithBandChar"
-                        if p(4).split(',').any(|id| id == band)
-                            && positive(&record["recruited"][p(5)]["count"]) =>
+                        if p(4)?.split(',').any(|id| id == band)
+                            && positive(&record["recruited"][p(5)?]["count"]) =>
                     {
                         progress = 1;
                     }
                     "Rlv2EndingWithCharPassSpBattle" | "Rlv2EndingWithCandleChar"
-                        if ending == p(6) =>
+                        if ending == p(6)? =>
                     {
-                        let member = &record["recruited"][p(4)];
+                        let member = &record["recruited"][p(4)?];
                         let key = if template == "Rlv2EndingWithCandleChar" {
                             "maxCandleChars"
                         } else {
                             "maxSpBattles"
                         };
-                        if positive(&member["count"]) && member[key].i64_or_zero() >= n(5) {
+                        if positive(&member["count"]) && member[key].i64_or_zero() >= n(5)? {
                             progress = 1;
                         }
                     }
@@ -336,9 +339,9 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> i64 {
             }
         }
     }
-    if by_band {
+    Ok(if by_band {
         bands.len() as i64
     } else {
         progress.max(0)
-    }
+    })
 }

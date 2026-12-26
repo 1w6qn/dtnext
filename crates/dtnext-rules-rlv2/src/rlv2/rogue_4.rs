@@ -177,7 +177,7 @@ pub(in crate::rlv2) mod battle_finish {
                 mechanics::battle_rewards(p.pkg, &p.current, b.now, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
             } else { Vec::new() };
             relics::battle_finished(p.state, p.pkg, p.detail, &mut p.current, p.player, b.stage, b.kind, p.result.victory, p.perfect, b.outcome, before, level, b.now)?;
-            mechanics::finish_battle(p.pkg, &mut p.current, before, level);
+            mechanics::finish_battle(p.pkg, &mut p.current, before, level)?;
             // This is the continuing reward path, including a played-out rescued defeat.
             if b.outcome.played_out() {
                 era::extend(&mut p.current, b.outcome.rogue_4().map_or(0, |f| f.maze_exits));

@@ -90,8 +90,8 @@ fn investigation(package: &Package, id: &str, row: Record<'_>) -> Option<Investi
     };
     let mut farm = BTreeMap::new();
     for entry in row.list("FarmList")?.records() {
-        let rate = entry.i64_or_zero("Transform");
-        let duration = entry.i64_or_zero("UnitTime");
+        let rate = entry.i64("Transform")?;
+        let duration = entry.i64("UnitTime")?;
         if (rate == -1 && duration != 0) || (rate != -1 && (rate < 0 || duration <= 0))
             || farm.insert(rate, duration).is_some()
         {
@@ -108,8 +108,8 @@ fn investigation(package: &Package, id: &str, row: Record<'_>) -> Option<Investi
         let area = mission.nonempty_str("AreaId")?;
         let order = mission.i64("SortId").filter(|n| *n > 0)?;
         let previous = mission.nonempty_str("PreposedMissionId");
-        let zone = mission.bool("IsZone").unwrap_or(false);
-        let stage = mission.str("StageId").unwrap_or("");
+        let zone = mission.bool("IsZone")?;
+        let stage = mission.str("StageId")?;
         if !zone && stage.is_empty() {
             return None;
         }

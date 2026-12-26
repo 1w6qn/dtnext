@@ -1,7 +1,7 @@
 // history 中的 1 表示已达成、未领取。客户端的连签 reward 是单个对象或 null，只有终奖 rewards 是数组。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::{item_type_name, merge_items, GrantOutcome};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars, reward_item_without_char};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
@@ -17,11 +17,14 @@ pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
-fn active_schedule_id(package: &Package, now: i64) -> Option<&str> {
-    package.root(OPEN_SERVER_TABLE)?
-        .records(SCHEDULE_FIELD)
-        .find(|row| row.i64_or_zero("StartTs") <= now && now <= row.i64_or_zero("EndTs"))?
-        .str("Id")
+fn active_schedule_id(package: &Package, now: i64) -> RuleResult<Option<&str>> {
+    let Some(root) = package.root(OPEN_SERVER_TABLE) else { return Ok(None) };
+    for row in root.records(SCHEDULE_FIELD) {
+        if row.require_i64("StartTs")? <= now && now <= row.require_i64("EndTs")? {
+            return Ok(Some(row.require_str("Id")?));
+        }
+    }
+    Ok(None)
 }
 
 struct LoginSchedule<'a> {
@@ -31,13 +34,13 @@ struct LoginSchedule<'a> {
 
 impl<'a> LoginSchedule<'a> {
     fn active(package: &'a Package, now: i64) -> RuleResult<Option<Self>> {
-        let Some(id) = active_schedule_id(package, now) else { return Ok(None) };
+        let Some(id) = active_schedule_id(package, now)? else { return Ok(None) };
         let data = package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, id)
             .or_internal("开服签到排期缺少奖励配置")?;
         let rewards = |container: &str| -> RuleResult<Vec<Record<'a>>> {
             let list = data.list(container).or_internal("开服签到日程缺失")?;
             let mut rows: Vec<_> = list.records().collect();
-            rows.sort_by_key(|row| row.i64_or_zero("Order"));
+            rows.sort_by_key(|row| row.i64("Order"));
             RuleError::internal_if(list.is_empty() || rows.len() != list.len()
                 || rows.iter().enumerate().any(|(index, row)| row.i64("Order") != Some(index as i64 + 1)),
                 "开服签到奖励日序必须从 1 开始且连续唯一")?;
@@ -49,14 +52,14 @@ impl<'a> LoginSchedule<'a> {
     }
 }
 
-fn reward_item(package: &Package, row: Record<'_>) -> Option<GrantedItem> {
+fn reward_item(row: Record<'_>) -> Option<GrantedItem> {
     let item = row.table("Item")?;
     let id = item.nonempty_str("ItemId")?.to_owned();
     let count = item.i64("Count").filter(|&count| count > 0)?;
     Some(GrantedItem {
         id,
         count,
-        ty: item_type_name(package, item.i64_or_zero("ItemType")),
+        ty: item.enum_name("ItemType", ITEM_TYPE_ENUM)?.to_owned(),
     })
 }
 
@@ -235,7 +238,7 @@ fn claim_reward(
     update_daily(state, package, now, |s| claim.target(s), |prepared, map, (key, days, index, row)| {
         let history = history_mut(object_mut(map, key), "history");
         let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == 1), return Ok(None));
-        let item = reward_item(package, row).or_internal("开服签到奖励配置无效")?;
+        let item = reward_item(row).or_internal("开服签到奖励配置无效")?;
         let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
         let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
         RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;

@@ -24,13 +24,14 @@ pub fn load_constants(package: &Package) -> RuleResult<SocialCreditConstants> {
         .root(GAME_DATA_TABLE).or_bad_request("缺少官方助战信用常量")?;
     let building = package
         .root(BUILDING_TABLE).or_bad_request("缺少官方宿舍信用常量")?;
-    let comfort_limit = building.i64_or_zero("ComfortLimit");
+    let comfort_limit = building.require_i64("ComfortLimit")?;
     RuleError::reject_if(comfort_limit <= 0, "宿舍氛围上限必须大于零")?;
-    let credit_guaranteed = building.i64_or_zero("CreditGuaranteed").max(0);
-    let credit_ceiling = building.i64_or_zero("CreditCeiling").max(0);
+    let credit_guaranteed = building.require_i64("CreditGuaranteed")?.max(0);
+    let credit_ceiling = building.require_i64("CreditCeiling")?.max(0);
     RuleError::reject_if(credit_ceiling < credit_guaranteed, "宿舍信用上限不能低于保底")?;
     let mut assist_be_used_social_pt = BTreeMap::new();
-    if let Some(entries) = game.list("AssistBeUsedSocialPt") {
+    {
+        let entries = game.list("AssistBeUsedSocialPt").or_internal("缺少被使用助战信用档位")?;
         for index in 0..entries.len() {
             let entry = entries.table(index).or_bad_request("无效的被使用助战信用常量")?;
             let count = entry.i64("Key").or_internal("助战信用档位缺少次数")?;
@@ -42,8 +43,8 @@ pub fn load_constants(package: &Package) -> RuleResult<SocialCreditConstants> {
         }
     }
     Ok(SocialCreditConstants {
-        use_assist_social_pt: game.i64_or_zero("UseAssistSocialPt").max(0),
-        use_assist_max_count: game.i64_or_zero("UseAssistSocialPtMaxCount").max(0),
+        use_assist_social_pt: game.require_i64("UseAssistSocialPt")?.max(0),
+        use_assist_max_count: game.require_i64("UseAssistSocialPtMaxCount")?.max(0),
         assist_be_used_social_pt,
         comfort_limit,
         credit_guaranteed,
@@ -120,18 +121,15 @@ fn dorm_credit(
     state: &mut PlayerState,
     constants: &SocialCreditConstants,
     package: &Package,
-) -> i64 {
-    if constants.comfort_limit <= 0 || constants.credit_ceiling < constants.credit_guaranteed {
-        return 0;
-    }
+) -> RuleResult<i64> {
     let Some(Value::Object(rooms)) = state.get(&["building", "rooms", "DORMITORY"]) else {
-        return 0;
+        return Ok(0);
     };
-    rooms.iter().fold(0i64, |total, (slot, room)| {
+    rooms.iter().try_fold(0i64, |total, (slot, room)| {
         if !room.is_object() || crate::diy::completed_dorm_level(state, slot) == Some(0) {
-            return total;
+            return Ok(total);
         }
-        let comfort = crate::diy::effective_dorm_comfort(state, Some(package), slot)
+        let comfort = crate::diy::effective_dorm_comfort(state, Some(package), slot)?
             .min(constants.comfort_limit);
         let bonus = i128::from(comfort)
             * i128::from(constants.credit_ceiling - constants.credit_guaranteed)
@@ -140,7 +138,7 @@ fn dorm_credit(
             .credit_guaranteed
             .saturating_add(bonus as i64)
             .min(constants.credit_ceiling);
-        total.saturating_add(amount)
+        Ok(total.saturating_add(amount))
     })
 }
 
@@ -177,7 +175,7 @@ pub fn refresh_daily(
     } else {
         0
     };
-    out.comfort_amount = dorm_credit(state, &constants, package);
+    out.comfort_amount = dorm_credit(state, &constants, package)?;
     let mut reward = state
         .get(&["social", "yesterdayReward"])
         .and_then(|value| value.as_object().cloned())

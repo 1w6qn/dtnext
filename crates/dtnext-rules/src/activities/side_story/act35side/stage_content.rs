@@ -100,7 +100,7 @@ pub mod content {
             start,
             end,
             reward_end,
-            is_replicate: basic.bool("IsReplicate").unwrap_or_default(),
+            is_replicate: basic.bool("IsReplicate")?,
         })
     }
 
@@ -211,16 +211,16 @@ pub mod content {
             Some(list) => rows(list)
                 .map(|entry| {
                     let entry = entry?;
-                    Some((name(entry, "Key")?, entry.i64_or_zero("Value")))
+                    Some((name(entry, "Key")?, entry.i64("Value")?))
                 })
                 .collect::<Option<_>>()?,
             None => BTreeMap::new(),
         };
         Some(Round {
             target: positive(row, "RoundPassRating")?,
-            random_material: row.bool("IsMaterialRandom").unwrap_or_default(),
+            random_material: row.bool("IsMaterialRandom")?,
             materials,
-            pass_coins: row.i64_or_zero("PassRoundCoin"),
+            pass_coins: row.i64("PassRoundCoin")?,
         })
     }
 
@@ -259,7 +259,7 @@ pub mod content {
     }
 
     fn read_milestone(package: &Package, row: Record<'_>) -> Option<Milestone> {
-        let reward = RewardBundle::from_record(package, row.table("RewardItem")?);
+        let reward = RewardBundle::from_record(package, row.table("RewardItem")?).ok()?;
         if reward.id.is_empty() || reward.count <= 0 {
             return None;
         }

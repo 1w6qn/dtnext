@@ -35,7 +35,7 @@ fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
         let phase = construction::room_phase(package, room, level).ok_or_else(|| fail("room phase"))?;
         net_power = net_power.checked_add(phase.electricity).ok_or_else(|| fail("power overflow"))?;
         if matches!(room, "ELEVATOR" | "CORRIDOR") { continue; }
-        if level != construction::room_max_level(package, room) { return Err(fail("nonmaximum room level")); }
+        if Some(level) != construction::room_max_level(package, room) { return Err(fail("nonmaximum room level")); }
         let valid = match room {
             "TRADING" => state.get_str(&["building", "rooms", room, id, "strategy"]).as_deref()==Some("O_GOLD"),
             "MANUFACTURE" => crate::manufacture::manufact_capacity(package, level)

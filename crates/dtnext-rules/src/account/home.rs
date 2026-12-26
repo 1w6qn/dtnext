@@ -65,8 +65,8 @@ pub(crate) fn initialize_backgrounds(
         let id = some_or!(row.nonempty_str("BgId"), continue);
         if row.str("BgType") == Some("BASE")
             && row.i64("BgStartTime") == Some(-1)
-            && !row.bool("IsSecret").unwrap_or_default()
-            && !row.bool("IsMultiForm").unwrap_or_default()
+            && row.bool("IsSecret") == Some(false)
+            && row.bool("IsMultiForm") == Some(false)
             && row.list("UnlockDesList").is_some_and(|list| list.is_empty())
             && !limited.contains(id)
             && !state.contains(&["background", "bgs", id])

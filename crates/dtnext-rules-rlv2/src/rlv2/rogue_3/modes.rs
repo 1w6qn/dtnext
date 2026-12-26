@@ -204,11 +204,9 @@ pub(in crate::rlv2) fn prepare_run(
     *pending = events;
     current["game"]["outer"] = json!({"support":false});
     if mode == INVESTIGATION {
-        if let Some(max) = investigation_levels(detail, current).into_iter().flat_map(|rows| rows.records())
-            .filter_map(|level| level.i64("Key")).filter(|&level| level > 0).max()
-        {
-            current["player"]["property"]["maxLevel"] = json!(max);
-        }
+        let max = level_table(detail, current)?.iter().map(|entry| entry.level)
+            .filter(|&level| level > 0).max().or_internal("缺少调查等级上限")?;
+        current["player"]["property"]["maxLevel"] = json!(max);
         add_inventory_relic(current, "rogue_3_feature_explore", now);
         current["player"]["innerMission"] = json!(challenge_tasks(state, pkg, current, detail));
     }
@@ -267,27 +265,21 @@ pub(in crate::rlv2) fn battle_exp(
     let challenge = investigation(current)?;
     let detail = pkg.rogue_detail(THEME)?;
     let config = detail.table("GameConst")?.str("ExploreExpOnKill")?;
-    let scores: Vec<i64> = config
-        .split(',')
-        .filter_map(|text| text.parse().ok())
-        .collect();
+    let scores = config.split(',').map(str::parse::<i64>).collect::<Result<Vec<_>, _>>().ok()?;
     let mut exp = 0_i64;
     let mut known = 0_i64;
     for (enemy, count) in &outcome.enemy_kills {
-        let rank = pkg
-            .record("enemy_handbook_table", "EnemyData", enemy)
-            .and_then(|row| row.i64("EnemyLevel"))
-            .unwrap_or(0);
+        let row = pkg.record("enemy_handbook_table", "EnemyData", enemy)?;
+        let rank = usize::try_from(row.enum_value("EnemyLevel")?).ok()?;
         known = known.saturating_add(*count);
-        exp = exp
-            .saturating_add(count.saturating_mul(scores.get(rank as usize).copied().unwrap_or(0)));
+        exp = exp.saturating_add(count.saturating_mul(*scores.get(rank)?));
     }
     exp = exp.saturating_add(
         outcome
             .kill_cnt
             .saturating_sub(known)
             .max(0)
-            .saturating_mul(scores.first().copied().unwrap_or(0)),
+            .saturating_mul(*scores.first()?),
     );
     let node = if challenge == 6 && kind == 1 && stage.starts_with("ro3_b_") {
         // The escort preset places a leader encounter on an ordinary tile.
@@ -398,8 +390,9 @@ pub(in crate::rlv2) fn investigation_deploy_bonus(detail: &Record<'_>, current: 
 pub(in crate::rlv2) fn level_table(
     detail: &Record<'_>,
     current: &Value,
-) -> Option<Vec<super::super::battle::LevelRow>> {
-    investigation_levels(detail, current).map(super::super::battle::level_rows)
+) -> RuleResult<Vec<super::super::battle::LevelRow>> {
+    let levels = investigation_levels(detail, current).or_internal("缺少调查等级表")?;
+    super::super::battle::level_rows(levels)
 }
 
 pub(in crate::rlv2) fn boss_tools(

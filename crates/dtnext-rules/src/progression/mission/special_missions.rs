@@ -237,17 +237,16 @@ pub mod main_buff {
             return None;
         }
         let period = period(content(package)?, started_at)?;
-        let all = period.records("StepDataList")
-            .filter(|step| !step.bool("IsBlock").unwrap_or(false))
-            .filter_map(|step| {
-                stage_cleared(state, step.str("BindStageId")?).then_some(())?;
-                percent(step.str("FavorUpDesc")?)
-            })
-            .sum();
+        let mut all = 0;
+        for step in period.list("StepDataList")?.records() {
+            if !step.bool("IsBlock")? && stage_cleared(state, step.str("BindStageId")?) {
+                all += percent(step.str("FavorUpDesc")?)?;
+            }
+        }
         Some(FavorBonus {
             all,
             featured: featured_operators(period),
-            featured_rate: period.str("FavorUpCharDesc").and_then(percent).unwrap_or(0),
+            featured_rate: percent(period.str("FavorUpCharDesc")?)?,
             ep12_debut: ep12(period) && started_at >= EP12_DEBUT_START,
         })
     }

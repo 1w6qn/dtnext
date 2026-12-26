@@ -109,9 +109,9 @@ pub(super) fn box_config<'a>(
             }
             Ok(Good {
                 id,
-                category: good.str("Type").unwrap_or_default(),
+                category: good.require_str("Type")?,
                 count,
-                weight: good.i64("Weight").filter(|&weight| weight > 0).unwrap_or(0),
+                weight: good.require_i64("Weight")?.max(0),
                 reward,
             })
         })

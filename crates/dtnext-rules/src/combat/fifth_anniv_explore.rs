@@ -3,7 +3,6 @@ use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
-use dtnext_rules_core::reward::item_type_name;
 use serde::{Deserialize, Serialize};
 use crate::{
     activity_checkin::year5, fifth_anniv::{ExploreCommand, Outcome}, grant::grant_rewards,
@@ -205,15 +204,14 @@ fn records<'a>(row: &Record<'a>, name: &str) -> Option<BTreeMap<String, Record<'
         .collect()
 }
 
-fn values(row: &Record<'_>, name: &str) -> AbilityValues {
-    row.list(name).map_or_else(BTreeMap::new, |rows| {
-        (0..rows.len())
-            .filter_map(|index| {
-                let row = rows.table(index)?;
-                Some((row.str("Key")?.to_owned(), row.i64_or_zero("Value")))
-            })
-            .collect()
-    })
+fn values(row: &Record<'_>, name: &str) -> RuleResult<AbilityValues> {
+    let rows = row.list(name).or_internal("隐秘战线能力表缺失")?;
+    let mut result = AbilityValues::new();
+    for index in 0..rows.len() {
+        let entry = rows.table(index).or_internal("隐秘战线能力条目无效")?;
+        result.insert(entry.require_str("Key")?.to_owned(), entry.require_i64("Value")?);
+    }
+    Ok(result)
 }
 
 fn load(state: &mut PlayerState) -> RuleResult<Explore> {
@@ -322,7 +320,7 @@ fn meets(abilities: &AbilityValues, required: &AbilityValues) -> bool {
 
 fn target_available(content: &Content<'_>, game: &Game, id: &str) -> bool {
     content.targets.get(id).is_some_and(|target| {
-        meets(&game.state.abilities, &values(target, "TargetValues"))
+        values(target, "TargetValues").is_ok_and(|need| meets(&game.state.abilities, &need))
             && target.nonempty_str("RequireEventId")
                 .is_none_or(|event| game.log.pass_events.iter().any(|id| id == event))
     })
@@ -357,7 +355,7 @@ fn update_broadcasts(game: &mut Game, content: &Content<'_>, rng: &mut u64) {
         .iter()
         .filter(|(_, row)| {
             row.str("StageId") == Some(game.state.stage_id.as_str())
-                && row.i64_or_zero("EventCount") == game.state.stage_node_index as i64
+                && row.i64("EventCount") == Some(game.state.stage_node_index as i64)
         })
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
@@ -379,9 +377,9 @@ fn start_game(
     let group = content
         .groups
         .get(group_id).or_bad_request("隐秘战线小队不存在")?;
-    let mut abilities = values(group, "InitialValues");
+    let mut abilities = values(group, "InitialValues")?;
     if let Some(last) = outer.last_game_result.as_ref().filter(|_| heritage) {
-        let specialty = group.i64_or_zero("HeritageValueType") as usize;
+        let specialty = group.enum_value("HeritageValueType").or_internal("隐秘战线专长类型无效")? as usize;
         let key = ABILITIES.get(specialty).or_internal("隐秘战线专长配置无效")?;
         let inherited = last
             .heritage_abilities
@@ -512,7 +510,7 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> RuleResult<N
     let stage = content
         .stages
         .get(&game.state.stage_id).or_internal("隐秘战线阶段不存在")?;
-    let stage_num = stage.i64_or_zero("StageNum").max(0) as usize;
+    let stage_num = stage.require_i64("StageNum")?.max(0) as usize;
     let mut candidates = content
         .events
         .keys()
@@ -746,7 +744,7 @@ fn select_target(
         .str("LockedLevelId")
         .filter(|gate| !gate.is_empty() && !passed(player, gate))
         .map(str::to_owned);
-    game.state.state = if target.bool("IsEnd").unwrap_or(false) {
+    game.state.state = if target.require_bool("IsEnd")? {
         Phase::Win
     } else {
         Phase::WaitConfirm
@@ -859,16 +857,8 @@ fn claim(
             continue;
         }
         let items = row.list("Rewards").or_internal("战线任务奖励缺失")?;
-        for index in 0..items.len() {
-            let item = items.table(index).or_internal("战线任务奖励无效")?;
-            let id = item.str("Id").or_internal("战线任务奖励 ID 缺失")?;
-            let count = item.i64("Count").filter(|count| *count > 0).or_internal("战线任务奖励数量无效")?;
-            rewards.push(RewardBundle::new(
-                id,
-                count,
-                item_type_name(package, item.i64_or_zero("Type")),
-            ));
-        }
+        rewards.extend(RewardBundle::try_from_list(package, items)
+            .map_err(|_| RuleError::internal("战线任务奖励无效"))?);
     }
     let reward = grant_rewards(state, Some(package), now, &rewards)?;
     for id in claimed {

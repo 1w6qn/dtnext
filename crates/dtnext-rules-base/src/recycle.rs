@@ -38,7 +38,7 @@ fn config(package: &Package) -> Option<Record<'_>> {
     package.root(TABLE)?.table("RecycleRoomConsts")
 }
 
-fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase> {
+fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> RuleResult<Option<Phase>> {
     let base = ["building", "roomSlots", slot];
     if state
         .get_str(&[base[0], base[1], base[2], "roomId"])
@@ -46,9 +46,14 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase
         != Some(ROOM)
         || state.get_i64(&[base[0], base[1], base[2], "state"]) != Some(2)
     {
-        return None;
+        return Ok(None);
     }
-    let level = state.get_i64(&[base[0], base[1], base[2], "level"])?;
+    let level = state.get_i64(&[base[0], base[1], base[2], "level"])
+        .or_internal("回收站缺少等级")?;
+    Ok(Some(phase_data(package, level).or_internal("回收站等级参数缺失或无效")?))
+}
+
+fn phase_data(package: &Package, level: i64) -> Option<Phase> {
     let root = package.root(TABLE)?;
     let data = root.table("RecycleData")?;
     let info = data
@@ -58,7 +63,7 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase
     let work = constants.i64("RecycleTimeRequirement").filter(|n| *n > 0)?;
     let capacity = constants
         .i64("RecycleBaseCapacity")?
-        .saturating_add(info.i64_or_zero("RecycleCapacity"));
+        .saturating_add(info.i64("RecycleCapacity")?);
     Some(Phase {
         capacity: usize::try_from(capacity)
             .ok()
@@ -67,21 +72,21 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase
         base_speed: round_speed(f64::from(
             info.f32("RecycleSpeed").filter(|value| *value > 0.0)?,
         )),
-        staff_speed: round_speed(f64::from(data.f32("BasicSpeedBuff").unwrap_or(0.0))),
-        boost_speed: round_speed(f64::from(constants.f32("RecycleBoostSpeed").unwrap_or(0.0))),
+        staff_speed: round_speed(f64::from(data.f32("BasicSpeedBuff")?)),
+        boost_speed: round_speed(f64::from(constants.f32("RecycleBoostSpeed")?)),
         boost_unlocked: level >= constants.i64("RecycleSpeedUpUnlockLevel")?,
     })
 }
 
-pub(crate) fn working(state: &mut PlayerState, package: &Package, slot: &str, now: i64) -> bool {
-    ext_get_i64(state, ACTIVE).is_some_and(|enabled_at| enabled_at <= now)
-        && phase(state, package, slot).is_some_and(|phase| {
+pub(crate) fn working(state: &mut PlayerState, package: &Package, slot: &str, now: i64) -> RuleResult<bool> {
+    Ok(ext_get_i64(state, ACTIVE).is_some_and(|enabled_at| enabled_at <= now)
+        && phase(state, package, slot)?.is_some_and(|phase| {
             state
                 .array_len(&room_path(slot, "productList"))
                 .unwrap_or(0)
                 < phase.capacity
         })
-        && pool(package, now).is_some()
+        && pool(package, now)?.is_some())
 }
 
 fn slots(state: &mut PlayerState) -> Vec<String> {
@@ -96,21 +101,27 @@ struct Pool {
     end: i64,
 }
 
-fn pool(package: &Package, now: i64) -> Option<Pool> {
-    package
-        .records(TABLE, POOLS)
-        .filter_map(|(id, record)| {
-            let start = record.i64("ItemPoolStartTime")?;
-            let end = record.i64("ItemPoolEndTime")?;
-            (start <= now && now <= end).then(|| Pool {
-                id: id.to_owned(),
-                extra: record.str("ExtraPoolId").unwrap_or_default().to_owned(),
-                requirement: record.i64_or_zero("ExtraPoolRequirement"),
-                start,
-                end,
-            })
-        })
-        .max_by(|a, b| (a.start, &a.id).cmp(&(b.start, &b.id)))
+fn pool(package: &Package, now: i64) -> RuleResult<Option<Pool>> {
+    let mut selected: Option<Pool> = None;
+    let pools = package.record_entries(TABLE, POOLS).or_internal("回收站缺少奖池配置")?;
+    for (id, record) in pools {
+        let record = record.or_internal("回收站奖池记录无效")?;
+        let start = record.require_i64("ItemPoolStartTime")?;
+        let end = record.require_i64("ItemPoolEndTime")?;
+        if !(start..=end).contains(&now)
+            || selected.as_ref().is_some_and(|pool| (start, id) < (pool.start, pool.id.as_str()))
+        {
+            continue;
+        }
+        selected = Some(Pool {
+            id: id.to_owned(),
+            extra: record.require_str("ExtraPoolId")?.to_owned(),
+            requirement: record.require_i64("ExtraPoolRequirement")?,
+            start,
+            end,
+        });
+    }
+    Ok(selected)
 }
 
 /// 账号轮询只刷新已启用回收站的奖池，不推进产出或消耗加速时间。
@@ -127,9 +138,9 @@ pub fn refresh_pool_ids(
     if rooms.is_empty() {
         return Ok(active);
     }
-    let current = pool(package, now).map(|pool| pool.id).unwrap_or_default();
+    let current = pool(package, now)?.map(|pool| pool.id).unwrap_or_default();
     for slot in rooms {
-        if phase(state, package, &slot).is_some() {
+        if phase(state, package, &slot)?.is_some() {
             state.set_value(&room_path(&slot, "poolId"), json!(current))?;
             if !current.is_empty() {
                 active.insert(slot, current.clone());
@@ -144,7 +155,7 @@ fn draw(
     package: &Package,
     slot: &str,
     pool: &Pool,
-) -> RuleResult<Option<Value>> {
+) -> RuleResult<Value> {
     let serial_path = ["building", "recycle", slot, "serial"];
     let points_path = ["building", "recycle", slot, pool.id.as_str(), "extraPoints"];
     let serial = ext_get_i64(state, &serial_path)
@@ -153,31 +164,20 @@ fn draw(
     let points = ext_get_i64(state, &points_path).unwrap_or(0).max(0);
     let extra = pool.requirement > 0 && points >= pool.requirement && !pool.extra.is_empty();
     let pool_id = if extra { &pool.extra } else { &pool.id };
-    let Some(entries) = package
-        .record(TABLE, ITEMS, pool_id)
+    let entries = package.record(TABLE, ITEMS, pool_id)
         .and_then(|pool| pool.list("Items"))
-    else {
-        return Ok(None);
-    };
-    let entries: Vec<_> = entries.records()
-        .filter_map(|item| {
-            let weight = item.i64("Weight").filter(|weight| *weight > 0)?;
-            let id = item.str("ItemId")?;
-            let count = item.i64("Count").filter(|count| *count > 0)?;
-            let ty = crate::item::item_type_name(package, id)?;
-            Some((
-                weight as u64,
-                id,
-                count,
-                ty,
-                item.i64_or_zero("ExtraPoolValueChange"),
-            ))
-        })
-        .collect();
-    let weight: u64 = entries.iter().map(|entry| entry.0).sum();
-    if weight == 0 {
-        return Ok(None);
+        .or_internal("回收站缺少奖池产物")?;
+    let mut rewards = Vec::with_capacity(entries.len());
+    for i in 0..entries.len() {
+        let item = entries.table(i).or_internal("回收站产物记录无效")?;
+        let weight = item.i64("Weight").filter(|n| *n > 0).or_internal("回收站产物权重无效")?;
+        let id = item.require_str("ItemId")?;
+        let count = item.i64("Count").filter(|n| *n > 0).or_internal("回收站产物数量无效")?;
+        let ty = crate::item::item_type_name(package, id).or_internal("回收站产物类型无效")?;
+        rewards.push((weight as u64, id, count, ty, item.require_i64("ExtraPoolValueChange")?));
     }
+    let weight: u64 = rewards.iter().map(|entry| entry.0).sum();
+    RuleError::internal_if(weight == 0, "回收站奖池为空")?;
     // 只依赖持久化的抽取序号和玩家/房间标识，切分区间不改变下一件产物。
     let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
     let seed = uid
@@ -188,7 +188,7 @@ fn draw(
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
     let mut ticket = crate::random::splitmix64(seed) % weight;
-    for (weight, id, count, ty, change) in entries {
+    for (weight, id, count, ty, change) in rewards {
         if ticket >= weight {
             ticket -= weight;
             continue;
@@ -200,9 +200,9 @@ fn draw(
             points
         };
         ext_set_i64(state, &points_path, remaining.saturating_add(change).max(0))?;
-        return Ok(Some(json!({"id": id, "count": count, "type": ty})));
+        return Ok(json!({"id": id, "count": count, "type": ty}));
     }
-    Ok(None)
+    Err(RuleError::internal("回收站奖池权重与产物不符"))
 }
 
 fn speed(phase: Phase, bonus: f64, boosted: bool) -> f64 {
@@ -262,8 +262,11 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
         // 建造中的历史时间不可在竣工后补产，旧房间遗留条目也不计入产出。
         let last_path = room_path(&slot, "lastUpdateTime");
         state.set_i64(&last_path, now)?;
-        let phase = some_or!(phase(state, package, &slot), continue);
-        let pool = some_or!(pool(package, last).or_else(|| pool(package, now)), continue);
+        let phase = some_or!(phase(state, package, &slot)?, continue);
+        let pool = match pool(package, last)? {
+            Some(pool) => pool,
+            None => some_or!(pool(package, now)?, continue),
+        };
         let mut products = stock(state, &slot);
         let before = products.len();
         let start = last.max(pool.start);
@@ -295,8 +298,7 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
                 }
                 continue;
             }
-            let item = some_or!(draw(state, package, &slot, &pool)?, break);
-            products.push(item);
+            products.push(draw(state, package, &slot, &pool)?);
             progress = 0.0;
             let consumed = remaining.min(span);
             cursor += consumed;
@@ -314,45 +316,37 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
     Ok(())
 }
 
-pub(crate) fn next_boundary(state: &mut PlayerState, package: &Package, now: i64) -> Option<i64> {
-    let enabled_at = ext_get_i64(state, ACTIVE)?;
+pub(crate) fn next_boundary(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Option<i64>> {
+    let Some(enabled_at) = ext_get_i64(state, ACTIVE) else { return Ok(None) };
     if enabled_at > now {
-        return Some(enabled_at);
+        return Ok(Some(enabled_at));
     }
     let slots = slots(state);
     if slots.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut next = package
-        .record_entries(TABLE, POOLS)?
-        .filter_map(|(_, record)| {
-            let record = record?;
-            [
-                record.i64("ItemPoolStartTime")?,
-                record.i64("ItemPoolEndTime")?.saturating_add(1),
-            ]
-            .into_iter()
-            .filter(|at| *at > now)
-            .min()
-        })
-        .min();
+    let mut next = None;
+    let mut include = |at: i64| {
+        if at > now {
+            next = Some(next.map_or(at, |prev: i64| prev.min(at)));
+        }
+    };
+    for (_, record) in package.record_entries(TABLE, POOLS).or_internal("回收站缺少奖池配置")? {
+        let record = record.or_internal("回收站奖池记录无效")?;
+        include(record.require_i64("ItemPoolStartTime")?);
+        include(record.require_i64("ItemPoolEndTime")?.saturating_add(1));
+    }
     for slot in slots {
-        for at in [
-            state.get_i64(&room_path(&slot, "completeWorkTime")),
-            state
-                .get_i64(&room_path(&slot, "boostRemainTime"))
-                .filter(|time| *time > 0)
-                .filter(|_| working(state, package, &slot, now))
-                .map(|time| now.saturating_add(time)),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|at| *at > now)
-        {
-            next = Some(next.map_or(at, |prev| prev.min(at)));
+        if let Some(at) = state.get_i64(&room_path(&slot, "completeWorkTime")) {
+            include(at);
+        }
+        if let Some(time) = state.get_i64(&room_path(&slot, "boostRemainTime")) {
+            if time > 0 && working(state, package, &slot, now)? {
+                include(now.saturating_add(time));
+            }
         }
     }
-    next
+    Ok(next)
 }
 
 pub(crate) fn project(
@@ -366,9 +360,13 @@ pub(crate) fn project(
         return Ok(());
     }
     let fixed = COMPLETION_FIX.enabled(state);
-    let pool = pool(package, now);
-    for slot in slots(state) {
-        let phase = some_or!(phase(state, package, &slot), continue);
+    let rooms = slots(state);
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    let pool = pool(package, now)?;
+    for slot in rooms {
+        let phase = some_or!(phase(state, package, &slot)?, continue);
         let products = stock(state, &slot);
         let running = products.len() < phase.capacity && pool.is_some();
         let boost = boost_remaining(state, &slot);
@@ -472,7 +470,7 @@ pub fn settle_with(
     prepare(&mut candidate, package, now)?;
     let mut rewards = Vec::new();
     for slot in slots(&mut candidate) {
-        if !requested.contains(&slot) || phase(&mut candidate, package, &slot).is_none() {
+        if !requested.contains(&slot) || phase(&mut candidate, package, &slot)?.is_none() {
             continue;
         }
         let products = stock(&mut candidate, &slot);
@@ -510,16 +508,13 @@ pub fn boost(
     slot: &str,
     costs: &[RewardBundle],
 ) -> RuleResult<bool> {
-    let phase = some_or!(phase(state, package, slot).filter(|phase| phase.boost_unlocked), return Ok(false));
+    let phase = some_or!(phase(state, package, slot)?.filter(|phase| phase.boost_unlocked), return Ok(false));
     if phase.boost_speed <= 0.0 || costs.is_empty() || costs.len() > 128 {
         return Ok(false);
     }
     let config = some_or!(config(package), return Ok(false));
-    let limit = config.i64_or_zero("RecycleBoostLimit");
-    let protect = config
-        .i64("RecycleBoostLimitProtect")
-        .unwrap_or(limit)
-        .max(limit);
+    let limit = config.require_i64("RecycleBoostLimit")?;
+    let protect = config.require_i64("RecycleBoostLimitProtect")?.max(limit);
     let mut quantities = BTreeMap::<&str, i64>::new();
     let mut added = 0_i64;
     for cost in costs {

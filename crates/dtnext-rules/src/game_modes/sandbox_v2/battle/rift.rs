@@ -50,6 +50,7 @@ mod generation {
     }
 }
 
+use crate::game_modes::sandbox::ConfigValue;
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -74,7 +75,7 @@ pub(in super::super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value
                 reserve_rift(ctx, &default)?;
             } else {
                 let game = &ctx.save["main"]["game"];
-                let assessment = num(&ctx.data["gameConst"]["daysBetweenAssessment"]).max(1);
+                let assessment = ctx.data["gameConst"].config_positive("daysBetweenAssessment")?;
                 if num(&ctx.save["status"]["state"]) == 2
                     || (num(&game["ap"]) == 0 && num(&game["day"]) % assessment == 0)
                 {
@@ -136,8 +137,8 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
         );
     }
     let last = ctx.private["riftReservedDay"][rift].as_i64();
-    let cycle = num(&ctx.data["riftConst"]["refreshRate"]).max(1)
-        * num(&ctx.data["gameConst"]["daysBetweenAssessment"]).max(1);
+    let cycle = ctx.data["riftConst"].config_positive("refreshRate")?
+        * ctx.data["gameConst"].config_positive("daysBetweenAssessment")?;
     ensure!(
         fixed || last.is_none_or(|day| current_day >= day.saturating_add(cycle)),
         "陌域委托仍在冷却中"
@@ -248,7 +249,7 @@ fn set_difficulty(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let previous = num(&ctx.save["riftInfo"]["difficultyLvMax"][rift]);
     let achieved = ctx.save["riftInfo"]["difficultyLvMax"][rift].is_number();
     ensure!(
-        row["riftId"] == rift && num(&row["difficultyLevel"]) <= previous + i64::from(achieved),
+        row["riftId"] == rift && row.config_count("difficultyLevel")? <= previous + i64::from(achieved),
         "陌域环境压力尚未解锁"
     );
     ctx.save["riftInfo"]["reservation"]["difficulty"] = json!(id);
@@ -284,11 +285,11 @@ fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>) {
+pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>) -> Result<()> {
     let reservation = &ctx.save["riftInfo"]["reservation"];
     let team = reservation["team"].str_or_empty();
     let level = num(&ctx.save["riftInfo"]["teamLv"]).clamp(1, 6);
-    let pressure = difficulty_level(ctx);
+    let pressure = difficulty_level(ctx)?;
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
     let random = reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"];
     let mut candidates = (1..=level)
@@ -362,11 +363,19 @@ pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>)
             runes.push(value);
         }
     }
+    Ok(())
 }
 
-fn difficulty_level(ctx: &Context<'_>) -> i64 {
-    let id = ctx.save["riftInfo"]["reservation"]["difficulty"].str_or_empty();
-    num(&ctx.data["riftDifficultyData"][id]["difficultyLevel"]).clamp(0, 7)
+fn difficulty_level(ctx: &Context<'_>) -> Result<i64> {
+    let reservation = &ctx.save["riftInfo"]["reservation"];
+    let rift = field(reservation, "rift")?;
+    if ctx.data["fixedRiftData"][rift].is_object() {
+        return Ok(0);
+    }
+    let id = field(reservation, "difficulty")?;
+    let row = &ctx.data["riftDifficultyData"][id];
+    ensure!(row["riftId"] == rift, "陌域难度配置与委托不符");
+    row.config_count("difficultyLevel")
 }
 
 fn advance_progress(progress: &mut Value, count: i64) {
@@ -561,7 +570,7 @@ fn settle(ctx: &mut Context<'_>) -> Result<()> {
     let secondary = achieved(&game["subProgress"]);
     let reservation = info["reservation"].clone();
     let rift = field(&reservation, "rift")?;
-    let level = difficulty_level(ctx);
+    let level = difficulty_level(ctx)?;
     let fixed = ctx.data["fixedRiftData"][rift].is_object();
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
     let first = !strings(&info["fixFinish"]).any(|id| id == rift);

@@ -606,8 +606,7 @@ fn relic_candidates<'a>(
     let mut pool = Vec::new();
     for (id, item) in key_values(detail.list("Items")) {
         if item.i64("Type") != Some(9)
-            || !(2..=4).contains(&item.i64_or_zero("Rarity"))
-            || (rare && item.i64("Rarity") != Some(4))
+            || !item.enum_value("Rarity").is_some_and(|tier| (2..=4).contains(&tier) && (!rare || tier == 4))
             || id.contains("_boss_")
             || super::super::rogue_1_endings::route_item(id)
             || has_relic(current, id)

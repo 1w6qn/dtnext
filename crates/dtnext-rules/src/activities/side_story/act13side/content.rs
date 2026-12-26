@@ -99,7 +99,7 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
         .map(|row| {
             Ok((
                 string(row, "StageId")?,
-                row.i64_or_zero("UnlockRank"),
+                row.require_enum_value("UnlockRank")?,
             ))
         })
         .collect::<RuleResult<_>>()?;
@@ -129,8 +129,8 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
         .collect::<RuleResult<_>>()?;
     let material_groups = records(detail, "DailyRewardGroupDataMap")?
         .into_iter()
-        .map(|(key, row)| (key.to_owned(), rewards(package, row, "Rewards")))
-        .collect();
+        .map(|(key, row)| Ok((key.to_owned(), rewards(package, row, "Rewards")?)))
+        .collect::<RuleResult<_>>()?;
     let long_missions = long_missions(package, detail, id, &long_groups, &section_orgs)?;
 
     Ok(Activity {
@@ -147,7 +147,7 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
         hidden_prerequisites,
         orgs,
         daily,
-        search_items: rewards(package, constants, "ItemRandomList"),
+        search_items: rewards(package, constants, "ItemRandomList")?,
         principal_descriptions,
         material_groups,
         long_missions,
@@ -158,24 +158,26 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
 fn org(package: &Package, row: Record<'_>, start: i64) -> RuleResult<Org> {
     let ranks = rows(row, "PrestigeList")?
         .into_iter()
-        .map(|entry| Rank {
-            rank: entry.i64_or_zero("Rank"),
-            threshold: entry.i64_or_zero("Threshold"),
+        .map(|entry| Ok(Rank {
+            rank: entry.require_enum_value("Rank")?,
+            threshold: entry.require_i64("Threshold")?,
             reward: entry
                 .table("Reward")
-                .map(|reward| RewardBundle::from_record(package, reward)),
-        })
-        .collect();
+                .map(|reward| RewardBundle::from_record(package, reward))
+                .transpose()?,
+        }))
+        .collect::<RuleResult<_>>()?;
     let agenda_prestige = rows(row, "AgendaCount2PrestigeItemMap")?
         .into_iter()
         .map(|entry| {
             let count = positive(entry, "Key")?;
-            let reward = RewardBundle::from_record(package, table(entry, "Value")?);
+            let reward = RewardBundle::from_record(package, table(entry, "Value")?)?;
             Ok((count, reward))
         })
         .collect::<RuleResult<_>>()?;
     // 两个初始阵营的 OpenTime 为无符号最大值，内容包读取后为 -1。
-    let open_time = row.i64("OpenTime").filter(|&ts| ts > 0).unwrap_or(start);
+    let open_time = row.require_i64("OpenTime")?;
+    let open_time = if open_time > 0 { open_time } else { start };
     Ok(Org {
         open_time,
         prestige_id: string(table(row, "PrestigeItem")?, "Id")?,
@@ -192,7 +194,7 @@ fn daily(package: &Package, row: Record<'_>) -> RuleResult<Daily> {
         agenda: positive(row, "AgendaCount")?,
         org_pool: strings(row, "OrgPool")?,
         reward_pool: strings(row, "RewardPool")?,
-        rewards: rewards(package, row, "Rewards"),
+        rewards: rewards(package, row, "Rewards")?,
     })
 }
 
@@ -225,7 +227,7 @@ fn long_missions(
             LongMission {
                 org_id: section_orgs[&group_id].to_owned(),
                 requirement: long_requirement(row)?,
-                rewards: rewards(package, row, "Rewards"),
+                rewards: rewards(package, row, "Rewards")?,
             },
         );
     }
@@ -308,10 +310,9 @@ fn strings(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
         .collect()
 }
 
-fn rewards(package: &Package, row: Record<'_>, field: &str) -> Vec<RewardBundle> {
-    row.list(field)
-        .map(|list| RewardBundle::from_list(package, list))
-        .unwrap_or_default()
+fn rewards(package: &Package, row: Record<'_>, field: &str) -> RuleResult<Vec<RewardBundle>> {
+    let list = row.table_list_or_empty(field).ok_or_else(|| missing(field))?;
+    RewardBundle::from_list(package, list)
 }
 
 fn positive(row: Record<'_>, field: &str) -> RuleResult<i64> {

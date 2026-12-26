@@ -113,17 +113,17 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         .and_then(|constants| constants.i64("MaxRecruitTime")).filter(|n| *n > 0)
         .or_bad_request("内容包缺少公开招募最长时限")?;
     for tag in root.records(GACHA_TAGS) {
-        let id = some_or!(tag.i64("TagId"), continue);
+        let id = tag.require_i64("TagId")?;
         // 男性和女性干员标签不参与公开招募。
         if !matches!(id, 1012 | 1013) {
-            let name = some_or!(tag.str("TagName"), continue);
+            let name = tag.require_str("TagName")?;
             tag_ids.insert(id);
             name2tag.insert(name.to_owned(), id);
         }
     }
     for entry in root.records(GACHA_RARITY_TABLE) {
-        let minutes = some_or!(entry.i64("Key"), continue);
-        let value = some_or!(entry.table("Value"), continue);
+        let minutes = entry.require_i64("Key")?;
+        let value = entry.table("Value").or_internal("缺少招募时长的稀有度档位")?;
         let range = value.i64("RarityStart").zip(value.i64("RarityEnd"))
             .or_bad_request("内容包缺少公开招募稀有度范围")?;
         rarity_table.insert(minutes, range);
@@ -138,7 +138,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         RuleError::reject_if(rarities.is_empty() || special_table.insert(tag, rarities).is_some(),
             "公开招募特殊标签映射为空或重复")?;
     }
-    let recruitable = root.str(GACHA_DETAIL).map(parse_recruitable).unwrap_or_default();
+    let recruitable = parse_recruitable(root.require_str(GACHA_DETAIL)?);
     let mut chars = Vec::new();
     let mut by_rarity: Vec<Vec<usize>> = vec![Vec::new(); 6];
     let mut operators: Vec<_> = package.records(CHARACTER_TABLE, CHARACTERS).collect();
@@ -150,7 +150,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
         }
         // 招募说明文本用的是客户端本地化名（中文），机器人/联动干员则是英文名；
         // 因此同时接受 Name 与 Appellation 两种键。
-        if record.bool("IsNotObtainable") == Some(true) {
+        if record.require_bool("IsNotObtainable")? {
             continue;
         }
         let rarity = some_or!(character_rarity(&record), continue);
@@ -663,7 +663,7 @@ fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> R
         .root(GACHA_TABLE)
         .and_then(|root| root.table("RecruitPool")).or_bad_request("内容包缺少公开招募配置")?;
     let constants = pool.table("RecruitConstants").or_bad_request("内容包缺少公开招募常量")?;
-    let max_minutes = constants.i64_or_zero("MaxRecruitTime");
+    let max_minutes = constants.require_i64("MaxRecruitTime")?;
     if duration < MIN_RECRUIT_SECONDS || duration % 60 != 0 || duration / 60 > max_minutes {
         return Err(RuleError::bad_request("公开招募时长不在允许范围内"));
     }

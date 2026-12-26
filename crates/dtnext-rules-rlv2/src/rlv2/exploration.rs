@@ -236,7 +236,7 @@ fn open_landing(
     if let Some(spend) = &visit.key_spend {
         let key = match spend {
             RouteKeySpend::Vision => "module",
-            RouteKeySpend::Consumable => "inventory",
+            RouteKeySpend::Consumable(_) => "inventory",
         };
         visit.state.save_present(visit.current, &[key])?;
     }
@@ -689,7 +689,7 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, pkg: &Package, current
 
 pub(super) enum RouteKeySpend {
     Vision,
-    Consumable,
+    Consumable(i64),
 }
 
 /// 原包指定路线费用，有独立资源账本的主题通过移动能力扣费。
@@ -701,36 +701,28 @@ pub(super) fn spend_route_key(
     current: &mut Value,
     surcharge: i64,
 ) -> RuleResult<Option<RouteKeySpend>> {
-    let game_const = detail.table("GameConst");
-    let item_id = game_const
-        .as_ref()
-        .and_then(|consts| consts.str("UnlockRouteItemId"))
-        .unwrap_or_default()
-        .to_string();
-    if item_id.is_empty() {
+    let game_const = detail.table("GameConst").or_internal("缺少主题常量")?;
+    let Some(item_id) = game_const.nonempty_str("UnlockRouteItemId") else {
         return Ok(None);
-    }
-    let count = game_const
-        .as_ref()
-        .and_then(|consts| consts.i64("UnlockRouteItemCount"))
-        .unwrap_or(1)
-        .max(1)
-        .saturating_add(surcharge.max(0));
+    };
+    let base = game_const.require_i64("UnlockRouteItemCount")?;
+    RuleError::internal_if(base <= 0, "解锁路线的消耗数量无效")?;
+    let count = base.saturating_add(surcharge.max(0));
     if let Some(rules) = policy::for_theme(theme) {
-        if let Some(spent) = (rules.movement.debit_key)(pkg, current, &item_id, count)? {
+        if let Some(spent) = (rules.movement.debit_key)(pkg, current, item_id, count)? {
             return Ok(spent);
         }
     }
     let have = current
         .get("inventory")
         .and_then(|inventory| inventory.get("consumable"))
-        .and_then(|consumable| consumable.get(&item_id))
+        .and_then(|consumable| consumable.get(item_id))
         .and_then(Value::as_i64)
         .unwrap_or(0);
     RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
-    consumable_add(current, &item_id, -count);
-    if roguelike_item_type(detail, &item_id) == Some("KEY_POINT") {
+    consumable_add(current, item_id, -count);
+    if roguelike_item_type(detail, item_id) == Some("KEY_POINT") {
         super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
     }
-    Ok(Some(RouteKeySpend::Consumable))
+    Ok(Some(RouteKeySpend::Consumable(count)))
 }

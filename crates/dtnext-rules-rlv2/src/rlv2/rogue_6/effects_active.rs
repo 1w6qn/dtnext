@@ -182,25 +182,22 @@ pub(in crate::rlv2) mod bands {
             pkg: &Package,
             source: &Value,
             candidate: &mut Value,
-        ) {
+        ) -> RuleResult {
             if candidate["type"].as_str() != Some(BAND_DIRECT)
                 || source["charId"] != candidate["charId"]
                 || self.allows_direct_recruit(pkg, candidate)
             {
-                return;
+                return Ok(());
             }
-            let Some(rarity) = source["charId"]
-                .as_str()
+            let rarity = source["charId"].as_str()
                 .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
-                .and_then(|char| char.i64("Rarity"))
-            else {
-                return;
-            };
-            let max_levels = pkg
-                .root(GAME_DATA_TABLE)
+                .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+                .or_internal("干员稀有度配置无效")?;
+            let max_levels = pkg.root(GAME_DATA_TABLE)
                 .and_then(|record| record.int_lists("MaxLevel"))
-                .unwrap_or_default();
-            let baseline = recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
+                .or_internal("干员等级上限配置缺失")?;
+            let baseline = recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels)
+                .or_internal("干员精一等级上限缺失")?;
             for field in [
                 "type",
                 "evolvePhase",
@@ -211,6 +208,7 @@ pub(in crate::rlv2) mod bands {
             ] {
                 candidate[field] = baseline[field].clone();
             }
+            Ok(())
         }
 
     }

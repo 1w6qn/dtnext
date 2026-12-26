@@ -141,8 +141,7 @@ pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value
         .root(GAME_DATA_TABLE)
         .and_then(|record| record.int_lists("MaxLevel"))
         .and_then(|levels| levels.get(rarity)?.get(phase).copied())
-        .filter(|level| *level > 0)
-        .unwrap_or(1);
+        .filter(|level| *level > 0)?;
     let skills: Vec<Value> = official_skills(pkg, char_id)
         .iter()
         .map(|(id, unlock)| {

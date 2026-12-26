@@ -193,19 +193,21 @@ pub fn claim(
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
     let mut rewards = Vec::new();
-    let mut milestones: Vec<_> = activity.milestones().collect();
-    milestones.sort_by_key(|row| row.i64_or_zero("OrderId"));
-    for row in milestones {
-        let id = some_or!(row.str("MileStoneId"), continue);
+    let mut milestones = activity.milestones()
+        .map(|row| Ok((row.require_i64("OrderId")?, row)))
+        .collect::<RuleResult<Vec<_>>>()?;
+    milestones.sort_by_key(|(order, _)| *order);
+    for (_, row) in milestones {
+        let id = row.require_str("MileStoneId")?;
         if milestone_id.is_some_and(|requested| requested != id)
             || claimed.iter().any(|value| value.as_str() == Some(id))
-            || row.i64("TokenNum").is_none_or(|need| balance < need)
+            || balance < row.require_i64("TokenNum")?
         {
             continue;
         }
         let bundle = row
             .table("Item")
-            .map(|item| RewardBundle::from_record(package, item))
+            .map(|item| RewardBundle::from_record(package, item)).transpose()?
             .filter(|item| !item.id.is_empty() && item.count > 0)
             .or_bad_request("联锁竞赛里程碑缺少奖励配置")?;
         rewards.push(bundle);

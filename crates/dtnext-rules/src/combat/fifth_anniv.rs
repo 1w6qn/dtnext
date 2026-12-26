@@ -146,7 +146,7 @@ fn refresh_hidden_story(
     let mut own_chars = None;
     for offset in 0..conditions.len() {
         let row = conditions.table(offset).or_internal("慈悲遗愿的解锁配置无效")?;
-        let index = row.i64_or_zero("Index") as usize;
+        let index = row.require_i64("Index")? as usize;
         let slot = values
             .get_mut(index).filter(|slot| slot.is_null()).or_internal("慈悲遗愿的解锁条件编号无效")?;
         let prev = stored.and_then(|values| values.get(index));

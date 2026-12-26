@@ -7,6 +7,34 @@ pub(super) fn opens_new_topics(package: &Package) -> bool {
     dtnext_rules_core::gamedata::feature_flag(package, "IsSandboxPermFuncEnabled") != Some(false)
 }
 
+pub(super) trait ConfigValue {
+    fn config_i64(&self, key: &str) -> Result<i64>;
+    fn config_count(&self, key: &str) -> Result<i64> {
+        let value = self.config_i64(key)?;
+        anyhow::ensure!(value >= 0, "生息演算配置 {key} 不能为负数");
+        Ok(value)
+    }
+    fn config_positive(&self, key: &str) -> Result<i64> {
+        let value = self.config_i64(key)?;
+        anyhow::ensure!(value > 0, "生息演算配置 {key} 必须为正数");
+        Ok(value)
+    }
+}
+
+impl ConfigValue for Value {
+    fn config_i64(&self, key: &str) -> Result<i64> {
+        self.get(key)
+            .and_then(Value::as_i64)
+            .with_context(|| format!("生息演算配置 {key} 缺失或不是整数"))
+    }
+}
+
+pub(super) struct Technology<'a> {
+    pub cost: i64,
+    pub base_level: i64,
+    pub prerequisite: Option<&'a str>,
+}
+
 pub(super) struct Context<'a, Mode = ()> {
     pub player: &'a mut PlayerState,
     pub package: &'a Package,
@@ -23,6 +51,27 @@ pub(super) struct Context<'a, Mode = ()> {
 }
 
 impl<Mode> Context<'_, Mode> {
+    pub(super) fn technology(&self, id: &str) -> Result<Technology<'_>> {
+        let row = self.data["developmentData"]
+            .get(id)
+            .filter(|row| row["techId"] == id)
+            .with_context(|| format!("生息演算科技节点 {id} 缺失或索引不符"))?;
+        let prerequisite = match &row["frontNodeId"] {
+            Value::Null => None,
+            Value::String(front) => (!front.is_empty()).then_some(front.as_str()),
+            _ => anyhow::bail!("生息演算科技节点 {id} 的前置节点无效"),
+        };
+        Ok(Technology {
+            cost: row.config_count("tokenCost")?,
+            base_level: row.config_count("limitBaseLevel")?,
+            prerequisite,
+        })
+    }
+
+    pub(super) fn technology_cost<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Result<i64> {
+        ids.map(|id| self.technology(id).map(|node| node.cost)).sum()
+    }
+
     pub fn battle_id(&self, sequence: u64, stage_id: &str) -> String {
         let hi = crate::tower::tower_seed(self.uid, sequence, self.now, stage_id);
         let lo = crate::tower::tower_seed(self.uid, sequence, self.now, self.topic);

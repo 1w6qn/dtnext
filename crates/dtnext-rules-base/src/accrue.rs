@@ -387,7 +387,7 @@ pub fn accrue_building_outputs_to(
                 load_building_constants(package).as_ref(),
                 &crate::manufacture::load_manufact_formulas(package),
                 crate::trading::load_trading_constants(package).as_ref(),
-                crate::clue::load_clue_constants(package).ok().as_ref(),
+                Some(&crate::clue::load_clue_constants(package)?),
                 ts,
             )
             .map_err(|error| crate::RuleError::internal(error.to_string()))?;

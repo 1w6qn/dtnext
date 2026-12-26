@@ -22,9 +22,8 @@ pub fn detail<'a>(pkg: &'a Package, char_id: &str) -> Option<Record<'a>> {
 pub fn reaches(character: &Value, row: &Record<'_>) -> bool {
     let phase = character["evolvePhase"].i64_or_zero();
     let level = character["level"].as_i64().unwrap_or(1);
-    let min_phase = row.i64_or_zero("UnlockEvolvePhase");
-    let min_level = row.i64("UnlockLevel").unwrap_or(1);
-    phase >= min_phase && level >= min_level
+    row.enum_value("UnlockEvolvePhase").is_some_and(|min| phase >= min)
+        && row.i64("UnlockLevel").is_some_and(|min| level >= min)
 }
 
 pub fn confirmed(pkg: &Package, nodes: &Value, row: &Record<'_>) -> bool {
@@ -49,7 +48,7 @@ pub fn front_satisfied(
         if confirmed(pkg, nodes, &previous) {
             return true;
         }
-        if !previous.bool("IfAutoUnlock").unwrap_or(false) || !reaches(character, &previous) {
+        if previous.bool("IfAutoUnlock") != Some(true) || !reaches(character, &previous) {
             return false;
         }
         next = previous;

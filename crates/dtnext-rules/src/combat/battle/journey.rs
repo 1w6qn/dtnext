@@ -16,7 +16,7 @@ mod materials {
         let mut map = BTreeMap::<String,BTreeSet<(i64,String)>>::new();
         for (key,row) in package.indexed_records(STAGE_TABLE,STAGES_CONTAINER) {
             let Ok(id) = std::str::from_utf8(key) else { continue };
-            let ap = row.i64_or_zero("ApCost");
+            let Some(ap) = row.i64("ApCost") else { continue };
             if row.bool("IsStoryOnly") == Some(true) || ap <= 0 {continue}
             let zone = row.str("ZoneId").unwrap_or("");
             let kind = row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
@@ -334,7 +334,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     }).collect();
     view["prerequisites"] = json!(missing);
     view["rank"] = json!(rank);
-    view["requirements"] = json!(super::stage_start_cond(package, id)
+    view["requirements"] = json!(super::stage_start_cond(package, id).ok().flatten()
         .filter(|cond| !(cond.is_not_pass && rank >= 2)).map(|cond| cond.require_chars));
     let ap = dtnext_rules_core::item::current_ap(state, Some(package), now);
     view["ap"] = json!(ap);

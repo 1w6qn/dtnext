@@ -114,7 +114,7 @@ pub(super) fn hunt_entries<'a>(package: &'a Package, id: &str) -> Option<BTreeMa
 
 fn read_hunt_entries(row: Record<'_>) -> Option<BTreeMap<&str, &str>> {
     dictionary(row, "HuntDatabaseDict", |entry| {
-        Some(entry.table("Value")?.str("SecretTaskItemId").unwrap_or_default())
+        entry.table("Value")?.str("SecretTaskItemId")
     })
 }
 
@@ -139,7 +139,7 @@ fn read_activity<'a>(
     })?;
     let boxes = read_boxes(package, row)?;
     let stage_drops = dictionary(row, "MeldingDropDict", |entry| entry.table("Value"))?;
-    let meal_day_limit = constants.i64_or_zero("MealDayTimesLimit");
+    let meal_day_limit = constants.i64("MealDayTimesLimit")?;
     if tools.is_empty()
         || (meal_day_limit > 0 && meals.is_empty())
         || melding_prices.is_empty()
@@ -150,7 +150,7 @@ fn read_activity<'a>(
     }
     let cannot_use_tools = dtnext_data::record::strings(constants.list("StageCanNotUseToTool")).collect();
     let hunt_entries = read_hunt_entries(row)?;
-    let hunt_reward = match constants.i64_or_zero("HunterGuideRewardItemCount")
+    let hunt_reward = match constants.i64("HunterGuideRewardItemCount")?
     {
         0 => None,
         count if count > 0 => Some(RewardBundle::new(
@@ -200,7 +200,7 @@ fn read_tool<'a>(package: &'a Package, row: Record<'a>) -> Option<Tool<'a>> {
 }
 
 fn read_meal(package: &Package, row: Record<'_>) -> Option<Meal> {
-    let reward = RewardBundle::from_record(package, row.table("MealRewardItemInfo")?);
+    let reward = RewardBundle::from_record(package, row.table("MealRewardItemInfo")?).ok()?;
     if reward.id.is_empty() || reward.count <= 0 || reward.item_type != "ACTIVITY_ITEM" {
         return None;
     }
@@ -243,7 +243,7 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         "UNLIMITED" => false,
         _ => return None,
     };
-    let total_count = row.i64_or_zero("TotalCount");
+    let total_count = row.i64("TotalCount")?;
     if row.str("GachaBoxId") != Some(box_id) || total_count < 0 || (limited && total_count == 0) {
         return None;
     }
@@ -257,7 +257,7 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         ),
         total_count,
         limited,
-        weight: row.i64_or_zero("Weight"),
+        weight: row.i64("Weight")?,
     })
 }
 

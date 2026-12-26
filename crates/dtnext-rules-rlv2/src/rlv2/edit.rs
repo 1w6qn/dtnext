@@ -44,8 +44,7 @@ fn command_level(pkg: &Package, theme: &str, old: &Value, property: &mut Value) 
         !(1..=cap).contains(&target) || !(0..=i32::MAX as i64).contains(&exp),
         "指挥等级或经验超出范围",
     )?;
-    let rows = battle::player_level_table(&common::theme_detail(pkg, theme)?);
-    RuleError::reject_if(rows.is_empty(), "缺少当前主题的指挥等级表")?;
+    let rows = battle::player_level_table(&common::theme_detail(pkg, theme)?)?;
     let (level, remaining) = battle::advance_levels(&rows, target, cap, exp, |_| {});
     property["level"] = json!(level);
     property["exp"] = json!(remaining);
@@ -108,7 +107,7 @@ pub fn normalize(state: &mut PlayerState, pkg: &Package, old: &Value, current: &
             }
             "/chaos/value" => {
                 current["module"]["chaos"]["value"] = json!(initial);
-                rogue_3_chaos::change(current, pkg, value.saturating_sub(initial));
+                rogue_3_chaos::change(current, pkg, value.saturating_sub(initial))?;
                 RuleError::reject_if(current["module"]["chaos"]["value"] != value, "无法计算当前难度的坍缩值")?;
             }
             "/fragment/limitWeight" => rogue_4_mechanics::limit_bonus(current, 0),

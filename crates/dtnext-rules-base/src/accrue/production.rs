@@ -69,7 +69,7 @@ pub(super) mod elapsed {
                 } else {
                     now
                 };
-                next_skill_boundary(state, cursor, Some(package))
+                next_skill_boundary(state, cursor, Some(package))?
                     .map_or(stop, |boundary| boundary.min(stop))
                     .min(now)
                     .min(trading.and_then(|cfg| next_order_completion(state, cfg, cursor)).unwrap_or(now))
@@ -261,9 +261,11 @@ pub(super) mod elapsed {
         state: &mut PlayerState,
         cursor: i64,
         package: Option<&Package>,
-    ) -> Option<i64> {
-        let mut next =
-            package.and_then(|package| crate::recycle::next_boundary(state, package, cursor));
+    ) -> RuleResult<Option<i64>> {
+        let mut next = match package {
+            Some(package) => crate::recycle::next_boundary(state, package, cursor)?,
+            None => None,
+        };
         let mut include = |at: i64| {
             if at > cursor {
                 next = Some(next.map_or(at, |prev: i64| prev.min(at)));
@@ -384,7 +386,7 @@ pub(super) mod elapsed {
                 }
             }
         }
-        next
+        Ok(next)
     }
 
     pub(crate) fn project_labor_speed(state: &mut PlayerState) -> RuleResult {
