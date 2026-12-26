@@ -1,0 +1,119 @@
+use super::*;
+
+impl Console {
+    pub(super) fn mail_entry(
+        &self,
+        i: usize,
+        entry: &Value,
+        can_manage: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.theme.palette();
+        let id = entry["id"].as_i64();
+        let (state, color) = if entry["expired"] == true {
+            ("已过期", p.muted)
+        } else if entry["received"] == true {
+            ("已领取", p.good)
+        } else {
+            ("未领取", p.accent)
+        };
+        let title = string(&entry["subject"]).to_owned();
+        let mut line = col()
+            .gap(px(8.))
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(p.border.opacity(0.35))
+            .child(click(
+                ("letter", i),
+                row()
+                    .gap(px(8.))
+                    .child(bold(title.clone(), 15., p.text).truncate().flex_1())
+                    .child(label(date(&entry["createdAt"]), 13., p.muted))
+                    .child(label(state, 14., color)),
+                cx,
+                move |a, _, _| {
+                    a.players.expanded = if a.players.expanded == id { None } else { id };
+                },
+            ));
+        if let Some(id) = id
+            && self.players.expanded == Some(id)
+        {
+            let mut meta = format!("#{id}　{}", string(&entry["from"]));
+            if entry["expiresAt"].as_i64().is_some_and(|n| n > 0) {
+                meta.push_str(&format!("　截止 {}", date(&entry["expiresAt"])));
+            }
+            line = line.child(label(meta, 13., p.muted)).child(code_block(
+                format!(
+                    "{}\n附件　{}",
+                    string(&entry["content"]),
+                    attachments(entry)
+                ),
+                p,
+            ));
+            if !self.readonly() && can_manage {
+                line = line.child(self.mail_actions(i, id, entry, title, cx));
+            }
+        }
+        line
+    }
+
+    fn mail_actions(
+        &self,
+        i: usize,
+        id: i64,
+        entry: &Value,
+        title: String,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.theme.palette();
+        let mut actions = row().gap(px(8.));
+        if entry["editable"] == true {
+            let entry = entry.clone();
+            actions = actions.child(command(
+                ("edit-mail", i),
+                "edit",
+                "编辑",
+                false,
+                p,
+                cx,
+                move |a, w, c| a.players.draft = Some(Draft::new(&entry, w, c)),
+            ));
+        }
+        if entry["revocable"] == true {
+            actions = actions.child(command(
+                ("revoke-mail", i),
+                "",
+                "撤回",
+                false,
+                p,
+                cx,
+                move |a, _, _| a.confirm_mail_revoke(id, &title),
+            ));
+        }
+        actions
+    }
+
+    fn confirm_mail_revoke(&mut self, id: i64, title: &str) {
+        let route = self.players.route("mails/revoke");
+        self.confirm(
+            format!("撤回邮件 #{id}"),
+            format!("{title}\n撤回后附件不会发放。"),
+            "确认撤回",
+            move |a, w, c| {
+                a.run(
+                    "正在撤回邮件",
+                    move |s| s.post(&route, &json!({"id":id})),
+                    move |a, _, w, c| {
+                        if a.players.draft.as_ref().and_then(|d| d.id) == Some(id) {
+                            a.players.draft = None;
+                        }
+                        a.player_tab(Tab::Mail(0), w, c);
+                        a.notice("邮件已撤回", false, c)
+                    },
+                    w,
+                    c,
+                )
+            },
+        )
+    }
+}
