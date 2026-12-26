@@ -44,7 +44,10 @@ pub(super) enum Dialog {
     PluginSummary,
     ClientInfo,
     Bridge(bool),
-    Stop(Service, bool, Option<String>),
+    Stop {
+        service: Service,
+        restart_with: Option<String>,
+    },
     Update(String, Value),
 }
 
@@ -224,10 +227,10 @@ impl Desktop {
                 a.appearance(Appearance::default(), c);
             },
         );
-        let start = PAGES[self.prefs.start as usize].2;
+        let start = self.prefs.start.title();
         col()
             .flex_shrink_0()
-            .child(heading("设置", p).child(reset))
+            .child(heading(Page::Settings.title(), p).child(reset))
             .child(section("外观主题", p).h(px(46.)).pt_0())
             .child(panel(p).child(previews))
             .child(section("启动与窗口", p))
@@ -351,10 +354,7 @@ impl Desktop {
                     },
                     move |app, info, w, c| {
                         app.client = info;
-                        if plugins
-                            && app.client["bridgeStatus"] == "registered"
-                            && app.client["pluginToolIssue"].is_null()
-                        {
+                        if plugins && app.components().can_edit_plugins() {
                             app.plugins(None, w, c);
                         } else {
                             app.dialog = Some(Dialog::ClientInfo);
@@ -379,39 +379,28 @@ impl Desktop {
                     c,
                 );
             }
-            Some(Dialog::Stop(s, restart, target)) => {
-                let s = s.clone();
-                let restart = *restart;
-                let target = target.clone();
+            Some(Dialog::Stop {
+                service,
+                restart_with,
+            }) => {
+                let service = service.clone();
+                let restart_with = restart_with.clone();
                 self.dialog = None;
                 self.run(
-                    if restart {
+                    if restart_with.is_some() {
                         "正在重启服务…"
                     } else {
                         "正在保存并停止服务…"
                     },
                     move |repo| {
-                        if restart {
-                            let lib = library::load(repo)?;
-                            let target = target.as_deref().unwrap_or(&s.release);
-                            let effective = lib
-                                .effective_release(target)
-                                .context("确认的资源已经不可用，请刷新")?;
-                            ensure!(target == effective.id, "此资源已有修复版，请刷新后选择");
-                            let restarted = s.restart(repo, &lib, target)?;
-                            Ok((Some(restarted), Some(lib)))
+                        if let Some(target) = restart_with {
+                            service.restart(repo, &target).map(Some)
                         } else {
-                            s.stop()?;
-                            Ok((None, None))
+                            service.stop()?;
+                            Ok(None)
                         }
                     },
-                    |a, (service, lib), _, c| {
-                        if let Some(lib) = lib {
-                            a.library = lib;
-                        }
-                        a.switch_service(service);
-                        a.refresh_service(c);
-                    },
+                    |a, running, _, c| a.service_changed(running, c),
                     w,
                     c,
                 );
@@ -471,7 +460,10 @@ impl Desktop {
 
                 Modal::new("客户端桥", body).submit(if *update { "更新" } else { "安装" })
             }
-            Dialog::Stop(s, restart, target) => self.stop_dialog(s, *restart, target.as_deref()),
+            Dialog::Stop {
+                service,
+                restart_with,
+            } => self.stop_dialog(service, restart_with.as_deref()),
             Dialog::Update(_, info) => {
                 let body = dialog_body()
                     .child(format!("{}  →  {}", info["oldVersion"], info["newVersion"]))

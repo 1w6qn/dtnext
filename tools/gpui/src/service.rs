@@ -14,12 +14,15 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{backend, job, library::Library, native::os, path_text};
+use crate::{backend, job, library::Release, native::os, path_text};
 
 pub use discovery::discover;
 pub use import::import_channel;
 pub(crate) use import::import_new_slot;
-pub use startup::start;
+pub(crate) use startup::{GameClient, Running, StartRequest};
+
+pub(crate) const DEFAULT_GAME_PORT: u16 = 8080;
+pub(crate) const DEFAULT_MANAGE_PORT: u16 = 8081;
 
 #[derive(Clone, Debug)]
 pub struct Service {
@@ -100,12 +103,7 @@ impl Service {
         }
     }
 
-    pub fn launch(&self, repo: &Path, library: &Library, game_dir: &str) -> Result<()> {
-        let release = library
-            .releases
-            .iter()
-            .find(|r| r.id == self.release)
-            .context("当前实例的资源版本不在资源库中")?;
+    fn launch(&self, repo: &Path, release: &Release, game_dir: &str) -> Result<()> {
         self.request(
             repo,
             "client-action",

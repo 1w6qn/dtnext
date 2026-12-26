@@ -33,7 +33,8 @@ impl Desktop {
     pub(super) fn start_page_picker(&self, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let mut body = dialog_body();
-        for (page, _, name) in PAGES {
+        for &(page, _) in Page::MENU {
+            let name = page.title();
             body = body.child(click(
                 name,
                 option(name.into(), self.prefs.start == page, p),

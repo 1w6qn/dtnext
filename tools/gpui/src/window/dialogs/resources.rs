@@ -113,17 +113,16 @@ impl Desktop {
         Modal::new("版本详情", body).submit("校验资源")
     }
 
-    pub(super) fn stop_dialog(&self, s: &Service, restart: bool, target: Option<&str>) -> Modal {
+    pub(super) fn stop_dialog(&self, s: &Service, restart_with: Option<&str>) -> Modal {
         let body = dialog_body().child(format!(
             "将断开本地服务 127.0.0.1:{} 的连接并保存进度。",
             s.game
         ));
 
         let title = "确认操作";
-        if !restart {
+        let Some(target) = restart_with else {
             return Modal::new(title, body).submit("停止服务");
-        }
-        let target = target.unwrap_or(&s.release);
+        };
         if target == s.release {
             return Modal::new(title, body.child("保持当前资源，不切换其他版本。"))
                 .submit("重启服务");

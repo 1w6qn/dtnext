@@ -13,23 +13,16 @@ impl Desktop {
                 body = body.child(text.to_owned());
             }
         }
-        let artifact = &self.client["bridgeArtifact"];
-        body = body.child(if artifact["bridgeReady"] != true {
-            "未找到用于比对的本地 DLL，无法检查更新。"
-        } else if self.client["bridgeStatus"] == "clean" {
-            if artifact["proxyReady"] == true {
-                "本地安装文件已就绪。"
-            } else {
-                "安装文件缺少代理加载器。"
-            }
-        } else if self.client["bridgeStatus"] != "registered" {
-            "请先核对现有安装，再检查更新。"
-        } else if artifact["updateAvailable"] == true {
-            "本地构建与已安装的 DLL 不同，尚未替换。"
-        } else {
-            "已安装的 DLL 与本地构建一致。"
+        let components = self.components();
+        body = body.child(match components.files {
+            BridgeFiles::Missing => "未找到用于比对的本地 DLL，无法检查更新。",
+            BridgeFiles::MissingProxy => "安装文件缺少代理加载器。",
+            BridgeFiles::Installable => "本地安装文件已就绪。",
+            BridgeFiles::Unverified => "请先核对现有安装，再检查更新。",
+            BridgeFiles::UpdateAvailable => "本地构建与已安装的 DLL 不同，尚未替换。",
+            BridgeFiles::Current => "已安装的 DLL 与本地构建一致。",
         });
-        if self.client["pluginToolIssue"].is_null() {
+        if components.plugin_issue.is_none() {
             body = body.child("插件配置工具可用。");
         }
 
@@ -118,14 +111,15 @@ impl Desktop {
         submit: &mut Option<&'static str>,
     ) -> Div {
         let p = self.theme.palette();
-        let artifact = &self.client["bridgeArtifact"];
-        let issue = self.client["pluginToolIssue"].as_str();
-        if let Some(message) = issue {
+        let components = self.components();
+        if let Some(message) = components.plugin_issue {
             content = content.child(div().text_color(p.warning).child(message.to_owned()));
         }
-        if issue.is_some()
-            || artifact["bridgeReady"] != true
-            || (self.client["bridgeStatus"] == "clean" && artifact["proxyReady"] != true)
+        if components.plugin_issue.is_some()
+            || matches!(
+                components.files,
+                BridgeFiles::Missing | BridgeFiles::MissingProxy
+            )
         {
             if self.client["canBuildBridge"] == true {
                 content = content.child(

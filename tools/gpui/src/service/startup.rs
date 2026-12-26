@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::Service;
+use super::{DEFAULT_GAME_PORT, DEFAULT_MANAGE_PORT, Service, discover};
 use crate::{
     backend,
     library::{self, Library, Slot},
@@ -32,41 +32,121 @@ struct Launch<'a> {
     mode: Mode<'a>,
 }
 
-pub fn start(repo: &Path, library: &Library, game: u16, manage: u16) -> Result<Service> {
-    let slot = library.selected_slot.as_deref().context("请先选择存档")?;
-    let release = library
-        .selected_release
-        .as_deref()
-        .context("请先选择资源版本")?;
-    Launch {
-        slot,
-        release,
-        game,
-        manage,
-        mode: Mode::Play,
+pub(crate) struct GameClient {
+    pub dir: String,
+    pub version: Option<String>,
+}
+
+pub(crate) struct StartRequest {
+    pub slot: Option<String>,
+    pub release: Option<String>,
+    pub previous_pid: Option<u32>,
+    pub client: Option<GameClient>,
+}
+
+pub(crate) struct Running {
+    pub service: Service,
+    pub library: Library,
+}
+
+impl StartRequest {
+    pub fn start(self, repo: &Path) -> Result<(Running, Result<()>)> {
+        // 窗口打开后，其他工具仍可能更改本地库的选择。
+        let library = library::load(repo)?;
+        let slot = library.selected_slot.as_deref().context("请先选择存档")?;
+        let selected = library
+            .selected_release
+            .as_deref()
+            .context("请选择可用资源（同版本多份未确认时不会任意选取）")?;
+        ensure!(
+            self.slot.as_deref().is_none_or(|old| old == slot),
+            "存档选择已变化，请刷新后再启动"
+        );
+        ensure!(
+            self.release.as_deref().is_none_or(|old| {
+                library
+                    .effective_release(old)
+                    .is_some_and(|r| r.id == selected)
+            }),
+            "资源选择已变化，请刷新后再启动"
+        );
+        let release = library
+            .effective_release(selected)
+            .context("已选资源已失效")?;
+        if let Some(client) = &self.client {
+            ensure!(
+                client.version.as_deref() == Some(release.client.as_str()),
+                "请选择与当前客户端版本匹配的资源"
+            );
+        }
+        let instances = discover(repo)?;
+        let existing = instances
+            .iter()
+            .find(|s| Some(s.pid) == self.previous_pid)
+            .or_else(|| {
+                instances.iter().find(|s| {
+                    s.slot == slot || s.game == DEFAULT_GAME_PORT || s.manage == DEFAULT_MANAGE_PORT
+                })
+            });
+        let service = if let Some(s) = existing {
+            ensure!(
+                s.slot == slot && s.release == selected,
+                "运行中的服务使用其他存档或资源，请使用服务页「应用所选资源并重启」或停止原实例"
+            );
+            s.clone()
+        } else {
+            Launch {
+                slot,
+                release: selected,
+                game: DEFAULT_GAME_PORT,
+                manage: DEFAULT_MANAGE_PORT,
+                mode: Mode::Play,
+            }
+            .start(repo, &library)?
+        };
+        let game = self
+            .client
+            .map_or(Ok(()), |client| service.launch(repo, release, &client.dir));
+        Ok((Running { service, library }, game))
     }
-    .start(repo, library)
 }
 
 impl Service {
-    pub fn restart(&self, repo: &Path, library: &Library, target: &str) -> Result<Service> {
+    pub(crate) fn restart_target(&self, library: &Library) -> String {
+        library
+            .effective_release(&self.release)
+            .map_or_else(|| self.release.clone(), |r| r.id.clone())
+    }
+
+    pub(crate) fn selected_restart_target<'a>(&self, library: &'a Library) -> Option<&'a str> {
+        library
+            .selected_release
+            .as_deref()
+            .filter(|id| *id != self.release && Some(&self.slot) == library.selected_slot.as_ref())
+    }
+
+    pub(crate) fn restart(&self, repo: &Path, target: &str) -> Result<Running> {
+        let library = library::load(repo)?;
+        let effective = library
+            .effective_release(target)
+            .context("确认的资源已经不可用，请刷新")?;
+        ensure!(target == effective.id, "此资源已有修复版，请刷新后选择");
         let current = library
             .effective_release(&self.release)
             .context("运行中的资源不在当前库中")?;
         ensure!(
-            target == current.id
-                || (Some(&self.slot) == library.selected_slot.as_ref()
-                    && Some(target) == library.selected_release.as_deref()),
+            target == current.id || self.selected_restart_target(&library) == Some(target),
             "资源或存档选择已经变化，请刷新后重新确认"
         );
-        Launch {
+        let service = Launch {
             slot: &self.slot,
             release: target,
             game: self.game,
             manage: self.manage,
             mode: Mode::Restart(self),
         }
-        .start(repo, library)
+        .start(repo, &library)?;
+        Ok(Running { service, library })
     }
 }
 

@@ -79,7 +79,9 @@ impl Desktop {
         } else {
             format!(
                 "127.0.0.1:{}",
-                self.service.as_ref().map_or(8080, |s| s.game)
+                self.service
+                    .as_ref()
+                    .map_or(service::DEFAULT_GAME_PORT, |s| s.game)
             )
         };
         let slot = self
@@ -141,8 +143,8 @@ impl Desktop {
         ));
         let mut config = panel(p);
         for (i, (key, text, value, page)) in [
-            ("monitor", "客户端", client, Page::Client),
-            ("box", "资源版本", version.to_owned(), Page::Resources),
+            ("monitor", Page::Client.title(), client, Page::Client),
+            ("box", Page::Resources.title(), version, Page::Resources),
             ("server", "服务地址", addr, Page::Server),
         ]
         .into_iter()
@@ -172,7 +174,7 @@ impl Desktop {
         col()
             .flex_shrink_0()
             .child(
-                heading("启动台", p).child(row().gap(px(12.)).child(info).child(click(
+                heading(Page::Home.title(), p).child(row().gap(px(12.)).child(info).child(click(
                     "refresh",
                     ghost("refresh", "", p.text),
                     cx,
@@ -298,7 +300,7 @@ impl Desktop {
         col()
             .flex_shrink_0()
             .child(
-                heading("资源版本", p).child(
+                heading(Page::Resources.title(), p).child(
                     row()
                         .gap(px(10.))
                         .child(click(
@@ -506,7 +508,7 @@ impl Desktop {
         col()
             .flex_shrink_0()
             .child(
-                heading("存档管理", p)
+                heading(Page::Saves.title(), p)
                     .child(click(
                         "official-login-import",
                         secondary("upload", "官服账号导入", p),
@@ -577,13 +579,9 @@ impl Desktop {
             "尚未指定目录"
         }
         .to_owned();
-        let bridge = info["bridgeStatus"].as_str();
-        let installed = bridge == Some("registered");
-        let artifact = &info["bridgeArtifact"];
-        let install = bridge == Some("clean")
-            && artifact["bridgeReady"] == true
-            && artifact["proxyReady"] == true;
-        let update = installed && artifact["updateAvailable"] == true;
+        let components = self.components();
+        let install = matches!(components.files, BridgeFiles::Installable);
+        let update = matches!(components.files, BridgeFiles::UpdateAvailable);
         let mut plugins = info["configuredPlugins"]
             .as_array()
             .map(|v| {
@@ -593,7 +591,7 @@ impl Desktop {
                 )
             })
             .unwrap_or_else(|| "未读取插件配置".into());
-        if info["pluginToolIssue"].is_string() {
+        if components.plugin_issue.is_some() {
             plugins.push_str(" · 仅查看配置");
         }
         let buttons = row()
@@ -626,7 +624,7 @@ impl Desktop {
                         row()
                             .gap(px(16.))
                             .child(bold("客户端桥", 20., p.text))
-                            .when(installed, |d| d.child(status("已安装", p.good))),
+                            .when(components.installed, |d| d.child(status("已安装", p.good))),
                     )
                     .child(
                         label(
@@ -682,7 +680,7 @@ impl Desktop {
         }
         col()
             .flex_shrink_0()
-            .child(heading("客户端", p).child(click(
+            .child(heading(Page::Client.title(), p).child(click(
                 "inspect",
                 primary("refresh", "重新检测", p),
                 cx,
@@ -723,12 +721,13 @@ impl Desktop {
                         .child(icon("right", 23., p.text)),
                     cx,
                     |a, w, c| {
-                        if a.client["pluginToolIssue"].is_string() {
+                        let components = a.components();
+                        if components.plugin_issue.is_some() {
                             a.dialog = Some(Dialog::PluginSummary);
-                        } else if a.client["bridgeStatus"] != "registered" {
-                            a.notice("请先选择游戏目录并核对客户端桥安装状态", true, c);
-                        } else {
+                        } else if components.can_edit_plugins() {
                             a.plugins(None, w, c);
+                        } else {
+                            a.notice("请先选择游戏目录并核对客户端桥安装状态", true, c);
                         }
                     },
                 )),
@@ -738,7 +737,7 @@ impl Desktop {
     pub(super) fn server_page(&self, compact: bool, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let s = self.service.as_ref();
-        let mut head = heading("服务端", p);
+        let mut head = heading(Page::Server.title(), p);
         let mut hero = banner(&self.art.server, 190., compact);
         let mut actions = row().absolute().bottom(px(13.)).right(px(14.)).gap(px(10.));
         if let Some(s) = s {
@@ -770,22 +769,15 @@ impl Desktop {
                             .border_color(white().opacity(0.45)),
                         cx,
                         move |a, _, _| {
-                            let target = restart
-                                .then(|| {
-                                    a.library
-                                        .effective_release(&service.release)
-                                        .map(|r| r.id.clone())
-                                })
-                                .flatten();
-                            a.dialog = Some(Dialog::Stop(service.clone(), restart, target));
+                            a.dialog = Some(Dialog::Stop {
+                                restart_with: restart.then(|| service.restart_target(&a.library)),
+                                service: service.clone(),
+                            });
                         },
                     ));
                 }
-                if let Some(target) = self.library.selected_release.as_ref().filter(|id| {
-                    id.as_str() != s.release.as_str()
-                        && Some(&s.slot) == self.library.selected_slot.as_ref()
-                }) {
-                    let target = target.clone();
+                if let Some(target) = s.selected_restart_target(&self.library) {
+                    let target = target.to_owned();
                     let service = s.clone();
                     actions = actions.child(click(
                         "apply-selected-release",
@@ -797,8 +789,10 @@ impl Desktop {
                         ),
                         cx,
                         move |a, _, _| {
-                            a.dialog =
-                                Some(Dialog::Stop(service.clone(), true, Some(target.clone())))
+                            a.dialog = Some(Dialog::Stop {
+                                service: service.clone(),
+                                restart_with: Some(target.clone()),
+                            })
                         },
                     ));
                 }
@@ -828,8 +822,18 @@ impl Desktop {
         }
         let mut connections = panel(p);
         for (key, name, port, border) in [
-            ("globe", "游戏地址", s.map_or(8080, |s| s.game), false),
-            ("shield", "管理地址", s.map_or(8081, |s| s.manage), true),
+            (
+                "globe",
+                "游戏地址",
+                s.map_or(service::DEFAULT_GAME_PORT, |s| s.game),
+                false,
+            ),
+            (
+                "shield",
+                "管理地址",
+                s.map_or(service::DEFAULT_MANAGE_PORT, |s| s.manage),
+                true,
+            ),
         ] {
             let addr = format!("127.0.0.1:{port}");
             connections = connections.child(click(
@@ -889,7 +893,7 @@ impl Desktop {
                     ))
                     .child(click(
                         "server-res",
-                        line("layers", "资源版本", true, p).child(detail(
+                        line("layers", Page::Resources.title(), true, p).child(detail(
                             release
                                 .map(|v| resource_date(&v.version))
                                 .unwrap_or_else(|| "未选择".into()),

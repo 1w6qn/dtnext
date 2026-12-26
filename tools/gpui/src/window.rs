@@ -71,16 +71,31 @@ enum Page {
     Settings,
 }
 
-const PAGES: [(Page, &str, &str); 8] = [
-    (Page::Home, "home", "启动台"),
-    (Page::Resources, "layers", "资源版本"),
-    (Page::Saves, "archive", "存档管理"),
-    (Page::Client, "monitor", "客户端"),
-    (Page::Server, "server", "服务端"),
-    (Page::OfficialObservation, "requests", "官服抓包"),
-    (Page::Logs, "terminal", "运行日志"),
-    (Page::Settings, "settings", "设置"),
-];
+impl Page {
+    const MENU: &[(Self, &'static str)] = &[
+        (Self::Home, "home"),
+        (Self::Resources, "layers"),
+        (Self::Saves, "archive"),
+        (Self::Client, "monitor"),
+        (Self::Server, "server"),
+        (Self::OfficialObservation, "requests"),
+        (Self::Logs, "terminal"),
+        (Self::Settings, "settings"),
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Home => "启动台",
+            Self::Resources => "资源版本",
+            Self::Saves => "存档管理",
+            Self::Client => "客户端",
+            Self::Server => "服务端",
+            Self::Logs => "运行日志",
+            Self::OfficialObservation => "官服抓包",
+            Self::Settings => "设置",
+        }
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -88,6 +103,28 @@ struct Preferences {
     start: Page,
     minimize: bool,
     custom: CustomColors,
+}
+
+#[derive(Clone, Copy)]
+enum BridgeFiles {
+    Missing,
+    MissingProxy,
+    Installable,
+    Unverified,
+    UpdateAvailable,
+    Current,
+}
+
+struct ClientComponents<'a> {
+    installed: bool,
+    files: BridgeFiles,
+    plugin_issue: Option<&'a str>,
+}
+
+impl ClientComponents<'_> {
+    fn can_edit_plugins(&self) -> bool {
+        self.installed && self.plugin_issue.is_none()
+    }
 }
 
 enum BackupView {
@@ -120,6 +157,31 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn components(&self) -> ClientComponents<'_> {
+        let installed = self.client["bridgeStatus"] == "registered";
+        let artifact = &self.client["bridgeArtifact"];
+        let files = if artifact["bridgeReady"] != true {
+            BridgeFiles::Missing
+        } else if self.client["bridgeStatus"] == "clean" {
+            if artifact["proxyReady"] == true {
+                BridgeFiles::Installable
+            } else {
+                BridgeFiles::MissingProxy
+            }
+        } else if !installed {
+            BridgeFiles::Unverified
+        } else if artifact["updateAvailable"] == true {
+            BridgeFiles::UpdateAvailable
+        } else {
+            BridgeFiles::Current
+        };
+        ClientComponents {
+            installed,
+            files,
+            plugin_issue: self.client["pluginToolIssue"].as_str(),
+        }
+    }
+
     fn new(
         repo: PathBuf,
         theme: Appearance,
@@ -214,7 +276,8 @@ impl Desktop {
             .px(px(8.))
             .py(px(18.))
             .gap(px(3.));
-        for (page, key, title) in PAGES {
+        for &(page, key) in Page::MENU {
+            let title = page.title();
             if page == Page::Logs {
                 bar = bar.child(div().flex_1());
             }
