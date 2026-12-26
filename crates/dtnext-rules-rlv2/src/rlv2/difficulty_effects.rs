@@ -11,6 +11,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod shared;
+mod themes;
+
 /// Only package indexing is metadata. All effects use the same key/blackboard
 /// rows as owned collectibles, without adding an inventory instance.
 #[derive(Clone, Default)]
@@ -387,284 +390,25 @@ fn interpret_floor_reward(detail: &Record<'_>, theme: &str, text: &str, effects:
     }
 }
 
-// These tokens identify a mechanic, not a difficulty level. A later release can move,
-// remove or repeat a line without carrying the previous release's thresholds or values.
-fn interpret(pkg: &Package, theme: &str, t: &str, detail: &Record<'_>, e: &mut Effects) {
-    let name = t
-        .strip_prefix("获得收藏品【")
-        .and_then(|s| s.strip_suffix('】'))
-        .or_else(|| t.strip_suffix("全程保驾护航"));
-    if let Some(name) = name {
-        let mut ids = key_values(detail.list("Items"))
-            .filter(|(_, item)| item.str("Name") == Some(name))
-            .filter(|(id, _)| detail.dict_record("Relics", id).is_some());
-        if let Some((id, _)) = ids.next() {
-            if ids.next().is_none() {
-                e.rows
-                    .replace("opening", RelicBuff::label("init_mode_relic", "id", id));
-            }
-        }
+// Match mechanics by their wording because editions can move or repeat a rule at any grade.
+fn interpret(pkg: &Package, theme: &str, text: &str, detail: &Record<'_>, effects: &mut Effects) {
+    shared::opening_relic(detail, text, effects);
+    effects.read(text, "deploy", "可同时部署人数", "");
+    // The selected Init row already includes InitialHp and InitialMaxHp changes.
+    shared::recruit_cost(detail, text, effects);
+    if text.contains("登场后") && text.contains("秒内受到物理和法术伤害") {
+        effects.read(text, "spawn.duration", "登场后", "秒");
+        effects.read(text, "spawn.resist", "秒内受到物理和法术伤害", "%");
+        effects.read(text, "spawn.atk", "攻击力", "%");
     }
-    e.read(t, "deploy", "可同时部署人数", "");
-    // InitialHp/InitialMaxHp in the chosen Init row already include changes; do not apply them twice.
-    e.read(t, "hope.3up", "招募3星及以上干员时希望消耗", "");
-    e.read(t, "hope.4up", "招募4星及以上干员时希望消耗", "");
-    for prefix in ["招募5星干员的希望消耗", "招募五星干员希望消耗"] {
-        e.read(t, "hope.5", prefix, "");
-    }
-    for prefix in ["招募6星干员的希望消耗", "招募六星干员希望消耗"] {
-        e.read(t, "hope.6", prefix, "");
-    }
-    e.read(t, "hope.noninitial5", "非初始招募五星干员的希望", "");
-    e.read(t, "hope.noninitial6", "非初始招募六星干员的希望", "");
-    if let Some((target, tail)) = t
-        .strip_prefix("在【")
-        .and_then(|s| s.split_once("】及后续区域"))
-    {
-        let mut floors = key_values(detail.list("Zones"))
-            .filter(|(_, zone)| zone.str("Name") == Some(target))
-            .filter_map(|(id, _)| id.strip_prefix("zone_")?.parse::<i64>().ok());
-        if let Some(floor) = floors.next().filter(|_| floors.next().is_none()) {
-            if let Some(delta) = number_after(tail, "招募6星干员时希望消耗", "") {
-                e.add_recruit("TIER_6", Some(floor as f64), delta);
-            }
-        }
-    }
-    if t.contains("登场后") && t.contains("秒内受到物理和法术伤害") {
-        e.read(t, "spawn.duration", "登场后", "秒");
-        e.read(t, "spawn.resist", "秒内受到物理和法术伤害", "%");
-        e.read(t, "spawn.atk", "攻击力", "%");
-    }
-    interpret_floor_reward(detail, theme, t, e);
+    interpret_floor_reward(detail, theme, text, effects);
     match theme {
-        "rogue_1" => {
-            for (token, key) in [
-                ("初始随机获得一份剧作家手稿", "start.manuscript"),
-                ("初始改为随机获得一个负面效果收藏品", "start.negative"),
-                ("初始改为随机获得一个重铸的负面效果收藏品", "start.reforged"),
-                (
-                    "使探索走向不同结局的事件出现概率大幅提升",
-                    "ending.enhanced",
-                ),
-            ] {
-                if t.contains(token) {
-                    e.add(key, 1);
-                }
-            }
-            if t.contains("古堡中会上演猩红剧目") {
-                e.add("drama.scarlet", 1);
-            }
-            e.read(t, "elite.hp", "所有精英和领袖敌人的生命值", "%");
-            e.read(
-                t,
-                "emergency.atkHp",
-                "紧急作战和险路恶敌中，敌人的攻击力和生命",
-                "%",
-            );
-        }
-        "rogue_2" => {
-            e.read(t, "ep", "受到的元素损伤提高", "%");
-            e.read(t, "enemy.res", "所有敌人法术抗性", "");
-            e.read(t, "boss.atkDef", "所有领袖单位攻击力和防御力额外", "%");
-            e.read(t, "sanity", "初始灯火", "");
-            e.read(t, "enemy.move", "所有敌人的移动速度", "%");
-            e.read(t, "enemy.asp", "所有敌人的攻击速度", "");
-            e.read(t, "elite.hp", "所有精英和领袖单位生命值", "%");
-            e.read(
-                t,
-                "elite.atkDefHp",
-                "所有精英和领袖单位攻击力、防御力和生命值额外",
-                "%",
-            );
-            if let Some((floor, reward)) = t
-                .strip_prefix('第')
-                .and_then(|s| s.split_once("层初始随机获得"))
-            {
-                if let (Some(floor), Some(count)) =
-                    (ordinal(floor), number_after(reward, "", "个遭诅古物"))
-                {
-                    if detail
-                        .dict_record("Zones", &format!("zone_{floor}"))
-                        .is_some()
-                        && count > 0
-                    {
-                        let mut buff =
-                            RelicBuff::scalar("zone_into_random_relic", "count", count as f64);
-                        buff.entries
-                            .push(("zone".into(), None, Some(format!("zone_{floor}"))));
-                        buff.entries
-                            .push(("sub_type".into(), None, Some("CURSE".into())));
-                        e.rows.push("enterFloor", buff);
-                    }
-                }
-            }
-            if t.contains("组合排异反应将取代基础排异反应") {
-                e.add("mutation.combined", 1);
-            }
-        }
-        "rogue_3" => {
-            if let Some((floors, suffix)) = t
-                .strip_prefix("进入第")
-                .and_then(|s| s.split_once("层时抗干扰指数"))
-            {
-                if let (Some(levels), Some(value)) = (
-                    floors.split('、').map(ordinal).collect::<Option<Vec<_>>>(),
-                    number_after(suffix, "", ""),
-                ) {
-                    for floor in levels {
-                        let zone = format!("zone_{floor}");
-                        if detail.dict_record("Zones", &zone).is_none() {
-                            continue;
-                        }
-                        let mut buff = RelicBuff::scalar("zone_into_reward", "count", value as f64);
-                        buff.entries
-                            .push(("id".into(), None, Some("rogue_3_vision".into())));
-                        buff.entries.push(("zone".into(), None, Some(zone)));
-                        e.rows.push("enterFloor", buff);
-                    }
-                }
-            }
-            for (key, before, after) in [
-                ("chaos.imperfect", "非完美作战额外增加", "点坍缩值"),
-                ("chaos.increment", "进入新层增长的坍缩值递增", "点"),
-                ("elite.atk", "精英敌人的攻击力", "%"),
-                ("enemy.atk", "所有敌人的攻击力", "%"),
-                ("enemy.def", "所有敌人的防御力", "%"),
-                ("enemy.hp", "，生命值", "%"),
-                ("enemy.resist", "所有敌人受到的物理和法术伤害", "%"),
-                ("boss.resist", "领袖敌人受到的物理和法术伤害", "%"),
-                ("elite.resist", "精英和领袖敌人受到的物理和法术伤害", "%"),
-                ("chaos.deepen", "坍缩值", "以上时坍缩范式更容易加深"),
-            ] {
-                e.read(t, key, before, after);
-            }
-            // The two resistance subjects overlap lexically but are distinct selectors.
-            if t.contains("精英和领袖敌人受到") {
-                if let Some(n) = number_after(t, "领袖敌人受到的物理和法术伤害", "%")
-                {
-                    e.add("boss.resist", -n)
-                }
-            }
-            if let Some(n) = number_after(t, "所有敌人的攻击力、防御力、生命值", "%")
-            {
-                for key in ["enemy.atk", "enemy.def", "enemy.hp"] {
-                    e.add(key, n);
-                }
-            }
-        }
-        "rogue_4" => {
-            for (key, before, after) in [
-                ("spike.hp", "<年代之刺>与<饮泣之刺>的最大生命值", "%"),
-                ("route.verticalCost", "开通纵向通路消耗的构想", ""),
-                ("necrosis.received", "我方单位受到的凋亡损伤提升", "%"),
-                ("era.enemy.resist", "处于年代印痕中的敌人受到的物理与法术伤害降低", "%"),
-                ("elite.hp", "精英及领袖敌人的生命值", "%"),
-                ("elite.atk", "精英及领袖敌人的攻击力", "%"),
-                (
-                    "elite.resist",
-                    "精英及领袖敌人受到的物理与法术伤害降低",
-                    "%",
-                ),
-            ] {
-                e.read(t, key, before, after);
-            }
-            if t.contains("更容易进入年代") {
-                e.add("era.rateUp", 1);
-            }
-        }
-        "rogue_5" => {
-            for (key, before, after) in [
-                ("enemy.hp", "所有敌人的生命值", "%"),
-                ("talisman.hp", "便符的生命值", "%"),
-                ("enemy.resist", "所有敌人受到物理和法术伤害降低", "%"),
-                ("elite.defHp", "精英和领袖敌人防御力、生命值", "%"),
-                ("enemy.atk", "所有敌人的攻击力", "%"),
-                ("statue.hp", "<雕伥>的最大生命值", "%"),
-                ("boss.resist", "领袖敌人受到伤害降低", "%"),
-                ("chess.atkHp", "“瑕”的攻击力和生命值", "%"),
-                ("enemy.asp", "所有敌人攻击速度", ""),
-                ("boss.atk", "领袖敌人攻击力", "%"),
-            ] {
-                e.read(t, key, before, after);
-            }
-            for (key, phrase) in [
-                ("copper.extra", "初始钱盒加入更多大炎通宝"),
-                ("copper.replace", "初始钱盒中的大炎通宝替换为特殊厉钱"),
-                ("shop.ticketSurcharge", "刷新商店和重新投钱会消耗更多的票券"),
-                ("copper.redrawSurcharge", "重新投钱会消耗更多的票券"),
-                ("wrath.strong", "岁时的影响更加强大"),
-                ("sky.weak", "岁兽残识中的敌人极为虚弱"),
-                ("sky.more", "岁兽残识中的作战数量增加"),
-                ("boss.barrier", "切换晦明状态后获得更多的屏障"),
-                ("boss.cannon", "遭到“岁”拍击"),
-                ("boss.beast", "“后兽”生命值提升"),
-                ("boss.sword", "“敛傲”“愠怒”攻击力提升"),
-                ("boss.cards", "“醉生”“谋炎”效果增强"),
-                ("boss.dodge", "闪避所有非自身阻挡单位"),
-                ("copper.harm", "受符的干员对自身及周围单位造成伤害"),
-                ("copper.atk", "受符的干员攻击力降低"),
-                ("hidden.enemies", "部分战斗中出现额外的敌人"),
-            ] {
-                if t.contains(phrase) {
-                    e.add(key, 1);
-                }
-            }
-        }
-        "rogue_6" => {
-            if t.contains("失败时下次探索获得“特勤任务影像”") {
-                e.add("failure.support", 1);
-            }
-            if t.contains("失败后不再获得“特勤任务影像”") {
-                e.add("failure.supportStop", 1);
-            }
-            if let Some(delta) = number_after(t, "行商刷新价格", "") {
-                for row in detail.records("NodeTypeData") {
-                    let Some(name) = row.table("Value").and_then(|v| v.nonempty_str("Name")) else {
-                        continue;
-                    };
-                    if !t.contains(name) {
-                        continue;
-                    }
-                    if let Some(node) = row
-                        .i64("Key")
-                        .and_then(|id| pkg.enum_name("enum__Torappu_RoguelikeEventType", id))
-                    {
-                        let mut buff =
-                            RelicBuff::scalar("shop_refresh_cost_node", "delta", delta as f64);
-                        buff.entries.push(("node".into(), None, Some(node.into())));
-                        e.rows.push("shop", buff);
-                    }
-                }
-            }
-            for (key, before, after) in [
-                ("scrap.capacity", "零件箱的初始容量", ""),
-                ("elite.atk", "精英及领袖敌人攻击力", "%"),
-                ("floor.goldLoss", "进入下一区域时损失", "%的源石锭"),
-                ("boss.resist", "领袖敌人受到的伤害降低", "%"),
-                ("enemy.hp", "所有敌人最大生命", "%"),
-                ("dog.exit", "进入目标点后行动力", ""),
-            ] {
-                e.read(t, key, before, after);
-            }
-            if t.contains("【险路尽头】节点不再提前揭示") {
-                e.add("exit.blur", 1);
-            }
-            if t.contains("居民”据点") {
-                e.add("camp.resident", 1);
-            }
-            if t.contains("险路尽头不再获得加工品") {
-                e.add("exit.noScrap", 1);
-            }
-            if t.contains("症结之核") && t.contains("灼燃损伤") {
-                e.add("chimera", 1);
-            }
-            if t.contains("源阶方") && t.contains("流失生命") {
-                e.add("orb", 1);
-            }
-            if t.contains("猎犬proto") && t.contains("回复生命") {
-                e.add("dogHeal", 1);
-            }
-        }
+        "rogue_1" => themes::rogue_1(text, effects),
+        "rogue_2" => themes::rogue_2(detail, text, effects),
+        "rogue_3" => themes::rogue_3(detail, text, effects),
+        "rogue_4" => themes::rogue_4(text, effects),
+        "rogue_5" => themes::rogue_5(text, effects),
+        "rogue_6" => themes::rogue_6(pkg, detail, text, effects),
         _ => {}
     }
 }
