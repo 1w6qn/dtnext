@@ -1,5 +1,9 @@
-use super::*;
+mod number;
 mod round;
+mod season;
+
+use super::*;
+use number::NumberField;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Draft {
@@ -26,6 +30,23 @@ impl Stronghold {
             draft: Draft::None,
             value: field("输入新值", w, cx),
         }
+    }
+
+    fn round_overview(
+        &self,
+        mut body: Div,
+        round: &Value,
+        writable: bool,
+        p: Palette,
+        cx: &Context<Console>,
+    ) -> Div {
+        let coin = NumberField::new("roundCoin", "回合金币", 0, 255);
+        body = body.child(coin.row(&round["coin"], self, writable, p, cx));
+        if let Some(max) = round["maxHp"].as_i64() {
+            let hp = NumberField::new("roundHp", "回合生命", 1, max);
+            body = body.child(hp.row(&round["hp"], self, writable, p, cx));
+        }
+        body.child(self.lineup(round, writable, p, cx))
     }
 
     fn lineup(&self, round: &Value, writable: bool, p: Palette, cx: &Context<Console>) -> Div {
@@ -96,69 +117,13 @@ impl Console {
         let Some(season) = seasons.get(view.season) else {
             return empty("该玩家暂无卫戍协议赛季存档", p);
         };
-        let mut tabs = row().flex_wrap().gap(px(6.));
-        for (i, s) in seasons.iter().enumerate() {
-            let current = if s["current"] == true {
-                "当前 · "
-            } else {
-                ""
-            };
-            let title = format!("{current}{} / {}", string(&s["id"]), string(&s["version"]));
-            let selected = i == view.season;
-            tabs = tabs.child(click(
-                ("season", i),
-                row()
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .bg(if selected { p.selected } else { p.surface })
-                    .child(bold(title, 13., if selected { p.accent } else { p.muted })),
-                cx,
-                move |app, _, _| {
-                    if let Some(view) = &mut app.players.stronghold
-                        && view.season != i
-                    {
-                        view.season = i;
-                        view.draft = Draft::None;
-                    }
-                },
-            ));
-        }
+        let tabs = view.season_tabs(seasons, p, cx);
         let round = &data["roundEditor"];
         let has_editor = round.is_object()
             && round["activity"] == season["id"]
             && round["version"] == season["version"];
         let preparing = season["solo"]["phase"] == "preparation";
-        let reason = if self.readonly() {
-            Some("当前控制台为只读模式")
-        } else if season["current"] != true {
-            Some("仅可修改当前赛季")
-        } else if data["persistent"] != true {
-            Some("未开启存档持久化，无法修改")
-        } else if data["roomUnavailable"] == true {
-            Some("协作房间状态不可用，暂时无法修改")
-        } else if data["roomActive"] == true {
-            Some("协作房间进行中，暂时无法修改。")
-        } else if !has_editor && season["solo"].is_object() {
-            let solo = &season["solo"];
-            Some(if solo["matching"] == false {
-                "本局内容版本与服务端不一致，无法修改。"
-            } else if solo["resumePhase"] == "battle" || solo["phase"] == "battle" {
-                "战斗中暂时无法编辑。进入普通整备阶段后刷新即可。"
-            } else if solo["resumePhase"] == "specialPreparation"
-                || solo["phase"] == "specialPreparation"
-            {
-                "请完成机变选择，进入普通整备阶段后刷新。"
-            } else if preparing || solo["phase"] == "paused" {
-                "本局未开放编辑，请确认使用本机新版服务端及当前规程单人模拟存档。"
-            } else {
-                "单人模拟进入普通整备阶段后，刷新即可编辑本局。"
-            })
-        } else if data["busy"] != false && !has_editor {
-            Some("请结束模拟、结算或协作房间后再修改")
-        } else {
-            None
-        };
+        let reason = season::edit_blocker(data, season, self.readonly(), has_editor);
         let writable = reason.is_none();
         let season_edit = writable && data["busy"] == false;
         let mut body = col().gap(px(10.)).child(tabs);
@@ -177,86 +142,6 @@ impl Console {
             );
         }
 
-        let number = |key: &'static str,
-                      title: &'static str,
-                      raw: &Value,
-                      min: i64,
-                      max: i64,
-                      enabled: bool| {
-            let mut line = row()
-                .min_h(px(35.))
-                .gap(px(10.))
-                .child(label(title, 14., p.muted));
-            let Some(expected) = raw.as_i64() else {
-                return line.child(label("—", 14., p.muted));
-            };
-            line = line.child(bold(expected.to_string(), 15., p.text));
-            if !enabled {
-                return line;
-            }
-            if view.draft == Draft::Number(key) {
-                line.child(edit(&view.value))
-                    .child(command(key, "", "预览", true, p, cx, move |app, _, c| {
-                        let Some(view) = &app.players.stronghold else {
-                            return;
-                        };
-                        let Some(value) = view
-                            .value
-                            .read(c)
-                            .value()
-                            .trim()
-                            .parse::<i64>()
-                            .ok()
-                            .filter(|n| (min..=max).contains(n))
-                        else {
-                            return app.notice(
-                                format!("{title}须为 {min} 至 {max} 的整数"),
-                                true,
-                                c,
-                            );
-                        };
-                        if value == expected {
-                            return app.notice("数值没有变化", false, c);
-                        }
-                        app.preview_stronghold(
-                            key,
-                            expected,
-                            value,
-                            &format!("{title}　{expected} → {value}"),
-                        );
-                    }))
-                    .child(command(
-                        "cancel-number",
-                        "",
-                        "取消",
-                        false,
-                        p,
-                        cx,
-                        |app, _, _| {
-                            if let Some(view) = &mut app.players.stronghold {
-                                view.draft = Draft::None;
-                            }
-                        },
-                    ))
-            } else {
-                line.child(div().flex_1()).child(command(
-                    key,
-                    "edit",
-                    "修改",
-                    false,
-                    p,
-                    cx,
-                    move |app, w, c| {
-                        if let Some(view) = &mut app.players.stronghold {
-                            view.draft = Draft::Number(key);
-                            view.value.update(c, |state, cx| {
-                                state.set_value(expected.to_string(), w, cx)
-                            });
-                        }
-                    },
-                ))
-            }
-        };
         if has_editor {
             let phase = if preparing { "整备中" } else { "已暂停" };
             body = body.child(bold(
@@ -273,108 +158,11 @@ impl Console {
                     return body.child(content);
                 }
             }
-            body = body.child(number(
-                "roundCoin",
-                "回合金币",
-                &round["coin"],
-                0,
-                255,
-                writable,
-            ));
-            if let Some(max) = round["maxHp"].as_i64() {
-                body = body.child(number(
-                    "roundHp",
-                    "回合生命",
-                    &round["hp"],
-                    1,
-                    max,
-                    writable,
-                ));
-            }
-            body = body.child(view.lineup(round, writable, p, cx));
-        } else if let (Some(round), Some(coin), Some(hp)) = (
-            season["solo"]["round"].as_u64(),
-            season["solo"]["coin"].as_i64(),
-            season["solo"]["hp"].as_i64(),
-        ) {
-            body = body.child(label(
-                format!("单人模拟 · 第 {round} 回合　金币 {coin}　生命 {hp}"),
-                14.,
-                p.accent,
-            ));
-        } else if season_edit {
-            body = body.child(div().text_size(px(13.)).text_color(p.muted).child(
-                "暂无单人模拟。进入普通整备阶段后刷新，即可编辑本局干员、装备、商店和盟约。",
-            ));
+            body = view.round_overview(body, round, writable, p, cx);
+        } else {
+            body = season::solo_summary(body, &season["solo"], season_edit, p);
         }
-        body = body.child(bold("赛季记录", 15., p.accent));
-        for (key, title) in [("balance", "商店余额"), ("trophies", "奖杯")] {
-            body = body.child(number(
-                key,
-                title,
-                &season[key],
-                0,
-                i64::from(i32::MAX),
-                season_edit,
-            ));
-        }
-        if let Some(earned) = season["earned"].as_i64() {
-            body = body.child(label(format!("累计获得　{earned}"), 14., p.muted));
-        }
-        for mode in list(&season["modes"]) {
-            let progress = if mode["unlocked"] == true {
-                format!("胜利 {} 次", mode["wins"])
-            } else {
-                "未解锁".to_owned()
-            };
-            body = body.child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        label(string(&mode["name"]).to_owned(), 14., p.text)
-                            .flex_1()
-                            .truncate(),
-                    )
-                    .child(label(progress, 13., p.muted)),
-            );
-        }
-        let strategies = list(&season["strategies"]);
-        if !strategies.is_empty() {
-            body = body.child(bold("策略", 15., p.accent));
-        }
-        for (i, strategy) in strategies.iter().enumerate() {
-            let name = string(&strategy["name"]);
-            let mut entry = row()
-                .gap(px(8.))
-                .min_h(px(32.))
-                .child(label(name.to_owned(), 14., p.text).flex_1().truncate());
-            if strategy["unlocked"] == true {
-                entry = entry.child(label("已解锁", 13., p.good));
-            } else {
-                if let (Some(done), Some(total)) =
-                    (strategy["progress"].as_i64(), strategy["target"].as_i64())
-                {
-                    entry = entry.child(label(format!("{done} / {total}"), 13., p.muted));
-                }
-                if season_edit {
-                    let key = format!("strategy:{}", string(&strategy["id"]));
-                    let detail = format!("解锁策略「{name}」\n解锁后无法在控制台重新锁定。");
-                    entry = entry.child(command(
-                        ("strategy", i),
-                        "",
-                        "解锁",
-                        false,
-                        p,
-                        cx,
-                        move |app, _, _| app.preview_stronghold(&key, 0, 1, &detail),
-                    ));
-                } else {
-                    entry = entry.child(label("未解锁", 13., p.muted));
-                }
-            }
-            body = body.child(entry);
-        }
-        body
+        view.season_records(body, season, season_edit, p, cx)
     }
 
     fn preview_stronghold(&mut self, key: &str, expected: i64, value: i64, detail: &str) {
