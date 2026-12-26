@@ -146,8 +146,7 @@ async fn handle(
             "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel"
         )
     {
-        let mut draft = crate::capture::CaptureDraft::disabled();
-        let mut response = handle_inner(req, clock, state, &mut draft).await?;
+        let mut response = handle_inner(req, clock, state, None).await?;
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
             hyper::header::HeaderValue::from_static("no-store"),
@@ -159,13 +158,7 @@ async fn handle(
         return Ok(response);
     }
     if !state.capture.enabled() {
-        return handle_inner(
-            req,
-            clock,
-            state,
-            &mut crate::capture::CaptureDraft::disabled(),
-        )
-        .await;
+        return handle_inner(req, clock, state, None).await;
     }
     let started = std::time::Instant::now();
     let header_uid = req
@@ -185,7 +178,7 @@ async fn handle(
         header_uid,
         user_agent,
     );
-    let resp = handle_inner(req, clock, Arc::clone(&state), &mut draft).await?;
+    let resp = handle_inner(req, clock, Arc::clone(&state), Some(&mut draft)).await?;
     let status = resp.status().as_u16();
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let (resp_bytes, captured_small) = match HttpBody::size_hint(resp.body()).exact() {
@@ -211,7 +204,7 @@ async fn handle_inner(
     req: Request<Incoming>,
     clock: Clock,
     state: Arc<ServerState>,
-    draft: &mut crate::capture::CaptureDraft,
+    draft: Option<&mut crate::capture::CaptureDraft>,
 ) -> Result<PlayerResponse, Infallible> {
     let method = req.method();
 
@@ -326,18 +319,19 @@ async fn handle_inner(
         );
         return Ok(response);
     };
-    // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if payment_request
-        || sdk_sensitive
-        || post == PostRoute::Arkhub(Arkhub::SavePixelArt)
-        || multiplay_log
-    {
-        draft.omit_request_body(body.len());
-    } else {
-        draft.set_request_body(&body);
+    if let Some(draft) = draft {
+        // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
+        if payment_request
+            || sdk_sensitive
+            || post == PostRoute::Arkhub(Arkhub::SavePixelArt)
+            || multiplay_log
+        {
+            draft.omit_request_body(body.len());
+        } else {
+            draft.set_request_body(&body);
+        }
+        draft.set_uid(&uid);
     }
-
-    draft.set_uid(&uid);
 
     Ok(handlers::dispatch(
         post,

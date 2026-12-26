@@ -208,11 +208,13 @@ impl SocialStore {
         if pending {
             return Ok(None);
         }
-        let result = self.router.handle_for(uid)
-            .execute(uid, now, SyncIfReady { flag, sync })
+        // 同一接收者的同步和红点写入共用分片 FIFO。只读检查入队后已定序，
+        // 无需持有条带锁等待分片执行；实际投递仍由 deliver 等待写入确认。
+        let queued = self.router.handle_for(uid)
+            .enqueue_operation(uid, now, SyncIfReady { flag, sync })
             .await?;
         drop(delivery);
-        match result {
+        match queued.await.map_err(|_| ShardDispatchError::ReplyLost)? {
             Ok(None) => Ok(None),
             Ok(Some(response)) => response.await.map(Some).map_err(|_| ShardDispatchError::ReplyLost),
             Err(error) => Ok(Some(Err(error))),

@@ -38,12 +38,20 @@ impl PackedUser {
 }
 
 impl PlayerWorker {
+    pub(crate) fn account_settled(&self, ts: i64) -> bool {
+        self.cache.as_ref().is_some_and(|cache| {
+            cache.settled && cache.ts == ts && cache.version == self.player.version()
+                && cache.matches_user(&self.player)
+        })
+    }
+
     /// 推送只发一次；含推送的响应不进入缓存。
     pub(crate) fn sync_data_response(
         &mut self,
         ts: i64,
         accept_gzip: bool,
         push: Option<&[u8]>,
+        settled: bool,
     ) -> ShardReply {
         // pushFlags.status 仍只由登录/周期规则推进，不在响应缓存路径改写。
         let version = self.player.version();
@@ -53,9 +61,12 @@ impl PlayerWorker {
                 .as_mut()
                 .filter(|cache| cache.matches_user(&self.player))
             {
+                cache.settled = settled;
+                cache.version = version;
                 if !accept_gzip {
                     if let Some(reply) = cache.packed_user.as_ref().and_then(|body| body.reply(ts))
                     {
+                        cache.ts = ts;
                         self.player.clear_dirty();
                         return reply;
                     }
@@ -92,7 +103,7 @@ impl PlayerWorker {
         self.player.clear_dirty();
         let reply = ShardReply::plain(body);
         if push.is_none() {
-            let entry = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, prefix_len);
+            let entry = self.sync_cache_entry(ts, &reply.bytes, accept_gzip, prefix_len, settled);
             self.cache_response(entry, false);
         } else {
             self.cache = None;
@@ -103,7 +114,7 @@ impl PlayerWorker {
     /// 同一秒内，只有已验证时间线和线索刷新均无变更的版本才能跳过候选态。
     pub(crate) fn settled_building_reply(&self, ts: i64, gzip: bool) -> Option<ShardReply> {
         let cache = self.building_cache.as_ref()?;
-        if cache.building_settled && cache.ts == ts && cache.version == self.player.version() {
+        if cache.settled && cache.ts == ts && cache.version == self.player.version() {
             return cache.reply(gzip);
         }
         None
@@ -119,7 +130,7 @@ impl PlayerWorker {
         let version = self.player.version();
         if let Some(cache) = &mut self.building_cache {
             if cache.ts == ts && cache.version == version {
-                cache.building_settled = settled;
+                cache.settled = settled;
                 if let Some(reply) = cache.reply(accept_gzip) { return reply; }
             }
         }
@@ -131,8 +142,7 @@ impl PlayerWorker {
         body.extend_from_slice(b"}}");
         let reply = ShardReply::plain(body);
         if reusable {
-            let mut cache = self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, 0);
-            cache.building_settled = settled;
+            let cache = self.sync_cache_entry(ts, &reply.bytes, accept_gzip, 0, settled);
             self.cache_response(cache, true);
         } else {
             self.building_cache = None;
@@ -141,7 +151,7 @@ impl PlayerWorker {
     }
 
     fn sync_cache_entry(
-        &mut self, ts: i64, version: u64, body: &Bytes, gzip: bool, prefix_len: usize,
+        &mut self, ts: i64, body: &Bytes, gzip: bool, prefix_len: usize, settled: bool,
     ) -> BodyCache {
         let building = prefix_len == 0;
         let compressed = gzip.then(|| {
@@ -155,9 +165,9 @@ impl PlayerWorker {
             .flatten();
         BodyCache {
             ts,
-            version,
+            version: self.player.version(),
             user: (!building).then(|| self.player.client_stamp()),
-            building_settled: false,
+            settled,
             bytes: if gzip || packed_user.is_some() {
                 Bytes::new()
             } else {

@@ -1,6 +1,7 @@
 //! 调试记录只驻留内存。超限正文只记长度，避免复制完整同步响应。
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dtnext_config::clock::wall_millis;
@@ -47,7 +48,7 @@ pub struct CaptureDraft {
 }
 
 impl CaptureDraft {
-    pub(crate) fn disabled() -> Self {
+    fn disabled() -> Self {
         Self::new(0, "", 0, "", "", "", None, None, 0)
     }
 
@@ -79,7 +80,7 @@ impl CaptureDraft {
     }
 
     pub fn set_uid(&mut self, uid: &str) {
-        if !uid.is_empty() {
+        if !uid.is_empty() && self.uid.as_deref() != Some(uid) {
             self.uid = Some(uid.to_string());
         }
     }
@@ -118,7 +119,6 @@ impl CaptureDraft {
 
 struct Inner {
     capacity: usize,
-    next_seq: u64,
     last_cursor: u64,
     dropped: u64,
     records: VecDeque<CaptureRecord>,
@@ -147,6 +147,7 @@ impl Inner {
 
 pub struct Capture {
     inner: Mutex<Inner>,
+    next_seq: AtomicU64,
     body_limit: usize,
     enabled: bool,
 }
@@ -156,11 +157,11 @@ impl Capture {
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 capacity,
-                next_seq: 1,
                 last_cursor: 0,
                 dropped: 0,
                 records: VecDeque::new(),
             }),
+            next_seq: AtomicU64::new(1),
             body_limit,
             enabled: capacity != 0,
         })
@@ -197,10 +198,8 @@ impl Capture {
         if !self.enabled {
             return CaptureDraft::disabled();
         }
-        let mut inner = self.lock();
-        let seq = inner.next_seq;
-        inner.next_seq = inner.next_seq.saturating_add(1);
-        drop(inner);
+        // seq 只标识请求。分页游标仍在入环时按完成顺序分配。
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         CaptureDraft::new(
             seq,
             source,
@@ -311,12 +310,9 @@ impl Capture {
                     });
                 }
             }
-            let mut inner = self.lock();
-            let seq = inner.next_seq;
-            inner.next_seq = inner.next_seq.saturating_add(1);
             let record = CaptureRecord {
                 summary: CaptureSummary {
-                    seq,
+                    seq: self.next_seq.fetch_add(1, Ordering::Relaxed),
                     cursor: 0,
                     source: if item.source.trim().is_empty() {
                         default_source.to_owned()
@@ -340,7 +336,7 @@ impl Capture {
                 req_body: req.text,
                 resp_body: resp.text,
             };
-            inner.push(record);
+            self.lock().push(record);
             accepted += 1;
         }
         accepted
@@ -565,6 +561,6 @@ fn redact_form(text: &str) -> String {
 }
 
 fn is_sensitive(key: &str) -> bool {
-    let lower = key.trim().to_ascii_lowercase();
-    SENSITIVE_KEYS.iter().any(|k| lower == *k)
+    let key = key.trim();
+    SENSITIVE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
 }

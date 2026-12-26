@@ -650,6 +650,7 @@ impl ShardStore {
 
 const SNAPSHOT_PLAYERS_PER_TURN: usize = 4;
 const SNAPSHOT_TURN_BUDGET: Duration = Duration::from_millis(2);
+const REQUEST_TURN_BUDGET: Duration = Duration::from_millis(6);
 
 #[derive(PartialEq, Eq)]
 enum SnapshotMode {
@@ -676,21 +677,20 @@ struct SnapshotStats {
 }
 
 impl ShardWorker {
-    /// 返回 true 时下一轮仍有快照可写，检查两个请求队列后即可继续，不等维护定时器。
-    pub(super) fn maybe_snapshot(&mut self) -> bool {
-        let (Some(store), Some(interval)) = (self.store.as_mut(), self.snapshot_interval) else {
-            return false;
-        };
+    /// 返回下一批快照最迟应开始的时刻，持续有请求时也能推进检查点。
+    pub(super) fn maybe_snapshot(&mut self) -> Option<Instant> {
+        let store = self.store.as_mut()?;
+        let interval = self.snapshot_interval?;
         if !store.snapshot_due(interval) {
-            return false;
+            return None;
         }
         if let Err(err) = store.advance_snapshot(&mut self.players, SnapshotMode::Periodic) {
             // 保留本轮进度，但不要让每条玩家请求都重试失败的磁盘操作。
             store.snapshot_failed_at = Some(Instant::now());
             tracing::warn!(shard = store.shard_id, error = %err, "shard snapshot failed");
-            return false;
+            return None;
         }
-        store.snapshot_cycle.is_some()
+        store.snapshot_cycle.as_ref().map(|_| Instant::now() + REQUEST_TURN_BUDGET)
     }
 
     pub(super) fn snapshot(&mut self) -> Result<()> {

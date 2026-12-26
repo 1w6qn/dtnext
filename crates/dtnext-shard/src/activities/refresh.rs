@@ -6,6 +6,12 @@ use dtnext_rules::{self as rules, mission::main_buff};
 
 impl ShardWorker {
     pub(crate) fn refresh_online_activities(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        // 本组只依赖常驻内容、本玩家和业务秒。共享的组队任务仍在 refresh_online_modes 中逐次读取。
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let version = player.player.version();
+        if player.checked_activities == Some((now, version)) {
+            return Ok(());
+        }
         self.refresh_crisis_v2(uid, now)?;
         self.refresh_open_activity(
             uid, now, OP_WOLUMONDE_REFRESH,
@@ -77,6 +83,8 @@ impl ShardWorker {
         )?;
         self.refresh_activity_if_needed(uid, now, OP_MAIN_BUFF, main_buff::needs_refresh, main_buff::refresh)?;
         self.commit_activity_refresh(uid, now, OP_MAINSS, rules::mainss::refresh)?;
+        let player = self.players.get_mut(uid).expect("activity player was prepared");
+        player.checked_activities = (player.player.version() == version).then_some((now, version));
         Ok(())
     }
 

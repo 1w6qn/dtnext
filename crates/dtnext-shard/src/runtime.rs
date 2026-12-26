@@ -54,15 +54,21 @@ pub(super) fn run_shard(
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_commits(shards);
     let mut maintenance = Instant::now() + poll_interval;
-    let mut snapshot_pending = false;
+    let mut next_snapshot_turn = None;
     while !inbox.stopping.load(Ordering::Acquire) {
         match inbox.players.poll_recv(&mut context) {
-            Poll::Ready(Some(task)) => inbox.run_player(&mut worker, task),
+            Poll::Ready(Some(task)) => {
+                inbox.run_player(&mut worker, task);
+                // 有积压时给前台一个时间片，空闲时立即续写快照。
+                if next_snapshot_turn.is_some_and(|resume| Instant::now() < resume) {
+                    continue;
+                }
+            }
             Poll::Ready(None) => return worker.close(),
             Poll::Pending => {
                 if let Poll::Ready(Some(request)) = inbox.controls.poll_recv(&mut context) {
                     worker.handle_control(request);
-                } else if !snapshot_pending {
+                } else if next_snapshot_turn.is_none() {
                     if let Some(wait) = maintenance.checked_duration_since(Instant::now()) {
                         thread::park_timeout(wait);
                         continue;
@@ -76,7 +82,7 @@ pub(super) fn run_shard(
             worker.recover_autochess_commits(shards);
             maintenance = Instant::now() + poll_interval;
         }
-        snapshot_pending = worker.maybe_snapshot();
+        next_snapshot_turn = worker.maybe_snapshot();
     }
     inbox.drain(&mut worker);
     worker.shutdown()?;

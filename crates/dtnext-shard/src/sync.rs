@@ -52,7 +52,14 @@ impl ShardWorker {
     fn commit_account_sync(&mut self, uid: &str, ts: i64, kind: AccountSync) -> ShardResult {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_SYNC_DATA, |player, package| {
+            // 外层已处理周期、跨玩家投递和实时玩法。仅复用同秒、同版本、无写入且无推送的账号结算。
+            if let AccountSync::Data { accept_gzip, .. } = kind {
+                if player.account_settled(ts) {
+                    return Ok(player.sync_data_response(ts, accept_gzip, None, true));
+                }
+            }
             let state = &mut player.player;
+            let version = state.version();
             if let Some(package) = package {
                 dtnext_rules::credit_shop::settle_daily_carryover(state, package, ts)?;
                 dtnext_rules::limited_shop::settle_expired_contracts(state, package, ts)?;
@@ -76,14 +83,18 @@ impl ShardWorker {
                 should_project_friend_assist(state, contract)
             } else { false };
             let mut messages = Vec::new();
+            let read_shared_totals = std::cell::Cell::new(false);
             if matches!(kind, AccountSync::Data { .. }) {
                 dtnext_rules::story_review::ensure_initialized(state)?;
                 dtnext_rules::settings::initialize_building_assist_slots(state)?;
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 player.sync_cache.refresh_recal_rune(state, &resources.recal_rune, ts)?;
                 if let Some(package) = package {
-                    dtnext_rules::activity_checkin::refresh(state, package, ts,
-                        |id| resources.checkin_totals.totals(id), &resources.switch_releases,
+                    dtnext_rules::activity_checkin::refresh(
+                        state, package, ts, |id| {
+                            read_shared_totals.set(true);
+                            resources.checkin_totals.totals(id)
+                        }, &resources.switch_releases,
                     )?;
                 }
                 if !player.sent_server_notice {
@@ -120,8 +131,10 @@ impl ShardWorker {
             }
             let push = (!messages.is_empty()).then(|| serde_json::to_vec(&messages)).transpose()?;
             let push = push.as_deref();
+            // 其他玩家可以在同一秒内更新全服签到、投票计数，不受本玩家版本约束。
+            let settled = !read_shared_totals.get() && state.version() == version;
             Ok(match kind {
-                AccountSync::Data { accept_gzip, .. } => player.sync_data_response(ts, accept_gzip, push),
+                AccountSync::Data { accept_gzip, .. } => player.sync_data_response(ts, accept_gzip, push, settled),
                 AccountSync::Status => player.sync_status_reply(ts, push, project_friend_assist),
                 AccountSync::Push => player.sync_push_message_reply(ts, push),
             })

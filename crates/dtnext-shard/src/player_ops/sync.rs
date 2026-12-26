@@ -140,7 +140,7 @@ player_operation! {
             return Ok(None);
         }
         AccountSync::PERIODS.prepare(worker, uid, now)?;
-        // 分片确认后即可释放接收者锁，后台 gzip 通过独立通道返回。
+        // None 只表示尚未执行同步。已执行的请求通过独立通道接收后台 gzip 结果。
         let (reply, response) = oneshot::channel();
         sync.deliver(worker, uid, now, reply);
         Ok(Some(response))
