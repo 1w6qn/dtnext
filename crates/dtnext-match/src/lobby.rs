@@ -664,25 +664,8 @@ impl Lobby {
             return json!({"result":2});
         }
         let now = Instant::now();
-        let opponent = self
-            .queue
-            .iter()
-            .filter(|(other, entry)| other.as_str() != uid && now < entry.expires)
-            .filter_map(|(other, entry)| {
-                let common: Vec<_> = choices
-                    .iter()
-                    .filter(|(stage, pos)| {
-                        entry.choices.iter().any(|(their_stage, their_pos)| {
-                            their_stage == stage && their_pos != pos
-                        })
-                    })
-                    .collect();
-                (!common.is_empty()).then_some((entry.expires, other, common))
-            })
-            .min_by_key(|(expires, _, _)| *expires);
-        if let Some((_, other, common)) = opponent {
+        if let Some((other, common)) = self.find_opponent(uid, &choices, now) {
             let (stage, pos) = *common.choose(&mut OsRng).expect("compatible match");
-            let other = other.clone();
             let opponent = self
                 .queue
                 .remove(&other)
@@ -713,6 +696,30 @@ impl Lobby {
             );
         }
         json!({"result":0})
+    }
+
+    fn find_opponent<'a>(
+        &self,
+        uid: &str,
+        choices: &'a [(String, i32)],
+        now: Instant,
+    ) -> Option<(String, Vec<&'a (String, i32)>)> {
+        self.queue
+            .iter()
+            .filter(|(other, entry)| other.as_str() != uid && now < entry.expires)
+            .filter_map(|(other, entry)| {
+                let common: Vec<_> = choices
+                    .iter()
+                    .filter(|(stage, pos)| {
+                        entry.choices.iter().any(|(their_stage, their_pos)| {
+                            their_stage == stage && their_pos != pos
+                        })
+                    })
+                    .collect();
+                (!common.is_empty()).then_some((entry.expires, other, common))
+            })
+            .min_by_key(|(expires, _, _)| *expires)
+            .map(|(_, other, common)| (other.clone(), common))
     }
 
     pub fn query(&mut self, uid: &str, activity: &str, leave: bool) -> Value {
