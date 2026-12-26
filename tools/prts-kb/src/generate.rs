@@ -1,21 +1,27 @@
 mod corpus;
+mod input;
 mod native;
+mod output;
 mod shops;
 mod skins;
 mod tokens;
 mod vouchers;
+
 use anyhow::{ensure, Context, Result};
 use clap::{Args, ValueEnum};
 use corpus::Corpus;
-use dtnext_data::resources::{current_id_if_present, OpenedRelease};
+use dtnext_data::Package;
 pub(super) use dtnext_rules_drops::stage_scope;
+use native::Native;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Write,
     path::{Path, PathBuf},
 };
+
+const DROP_TABLE: &str = "drop.json";
+const ACTIVITY_SHOP: &str = "shop/templateShop.json";
+
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
 pub enum Domain {
     All,
@@ -25,6 +31,13 @@ pub enum Domain {
     Tokens,
     Vouchers,
 }
+
+impl Domain {
+    fn includes(self, domain: Domain) -> bool {
+        self == Self::All || self == domain
+    }
+}
+
 #[derive(Args)]
 pub(super) struct Options {
     /// 同版不可变发行目录；省略时打开目前所选本机发行
@@ -55,12 +68,125 @@ pub(super) struct Options {
     #[arg(long)]
     details: bool,
 }
+
+impl Options {
+    pub fn run(&self, site: &str) -> Result<()> {
+        let mut generation = input::load(self, site)?;
+        let outputs = generation.tables(self.domain, &self.data)?;
+        generation.resolve_facts(self.input.is_some())?;
+        generation.report.print(&outputs, self.details);
+        if let Some(path) = &self.export_sources {
+            output::export_sources(path, &generation.wiki.data)?;
+        }
+        output::publish(self, &outputs)
+    }
+}
+
+struct Generation {
+    package: Package,
+    native: Native,
+    has_drop_samples: bool,
+    wiki: Corpus,
+    report: Report,
+}
+
+struct Output {
+    name: &'static str,
+    original: Option<Vec<u8>>,
+    value: Value,
+    changed: bool,
+    pretty: bool,
+}
+
+impl Generation {
+    fn tables(&mut self, selected: Domain, data: &Path) -> Result<Vec<Output>> {
+        let mut outputs = Vec::new();
+        for (domain, name, pretty) in [
+            (Domain::Crisis, "shop/crisis-season.json", false),
+            (Domain::Skins, "shop/SkinGoodList.json", false),
+            (Domain::Activity, ACTIVITY_SHOP, true),
+            (Domain::Tokens, DROP_TABLE, false),
+            (Domain::Vouchers, "depot/voucher.json", true),
+        ] {
+            if !selected.includes(domain) {
+                continue;
+            }
+            if domain == Domain::Tokens && !self.has_drop_samples {
+                if selected == Domain::Tokens {
+                    anyhow::bail!("缺少既有掉落联合样本输入；不能从维基重建概率模型")
+                }
+                self.report.skip("缺少必须保留的联合分布输入", name);
+                continue;
+            }
+            let (original, baseline) = input::read_baseline(data, domain, name)?;
+            let value = self.generate_table(domain, &baseline)?;
+            outputs.push(Output {
+                name,
+                original,
+                changed: value != baseline,
+                value,
+                pretty,
+            });
+        }
+        Ok(outputs)
+    }
+
+    fn generate_table(&mut self, domain: Domain, baseline: &Value) -> Result<Value> {
+        let native = &self.native;
+        let wiki = &mut self.wiki;
+        let report = &mut self.report;
+        match domain {
+            Domain::Crisis => {
+                let value = shops::crisis(native, wiki, baseline, report)?;
+                ensure!(
+                    ["v1", "v2"].into_iter().all(|version| value
+                        .get(version)
+                        .and_then(Value::as_object)
+                        .is_some_and(|goods| !goods.is_empty())),
+                    "没有可确认的危机合约货单"
+                );
+                Ok(value)
+            }
+            Domain::Skins => skins::generate(native, wiki, baseline, report),
+            Domain::Activity => {
+                let value = shops::event(native, wiki, baseline, report)?;
+                dtnext_data::resources::validate_config(ACTIVITY_SHOP, &value)?;
+                Ok(value)
+            }
+            Domain::Tokens => {
+                let value = tokens::generate(native, &self.package, wiki, baseline, report)?;
+                dtnext_rules_drops::DropPatterns::from_json(&serde_json::to_vec(&value)?)
+                    .context("掉落业务校验不通过")?;
+                Ok(value)
+            }
+            Domain::Vouchers => vouchers::generate(native, wiki, baseline, report),
+            Domain::All => unreachable!(),
+        }
+    }
+
+    fn resolve_facts(&mut self, offline: bool) -> Result<()> {
+        let saved = &mut self.wiki.data.resolved;
+        for (domain, resolved) in &self.report.facts {
+            if offline {
+                ensure!(
+                    saved.get(domain) == Some(resolved),
+                    "离线结构化事实与本次解析不符：{domain}；未改业务表"
+                );
+            } else {
+                saved.insert(domain.clone(), resolved.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Report {
     counts: BTreeMap<(String, String), usize>,
     skips: BTreeMap<String, BTreeSet<String>>,
     facts: BTreeMap<String, BTreeMap<String, Value>>,
 }
+
 impl Report {
     pub fn fact(&mut self, scope: &str, key: &str, v: Value) {
         self.facts
@@ -68,16 +194,44 @@ impl Report {
             .or_default()
             .insert(key.to_owned(), v);
     }
+
     pub fn count(&mut self, scope: &str, kind: &str, n: usize) {
         *self.counts.entry((scope.into(), kind.into())).or_default() += n
     }
+
     pub fn skip(&mut self, kind: &str, what: impl AsRef<str>) {
         self.skips
             .entry(kind.into())
             .or_default()
             .insert(what.as_ref().to_owned());
     }
+
+    fn print(&self, outputs: &[Output], details: bool) {
+        for output in outputs {
+            let status = if output.changed {
+                "有变化"
+            } else {
+                "一致"
+            };
+            println!("{status} {}", output.name);
+        }
+        for ((area, kind), count) in &self.counts {
+            println!("{area} / {kind}: {count}");
+        }
+        for (kind, skip) in &self.skips {
+            println!(
+                "保留或跳过 / {kind}: {}{}",
+                skip.len(),
+                if details {
+                    format!(" [{}]", skip.iter().cloned().collect::<Vec<_>>().join("; "))
+                } else {
+                    String::new()
+                }
+            );
+        }
+    }
 }
+
 pub(super) fn templates<'a>(src: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     src.match_indices("{{").filter_map(move |(start, _)| {
         let text = &src[start + 2..];
@@ -105,271 +259,4 @@ pub(super) fn templates<'a>(src: &'a str, name: &'a str) -> impl Iterator<Item =
         }
         None
     })
-}
-struct Output {
-    name: &'static str,
-    original: Option<Vec<u8>>,
-    value: Value,
-    changed: bool,
-    pretty: bool,
-}
-impl Options {
-    pub fn run(&self, site: &str) -> Result<()> {
-        let release = if let Some(dir) = &self.package {
-            let id = dir
-                .file_name()
-                .and_then(|s| s.to_str())
-                .context("请使用不可变发行目录路径")?;
-            OpenedRelease::verify_dir(dir.clone(), id)?
-        } else {
-            let root = Path::new("data/resources");
-            let id = current_id_if_present(root)?.context("未选择原包；请使用 --package")?;
-            OpenedRelease::open_local(root, &id, None)?
-        };
-        let pkg = release.package.context("发行中没有同版原生数据表")?;
-        let mut wiki = Corpus::new(self.input.as_deref(), site, self.delay_ms)?;
-        let mut report = Report::default();
-        let drop_path = self.data.join("drop.json");
-        let old: Value = if drop_path.try_exists()? {
-            crate::read_json(&drop_path)?
-        } else {
-            Value::Null
-        };
-        let native = native::Native::read(&pkg, &old)?;
-        report.count("原包", "危机合约赛季", native.cc.len());
-        report.count(
-            "原包",
-            "有 TemplateShopId 的活动",
-            native
-                .editions
-                .values()
-                .filter(|e| !e.shop.is_empty())
-                .count(),
-        );
-        report.count(
-            "原包",
-            "命名时装",
-            native.skins.values().map(Vec::len).sum(),
-        );
-        report.count("原包", "带自选类别的道具", native.vouchers.len());
-        let want = |d| self.domain == Domain::All || self.domain == d;
-        let mut contracts = Vec::<String>::new();
-        if want(Domain::Activity) || want(Domain::Crisis) {
-            contracts.extend(
-                ["模块:EventShopList", "模板:道具图标", "模板:招聘合同"]
-                    .into_iter()
-                    .map(str::to_owned),
-            );
-        }
-        if want(Domain::Tokens) {
-            contracts.push("模板:关卡报酬".into())
-        }
-        if want(Domain::Skins) {
-            contracts.extend(
-                ["模板:干员时装", "模块:RhodesFashion"]
-                    .into_iter()
-                    .map(str::to_owned),
-            );
-        }
-        if want(Domain::Vouchers) {
-            contracts.push("模板:干员头像".into());
-        }
-        wiki.fetch(contracts.clone())?;
-        for title in contracts {
-            let body = wiki.confirmed(&title)?;
-            let verified = match title.as_str() {
-                "模块:EventShopList" => {
-                    body.contains("\";;\"")
-                        && body.lines().any(|l| {
-                            l.contains("可兑换道具")
-                                && l.find("库存")
-                                    .zip(l.find("单价"))
-                                    .is_some_and(|(a, b)| a < b)
-                        })
-                        && body
-                            .lines()
-                            .any(|l| l.contains("num_limit") && l.contains("datum_table[3]"))
-                        && body
-                            .lines()
-                            .any(|l| l.contains("unit_price") && l.contains("datum_table[4]"))
-                }
-                "模板:关卡报酬" => body.contains("{{{n|"),
-                "模板:干员时装" => {
-                    body.contains("价格单位|源石") && body.contains("复刻价格单位")
-                }
-                "模块:RhodesFashion" => body.contains("retroSkin") && body.contains("eventNo"),
-                _ => !body.is_empty(),
-            };
-            ensure!(verified, "{title} 的规则结构发生变化，保留原业务表");
-        }
-        if want(Domain::Activity) || want(Domain::Tokens) {
-            wiki.fetch(native.editions.values().flat_map(|e| e.titles()))?;
-        }
-        let mut out = Vec::new();
-        for (d, path, pretty) in [
-            (Domain::Crisis, "shop/crisis-season.json", false),
-            (Domain::Skins, "shop/SkinGoodList.json", false),
-            (Domain::Activity, "shop/templateShop.json", true),
-            (Domain::Tokens, "drop.json", false),
-            (Domain::Vouchers, "depot/voucher.json", true),
-        ] {
-            if !want(d) {
-                continue;
-            }
-            if d == Domain::Tokens && old.is_null() {
-                if self.domain == Domain::Tokens {
-                    anyhow::bail!("缺少既有掉落联合样本输入；不能从维基重建概率模型")
-                }
-                report.skip("缺少必须保留的联合分布输入", path);
-                continue;
-            }
-            let input = self.data.join(path);
-            let bytes = match fs::read(&input) {
-                Ok(v) => Some(v),
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::NotFound
-                        && matches!(
-                            d,
-                            Domain::Crisis | Domain::Skins | Domain::Activity | Domain::Vouchers
-                        ) =>
-                {
-                    None
-                }
-                Err(e) => return Err(e).with_context(|| format!("读取 {}", input.display())),
-            };
-            let baseline: Value = match &bytes {
-                Some(v) => serde_json::from_slice(v.strip_prefix(b"\xef\xbb\xbf").unwrap_or(v))
-                    .with_context(|| format!("读取 {path}"))?,
-                None => serde_json::json!({}),
-            };
-            ensure!(baseline.is_object(), "{path} 不是业务表");
-            let v = match d {
-                Domain::Crisis => shops::crisis(&native, &mut wiki, &baseline, &mut report)?,
-                Domain::Skins => skins::generate(&native, &mut wiki, &baseline, &mut report)?,
-                Domain::Activity => shops::event(&native, &wiki, &baseline, &mut report)?,
-                Domain::Tokens => tokens::generate(&native, &pkg, &wiki, &baseline, &mut report)?,
-                Domain::Vouchers => vouchers::generate(&native, &mut wiki, &baseline, &mut report)?,
-                _ => unreachable!(),
-            };
-            if d == Domain::Crisis {
-                ensure!(
-                    v.get("v1")
-                        .and_then(Value::as_object)
-                        .is_some_and(|x| !x.is_empty())
-                        && v.get("v2")
-                            .and_then(Value::as_object)
-                            .is_some_and(|x| !x.is_empty()),
-                    "没有可确认的危机合约货单"
-                );
-            }
-            if d == Domain::Tokens {
-                dtnext_rules_drops::DropPatterns::from_json(&serde_json::to_vec(&v)?)
-                    .context("掉落业务校验不通过")?;
-            }
-            if d == Domain::Activity {
-                dtnext_data::resources::validate_config("shop/templateShop.json", &v)?;
-            }
-            let changed = v != baseline;
-            out.push(Output {
-                name: path,
-                value: v,
-                original: bytes,
-                changed,
-                pretty,
-            });
-        }
-        for (domain, resolved) in &report.facts {
-            if self.input.is_some() {
-                ensure!(
-                    wiki.data.resolved.get(domain) == Some(resolved),
-                    "离线结构化事实与本次解析不符：{domain}；未改业务表"
-                );
-            } else {
-                wiki.data.resolved.insert(domain.clone(), resolved.clone());
-            }
-        }
-        for o in &out {
-            println!("{} {}", if o.changed { "有变化" } else { "一致" }, o.name);
-        }
-        for ((area, kind), count) in &report.counts {
-            println!("{area} / {kind}: {count}");
-        }
-        for (kind, skip) in &report.skips {
-            println!(
-                "保留或跳过 / {kind}: {}{}",
-                skip.len(),
-                if self.details {
-                    format!(" [{}]", skip.iter().cloned().collect::<Vec<_>>().join("; "))
-                } else {
-                    String::new()
-                }
-            );
-        }
-        if let Some(path) = &self.export_sources {
-            ensure!(
-                path.parent().is_some_and(|p| !p.as_os_str().is_empty()),
-                "请提供带目录的公开输入导出路径"
-            );
-            ensure!(!path.exists(), "公开输入导出文件已存在，不覆盖");
-            crate::save_json(path, &wiki.data, false)?;
-        }
-        if !self.write && self.output.is_none() {
-            println!("预览完成；未改动业务文件。");
-            return Ok(());
-        }
-        let root = self.output.as_deref().unwrap_or(&self.data);
-        // 先检查所有源仍等于读取时原文、序列化所有候选，再逐文件同卷原子替换。不生成备份。
-        let mut files = Vec::new();
-        for o in &out {
-            if !o.changed && self.output.is_none() {
-                continue;
-            }
-            let src = self.data.join(o.name);
-            match fs::read(&src) {
-                Ok(v) => ensure!(
-                    o.original.as_deref() == Some(v.as_slice()),
-                    "源已更改，停止：{}",
-                    src.display()
-                ),
-                Err(e) => ensure!(
-                    e.kind() == std::io::ErrorKind::NotFound && o.original.is_none(),
-                    "源读取失败：{}",
-                    src.display()
-                ),
-            }
-            let dest = root.join(o.name);
-            let dir = dest.parent().context("输出目录无效")?;
-            fs::create_dir_all(dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
-
-            if !o.changed && o.original.is_some() {
-                file.write_all(o.original.as_ref().unwrap())?
-            } else {
-                if o.pretty {
-                    let before = o.original.as_deref().unwrap_or(&[]);
-                    let indent = before
-                        .split(|b| *b == b'\n')
-                        .nth(1)
-                        .map(|s| s.iter().take_while(|v| **v == b' ').count())
-                        .filter(|n| (1..=16).contains(n))
-                        .unwrap_or(2);
-                    let indent = vec![b' '; indent];
-                    let fmt = serde_json::ser::PrettyFormatter::with_indent(&indent);
-                    let mut ser = serde_json::Serializer::with_formatter(&mut file, fmt);
-                    serde::Serialize::serialize(&o.value, &mut ser)?;
-                } else {
-                    serde_json::to_writer(&mut file, &o.value)?
-                }
-                writeln!(file)?;
-            }
-            file.flush()?;
-            files.push((file, dest));
-        }
-        for (file, dest) in files {
-            file.persist(&dest)
-                .with_context(|| format!("替换 {}", dest.display()))?;
-            println!("已写 {}", dest.display());
-        }
-        Ok(())
-    }
 }
