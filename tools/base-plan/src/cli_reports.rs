@@ -236,14 +236,15 @@ mod roster_sample {
             "no possessable phased operators in this package"
         );
         let have = troop.len();
-        let formulas = dtnext_rules_base::manufacture::load_manufact_formulas(package);
+        let production = dtnext_rules_base::building_timeline::ProductionTables::load(package);
         let experience_value = |item: &str| {
             package
                 .record("item_table", "ExpItems", item)
                 .and_then(|r| r.i64("GainExp"))
                 .filter(|&v| v > 0)
         };
-        let mut available = formulas
+        let mut available = production
+            .formulas
             .values()
             .filter(|f| {
                 f.costs.is_empty()

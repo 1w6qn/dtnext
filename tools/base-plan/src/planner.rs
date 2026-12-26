@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    sync::Arc,
 };
 
 use anyhow::{Result, bail, ensure};
@@ -1441,6 +1442,26 @@ pub(crate) enum Check {
     Seat(String),
 }
 
+struct PlanningResources<'a> {
+    package: &'a Package,
+    production: Arc<building::ProductionTables>,
+    clue: Arc<rules::clue::ClueConstants>,
+}
+
+impl<'a> PlanningResources<'a> {
+    fn load(package: &'a Package) -> Result<Self> {
+        let production = building::ProductionTables::load(package);
+        ensure!(production.constants.is_some(), "内容包没有提供基建结算参数");
+        ensure!(production.trading.is_some(), "内容包缺少贸易站规则");
+        let clue = rules::clue::load_clue_constants(package)?;
+        Ok(Self { package, production, clue })
+    }
+
+    fn tick(&self) -> BuildingTickResources<'_> {
+        self.production.tick(Some(self.package), Some(&self.clue))
+    }
+}
+
 pub(crate) fn solve(
     snapshot: &PlayerState,
     package: &Package,
@@ -1479,20 +1500,8 @@ pub(crate) fn solve(
         "剩余时段已结束或超过计划范围"
     );
     let shifts = schedule::shifts(calendar, start, finish)?;
-    let formulas = rules::load_manufact_formulas(package);
-    let constants = rules::accrue::load_building_constants(package)
-        .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
-    let trading = rules::load_trading_constants(package)
-        .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
-    let clue = rules::clue::load_clue_constants(package)?;
-    let tick = BuildingTickResources {
-        formulas: &formulas,
-        constants: Some(&constants),
-        trading: Some(&trading),
-        clue: Some(&clue),
-        package: Some(package),
-    };
-    building::tick_elapsed(&mut state, tick, start, CURRENT_VERSION)?;
+    let resources = PlanningResources::load(package)?;
+    building::tick_elapsed(&mut state, resources.tick(), start, CURRENT_VERSION)?;
     let opening_drones = drone_balance(&mut state);
     let budget = if options.drain_natural_drones {
         i64::MAX
@@ -1528,9 +1537,8 @@ pub(crate) fn solve(
     }
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model = Model::from_building(
-        package,
+        &resources,
         &options,
-        tick,
         &mut state,
         starting_bars,
         with_details,

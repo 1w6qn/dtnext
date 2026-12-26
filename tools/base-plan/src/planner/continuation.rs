@@ -264,26 +264,14 @@ pub(crate) mod resume {
                 request.snapshot_digest == digest && request.origin >= clock,
                 "原快照已变，不能套用旧动作，请选「以实际存档续排」"
             );
-            let formulas = rules::load_manufact_formulas(package);
-            let constants = rules::accrue::load_building_constants(package)
-                .ok_or_else(|| anyhow::anyhow!("内容包没有提供基建结算参数"))?;
-            let trading = rules::load_trading_constants(package)
-                .ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
-            let clue = rules::clue::load_clue_constants(package)?;
-            let tick = BuildingTickResources {
-                formulas: &formulas,
-                constants: Some(&constants),
-                trading: Some(&trading),
-                clue: Some(&clue),
-                package: Some(package),
-            };
-            building::tick_elapsed(&mut state, tick, request.origin, CURRENT_VERSION)?;
+            let resources = PlanningResources::load(package)?;
+            building::tick_elapsed(&mut state, resources.tick(), request.origin, CURRENT_VERSION)?;
             let bars = state.inventory_count(GOLD_BAR).max(0);
             let historical = Options {
                 gold_reserve: Some(0),
                 ..Options::default()
             };
-            let model = Model::from_building(package, &historical, tick, &mut state, bars, false)?;
+            let model = Model::from_building(&resources, &historical, &mut state, bars, false)?;
             options.gold_reserve.get_or_insert(bars);
             prior_settings = serde_json::to_value(&*options)?;
             let [initial_lmd, initial_exp, initial_orundum] = model.balances(&mut state)?;

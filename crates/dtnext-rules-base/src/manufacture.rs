@@ -13,7 +13,7 @@ pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
 pub const MANUFACT_DATA_FIELD: &str = "ManufactData";
 pub const OUTPUT_CAPACITY_FIELD: &str = "OutputCapacity";
 
-pub fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
+pub(crate) fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
     package.root(BUILDING_TABLE)?
         .i64("ManufactReduceTimeUnit").filter(|value| *value > 0)
 }
@@ -51,7 +51,7 @@ pub struct ManufactFormula {
     pub require_stages: Vec<crate::formula_unlock::StageRequirement>,
 }
 
-pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
+pub(crate) fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
     super::formula::load(
         package,
         MANUFACT_FORMULAS_FIELD,
@@ -371,7 +371,7 @@ pub fn accrue_manufacture_with(
     })
 }
 
-pub fn manufact_input_capacity(package: &Package) -> Option<i64> {
+pub(crate) fn manufact_input_capacity(package: &Package) -> Option<i64> {
     package.root(BUILDING_TABLE)?
         .i64("ManufactInputCapacity").filter(|value| *value > 0)
 }

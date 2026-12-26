@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
+use crate::building_timeline::ProductionTables;
 
 mod clock {
     use crate::building_timeline::ActivationFlag;
@@ -35,7 +36,7 @@ pub struct BuildingConstants {
     pub basic_favor_per_day: i64,
 }
 
-pub fn load_building_constants(package: &Package) -> Option<BuildingConstants> {
+pub(crate) fn load_building_constants(package: &Package) -> Option<BuildingConstants> {
     let root = package.root(BUILDING_TABLE)?;
     Some(BuildingConstants {
         labor_recover_time: root.i64("LaborRecoverTime").filter(|value| *value > 0)?,
@@ -352,22 +353,29 @@ pub fn refresh_staffing(state: &mut PlayerState, package: Option<&Package>, now:
             }
         }
     }
+    refresh_production(state, package, &manufacture_transitions, now)
+}
+
+pub fn refresh_production(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    slots: &[String],
+    now: i64,
+) -> RuleResult {
     crate::mood::recompute_char_scales_at(state, package, now)?;
-    // 中枢和联动技能会改变其它设施的速度，即使该设施始终在运行。
-    // 按换班后的速率重算全部倒计时和最早事件，不等待客户端下次同步。
-    if let Some(package) = package.filter(|_| crate::trading::PRODUCTION_IDLE.enabled(state)) {
-        let formulas = crate::manufacture::load_manufact_formulas(package);
-        let trading = crate::trading::load_trading_constants(package);
-        crate::building_timeline::refresh_events(state, &formulas, trading.as_ref(), now, Some(package))
-            .map_err(|error| crate::RuleError::internal(error.to_string()))?;
-    } else if let Some(package) = package.filter(|_| !manufacture_transitions.is_empty()) {
-        let formulas = crate::manufacture::load_manufact_formulas(package);
-        for slot in manufacture_transitions {
-            if let Some((next, _)) = crate::building_timeline::tick_manufacture(state, &formulas, &slot, now)
-                .map_err(|error| crate::RuleError::internal(error.to_string()))?
-            {
-                state.set_i64(&["building", "rooms", "MANUFACTURE", &slot, "completeWorkTime"], next)?;
-            }
+    let Some(package) = package else { return Ok(()) };
+    // 中枢和联动技能可能改变其他设施的速度，需要重算所有倒计时。
+    let tables = ProductionTables::load(package);
+    if crate::trading::PRODUCTION_IDLE.enabled(state) {
+        return crate::building_timeline::refresh_events(
+            state, &tables.formulas, tables.trading.as_ref(), now, Some(package),
+        ).map_err(|error| RuleError::internal(error.to_string()));
+    }
+    for slot in slots {
+        if let Some((next, _)) = crate::building_timeline::tick_manufacture(state, &tables.formulas, slot, now)
+            .map_err(|error| RuleError::internal(error.to_string()))?
+        {
+            state.set_i64(&["building", "rooms", "MANUFACTURE", slot, "completeWorkTime"], next)?;
         }
     }
     Ok(())
@@ -381,13 +389,15 @@ pub fn accrue_building_outputs_to(
     if let (Some(last), Some(package)) = (building_clock(state), package) {
         if last < ts {
             let mut prepared = state.fork();
+            let tables = ProductionTables::load(package);
+            let clue = crate::clue::load_clue_constants(package)?;
             advance_building(
                 &mut prepared,
                 Some(package),
-                load_building_constants(package).as_ref(),
-                &crate::manufacture::load_manufact_formulas(package),
-                crate::trading::load_trading_constants(package).as_ref(),
-                Some(&crate::clue::load_clue_constants(package)?),
+                tables.constants.as_ref(),
+                &tables.formulas,
+                tables.trading.as_ref(),
+                Some(&clue),
                 ts,
             )
             .map_err(|error| crate::RuleError::internal(error.to_string()))?;
@@ -397,12 +407,12 @@ pub fn accrue_building_outputs_to(
     }
     accrue_warmup(state, ts)?;
     if let Some(package) = package {
-        let formulas = crate::manufacture::load_manufact_formulas(package);
+        let tables = ProductionTables::load(package);
         for slot_id in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
-            crate::manufacture::accrue_manufacture(state, &formulas, &slot_id, ts)?;
+            crate::manufacture::accrue_manufacture(state, &tables.formulas, &slot_id, ts)?;
         }
-        if let Some(trading) = crate::trading::load_trading_constants(package) {
-            crate::trading::accrue_trading_with_package(state, &trading, Some(package), ts)?;
+        if let Some(trading) = &tables.trading {
+            crate::trading::accrue_trading_with_package(state, trading, Some(package), ts)?;
         }
     }
     accrue_training(state, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;

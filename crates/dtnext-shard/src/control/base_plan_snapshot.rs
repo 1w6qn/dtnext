@@ -46,7 +46,7 @@ pub(super) fn read(state: &mut PlayerState, resources: &ShardResources) -> Resul
     }
     let mut stages = Map::new();
     for req in resources
-        .manufact_formulas
+        .building.production.formulas
         .values()
         .flat_map(|f| &f.require_stages)
     {

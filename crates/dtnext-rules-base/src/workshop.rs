@@ -6,8 +6,7 @@ use crate::building_skills::{buff_group_key, Operator};
 use crate::workshop_synth::{
     crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
     fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
-    load_workshop_bonus, load_workshop_formulas, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
-    WorkshopProbContext,
+    parse_cost_rule, ws_bonus_threshold, CostRuleKind, WorkshopCatalog, WorkshopProbContext,
 };
 use crate::ActiveBuff;
 use crate::skill_text::skill_values;
@@ -243,19 +242,20 @@ fn workshop_buff_for(
 }
 
 fn project_formula_buffs(out: &mut Value, package: &Package, buffs: &[ActiveBuff]) {
-    let mut formulas: Vec<_> = load_workshop_formulas(package).into_values()
+    let catalog = WorkshopCatalog::load(package);
+    let mut formulas: Vec<_> = catalog.formulas.values()
         .filter(|formula| matches!(formula.item_id.as_str(), "31033" | "31034" | "30145" | "30043"))
         .collect();
     formulas.sort_by(|a, b| a.formula_id.cmp(&b.formula_id));
     let mut costs = Vec::new();
     let mut rates = Vec::new();
     for formula in formulas {
-        let delta = effective_ap_cost(buffs, &formula) - formula.ap_cost;
+        let delta = effective_ap_cost(buffs, formula) - formula.ap_cost;
         if delta != 0 {
-            costs.push((formula.formula_id.clone(), delta));
+            costs.push((formula.formula_id.as_str(), delta));
         }
         if !formula.extra_outcome_group.is_empty() {
-            let rate = extra_outcome_multiplier(buffs, &formula, &WorkshopProbContext::default());
+            let rate = extra_outcome_multiplier(buffs, formula, &WorkshopProbContext::default());
             if rate.is_finite() && rate > 1.0 {
                 rates.push(json!({"fid": formula.formula_id, "rate": json_number(rate)}));
             }
@@ -276,8 +276,8 @@ fn active_bonus_projection(
     char_id: &str,
     buffs: &[ActiveBuff],
 ) -> Value {
-    let mut bonuses = load_workshop_bonus(package);
-    let Some(bonus_ids) = bonuses.remove(char_id) else {
+    let catalog = WorkshopCatalog::load(package);
+    let Some(bonus_ids) = catalog.bonus.get(char_id) else {
         return json!({});
     };
     let mut projected = serde_json::Map::new();
@@ -311,7 +311,7 @@ fn active_bonus_projection(
             .or_insert_with(|| json!({}))[bonus_id] = json!([{
             "formulaType": "all",
             "apCond": ap_cond,
-            "bonusNeed": ws_bonus_threshold(&bonus_id),
+            "bonusNeed": ws_bonus_threshold(bonus_id),
         }]);
     }
     Value::Object(projected)

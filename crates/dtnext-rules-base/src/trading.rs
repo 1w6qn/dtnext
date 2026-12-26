@@ -1,7 +1,7 @@
 //! 原生 TradingGainOrderSnapshot 用剩余工作量除以有效速度计算倒计时。
 //! 官服存档中交付 2、3、4 赤金对应的 maxPoint 分别为 8640、12600、16560 秒。
 
-use crate::building_timeline::ActivationFlag;
+use crate::building_timeline::{ActivationFlag, ProductionTables};
 use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::character::GAME_DATA_TABLE;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
@@ -75,7 +75,7 @@ impl TradingConstants {
     }
 }
 
-pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
+pub(crate) fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
     let root = package.root(BUILDING_TABLE)?;
     let phases = root.table("TradingData")?.list("Phases")?;
     let mut order_limits = [0; 3];
@@ -578,7 +578,7 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64
     if !fixed_orders_enabled(state) {
         return Ok(());
     }
-    let Some(constants) = load_trading_constants(package) else { return Ok(()); };
+    let Some(constants) = ProductionTables::load(package).trading else { return Ok(()); };
     let uid = state.get_i64_or_zero(&status_path("uid"));
     let slots = state.object_keys(&["building", "rooms", "TRADING"]).unwrap_or_default();
     let initialize = now > 0 && TRADE_INIT.enabled(state);
@@ -764,7 +764,7 @@ pub(crate) fn apply_trade_limit_projection(
     package: &Package,
     control: Option<&crate::mood::ControlProjection>,
 ) -> RuleResult<usize> {
-    let Some(constants) = load_trading_constants(package) else { return Ok(0); };
+    let Some(constants) = ProductionTables::load(package).trading else { return Ok(0); };
     let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some()
         || crate::mood::control_static_skill_scope_enabled(state)
     {

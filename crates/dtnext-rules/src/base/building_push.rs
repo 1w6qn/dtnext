@@ -1,7 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
-use crate::{WorkshopFormula, ext, formula_unlock};
+use crate::{ext, formula_unlock, workshop_synth::WorkshopCatalog};
 
 const FORMULAS_SEEN: &[&str] = &["building", "pushWorkshopFormulas"];
 const POOLS_SEEN: &[&str] = &["building", "pushRecyclePools"];
@@ -10,11 +10,10 @@ pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    formulas: &HashMap<String, WorkshopFormula>,
 ) -> RuleResult<Vec<Value>> {
     let mut messages = Vec::new();
     refresh_music(state, package, now, &mut messages)?;
-    refresh_formulas(state, package, formulas, &mut messages)?;
+    refresh_formulas(state, package, &mut messages)?;
     let pools = crate::recycle::refresh_pool_ids(state, package, now)?;
     refresh_pools(state, pools, &mut messages)?;
     Ok(messages)
@@ -111,9 +110,10 @@ pub(crate) fn music_unlock_eligible(
 fn refresh_formulas(
     state: &mut PlayerState,
     package: &Package,
-    formulas: &HashMap<String, WorkshopFormula>,
     messages: &mut Vec<Value>,
 ) -> RuleResult {
+    let catalog = WorkshopCatalog::load(package);
+    let formulas = &catalog.formulas;
     if formulas.is_empty() {
         return Ok(());
     }

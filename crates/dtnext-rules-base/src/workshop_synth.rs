@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::random::{fnv1a_add, RandomSource};
@@ -104,7 +105,25 @@ pub struct WorkshopFormula {
     pub extra_outcome_group: Vec<ExtraOutcomeItem>,
 }
 
-pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopFormula> {
+pub struct WorkshopCatalog {
+    pub formulas: HashMap<String, WorkshopFormula>,
+    pub(crate) bonus: HashMap<String, Vec<String>>,
+    items: ItemCatalog,
+    names: Arc<CharNameIndex>,
+}
+
+impl WorkshopCatalog {
+    pub fn load(package: &Package) -> Arc<Self> {
+        package.cached_projection(|| Self {
+            formulas: load_workshop_formulas(package),
+            bonus: load_workshop_bonus(package),
+            items: load_item_catalog(package),
+            names: load_char_names(package),
+        })
+    }
+}
+
+fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopFormula> {
     super::formula::load(
         package,
         WORKSHOP_FORMULAS_FIELD,
@@ -314,7 +333,7 @@ pub struct SynthesisOutcome {
 
 const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
 
-pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
+fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
     let root = some_or!(package.root(BUILDING_TABLE), return out);
     let list = some_or!(root.list(WORKSHOP_BONUS_FIELD), return out);
@@ -360,7 +379,7 @@ impl ItemCatalog {
     }
 }
 
-pub fn load_item_catalog(package: &Package) -> ItemCatalog {
+fn load_item_catalog(package: &Package) -> ItemCatalog {
     let mut catalog = ItemCatalog::default();
     for (item_id, record) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
         let name = some_or!(record.str("Name"), continue);
@@ -405,14 +424,16 @@ impl CharNameIndex {
     }
 }
 
-pub fn load_char_names(package: &Package) -> CharNameIndex {
-    let mut catalog = CharNameIndex::default();
-    for (char_id, row) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
-        let Some(name) = row.nonempty_str("Name") else { continue };
-        catalog.by_name.entry(name.to_owned()).or_insert_with(|| char_id.to_owned());
-        catalog.by_id.insert(char_id.to_owned(), name.to_owned());
-    }
-    catalog
+pub(crate) fn load_char_names(package: &Package) -> Arc<CharNameIndex> {
+    package.cached_projection(|| {
+        let mut catalog = CharNameIndex::default();
+        for (char_id, row) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
+            let Some(name) = row.nonempty_str("Name") else { continue };
+            catalog.by_name.entry(name.to_owned()).or_insert_with(|| char_id.to_owned());
+            catalog.by_id.insert(char_id.to_owned(), name.to_owned());
+        }
+        catalog
+    })
 }
 
 /// `workshop_formula_drop` 规则：「产出 T{档} 品质的副产品时，副产品必定为 {物品名}」。
@@ -739,10 +760,6 @@ pub struct SynthesisPlan {
 
 pub fn plan_workshop_synthesis(
     state: &mut PlayerState,
-    formulas: &HashMap<String, WorkshopFormula>,
-    bonus_map: &HashMap<String, Vec<String>>,
-    items: &ItemCatalog,
-    names: &CharNameIndex,
     package: &Package,
     formula_id: &str,
     times: i64,
@@ -751,7 +768,8 @@ pub fn plan_workshop_synthesis(
     if times <= 0 {
         return Ok(None);
     }
-    let formula = some_or!(formulas.get(formula_id), return Ok(None));
+    let catalog = WorkshopCatalog::load(package);
+    let formula = some_or!(catalog.formulas.get(formula_id), return Ok(None));
     if !formula_unlocked(state, formula) {
         return Ok(None);
     }
@@ -767,7 +785,7 @@ pub fn plan_workshop_synthesis(
         operator.buffs(package, WORKSHOP_ROOM, false, crate::accrue::building_clock(state).is_some())
     });
     let prob_ctx = if can_bonus {
-        workshop_prob_context(state, names, Some(package))?
+        workshop_prob_context(state, &catalog.names, Some(package))?
     } else {
         WorkshopProbContext::default()
     };
@@ -809,7 +827,7 @@ pub fn plan_workshop_synthesis(
             )
         });
     let bonus_ids: Vec<_> = working
-        .and_then(|(_, operator, _)| bonus_map.get(&operator.id))
+        .and_then(|(_, operator, _)| catalog.bonus.get(&operator.id))
         .into_iter()
         .flatten()
         .filter(|id| !formula.extra_outcome_group.is_empty() && ws_bonus_matches_active_skill(&buffs, id, formula))
@@ -879,7 +897,7 @@ pub fn plan_workshop_synthesis(
             for item in &formula.extra_outcome_group {
                 pick -= item.weight as f64;
                 if pick <= 0.0 {
-                    let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), items);
+                    let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), &catalog.items);
                     push_item(&mut bonus, &item_id, item.item_count);
                     gained = true;
                     break;

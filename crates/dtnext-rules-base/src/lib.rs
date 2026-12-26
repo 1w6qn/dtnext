@@ -53,13 +53,12 @@ use trading::accrue_trading_with_package;
 use building_skills::ActiveBuff;
 
 pub use manufacture::{
-    accelerate_solution, change_manufacture_solution, load_manufact_formulas,
-    manufact_input_capacity, manufact_reduce_time_unit, settle_manufacture,
+    accelerate_solution, change_manufacture_solution, settle_manufacture,
     AccelerateSolutionOutcome, ManufactFormula,
 };
 pub use mood::{buff_group_key, recompute_char_scales_at};
 pub use room::{assign_char, room_capacity, FULL_AP};
 pub use trading::{
-    accelerate_order, delivery_order, load_trading_constants, refresh_trading_timeline,
+    accelerate_order, delivery_order, refresh_trading_timeline,
     AccelerateOutcome, TradingConstants,
 };

@@ -142,7 +142,6 @@ mod materials {
 
     pub fn target(
         state: &mut PlayerState, package: &Package, now: i64, instance: i64,
-        formulas: &HashMap<String,WorkshopFormula>,
     ) -> Option<Value> {
         let operator = character::char_row(state, instance)?;
         let profile = character::ProfileRow::active(operator)?;
@@ -194,7 +193,8 @@ mod materials {
             let modules = equip::upgrade_targets(state, package, &base, &active, &equipment);
             choices.extend(modules.into_iter().map(|target| ("module", target)));
         }
-        let mut plan = Goal { state, package, now, formulas, sources: BTreeMap::new() };
+        let workshop = crate::workshop_synth::WorkshopCatalog::load(package);
+        let mut plan = Goal { state, package, now, formulas: &workshop.formulas, sources: BTreeMap::new() };
         let goals: Vec<_> = choices.into_iter().take(48).map(|(kind, target)| {
             json!({
                 "kind": kind, "id": target.id, "to": target.level,

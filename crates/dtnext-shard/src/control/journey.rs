@@ -74,7 +74,7 @@ impl ShardWorker {
                     let instance = key["journeyTarget".len()..].parse::<i64>().ok().filter(|i| *i>0)
                         .ok_or_else(|| ControlError::new("invalid operator"))?;
                     let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
-                    journey::target(state,catalog,now,instance,&resources.workshop_formulas)
+                    journey::target(state, catalog, now, instance)
                         .ok_or_else(|| ControlError::new("operator not available"))?
                 }
                 _ if key.starts_with("journeyGate") => {

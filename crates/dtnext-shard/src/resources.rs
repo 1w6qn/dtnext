@@ -1,14 +1,11 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
 use dtnext_data::Package;
 use dtnext_rules::activity_checkin::SwitchReleases;
 use dtnext_rules::mail::MailTemplate;
-use dtnext_rules::{
-    BuildingConstants, ClueConstants, ConfigBlobs, FurnitureIndex, ManufactFormula,
-    TradingConstants, WorkshopFormula,
-};
+use dtnext_rules::ConfigBlobs;
 use dtnext_store::ConfigStore;
 
 use super::ShardOptions;
@@ -17,6 +14,7 @@ use crate::activities::checkin::CheckinTotals;
 mod activities;
 mod autochess;
 mod building;
+pub(crate) use building::BuildingTables;
 mod commerce;
 mod config_import;
 pub use config_import::{import_startup_configs, load_standalone_content_configs};
@@ -196,42 +194,14 @@ pub(super) struct ShardResources {
     pub(super) mail_seed: Vec<MailTemplate>,
     pub(super) recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     pub(super) training_ground: Arc<dtnext_rules::TrainingGroundTables>,
-    /// 内容包缺失时保留原有的空表和常量默认值。
-    pub(super) manufact_formulas: HashMap<String, ManufactFormula>,
-    pub(super) manufact_input_capacity: Option<i64>,
-    pub(super) workshop_formulas: HashMap<String, WorkshopFormula>,
-    pub(super) workshop_bonus: HashMap<String, Vec<String>>,
-    pub(super) item_catalog: dtnext_rules::ItemCatalog,
-    pub(super) char_names: dtnext_rules::CharNameIndex,
-    pub(super) building_constants: Option<BuildingConstants>,
-    pub(super) trading: Option<TradingConstants>,
-    pub(super) clue: Option<ClueConstants>,
-    pub(super) furniture: Arc<FurnitureIndex>,
-    pub(super) max_favor: Option<i64>,
+    pub(super) building: BuildingTables,
 }
 
 impl ShardResources {
-    pub(super) fn max_favor(&self) -> crate::ShardResult<i64> {
-        self.max_favor
-            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少信赖上限"))
-    }
-
     pub(super) fn building_tick(
         &self,
     ) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
-        dtnext_rules::building_timeline::BuildingTickResources {
-            formulas: &self.manufact_formulas,
-            constants: self.building_constants.as_ref(),
-            trading: self.trading.as_ref(),
-            clue: self.clue.as_ref(),
-            package: self.package.as_deref(),
-        }
-    }
-
-    pub(super) fn trading(&self) -> crate::ShardResult<&TradingConstants> {
-        self.trading
-            .as_ref()
-            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少贸易站规则"))
+        self.building.production.tick(self.package.as_deref(), self.building.clue.as_deref())
     }
 
     pub(super) fn begin_save_replace<'a>(
@@ -271,7 +241,7 @@ impl ShardResources {
             .context("加载重启锚点内容")?
             .flatten();
         let autochess = autochess::Catalogs::load(options)?;
-        let building = building::BuildingTables::load(package)?;
+        let building = BuildingTables::load(package)?;
 
         let log_dir = options.log_dir.as_deref();
         let team_quest_contents = activities::team_quests(package);
@@ -309,17 +279,7 @@ impl ShardResources {
             mail_seed,
             recal_rune,
             training_ground,
-            manufact_formulas: building.manufact_formulas,
-            manufact_input_capacity: building.manufact_input_capacity,
-            workshop_formulas: building.workshop_formulas,
-            workshop_bonus: building.workshop_bonus,
-            item_catalog: building.item_catalog,
-            char_names: building.char_names,
-            building_constants: building.building_constants,
-            trading: building.trading,
-            clue: building.clue,
-            furniture: building.furniture,
-            max_favor: building.max_favor,
+            building,
         })
     }
 }

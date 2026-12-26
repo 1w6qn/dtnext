@@ -26,10 +26,10 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         op: u16,
-        action: impl FnOnce(&mut PlayerWorker, &crate::resources::ShardResources) -> ShardResult,
+        action: impl FnOnce(&mut PlayerWorker, &crate::resources::BuildingTables) -> ShardResult,
     ) -> ShardResult {
         let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, op, |player, _| action(player, &resources))
+        self.commit_user_request_checked(uid, now, op, |player, _| action(player, &resources.building))
     }
 
     pub(super) fn workshop_synthesis(
@@ -53,9 +53,8 @@ impl ShardWorker {
         let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
         self.commit_event_request(uid, now, persist::OP_WORKSHOP_SYNTHESIS, |staged, _| {
             let mut rng = dtnext_rules::SeededRng::new(seed);
-            let outcome = building::apply_workshop(
+            let outcome = dtnext_rules::workshop::synthesize(
                 &mut staged.player,
-                &resources,
                 package,
                 now,
                 formula_id,

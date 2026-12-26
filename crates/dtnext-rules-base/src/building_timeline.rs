@@ -1,5 +1,6 @@
 use dtnext_rules_core::some_or;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::Result;
 use dtnext_data::Package;
@@ -286,6 +287,41 @@ pub use activation::{ActivationFlag, CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_S
 const NO_COUNTDOWN: i64 = -1;
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
+
+#[derive(Default)]
+pub struct ProductionTables {
+    pub formulas: HashMap<String, ManufactFormula>,
+    pub constants: Option<BuildingConstants>,
+    pub trading: Option<TradingConstants>,
+    pub input_capacity: Option<i64>,
+    pub reduce_time_unit: Option<i64>,
+}
+
+impl ProductionTables {
+    pub fn load(package: &Package) -> Arc<Self> {
+        package.cached_projection(|| Self {
+            formulas: crate::manufacture::load_manufact_formulas(package),
+            constants: crate::accrue::load_building_constants(package),
+            trading: crate::trading::load_trading_constants(package),
+            input_capacity: crate::manufacture::manufact_input_capacity(package),
+            reduce_time_unit: crate::manufacture::manufact_reduce_time_unit(package),
+        })
+    }
+
+    pub fn tick<'a>(
+        &'a self,
+        package: Option<&'a Package>,
+        clue: Option<&'a ClueConstants>,
+    ) -> BuildingTickResources<'a> {
+        BuildingTickResources {
+            formulas: &self.formulas,
+            constants: self.constants.as_ref(),
+            trading: self.trading.as_ref(),
+            clue,
+            package,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct BuildingTickResources<'a> {

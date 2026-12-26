@@ -201,8 +201,8 @@ player_operation! { |uid, now|
         commit_building_request(persist::OP_SET_BUILDING_ASSIST, |player, resources| {
             let before = building_report::assist_report_favor_snapshot(&mut player.player);
             let outcome = dtnext_rules::settings::set_building_assist_at(
-                &mut player.player, resources.package.as_deref(),
-                resources.building_constants.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供基建结算参数"))?,
+                &mut player.player, player.package.as_deref(),
+                resources.production.constants.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供基建结算参数"))?,
                 now, slot_type, char_inst_id,
             )?;
             if let Some(reject) = outcome.reject {

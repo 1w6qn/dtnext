@@ -1,15 +1,14 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
 use anyhow::{ensure, Context, Result};
-use dtnext_data::Package;
 use dtnext_rules_base::{
-    self as rules, building_skills::{active_buffs, ActiveBuff}, building_timeline::BuildingTickResources,
+    self as rules, building_skills::{active_buffs, ActiveBuff},
 };
 use dtnext_state::{ObjectRow, PlayerState};
 
 use super::{
     current_formula, free_formula, ids, level, orundum, Model, Objective, Options, Production,
-    ProductionMode, Room, RoomProduction, GOLD_BAR,
+    PlanningResources, ProductionMode, Room, RoomProduction, GOLD_BAR,
 };
 
 fn operator_training<'a>(op: &'a ObjectRow<'_>, key: &str) -> Result<(Cow<'a, str>, i64, i64)> {
@@ -33,15 +32,16 @@ impl<'a> Model<'a> {
     }
 
     pub(super) fn from_building(
-        package: &'a Package,
+        resources: &'a PlanningResources<'_>,
         options: &'a Options,
-        tick: BuildingTickResources<'a>,
         state: &mut PlayerState,
         starting_bars: i64,
         with_details: bool,
     ) -> Result<Self> {
+        let package = resources.package;
+        let tick = resources.tick();
         let formulas = tick.formulas;
-        let trading = tick.trading.ok_or_else(|| anyhow::anyhow!("内容包缺少贸易站规则"))?;
+        let trading = tick.trading.expect("validated planning resources");
         let exp_items: BTreeMap<String, i64> = formulas
             .values()
             .filter_map(|f| {
@@ -236,9 +236,9 @@ impl<'a> Model<'a> {
             exp_formula,
             reserve,
             delivery_floor: reserve,
-            input_capacity: rules::manufact_input_capacity(package)
+            input_capacity: resources.production.input_capacity
                 .ok_or_else(|| anyhow::anyhow!("内容包缺少制造站投料容量"))?,
-            manufact_drone_unit: rules::manufact_reduce_time_unit(package)
+            manufact_drone_unit: resources.production.reduce_time_unit
                 .ok_or_else(|| anyhow::anyhow!("内容包缺少制造站无人机加速参数"))?,
             boost_beam: options.boost_beam,
             drain_natural_drones: options.drain_natural_drones,

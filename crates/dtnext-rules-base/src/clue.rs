@@ -52,7 +52,12 @@ fn receive_bonuses(root: Record<'_>) -> Option<BTreeMap<i64, i64>> {
     Some(bonuses)
 }
 
-pub fn load_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
+pub fn load_clue_constants(package: &Package) -> RuleResult<std::sync::Arc<ClueConstants>> {
+    package.cached_projection(|| parse_clue_constants(package).map(std::sync::Arc::new))
+        .as_ref().clone()
+}
+
+fn parse_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
     let root = package.root(CLUE_TABLE)
         .or_internal("内容包缺少线索配置")?;
     let nonnegative = |field, min| root.i64(field).filter(|&n| n >= min)

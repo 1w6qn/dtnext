@@ -2,7 +2,8 @@ use super::{
     character_name, durin_provider_lines, gold_line_provider_value, ActiveBuff, HashSet, Operator,
     Package, PlayerState, RoomSlot,
 };
-use crate::trading::{load_trading_constants, named_order_limit};
+use crate::building_timeline::ProductionTables;
+use crate::trading::named_order_limit;
 
 pub(super) struct Opening {
     pub(super) fixed: HashSet<i64>,
@@ -58,7 +59,7 @@ impl Opening {
             }
             saved_speed = saved_speed.max(speed);
         }
-        let base_limit = load_trading_constants(package)?.order_limit(level);
+        let base_limit = ProductionTables::load(package).trading?.order_limit(level);
         Some(Self {
             fixed,
             saved_speed,

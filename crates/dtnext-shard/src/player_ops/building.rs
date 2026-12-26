@@ -14,15 +14,17 @@ player_commands! {
         /// 客户端根据 supplement 判断有多少房间完成了结算。
         SettleManufacture { room_slot_ids: Vec<String>, supplement: i64 } =>
             commit_timed_building_request(persist::OP_SETTLE_MANUFACTURE, |player, resources| {
-                let capacity = resources.manufact_input_capacity.ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站投料容量"))?;
+                let capacity = resources.input_capacity()?;
                 let timed = player.accrue_before_building_action(now)?;
-                let formulas = &resources.manufact_formulas;
+                let formulas = &resources.production.formulas;
                 let outcome = rules::settle_manufacture(
                     &mut player.player, player.package.as_deref(), formulas, &room_slot_ids,
                     supplement, capacity, now,
                 )?;
                 if timed {
-                    player.refresh_manufacture_action(formulas, &room_slot_ids, now)?;
+                    rules::accrue::refresh_production(
+                        &mut player.player, player.package.as_deref(), &room_slot_ids, now,
+                    )?;
                 }
                 Ok(player.delta_reply(|delta|
                     response::settle_manufacture_body(outcome.supplemented_rooms as i64, delta)))
@@ -33,9 +35,9 @@ player_commands! {
             solution_count: i64,
         } =>
             commit_timed_building_request(persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
-                let capacity = resources.manufact_input_capacity.ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站投料容量"))?;
+                let capacity = resources.input_capacity()?;
                 let package = player.package.as_deref();
-                let formulas = &resources.manufact_formulas;
+                let formulas = &resources.production.formulas;
                 let outcome = construction::apply_timed_change(
                     &mut player.player, package, now,
                     |state| rules::change_manufacture_solution(
@@ -47,7 +49,9 @@ player_commands! {
                 if outcome.accepted && rules::accrue::building_clock(&mut player.player).is_some()
                     && !rules::trading::PRODUCTION_IDLE.enabled(&mut player.player)
                 {
-                    player.refresh_manufacture_action(formulas, std::slice::from_ref(&room_slot_id), now)?;
+                    rules::accrue::refresh_production(
+                        &mut player.player, player.package.as_deref(), std::slice::from_ref(&room_slot_id), now,
+                    )?;
                 }
                 operation_info!("player::building::manufacture", room = room_slot_id.as_str(),
                     target = target_formula_id.as_str(), found = outcome.found, accepted = outcome.accepted,
@@ -56,14 +60,16 @@ player_commands! {
             });
         AccelerateSolution { slot_id: String, cost: Option<i64> } =>
             commit_timed_building_request(persist::OP_ACCELERATE_SOLUTION, |player, resources| {
-                let unit = resources.package.as_deref().and_then(dtnext_rules::manufact_reduce_time_unit)
+                let unit = resources.production.reduce_time_unit
                     .ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站无人机加速参数"))?;
                 if rules::labor::assist_unlocked(&mut player.player, player.package.as_deref()) {
                     let timed = player.accrue_before_building_action(now)?;
-                    let formulas = &resources.manufact_formulas;
+                    let formulas = &resources.production.formulas;
                     let outcome = rules::accelerate_solution(&mut player.player, formulas, &slot_id, cost, unit, now)?;
                     if timed && outcome.applied {
-                        player.refresh_manufacture_action(formulas, std::slice::from_ref(&slot_id), now)?;
+                        rules::accrue::refresh_production(
+                            &mut player.player, player.package.as_deref(), std::slice::from_ref(&slot_id), now,
+                        )?;
                     }
                     operation_info!("player::building::manufacture", slot = outcome.slot_id, applied = outcome.applied,
                         drones = outcome.drone_cost, produced = outcome.produced, remain = outcome.remain,
@@ -275,7 +281,7 @@ player_operation! { |uid, now|
     WorkshopSynthesis { formula_id: String, times: i64 } [Ordinary] => workshop_synthesis(&formula_id, times);
     Clue { op: ClueOp } [Ordinary] =>
         commit_timed_building_request(persist::OP_CLUE, |player, resources| {
-            let clue = resources.clue.as_ref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供有效线索规则"))?;
+            let clue = resources.clue.as_deref().ok_or_else(|| crate::ShardError::unavailable("内容包没有提供有效线索规则"))?;
             op.apply(player, clue, now)
         });
     GainIntimacy { char_inst_id: i64 } [Ordinary] =>
@@ -364,7 +370,7 @@ pub(crate) fn build_room(
 }
 
 pub(crate) fn upgrade_room(
-    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    player: &mut crate::PlayerWorker, resources: &crate::resources::BuildingTables,
     now: i64, slot: &str, target: i64,
 ) -> Result<construction::UpgradeOutcome, rules::RuleError> {
     change_room_level(player, resources, now, slot, false,
@@ -374,7 +380,7 @@ pub(crate) fn upgrade_room(
 }
 
 pub(crate) fn complete_upgrade_room(
-    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    player: &mut crate::PlayerWorker, resources: &crate::resources::BuildingTables,
     now: i64, slot: &str, target: i64,
 ) -> Result<construction::CompleteOutcome, rules::RuleError> {
     change_room_level(player, resources, now, slot, true,
@@ -384,7 +390,7 @@ pub(crate) fn complete_upgrade_room(
 }
 
 pub(crate) fn degrade_room(
-    player: &mut crate::PlayerWorker, resources: &crate::resources::ShardResources,
+    player: &mut crate::PlayerWorker, resources: &crate::resources::BuildingTables,
     now: i64, slot: &str, expected: Option<i64>,
 ) -> Result<(bool, Vec<rules::GrantedItem>), rules::RuleError> {
     change_room_level(player, resources, now, slot, false,
@@ -395,14 +401,14 @@ pub(crate) fn degrade_room(
 
 fn change_room_level<T>(
     player: &mut crate::PlayerWorker,
-    resources: &crate::resources::ShardResources,
+    resources: &crate::resources::BuildingTables,
     now: i64,
     slot: &str,
     completing: bool,
     apply: impl FnOnce(&mut crate::PlayerState, Option<&crate::Package>) -> Result<T, rules::RuleError>,
     applied: impl Fn(&T) -> bool,
 ) -> Result<T, rules::RuleError> {
-    let package = resources.package.as_deref();
+    let package = player.package.as_deref();
     construction::apply_timed_change(&mut player.player, package, now, |state| {
         let outcome = apply(state, package)?;
         if applied(&outcome) {

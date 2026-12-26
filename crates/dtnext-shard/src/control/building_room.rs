@@ -79,15 +79,15 @@ impl ShardWorker {
                         building::build_room(staged, package, now, id, room)?.built
                     }
                     RoomAction::Upgrade => {
-                        building::upgrade_room(staged, &resources, now, id, level + 1)?.upgraded
+                        building::upgrade_room(staged, &resources.building, now, id, level + 1)?.upgraded
                     }
                     RoomAction::Finish => {
-                        !building::complete_upgrade_room(staged, &resources, now, id, level)?
+                        !building::complete_upgrade_room(staged, &resources.building, now, id, level)?
                             .completed
                             .is_empty()
                     }
                     RoomAction::Downgrade => {
-                        building::degrade_room(staged, &resources, now, id, Some(level))?.0
+                        building::degrade_room(staged, &resources.building, now, id, Some(level))?.0
                     }
                     RoomAction::Demolish => construction::apply_timed_change(
                         &mut staged.player,

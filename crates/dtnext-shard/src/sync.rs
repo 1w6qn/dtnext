@@ -146,7 +146,7 @@ fn collect_account_push(
     let mut building = Vec::new();
     let mut tower = Vec::new();
     if let Some(package) = resources.package.as_ref() {
-        building = dtnext_rules::building_push::refresh(state, package, now, &resources.workshop_formulas)?;
+        building = dtnext_rules::building_push::refresh(state, package, now)?;
         tower = cache.refresh_tower_push(state, package, now)?;
     }
     messages.extend(dtnext_rules::push_refresh::refresh(

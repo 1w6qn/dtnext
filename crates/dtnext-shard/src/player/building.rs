@@ -1,4 +1,3 @@
-mod manufacture;
 mod trading;
 mod workshop;
 

@@ -150,7 +150,7 @@ pub use base::{
     trading, workshop, workshop_synth,
 };
 pub use accrue::{
-    accrue_char_ap, accrue_training, accrue_warmup, load_building_constants,
+    accrue_char_ap, accrue_training, accrue_warmup,
     BuildingConstants, TrainingAccrual, MAX_CHAR_AP,
 };
 pub use clue::{
@@ -187,8 +187,7 @@ pub use intimacy::{
 pub use labor::{BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{
     accelerate_solution, accelerate_solution_with, accrue_manufacture, accrue_manufacture_with,
-    change_manufacture_solution, load_manufact_formulas, manufact_capacity,
-    manufact_input_capacity, manufact_reduce_time_unit, settle_manufacture,
+    change_manufacture_solution, manufact_capacity, settle_manufacture,
     AccelerateSolutionOutcome, ChangeSolutionOutcome, ManufactCost, ManufactFormula,
     ManufactureAccrual, SettleOutcome,
 };
@@ -224,7 +223,7 @@ pub use specialization::{
 };
 pub use trading::{
     accelerate_order, accrue_trading_with_package, change_sale_solution,
-    delete_order, delivery_batch, delivery_order, load_trading_constants,
+    delete_order, delivery_batch, delivery_order,
     refresh_trading_timeline,
     settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
     SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
@@ -233,9 +232,8 @@ pub use workshop::{apply_workshop_projection, neutral_workshop_buff};
 pub use workshop_synth::{
     apply_workshop_synthesis, effective_ap_cost, effective_ap_cost_with, effective_gold_cost,
     extra_outcome_multiplier, forced_drop_from_buffs, forced_drop_item, formula_unlocked,
-    load_char_names, load_item_catalog, load_workshop_bonus, load_workshop_formulas,
     plan_workshop_synthesis, synthesis_seed, workshop_prob_context,
-    ws_bonus_threshold, CharNameIndex, ExtraOutcomeItem, ForcedDrop, FormulaCost, ItemCatalog,
+    ws_bonus_threshold, ExtraOutcomeItem, ForcedDrop, FormulaCost,
     ItemInfo, SynthesisOutcome, SynthesisPlan, UnlockRoom, UnlockStage, WorkshopFormula,
     WorkshopProbContext,
 };

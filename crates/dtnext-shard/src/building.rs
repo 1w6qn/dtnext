@@ -1,9 +1,8 @@
 use anyhow::Result;
 use dtnext_data::Package;
-use dtnext_rules::{SynthesisOutcome, WorkshopRng};
 use dtnext_state::PlayerState;
 
-use crate::resources::ShardResources;
+use crate::resources::{BuildingTables, ShardResources};
 use crate::{anyhow_to_shard, PlayerWorker, ShardError, ShardResult, ShardWorker};
 
 pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
@@ -17,59 +16,6 @@ pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bo
                 ids.iter().any(|id| id.as_i64() == Some(target))
             })
         })
-}
-
-pub(super) fn apply_workshop(
-    state: &mut PlayerState,
-    resources: &ShardResources,
-    package: &Package,
-    now: i64,
-    formula_id: &str,
-    times: i64,
-    rng: &mut impl WorkshopRng,
-) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
-    let event_time = now;
-    let clock = dtnext_rules::accrue::building_clock(state);
-    let now = now.max(clock.unwrap_or(now));
-    if clock.is_some() {
-        dtnext_rules::accrue::accrue_building_outputs_to(state, Some(package), now)?;
-    }
-    let Some(plan) = dtnext_rules::plan_workshop_synthesis(
-        state,
-        &resources.workshop_formulas,
-        &resources.workshop_bonus,
-        &resources.item_catalog,
-        &resources.char_names,
-        package,
-        formula_id,
-        times,
-        rng,
-    )?
-    else {
-        return Ok(SynthesisOutcome::default());
-    };
-    let outcome = dtnext_rules::apply_workshop_synthesis(state, package, event_time, &plan)?;
-    dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
-    dtnext_rules::workshop_synth::enable_workshop_bonus_decode(state, now)?;
-    dtnext_rules::workshop::apply_workshop_projection(state, package)?;
-    if outcome.gained > 0 {
-        dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, outcome.gained)?;
-    }
-    if !plan.bonus.is_empty() {
-        dtnext_rules::mission_on_workshop_ex_bonus(state, package)?;
-    }
-    if plan.applied > 0 {
-        dtnext_rules::medal_progress::settle_counter_medals(
-            state,
-            package,
-            now,
-            "BuildingWorkshopSynthesisGroupByID",
-        )?;
-        if clock.is_some() {
-            dtnext_rules::recompute_char_scales_at(state, Some(package), now)?;
-        }
-    }
-    Ok(outcome)
 }
 
 pub(super) fn batch_push(path: &str, num: usize) -> Option<Vec<u8>> {
@@ -157,12 +103,12 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         op: u16,
-        action: impl FnOnce(&mut PlayerWorker, &ShardResources) -> ShardResult,
+        action: impl FnOnce(&mut PlayerWorker, &BuildingTables) -> ShardResult,
     ) -> ShardResult {
         let resources = self.resources.clone();
         self.commit_event_request(uid, now, op, move |staged, _| {
             initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
-            action(staged, &resources)
+            action(staged, &resources.building)
         })
     }
 }

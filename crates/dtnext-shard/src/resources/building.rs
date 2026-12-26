@@ -1,39 +1,42 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use dtnext_data::Package;
-use dtnext_rules::{
-    BuildingConstants, CharNameIndex, ClueConstants, FurnitureIndex, ItemCatalog, ManufactFormula,
-    TradingConstants, WorkshopFormula,
-};
+use dtnext_rules::building_timeline::ProductionTables;
+use dtnext_rules::{ClueConstants, FurnitureIndex, TradingConstants};
 
 use super::LOG_TARGET;
 
 #[derive(Default)]
-pub(super) struct BuildingTables {
-    pub(super) manufact_formulas: HashMap<String, ManufactFormula>,
-    pub(super) manufact_input_capacity: Option<i64>,
-    pub(super) building_constants: Option<BuildingConstants>,
-    pub(super) trading: Option<TradingConstants>,
-    pub(super) clue: Option<ClueConstants>,
-    pub(super) furniture: Arc<FurnitureIndex>,
-    pub(super) max_favor: Option<i64>,
-    pub(super) workshop_formulas: HashMap<String, WorkshopFormula>,
-    pub(super) workshop_bonus: HashMap<String, Vec<String>>,
-    pub(super) item_catalog: ItemCatalog,
-    pub(super) char_names: CharNameIndex,
+pub(crate) struct BuildingTables {
+    pub(crate) production: Arc<ProductionTables>,
+    pub(crate) clue: Option<Arc<ClueConstants>>,
+    pub(crate) furniture: Arc<FurnitureIndex>,
+    pub(crate) max_favor: Option<i64>,
 }
 
 impl BuildingTables {
+    pub(crate) fn input_capacity(&self) -> crate::ShardResult<i64> {
+        self.production.input_capacity
+            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少制造站投料容量"))
+    }
+
+    pub(crate) fn max_favor(&self) -> crate::ShardResult<i64> {
+        self.max_favor
+            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少信赖上限"))
+    }
+
+    pub(crate) fn trading(&self) -> crate::ShardResult<&TradingConstants> {
+        self.production.trading.as_ref()
+            .ok_or_else(|| crate::ShardError::unavailable("内容包缺少贸易站规则"))
+    }
+
     pub(super) fn load(package: Option<&Package>) -> anyhow::Result<Self> {
         let Some(package) = package else {
             return Ok(Self::default());
         };
+        dtnext_rules::workshop_synth::WorkshopCatalog::load(package);
         Ok(Self {
-            manufact_formulas: dtnext_rules::load_manufact_formulas(package),
-            manufact_input_capacity: dtnext_rules::manufact_input_capacity(package),
-            building_constants: dtnext_rules::load_building_constants(package),
-            trading: dtnext_rules::load_trading_constants(package),
+            production: ProductionTables::load(package),
             clue: match dtnext_rules::load_clue_constants(package) {
                 Ok(constants) => Some(constants),
                 Err(error) => {
@@ -43,10 +46,6 @@ impl BuildingTables {
             },
             furniture: Arc::new(dtnext_rules::load_furniture_index(package)?),
             max_favor: dtnext_rules::load_max_favor(package),
-            workshop_formulas: dtnext_rules::load_workshop_formulas(package),
-            workshop_bonus: dtnext_rules::load_workshop_bonus(package),
-            item_catalog: dtnext_rules::load_item_catalog(package),
-            char_names: dtnext_rules::load_char_names(package),
         })
     }
 }
