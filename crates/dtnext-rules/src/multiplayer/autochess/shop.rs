@@ -1,14 +1,27 @@
-use std::collections::BTreeSet;
+mod catalog;
+mod ledger;
+mod purchase;
+mod rewards;
+mod terminal;
+
+use crate::TemplateShopTables;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use super::data::AutoChessData;
-use crate::TemplateShopTables;
+use std::collections::BTreeSet;
+
+use super::{
+    data::{AutoChessData, ACTIVITY_ID},
+    medals,
+};
+use catalog::{active_season_shop, check_group, check_window, Catalog};
+pub use ledger::sync_permanent_balance;
+use ledger::{season_balance_path, stored_balance, Ledger};
+use rewards::grant_rewards;
+pub(crate) use terminal::settle_authored_terminal_themes;
 
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
 const GOOD_TYPE: &str = "enum__Torappu_UI_TemplateShop_TemplateShopData_GoodType";
-const PERMANENT_STATE: [&str; 3] = [ROOT, "shop", "permShop"];
 
 pub fn execute(
     state: &mut PlayerState,
@@ -20,560 +33,70 @@ pub fn execute(
     args: &Value,
 ) -> RuleResult<Value> {
     let shop_id = required_string(args, "shopId")?;
-    let (shop, path) = resolve_shop(data, template_shop, shop_id, now)?;
-    let path: Vec<&str> = path.iter().map(String::as_str).collect();
-    let mut entry = shop_entry(state.get(&path))?;
-    let permanent = path == PERMANENT_STATE;
+    let catalog = Catalog::resolve(data, template_shop, shop_id, now)?;
+    let mut ledger = Ledger::load(state, &catalog)?;
+    let permanent = catalog.permanent();
     let wallet = active_season_shop(data, now)
         .and_then(|season_shop| season_shop.field_str("shopId"))
         .map(season_balance_path);
     if action == "getGoodList" {
-        let next_sync_time = shop.field_object("shopGroup")
-            .into_iter()
-            .flat_map(|groups| groups.values())
-            .filter_map(|group| group.field_i64("startTime"))
-            .filter(|start| *start > now)
-            .min()
-            .unwrap_or(-1);
+        let next_sync_time = catalog.next_opening(now);
         if permanent {
-            entry["coin"] = json!(wallet.map_or(Ok(0), |wallet| stored_balance(state, &wallet))?);
+            ledger.set_balance(wallet.map_or(Ok(0), |wallet| stored_balance(state, &wallet))?);
         }
-        state.set_value(&path, Value::Object(entry))?;
-        return Ok(json!({"data": shop, "nextSyncTime": next_sync_time}));
+        ledger.save(state, &catalog)?;
+        return Ok(json!({"data": catalog.goods(), "nextSyncTime": next_sync_time}));
     }
-    check_window(&shop, now)?;
+    check_window(catalog.goods(), now)?;
     match action {
         "buyGood" => {
-            let good_id = required_string(args, "goodId")?;
-            let count = args.field_i64("count")
-                .filter(|count| (1..=MAX_COUNT).contains(count)).or_bad_request("购买数量必须为正 Int32")?;
-            let (group_id, group, good) = find_good(&shop, good_id)?;
-            check_group(package, &entry, &shop, group_id, now)?;
-            let (price, reward) = match enum_name(package, good.get("goodType"), GOOD_TYPE)? {
-                "NORMAL" => {
-                    let bought = bought_count(&entry, good_id);
-                    let total = bought
-                        .checked_add(count)
-                        .filter(|total| *total <= MAX_COUNT).or_bad_request("商品购买次数溢出")?;
-                    let limit = good.field_i64("availCount").or_internal("卫戍商店限购配置缺失")?;
-                    RuleError::reject_if(limit > 0 && total > limit, "商品剩余数量不足")?;
-                    let price = checked_product(configured_price(good)?, count)?;
-                    let reward = item_reward(package, required_value(good, "item")?, count)?;
-                    let records = entry
-                        .get_mut("info")
-                        .and_then(Value::as_array_mut)
-                        .expect("validated shop info");
-                    if let Some(record) = records
-                        .iter_mut()
-                        .find(|record| record.field_str("id") == Some(good_id))
-                    {
-                        record["count"] = json!(total);
-                    } else {
-                        records.push(json!({"id": good_id, "count": total}));
-                    }
-                    (price, reward)
-                }
-                "PROGRESS" => {
-                    RuleError::reject_if(count != 1, "阶梯商品每次只能购买一档")?;
-                    let progress_id = required_string(good, "progressGoodId")?;
-                    let tiers = group
-                        .get("progressGoods")
-                        .and_then(|tiers| tiers.get(progress_id))
-                        .and_then(Value::as_array)
-                        .filter(|tiers| !tiers.is_empty()).or_internal("卫戍商店阶梯配置缺失")?;
-                    let (order, consumed) = progress_state(&entry, progress_id)?;
-                    RuleError::reject_if(consumed != 0, "阶梯商品已售罄")?;
-                    let mut orders = BTreeSet::new();
-                    for tier in tiers {
-                        let order = positive_integer(tier, "order")?;
-                        RuleError::internal_if(!orders.insert(order), "卫戍商店阶梯序号重复")?;
-                    }
-                    let tier = tiers
-                        .iter()
-                        .find(|tier| tier.field_i64("order") == Some(order))
-                        .or_internal("卫戍商店当前阶梯配置缺失")?;
-                    let next_order = orders
-                        .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
-                        .next()
-                        .copied();
-                    let price = configured_price(tier)?;
-                    let reward = item_reward(package, required_value(tier, "item")?, 1)?;
-                    entry
-                        .get_mut("progressInfo")
-                        .and_then(Value::as_object_mut)
-                        .expect("validated shop progress")
-                        .insert(
-                            progress_id.to_owned(),
-                            json!({
-                                "order": next_order.unwrap_or(order),
-                                "count": i64::from(next_order.is_none()),
-                            }),
-                        );
-                    (price, reward)
-                }
-                _ => return Err(RuleError::internal("卫戍商店商品类型不支持")),
-            };
-            RuleError::reject_if(permanent && owns_cosmetic(state, &reward), "已拥有该商品")?;
-            // 2.7.92 的两家商店各从自己的 curShop.coin 显示余额。
-            let wallet_path = if permanent {
+            let purchase = ledger.quote(package, catalog.goods(), now, args)?;
+            RuleError::reject_if(
+                permanent && purchase::owns_cosmetic(state, &purchase.reward),
+                "已拥有该商品",
+            )?;
+            // 两家店各自显示余额，常驻店实际扣除当季认证。
+            let charged_wallet = if permanent {
                 Some(wallet.or_bad_request("当前没有可用的卫戍认证")?)
             } else {
                 None
             };
-            let coin = match wallet_path {
+            let coin = match charged_wallet {
                 Some(wallet) => stored_balance(state, &wallet)?,
-                None => entry["coin"].as_i64().expect("validated shop coin"),
+                None => ledger.balance(),
             };
-            RuleError::reject_if(coin < price, "卫戍商店认证不足")?;
-            let coin_used = entry["coinUsed"]
-                .as_i64()
-                .and_then(|used| used.checked_add(price))
-                .filter(|used| *used <= MAX_COUNT).or_bad_request("卫戍商店累计消费溢出")?;
-            let mut next = state.fork();
-            let items = grant_rewards(&mut next, package, data, now, &[reward])?;
-            entry.insert("coin".to_owned(), json!(coin - price));
-            entry.insert("coinUsed".to_owned(), json!(coin_used));
-            next.set_value(&path, Value::Object(entry))?;
-            if let Some(wallet) = wallet_path {
-                next.set_value(&wallet, json!(coin - price))?;
-            }
-            sync_permanent_balance(&mut next, data, now)?;
-            if price > 0 && data.regulation_open(package, now)
-                && (permanent || wallet.is_some_and(|path| path[3] == shop_id))
-            {
-                super::medals::record_perm_spend(
-                    &mut next, package, now, super::data::ACTIVITY_ID, price,
-                )?;
-            }
-            *state = next;
-            Ok(json!({"itemList": items, "pushMessage": []}))
-        }
-        "recvAccumulativePrize" => {
-            let prizes = shop
-                .field_object("accumulativePrizeGoods").or_internal("卫戍商店累计消费奖励目录缺失")?;
-            let used = entry["coinUsed"]
-                .as_i64()
-                .expect("validated shop coin used");
-            let received = entry["mainRewardRecv"]
-                .as_array()
-                .expect("validated shop rewards");
-            let mut available = Vec::new();
-            for (id, prize) in prizes {
-                let required = nonnegative_integer(prize, "costTotal")?;
-                if used < required
-                    || received
-                        .iter()
-                        .any(|value| value.as_str() == Some(id.as_str()))
-                {
-                    continue;
+            let price = purchase.price;
+            let coin_used = ledger.cost_after_purchase(coin, price)?;
+            state.try_update(|next| {
+                let items = grant_rewards(next, package, data, now, &[purchase.reward])?;
+                ledger.record_spend(coin - price, coin_used);
+                ledger.save(next, &catalog)?;
+                if let Some(wallet) = charged_wallet {
+                    next.set_value(&wallet, json!(coin - price))?;
                 }
-                let reward = RewardBundle::new(
-                    required_string(prize, "itemId")?,
-                    positive_integer(prize, "count")?,
-                    enum_name(package, prize.get("itemType"), ITEM_TYPE_ENUM)?,
-                );
-                available.push((required, id, reward));
-            }
-            available.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
-            if available.is_empty() {
-                return Ok(json!({"itemList": [], "pushMessage": []}));
-            }
-            let rewards: Vec<RewardBundle> =
-                available.iter().map(|entry| entry.2.clone()).collect();
-            let mut next = state.fork();
-            let items = grant_rewards(&mut next, package, data, now, &rewards)?;
-            let received = entry
-                .get_mut("mainRewardRecv")
-                .and_then(Value::as_array_mut)
-                .expect("validated shop rewards");
-            received.extend(available.into_iter().map(|(_, id, _)| json!(id)));
-            next.set_value(&path, Value::Object(entry))?;
-            *state = next;
-            Ok(json!({"itemList": items, "pushMessage": []}))
+                sync_permanent_balance(next, data, now)?;
+                if price > 0
+                    && data.regulation_open(package, now)
+                    && (permanent || wallet.is_some_and(|path| path[3] == shop_id))
+                {
+                    medals::record_perm_spend(next, package, now, ACTIVITY_ID, price)?;
+                }
+                Ok(json!({"itemList": items, "pushMessage": []}))
+            })
         }
+        "recvAccumulativePrize" => ledger.claim_prizes(state, package, data, now, &catalog),
         _ => Err(RuleError::bad_request("未知卫戍商店操作")),
     }
 }
 
-pub fn sync_permanent_balance(state: &mut PlayerState, data: &AutoChessData, now: i64) -> RuleResult {
-    if data
-        .shared.field_str("permShopId")
-        .is_none_or(str::is_empty)
-    {
-        return Ok(());
-    }
-    let balance = active_season_shop(data, now)
-        .and_then(|shop| shop.field_str("shopId"))
-        .map_or(Ok(0), |shop_id| {
-            stored_balance(state, &season_balance_path(shop_id))
-        })?;
-    let path = [ROOT, "shop", "permShop", "coin"];
-    if state.get_i64(&path) != Some(balance) {
-        state.set_value(&path, json!(balance))?;
-    }
-    Ok(())
-}
-
-// 满档模板只补足任务结算后仍缺的货币，通过当季实际购买达成里程碑，不计入周收益。
-pub(crate) fn settle_authored_terminal_themes(
-    state: &mut PlayerState, package: &Package, data: &AutoChessData, now: i64,
-) -> RuleResult<usize> {
-    let Some(active) = active_season_shop(data, now) else { return Ok(0); };
-    let id = required_string(active, "shopId")?;
-    let (shop, owned_path) = resolve_shop(data, None, id, now)?;
-    let path: Vec<&str> = owned_path.iter().map(String::as_str).collect();
-    if &shop != active || check_window(&shop, now).is_err() { return Ok(0); }
-    let start = shop_entry(state.get(&path))?;
-    let starting_spend = start["coinUsed"].as_i64().expect("checked shop record");
-    let coin = start["coin"].as_i64().expect("checked shop record");
-    let mut targets = Vec::new();
-    let Some(prizes) = shop["accumulativePrizeGoods"].as_object() else { return Ok(0); };
-    for prize in prizes.values() {
-        if !matches!(enum_name(package, prize.get("itemType"), ITEM_TYPE_ENUM), Ok("AUTOCHESS_SKIN"))
-            || prize["count"] != 1
-        {
-            continue;
-        }
-        let skin = required_string(prize, "itemId")?;
-        if !data.shared["skinDataDict"].get(skin).is_some_and(Value::is_object)
-            || state.contains(&[ROOT, "skins", skin])
-        {
-            continue;
-        }
-        let threshold = nonnegative_integer(prize, "costTotal")?;
-        targets.push((skin.to_owned(), threshold));
-    }
-    let Some(target) = targets.iter().map(|(_, threshold)| *threshold).max() else { return Ok(0); };
-    let groups = shop["shopGroup"].as_object().or_internal("卫戍商店分组目录缺失")?;
-    let mut offers = Vec::new();
-    for (group_id, group) in groups {
-        for (good_id, good) in group["shopGood"].object_entries() {
-            if !matches!(enum_name(package, good.get("goodType"), GOOD_TYPE), Ok("NORMAL"))
-                || !matches!(enum_name(package, good["item"].get("type"), ITEM_TYPE_ENUM),
-                    Ok("MATERIAL" | "CARD_EXP" | "GOLD"))
-            {
-                continue;
-            }
-            let Some(limit) = good["availCount"].as_i64().filter(|&limit| limit > 0) else { continue; };
-            let price = configured_price(good)?;
-            if price > 0 { offers.push((group_id, good_id, price, limit)); }
-        }
-    }
-    let mut draft = state.fork();
-    let authored_merit = target.saturating_sub(starting_spend).saturating_sub(coin).max(0);
-    if authored_merit > 0 {
-        let funded = coin.checked_add(authored_merit).filter(|balance| *balance <= MAX_COUNT)
-            .or_internal("满配卫戍主题初始预算超限")?;
-        draft.set_i64(&season_balance_path(id), funded)?;
-        sync_permanent_balance(&mut draft, data, now)?;
-    }
-    let notices = crate::system_push::RequestNotices::capture(&mut draft);
-    for _ in 0..=offers.len().saturating_mul(2) {
-        let entry = shop_entry(draft.get(&path))?;
-        let gap = target.saturating_sub(entry["coinUsed"].as_i64().expect("checked shop record"));
-        if gap <= 0 {
-            execute(&mut draft, package, data, None, now,
-                "recvAccumulativePrize", &json!({"shopId":id}))?;
-            let unlocked = targets.iter().filter(|(skin, _)| {
-                draft.get_i64(&[ROOT, "skins", skin, "unlockTs"]).is_some_and(|time| time <= now)
-            }).count();
-            if unlocked > 0 {
-                // 模板预载的收藏不能触发新获得提示。
-                notices.take(&mut draft)?;
-                *state = draft;
-            }
-            return Ok(unlocked);
-        }
-        let wallet = entry["coin"].as_i64().expect("checked shop record");
-        let mut choices = Vec::new();
-        for &(group, good, price, limit) in &offers {
-            let remaining = limit.saturating_sub(bought_count(&entry, good));
-            if remaining <= 0 || price > wallet { continue; }
-            match check_group(package, &entry, &shop, group, now) {
-                Ok(()) => choices.push((good, price, remaining)),
-                Err(RuleError::BadRequest(_)) => {},
-                Err(error) => return Err(error),
-            }
-        }
-        let Some((good, price, remaining)) = choices.into_iter().min_by_key(|&(id, price, _)| {
-            (price > gap, if price > gap {price} else {-price}, id)
-        }) else { return Ok(0); };
-        let count = (gap / price).max(1).min(remaining).min(wallet / price);
-        execute(&mut draft, package, data, None, now, "buyGood",
-            &json!({"shopId":id,"goodId":good,"count":count}))?;
-    }
-    Ok(0)
-}
-
-fn active_season_shop(data: &AutoChessData, now: i64) -> Option<&Value> {
-    let (activity_id, version_id) = data.active_version(now)?;
-    data.season(activity_id, version_id)?.get("seasonShop")
-}
-
-fn season_balance_path(shop_id: &str) -> [&str; 5] {
-    [ROOT, "shop", "seasonShop", shop_id, "coin"]
-}
-
-fn stored_balance(state: &mut PlayerState, path: &[&str]) -> RuleResult<i64> {
-    let value = some_or!(state.get(path), return Ok(0));
+fn enum_name<'a>(
+    package: &'a Package,
+    value: Option<&'a Value>,
+    name: &str,
+) -> RuleResult<&'a str> {
     value
-        .as_i64().filter(|balance| (0..=MAX_COUNT).contains(balance)).or_internal("卫戍商店认证余额无效")
-}
-
-fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
-    let id = reward.id.as_str();
-    match reward.item_type.as_str() {
-        "CHAR_SKIN" => state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0,
-        "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
-        "EMOTICON_SET" => state
-            .get(&["emoticon", "unlockTheme"])
-            .and_then(|themes| {
-                themes
-                    .as_array()
-                    .map(|themes| themes.iter().any(|theme| theme == id))
-            })
-            .unwrap_or(false),
-        _ => false,
-    }
-}
-
-fn resolve_shop(
-    data: &AutoChessData,
-    tables: Option<&TemplateShopTables>,
-    shop_id: &str,
-    now: i64,
-) -> RuleResult<(Value, Vec<String>)> {
-    if data.shared.field_str("permShopId") == Some(shop_id) {
-        let shop = tables.and_then(|tables| tables.preview_goods(shop_id, now))
-            .ok_or_else(|| RuleError::bad_request(format!("当前内容包没有开放的卫戍常驻商店货单：{shop_id}")))?;
-        return Ok((shop, PERMANENT_STATE.map(str::to_owned).to_vec()));
-    }
-    let versions = data
-        .versions
-        .as_object().or_internal("卫戍版本目录无效")?;
-    let mut selected: Option<((i64, i64, &str), &Value)> = None;
-    for (version_id, version) in versions {
-        let activity_id = some_or!(version.field_str("activityId"), continue);
-        let Some(shop) = data
-            .season(activity_id, version_id)
-            .and_then(|season| season.get("seasonShop"))
-        else {
-            continue;
-        };
-        if shop.field_str("shopId") != Some(shop_id) {
-            continue;
-        }
-        let start = version.field_i64("startTime")
-            .unwrap_or(0);
-        let order = (
-            start,
-            version.field_i64("sortId").unwrap_or(0),
-            version_id.as_str(),
-        );
-        if start <= now
-            && selected
-                .as_ref()
-                .map_or(true, |(previous, _)| order > *previous)
-        {
-            selected = Some((order, shop));
-        }
-    }
-    let (_, shop) = selected.or_bad_request("未知或尚未开放的卫戍商店")?;
-    // PC GetCurShop (RVA 0x28e96e0) passes shopId directly to seasonShop.TryGetValue.
-    Ok((
-        shop.clone(),
-        vec![
-            ROOT.to_owned(),
-            "shop".to_owned(),
-            "seasonShop".to_owned(),
-            shop_id.to_owned(),
-        ],
-    ))
-}
-
-fn shop_entry(value: Option<Value>) -> RuleResult<Map<String, Value>> {
-    let mut entry = match value {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Object(entry)) => entry,
-        _ => return Err(RuleError::internal("卫戍商店存档必须是对象")),
-    };
-    entry.entry("coin").or_insert(json!(0));
-    if entry.get("coinUsed").map_or(true, Value::is_null) {
-        entry.insert("coinUsed".to_owned(), json!(0));
-    }
-    for name in ["coin", "coinUsed"] {
-        RuleError::internal_if(
-            !entry.get(name).and_then(Value::as_i64).is_some_and(|value| (0..=MAX_COUNT).contains(&value)),
-            "卫戍商店余额或累计消费无效",
-        )?;
-    }
-    for (name, default) in [
-        ("info", json!([])),
-        ("progressInfo", json!({})),
-        ("mainRewardRecv", json!([])),
-    ] {
-        if entry.get(name).map_or(true, Value::is_null) {
-            entry.insert(name.to_owned(), default);
-        }
-    }
-    let info = entry["info"].as_array().or_internal("卫戍商店购买记录无效")?;
-    let mut ids = BTreeSet::new();
-    for record in info {
-        let id = required_string(record, "id")?;
-        RuleError::internal_if(
-            !ids.insert(id)
-                || !record.field_i64("count")
-                    .is_some_and(|value| (0..=MAX_COUNT).contains(&value)),
-            "卫戍商店购买次数无效或重复",
-        )?;
-    }
-    entry["progressInfo"].as_object().or_internal("卫戍商店阶梯记录无效")?;
-    let received = entry["mainRewardRecv"].as_array().or_internal("卫戍商店累计领奖记录无效")?;
-    RuleError::internal_if(received.iter().any(|value| value.as_str().map_or(true, str::is_empty)), "卫戍商店累计领奖编号无效")?;
-    Ok(entry)
-}
-
-fn find_good<'a>(shop: &'a Value, good_id: &str) -> RuleResult<(&'a str, &'a Value, &'a Value)> {
-    let groups = shop.field_object("shopGroup").or_internal("卫戍商店分组目录缺失")?;
-    let mut found = None;
-    for (group_id, group) in groups {
-        if let Some(good) = group.get("shopGood").and_then(|goods| goods.get(good_id)) {
-            RuleError::internal_if(found.is_some(), "卫戍商店商品编号重复")?;
-            found = Some((group_id.as_str(), group, good));
-        }
-    }
-    found.or_bad_request("未知卫戍商店商品")
-}
-
-fn check_group(
-    package: &Package,
-    entry: &Map<String, Value>,
-    shop: &Value,
-    group_id: &str,
-    now: i64,
-) -> RuleResult {
-    let group = &shop["shopGroup"][group_id];
-    check_window(group, now)?;
-    let Some(previous) = group.field_str("preGroup")
-        .filter(|id| !id.is_empty())
-    else {
-        return Ok(());
-    };
-    let group = shop
-        .get("shopGroup").and_then(|groups| groups.get(previous)).or_internal("卫戍商店前置分组缺失")?;
-    let goods = group.field_object("shopGood").or_internal("卫戍商店前置商品缺失")?;
-    for (id, good) in goods {
-        let complete = if enum_name(package, good.get("goodType"), GOOD_TYPE)? == "PROGRESS" {
-            let progress_id = required_string(good, "progressGoodId")?;
-            let tiers = group
-                .get("progressGoods")
-                .and_then(|tiers| tiers.get(progress_id))
-                .and_then(Value::as_array).or_internal("卫戍商店前置阶梯缺失")?;
-            let last = tiers
-                .iter()
-                .filter_map(|tier| tier.field_i64("order"))
-                .max().or_internal("卫戍商店前置阶梯为空")?;
-            let (order, consumed) = progress_state(entry, progress_id)?;
-            order == last && consumed == 1
-        } else {
-            let limit = good.field_i64("availCount").or_internal("卫戍商店前置限购缺失")?;
-            limit <= 0 || bought_count(entry, id) >= limit
-        };
-        RuleError::reject_if(!complete, "卫戍商店前置分组尚未兑换完毕")?;
-    }
-    Ok(())
-}
-
-fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
-    entry["info"]
-        .as_array()
-        .expect("validated shop info")
-        .iter()
-        .find(|record| record.field_str("id") == Some(good_id))
-        .and_then(|record| record.get("count"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-}
-
-fn progress_state(entry: &Map<String, Value>, id: &str) -> RuleResult<(i64, i64)> {
-    let record = some_or!(entry["progressInfo"].get(id), return Ok((1, 0)));
-    let order = positive_integer(record, "order")?;
-    let consumed = record.field_i64("count")
-        .filter(|count| (0..=1).contains(count)).or_internal("卫戍商店阶梯购买状态无效")?;
-    Ok((order, consumed))
-}
-
-fn grant_rewards(
-    state: &mut PlayerState,
-    package: &Package,
-    data: &AutoChessData,
-    now: i64,
-    rewards: &[RewardBundle],
-) -> RuleResult<Vec<Value>> {
-    for reward in rewards
-        .iter()
-        .filter(|reward| reward.item_type == "AUTOCHESS_SKIN")
-    {
-        let skin = data
-            .shared
-            .get("skinDataDict")
-            .and_then(|skins| skins.get(&reward.id)).or_internal("卫戍终端主题定义缺失")?;
-        RuleError::internal_if(reward.count != 1 || skin.field_str("id") != Some(reward.id.as_str()), "卫戍终端主题奖励配置无效")?;
-        RuleError::reject_if(skin.field_i64("skinStartTime").is_some_and(|start| start > now), "卫戍终端主题尚未开放")?;
-        if let Some(owned) = state.get(&[ROOT, "skins", &reward.id]) {
-            RuleError::internal_if(!owned.is_object(), "卫戍终端主题存档无效")?;
-        }
-    }
-    let mut items = Vec::new();
-    for reward in rewards {
-        if reward.item_type == "AUTOCHESS_SKIN" {
-            if !state.contains(&[ROOT, "skins", &reward.id]) {
-                state.set_value(
-                    &[ROOT, "skins", &reward.id],
-                    json!({"unlockTs": now, "voiceLan": 0}),
-                )?;
-                crate::system_push::enqueue(state, "unlockAutoChessSkin",
-                    json!({"skinId":reward.id}))?;
-            }
-            items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
-        } else if reward.item_type == "EMOTICON_SET" {
-            let configured_type = package
-                .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
-                .and_then(|item| item.i64("ItemType"))
-                .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
-            RuleError::internal_if(reward.count != 1 || configured_type != Some("EMOTICON_SET"), "卫戍商店表情套组配置无效")?;
-            RuleError::reject_if(!crate::grant_reward(state, Some(package), now, reward)?, "已拥有该商品")?;
-            items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
-        } else {
-            items.extend(crate::template_shop::grant_template_rewards(
-                state, Some(package), now, std::slice::from_ref(reward),
-            )?);
-        }
-    }
-    Ok(items)
-}
-
-fn item_reward(package: &Package, item: &Value, multiplier: i64) -> RuleResult<RewardBundle> {
-    Ok(RewardBundle::new(
-        required_string(item, "id")?,
-        checked_product(positive_integer(item, "count")?, multiplier)?,
-        enum_name(package, item.get("type"), ITEM_TYPE_ENUM)?,
-    ))
-}
-
-fn check_window(value: &Value, now: i64) -> RuleResult {
-    if value.field_i64("startTime")
-        .is_some_and(|start| start > now)
-        || value.field_i64("endTime")
-            .is_some_and(|end| end > 0 && now >= end)
-    {
-        return Err(RuleError::bad_request("卫戍商店或分组尚未开放或已结束"));
-    }
-    Ok(())
-}
-
-fn enum_name<'a>(package: &'a Package, value: Option<&'a Value>, name: &str) -> RuleResult<&'a str> {
-    value.and_then(|v| package.enum_text(name, v)).or_internal("卫戍商店枚举配置缺失或未知")
+        .and_then(|v| package.enum_text(name, v))
+        .or_internal("卫戍商店枚举配置缺失或未知")
 }
 
 fn required_value<'a>(value: &'a Value, name: &str) -> RuleResult<&'a Value> {
@@ -613,5 +136,6 @@ fn configured_price(value: &Value) -> RuleResult<i64> {
 fn checked_product(value: i64, multiplier: i64) -> RuleResult<i64> {
     value
         .checked_mul(multiplier)
-        .filter(|value| (0..=MAX_COUNT).contains(value)).or_bad_request("卫戍商店数量或总价溢出")
+        .filter(|value| (0..=MAX_COUNT).contains(value))
+        .or_bad_request("卫戍商店数量或总价溢出")
 }
