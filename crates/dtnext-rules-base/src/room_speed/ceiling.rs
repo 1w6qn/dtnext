@@ -387,6 +387,69 @@ pub fn conditioned_manufacture_opening_base(
     Some(((1.0 + extra * factory_seats as f64 + team) * 10_000.0 + 0.5).ceil() as i64)
 }
 
+mod opening;
+mod profile;
+
+fn formula_types(package: &Package, recipes: &BTreeSet<String>) -> Result<Vec<String>, String> {
+    recipes
+        .iter()
+        .map(|id| formula_buff_type(package, id))
+        .collect::<Option<BTreeSet<_>>>()
+        .map(|types| types.into_iter().collect::<Vec<_>>())
+        .ok_or_else(|| "缺少配方关联的技能类型".to_owned())
+}
+
+fn max_recipe_duration(package: &Package, recipes: &BTreeSet<String>) -> Result<i64, String> {
+    recipes
+        .iter()
+        .map(|id| {
+            package
+                .record(BUILDING_TABLE, "ManufactFormulas", id)?
+                .i64("CostPoint")
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or("缺少配方生产点")?
+        .into_iter()
+        .max()
+        .ok_or_else(|| "没有可用配方".to_owned())
+}
+
+struct ProductRates {
+    rates: Vec<i64>,
+    caps: BTreeMap<i64, i64>,
+    base: i64,
+}
+
+fn mixed_supports(
+    gold: &ProductRates,
+    experience: &ProductRates,
+    full: &profile::Profile,
+    rooms: usize,
+    seats: usize,
+) -> Vec<super::MixedManufactureRate> {
+    let timed_profiles = super::mixed_manufacture::timed_profiles(
+        &gold.caps,
+        &experience.caps,
+        &full.fresh_caps,
+        [gold.base, experience.base, full.team_base],
+    );
+    [[1, 1], [1, 2], [2, 1], [1, 3], [3, 1]]
+        .into_iter()
+        .filter_map(|weights| {
+            let mut support = super::mixed_manufacture::build(
+                &gold.caps,
+                &experience.caps,
+                [gold.base, experience.base],
+                rooms,
+                seats,
+                weights,
+            )?;
+            support.set_timed_profiles(timed_profiles.clone());
+            Some(support)
+        })
+        .collect()
+}
+
 /// 固定发电站驻扎、其余房间允许任意换班。各站座位数相同。
 pub fn manufacture_speed_ceiling(
     package: &Package,
@@ -408,280 +471,102 @@ pub fn manufacture_speed_ceiling(
     let slots = RoomSlot::registered(state);
     let production = crate::resource_points::production_ceiling(package, state, &slots, &[])
         .ok_or("资源点公式或设施数据不满足已核对的范围")?;
-    let mut old = Vec::new();
-    let mut locked = HashSet::new();
-    for RoomSlot { slot_id: slot, room_type: room, level, members } in &slots {
-        if room == "MANUFACTURE" {
-            if crate::room_capacity(package, room, *level) != Some(seats as i64)
-                || members.len() > seats
-            {
-                return Err("制造站座位数不同或存在超额进驻".into());
-            }
-            let speed = state
-                .get_f64(&["building", "rooms", "MANUFACTURE", slot, "buff", "speed"])
-                .unwrap_or_default();
-            if speed <= -1.0 {
-                return Err("原有速度投影不在范围内".into());
-            }
-            old.push(speed.max(0.0));
-        } else if !matches!(room.as_str(), "DORMITORY" | "TRADING" | "CONTROL") {
-            locked.extend(members.iter().copied());
-        }
-    }
-    if old.len() != rooms {
-        return Err("制造站清单和模型的可用房间数不同".into());
-    }
+    let opening = opening::Opening::read(package, state, &slots, rooms, seats)?;
     let control =
-        crate::mood::manufacture_control_ceiling(package, state, &production, &locked)
+        crate::mood::manufacture_control_ceiling(package, state, &production, &opening.locked)
             .ok_or("当前中枢联动尚无已核对的工时上界")?;
-    let mut chars = HashMap::new();
-    let mut fixed = HashMap::new();
-    let mut workers = Vec::new();
-    let mut ids = Vec::new();
-    for key in state
-        .object_keys(&["troop", "chars"])
-        .ok_or("缺少干员清单")?
-    {
-        let inst = key.parse::<i64>().map_err(|_| "干员实例号无效")?;
-        let operator = Operator::read(state, &key).ok_or("缺少干员模板")?;
-        let skills = |room| operator.buffs(package, room, false, true);
-        if locked.contains(&inst) {
-            fixed.insert(inst, skills("POWER"));
-        } else {
-            workers.push(skills("MANUFACTURE"));
-            ids.push(inst);
-        }
-        chars.insert(inst, operator.id);
-    }
-    if slots
-        .iter()
-        .flat_map(|slot| &slot.members)
-        .any(|id| !chars.contains_key(id))
-    {
-        return Err("存在未登记的驻扎干员".into());
-    }
-    let links = power_links(&slots, &fixed, &chars, package);
+    let roster = opening::Roster::read(package, state, &opening)?;
+    let links = power_links(&slots, &roster.fixed, &roster.chars, package);
     let power_staff: Vec<_> = slots
         .iter()
         .filter(|slot| slot.room_type == "POWER")
         .flat_map(|slot| &slot.members)
-        .filter_map(|id| chars.get(id))
+        .filter_map(|id| roster.chars.get(id))
         .collect();
     let facilities = FacilityCounts {
-        power: slots.iter().filter(|slot| slot.room_type == "POWER").count() as i64
+        power: slots
+            .iter()
+            .filter(|slot| slot.room_type == "POWER")
+            .count() as i64
             + control.power
             + links.extra_facilities,
-        trading: slots.iter().filter(|slot| slot.room_type == "TRADING").count() as i64,
+        trading: slots
+            .iter()
+            .filter(|slot| slot.room_type == "TRADING")
+            .count() as i64,
         members: seats as i64,
     };
-    let mut opening = old
-        .iter().copied()
-        .map(|s| ((1.0 + s) * 10000.0).ceil() as i64)
-        .collect::<Vec<_>>();
-    opening.sort_unstable_by(|a, b| b.cmp(a));
+    let saved = opening.rates();
     let profile = |formulas: Vec<String>| -> Result<_, String> {
         let ctx = Context {
             package,
-            workers: &workers,
+            workers: &roster.workers,
             pool: &production.pool,
             facilities: FacilityCounts { ..facilities },
             power_staff: &power_staff,
             formulas,
-            max_duration: recipes
-                .iter()
-                .map(|id| {
-                    package
-                        .record(BUILDING_TABLE, "ManufactFormulas", id)?
-                        .i64("CostPoint")
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or("缺少配方生产点")?
-                .into_iter()
-                .max()
-                .ok_or("没有可用配方")?,
+            max_duration: max_recipe_duration(package, recipes)?,
         };
-        let names = term_member_names(package, "cc.g.abyssal");
-        let mut normal = Vec::new();
-        let mut abyss = Vec::new();
-        let mut automation = Vec::new();
-        let mut retained = 0;
-        let mut team_caps = BTreeMap::new();
-        let mut all_fresh_caps = BTreeMap::new();
-        for (&inst, buffs) in ids.iter().zip(&workers) {
-            let (known, stale) = ctx.member(buffs).ok_or_else(|| {
-                buffs
-                    .iter()
-                    .find(|b| ctx.member(std::slice::from_ref(b)).is_none())
-                    .map_or_else(
-                        || "多技能叠加尚无已核对的工时上界".into(),
-                        |b| format!("制造技能 {} 尚无已核对的工时上界", b.buff_id),
-                    )
-            })?;
-            retained += usize::from(stale);
-            // 存档可包含晚于内容包的干员。实际投影只对能解析姓名的成员计算具名联动。
-            let name = character_name(package, &chars[&inst]);
-            let named = name.and_then(|name| links.manufacture_speed.get(name))
-                .copied().unwrap_or_default().max(0.0);
-            let rate = ((known + named).max(0.0) * 10000.0 + 0.5).ceil() as i64;
-            all_fresh_caps.insert(inst, rate);
-            team_caps.insert(inst, (!stale).then_some(rate));
-            // A malformed buff may retain the old projection; when the
-            // rest of a fresh projection is valid, its other effects must
-            // still be credited. Both possibilities are upper bounds.
-            let value = known + named;
-            let hunter = name.is_some_and(|name| names.iter().any(|n| n == name));
-            if links.manufacture_speed.is_empty()
-                && buffs.iter().any(|b| facility_family(&b.buff_id))
-            {
-                if hunter
-                    || !buffs
-                        .iter()
-                        .any(|b| facility_family(&b.buff_id) && zeroes_others(&b.description))
-                {
-                    return Err("自动化与深海或普通生产技能混合，尚不能分离上界".into());
-                }
-                automation.push((inst, value));
-            } else if hunter {
-                abyss.push((inst, value));
-            } else {
-                normal.push((inst, value));
-            }
-        }
-        let places = rooms * seats;
-        let frontier = ctx.ordinary_frontier(&ids, &normal, &abyss, rooms);
-        let regular = prefix(&mut normal, places);
-        let hunters = prefix(&mut abyss, places);
-        let facilities = prefix(&mut automation, places);
-        let base = 1.0
-            + basic_speed_buff(package, "MANUFACTURE").ok_or("内容包缺少制造站基础效率")?
-                .max(0.0)
-                * seats as f64;
-        let hunt = control.hunt.as_ref().map(|h| {
-            let available = abyss.iter().filter(|(id, _)| *id != h.holder).count();
-            (h, available)
-        });
-        // 自动化站的普通生产力和集群狩猎归零，仍可提供全局深海人数。
-        // 有发电站具名加成时不分离自动化组，允许它和所有普通加成并存。
-        let fresh = |n: usize| {
-            let mut best = 0.0_f64;
-            for z in 0..=automation.len().min(n) {
-                let staffed = n - z;
-                for k in 0..=abyss.len().min(staffed * seats) {
-                    let mut bonus = control.speed * n as f64;
-                    if let Some((h, available)) =
-                        hunt.filter(|(_, available)| k > 0 && k <= *available)
-                    {
-                        // 各站按人数线性增加，达到上限后不再增加。固定总人数时均分最优，
-                        // 余数必须整人分配。其余站可提供人数，自动化站至少留一座给归零技能。
-                        let count = available.min(k + (rooms - staffed) * seats - z);
-                        let per = h.per * count as f64;
-                        let gain = |members: usize| (per * members as f64).min(h.cap);
-                        let q = k / staffed;
-                        let r = k % staffed;
-                        let local = gain(q) * (staffed - r) as f64 + gain(q + 1) * r as f64;
-                        bonus = bonus.max(h.control_speed * n as f64 + local);
-                    }
-                    let mut ordinary = regular[staffed * seats - k];
-                    if let Some(rows) = &frontier {
-                        ordinary = ordinary.min(rows[staffed][staffed * seats - k]);
-                    }
-                    best = best.max(facilities[z * seats] + hunters[k] + ordinary + bonus);
-                }
-            }
-            ((base * n as f64 + best) * 10000.0 + n as f64 * 0.5).ceil() as i64
-        };
-        let rates = (0..=rooms).map(fresh).collect::<Vec<_>>();
-        let center_peak = control.hunt.as_ref().map_or(control.speed, |h| control.speed.max(h.control_speed + h.cap));
-        let team_base = ((base + center_peak) * 10000.0 + 0.5).ceil() as i64;
-        Ok((rates, retained.min(rooms), automation, normal, team_base, team_caps, all_fresh_caps))
+        ctx.profile(rooms, &roster, &links, &control)
     };
-    let types = |recipes: &BTreeSet<String>| {
-        recipes
-            .iter()
-            .map(|id| formula_buff_type(package, id))
-            .collect::<Option<BTreeSet<_>>>()
-            .map(|types| types.into_iter().collect::<Vec<_>>())
-            .ok_or("缺少配方关联的技能类型")
+    let all_types = formula_types(package, recipes)?;
+    let full = profile(all_types.clone())?;
+    let single_rate = full.rates[1].max(saved[0]);
+    let joint = |rates: &[i64], n: usize| {
+        mixed_opening_rate(rates, &saved, full.retained_rooms, single_rate, n)
     };
-    let all_types = types(recipes)?;
-    let (fresh, retained_rooms, automation, normal, opening_team_base, opening_member_rates, fresh_caps) =
-        profile(all_types.clone())?;
-    let single_rate = fresh[1].max(opening[0]);
-    let joint = |rates: &[i64], n: usize| mixed_opening_rate(rates, &opening, retained_rooms, single_rate, n);
-    let total_rate = joint(&fresh, rooms);
-    // A retained rate need not match its current recipe. For fresh rates,
-    // use only the actual formula types for the product being bounded.
-    let product_rates = |recipes: &BTreeSet<String>| -> Result<(Vec<i64>, BTreeMap<i64, i64>, i64), String> {
+    let total_rate = joint(&full.rates, rooms);
+    // 保留的投影可能来自其他配方。刷新后的工时只取该产品实际认可的技能。
+    let product_rates = |recipes: &BTreeSet<String>| -> Result<ProductRates, String> {
         if recipes.is_empty() {
-            return Ok((vec![0; rooms + 1], BTreeMap::new(), 0));
+            return Ok(ProductRates {
+                rates: vec![0; rooms + 1],
+                caps: BTreeMap::new(),
+                base: 0,
+            });
         }
-        let product_types = types(recipes)?;
+        let product_types = formula_types(package, recipes)?;
+        let combined = |rates: &[i64]| (0..=rooms).map(|n| joint(rates, n)).collect();
         if product_types == all_types {
-            return Ok(((0..=rooms).map(|n| joint(&fresh, n)).collect(), fresh_caps.clone(), opening_team_base));
+            return Ok(ProductRates {
+                rates: combined(&full.rates),
+                caps: full.fresh_caps.clone(),
+                base: full.team_base,
+            });
         }
-        let (rates, _, _, _, product_base, _, members) = profile(product_types)?;
-        Ok(((0..=rooms).map(|n| joint(&rates, n)).collect(), members, product_base))
-    };
-    let (gold_rates, gold_caps, gold_base) = product_rates(gold_recipes)?;
-    let (experience_rates, exp_caps, exp_base) = product_rates(experience_recipes)?;
-    let timed_profiles = super::mixed_manufacture::timed_profiles(
-        &gold_caps, &exp_caps, &fresh_caps, [gold_base, exp_base, opening_team_base],
-    );
-    let mixed_supports = [[1,1],[1,2],[2,1],[1,3],[3,1]].into_iter().filter_map(|weights| {
-        let mut support = super::mixed_manufacture::build(
-            &gold_caps, &exp_caps, [gold_base, exp_base], rooms, seats, weights,
-        )?;
-        support.set_timed_profiles(timed_profiles.clone());
-        Some(support)
-    }).collect();
-    let opening_gold_crews = (|| {
-        let hunt = control.hunt.as_ref()?;
-        let group = term_member_names(package, "cc.g.abyssal");
-        if group.is_empty() || gold_caps.is_empty() || seats > 3 || rooms != 3 {
-            return None;
-        }
-        let is_hunter = |id: &i64| chars.get(id).and_then(|c| character_name(package, c))
-            .is_some_and(|n| group.iter().any(|g| n == g));
-        if unique_control(&slots)?.members.contains(&hunt.holder)
-            || slots.iter().filter(|slot| slot.room_type == "MANUFACTURE").flat_map(|slot| &slot.members).any(is_hunter)
-        {
-            return None;
-        }
-        let fixed_rooms = slots.iter().filter(|slot| slot.room_type == "MANUFACTURE");
-        let ordinary_control = (control.speed * 10000.0).ceil() as i64;
-        let hunt_control = (hunt.control_speed * 10000.0).ceil() as i64;
-        let base = ((1.0 + basic_speed_buff(package, "MANUFACTURE")?.max(0.0) * seats as f64) * 10000.0 + 0.5).ceil() as i64;
-        // Before the one canonical replacement, only a subset of the
-        // original crew can run. Initial factories contain no hunters;
-        // formulas and global resources already use all-configured maxima.
-        let prior_peak = fixed_rooms.zip(old).try_fold(0_i64, |peak, (slot, saved)| {
-            let saved = ((1.0 + saved) * 10000.0).ceil() as i64;
-            let projected = slot.members.iter().try_fold(base.checked_add(ordinary_control.max(hunt_control))?, |sum, id| {
-                sum.checked_add(*fresh_caps.get(id)?)
-            })?;
-            Some(peak.max(saved).max(projected))
-        })?;
-        Some(GoldCrewBound { prior_peak, base, ordinary_control, hunt_control,
-            hunt_per: (hunt.per * 10000.0).ceil() as i64, hunt_cap: (hunt.cap * 10000.0).ceil() as i64,
-            hunt_holder: hunt.holder,
-            workers: gold_caps.into_iter().map(|(id, gain)| (id, gain, is_hunter(&id))).collect(),
+        let product = profile(product_types)?;
+        Ok(ProductRates {
+            rates: combined(&product.rates),
+            caps: product.fresh_caps,
+            base: product.team_base,
         })
-    })();
+    };
+    let gold = product_rates(gold_recipes)?;
+    let experience = product_rates(experience_recipes)?;
+    let mixed_supports = mixed_supports(&gold, &experience, &full, rooms, seats);
+    let opening_gold_crews = opening.gold_crews(
+        package,
+        &control,
+        &roster.chars,
+        &full.fresh_caps,
+        gold.caps,
+    );
     Ok(ManufactureSpeedCeiling {
         total_rate,
         single_rate,
-        gold_rates,
-        experience_rates,
+        gold_rates: gold.rates,
+        experience_rates: experience.rates,
         mixed_supports,
-        retained_rooms,
+        retained_rooms: full.retained_rooms,
         occupancy_bound_sources: control.occupancy_bound_sources,
-        opening_team_base,
-        opening_member_rates,
+        opening_team_base: full.team_base,
+        opening_member_rates: full.team_caps,
         opening_gold_crews,
         control: control.team,
         control_gold: control.gold_team,
-        automation: automation.into_iter().map(|p| p.0).collect(),
-        production: normal
+        automation: full.automation.into_iter().map(|p| p.0).collect(),
+        production: full
+            .normal
             .into_iter()
             .filter(|p| p.1 > 0.0)
             .map(|p| p.0)

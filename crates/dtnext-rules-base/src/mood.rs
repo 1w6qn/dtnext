@@ -37,7 +37,9 @@ pub use dorm::{
 use projection::project_mood;
 
 mod control_ceiling;
-pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling};
+pub(crate) use control_ceiling::{
+    manufacture_control_ceiling, trade_control_ceiling, ControlBound, Hunt,
+};
 
 pub const MAX_AP: i64 = 8_640_000;
 pub const BUILDING_AP_FIX: ActivationFlag = ActivationFlag(&["building", "preciseApReadSince"]);
