@@ -5,11 +5,41 @@ import json
 import re
 import statistics
 import sys
+from typing import NamedTuple, Optional, Tuple
+
+
+class Case(NamedTuple):
+    name: str
+    environment: Optional[str]
+    steps: dict
+
+
+class Package(NamedTuple):
+    version: Tuple[int, ...]
+    sha256: str
+
+
+class Attempt(NamedTuple):
+    record: dict
+    baseline: Optional[Package]
+    evidence: str
+    problem: Optional[str]
+    recovered: bool
+
+    @property
+    def passed(self):
+        return self.problem is None
+
+    def can_replace(self, previous):
+        keys = ("case", "input", "environment", "mode")
+        return (not previous.passed
+                and all(previous.record[key] == self.record[key] for key in keys)
+                and previous.baseline == self.baseline)
 
 
 # 预期结果固定，不能用只在某个执行记录里降低的标准换取通过。
 CASES = {
-    "cold": ("冷机", "clean-win-x64", {
+    "cold": Case("冷机", "clean-win-x64", {
         "verify-source": "在无开发环境的全新 Windows x64 中确认包来源、摘要与发布者",
         "extract": "完整解压正式桌面候选包",
         "double-click": "双击包内原生入口，确实显示可操作的 GUI",
@@ -17,7 +47,7 @@ CASES = {
         "recover": "从可控可逆的错误返回，再按正常入口继续，无数据损失",
         "exit": "正常退出游戏和桌面，测试档可重新打开",
     }),
-    "upgrade": ("旧版升级与回退", "upgrade-win-x64", {
+    "upgrade": Case("旧版升级与回退", "upgrade-win-x64", {
         "backup-old": "在独立旧版环境识别版本并留存可读原档及配置副本",
         "verify-source": "确认同类型新版候选包来源、摘要与发布者",
         "upgrade": "按桌面升级入口切换并看到候选版本",
@@ -26,29 +56,29 @@ CASES = {
         "roll-back": "按回退入口恢复旧程序并启动",
         "verify-old": "旧版再次载入升级前保留的档，核对内容与设置",
     }),
-    "first-play": ("第一次开玩", None, {
+    "first-play": Case("第一次开玩", None, {
         "double-click": "双击候选包入口，桌面可操作",
         "choose-save": "从首页正常选择隔离普通测试档",
         "start-play": "由正常入口进入可操控关卡",
     }),
-    "resume": ("断线续局", None, {
+    "resume": Case("断线续局", None, {
         "start-session": "进入支持续局的关卡或活动，记下脱敏检查点",
         "disconnect": "在隔离环境造成一次可控断开，看到真实状态",
         "resume": "由续局入口回到原局，不误新建或结算",
         "verify-position": "对上原关卡及应保留的进度并继续操作",
     }),
-    "shift": ("换一班", None, {
+    "shift": Case("换一班", None, {
         "open-base": "从所选测试档打开基建班表",
         "preview": "更换一班并核对人员、时间及冲突预览",
         "apply": "明确确认后只有预期班次改变",
         "read-back": "重开后读回相同班表，原无关房间不变",
     }),
-    "replay": ("找回放", None, {
+    "replay": Case("找回放", None, {
         "find-replay": "从所选测试档找到目标回放",
         "play": "打开已知来源的实际录像，确认可播放",
         "seek": "使用时间轴跳到已知事件，画面位置正确",
     }),
-    "restore": ("恢复原档", None, {
+    "restore": Case("恢复原档", None, {
         "create-backup": "留存一份可读备份和原档基准",
         "change-copy": "只对另一测试副本做可识别改动",
         "preview": "预览选择的备份与目标槽，确认不会覆盖原档",
@@ -118,37 +148,30 @@ def reject_constant(_):
     raise Invalid("JSON 含非有限数值")
 
 
-def validate_record(record, target):
-    r = object_shape(record, RECORD_KEYS, {"baseline", "retest_of"})
-    for field in ("id", "case", "input", "session"):
-        match(r[field], ALIAS, field)
-    key = r["case"]
-    check(key in CASES, "未知验收路线")
-    name, environment, expected = CASES[key]
-    check((version(r["version"]), digest(r["sha256"])) == target,
-          f"{name}：记录与待验候选包版本或摘要不同")
-    check(type(r["environment"]) is str and r["environment"] in ENVIRONMENTS
-          and (environment is None or r["environment"] == environment), f"{name}：环境不符")
-    check(r["profile"] == "ordinary" and r["mode"] in ("actual", "simulated"),
-          f"{name}：须为隔离普通测试档并标明真实或模拟")
-    if key == "upgrade":
-        base = object_shape(r.get("baseline"), {"version", "sha256"})
-        check(version(base["version"]) < target[0] and digest(base["sha256"]) != target[1],
-              "升级基线必须是更旧且不同的包")
-    else:
-        check("baseline" not in r, "仅升级记录填写旧包")
-    if "retest_of" in r:
-        match(r["retest_of"], ALIAS, "retest_of")
-    bounded_int(r["seconds"], 1, 43200, "seconds")
-    bounded_int(r["misclicks"], 0, 999, "misclicks")
+def upgrade_baseline(record, target):
+    if record["case"] != "upgrade":
+        check("baseline" not in record, "仅升级记录填写旧包")
+        return None
+    base = object_shape(record.get("baseline"), {"version", "sha256"})
+    old_version = version(base["version"])
+    message = "升级基线必须是更旧且不同的包"
+    check(old_version < target.version, message)
+    old_digest = digest(base["sha256"])
+    check(old_digest != target.sha256, message)
+    return Package(old_version, old_digest)
 
-    evidence = object_shape(r["evidence"], {"source", "sha256", "summary"})
-    check(evidence["source"] in (("native-ui",) if r["mode"] == "actual" else ("fixture", "static-audit")),
-          "来源与真实／模拟分类不符")
-    evidence_key = digest(evidence["sha256"])
+
+def validate_evidence(record):
+    evidence = object_shape(record["evidence"], {"source", "sha256", "summary"})
+    sources = ("native-ui",) if record["mode"] == "actual" else ("fixture", "static-audit")
+    check(evidence["source"] in sources, "来源与真实／模拟分类不符")
+    fingerprint = digest(evidence["sha256"])
     note(evidence["summary"])
+    return fingerprint
 
-    steps = r["steps"]
+
+def validate_steps(steps, case):
+    name, expected = case.name, case.steps
     check(type(steps) is list and 0 < len(steps) <= len(expected), f"{name}：步骤须从头按顺序记录")
     first_problem = None
     recovered = False
@@ -162,17 +185,34 @@ def validate_record(record, target):
         recovered |= step["outcome"] == "recovered"
     if first_problem is None and len(steps) < len(expected):
         first_problem = tuple(expected)[len(steps)]
-    check(evidence_key != target[1] and (key != "upgrade" or evidence_key != digest(base["sha256"])),
+    return first_problem, recovered
+
+
+def validate_record(record, target):
+    r = object_shape(record, RECORD_KEYS, {"baseline", "retest_of"})
+    for field in ("id", "case", "input", "session"):
+        match(r[field], ALIAS, field)
+    key = r["case"]
+    check(key in CASES, "未知验收路线")
+    case = CASES[key]
+    name = case.name
+    check(Package(version(r["version"]), digest(r["sha256"])) == target,
+          f"{name}：记录与待验候选包版本或摘要不同")
+    check(type(r["environment"]) is str and r["environment"] in ENVIRONMENTS
+          and (case.environment is None or r["environment"] == case.environment), f"{name}：环境不符")
+    check(r["profile"] == "ordinary" and r["mode"] in ("actual", "simulated"),
+          f"{name}：须为隔离普通测试档并标明真实或模拟")
+    baseline = upgrade_baseline(r, target)
+    if "retest_of" in r:
+        match(r["retest_of"], ALIAS, "retest_of")
+    bounded_int(r["seconds"], 1, 43200, "seconds")
+    bounded_int(r["misclicks"], 0, 999, "misclicks")
+
+    fingerprint = validate_evidence(r)
+    problem, recovered = validate_steps(r["steps"], case)
+    check(fingerprint != target.sha256 and (baseline is None or fingerprint != baseline.sha256),
           "证据摘要不能使用发行包摘要")
-    return evidence_key, first_problem, recovered
-
-
-def same_baseline(a, b):
-    if "baseline" not in a:
-        return "baseline" not in b
-    old_a, old_b = a["baseline"], b["baseline"]
-    return (version(old_a["version"]), digest(old_a["sha256"])) == (
-        version(old_b["version"]), digest(old_b["sha256"]))
+    return Attempt(r, baseline, fingerprint, problem, recovered)
 
 
 def validate(data, target):
@@ -182,49 +222,57 @@ def validate(data, target):
     check(type(records) is list and len(records) <= 300, "最多记录 300 次尝试")
     by_id, evidence, replaced, sessions = {}, set(), set(), {}
     for r in records:
-        fingerprint, problem, recovered = validate_record(r, target)
-        key, attempt = r["case"], r["id"]
-        check(attempt not in by_id, f"{key}：重复尝试编号")
-        check(fingerprint not in evidence, f"{key}：重复证据 SHA-256，不得重计同一观察")
-        evidence.add(fingerprint)
+        attempt = validate_record(r, target)
+        key = r["case"]
+        check(r["id"] not in by_id, f"{key}：重复尝试编号")
+        check(attempt.evidence not in evidence, f"{key}：重复证据 SHA-256，不得重计同一观察")
+        evidence.add(attempt.evidence)
         if r["mode"] == "actual":
             old_env = sessions.setdefault(r["session"], r["environment"])
             check(old_env == r["environment"], "一个真实会话不得同时代表多个测试环境")
         if previous := r.get("retest_of"):
             check(previous in by_id and previous not in replaced, f"{key}：复验引用须指向未复验的前序记录")
-            past, past_problem, _ = by_id[previous]
-            check(past_problem is not None and all(past[k] == r[k] for k in
-                  ("case", "input", "environment", "mode")) and same_baseline(past, r),
+            check(attempt.can_replace(by_id[previous]),
                   f"{key}：复验必须对照同一输入、环境与升级基线下的失败，模拟不能清除真实阻断")
             replaced.add(previous)
-        by_id[attempt] = (r, problem, recovered)
+        by_id[r["id"]] = attempt
     return by_id, replaced
+
+
+def report_case(key, case, samples, replaced):
+    passes = [attempt.record for attempt in samples if attempt.passed]
+    failures = [attempt for attempt in samples
+                if not attempt.passed and attempt.record["id"] not in replaced]
+    if failures:
+        first = failures[0]
+        issue = case.steps[first.problem]
+        recovery = "曾恢复，" if first.recovered else ""
+        status = (f"阻断 {len(failures)} 次｜{first.record['id']}，{issue}｜"
+                  f"{recovery}按 --steps {key} 重走并填写 retest_of")
+    elif not passes:
+        status = f"缺真实记录｜入口：{next(iter(case.steps.values()))}（--steps {key}）"
+    else:
+        status = "合格"
+
+    timing = f"{statistics.median(r['seconds'] for r in passes):g}秒" if passes else "—"
+    errors = sum(attempt.record["misclicks"] for attempt in samples)
+    recoveries = sum(attempt.recovered for attempt in samples)
+    print(f"{case.name}：{len(passes)}/{len(samples)}｜通过用时中位 {timing}｜误触 {errors}｜恢复 {recoveries}｜{status}")
+    return bool(failures) or not passes
 
 
 def report(by_id, replaced, target):
     ver, sha = target
-    actual = [entry for entry in by_id.values() if entry[0]["mode"] == "actual"]
+    actual = [entry for entry in by_id.values() if entry.record["mode"] == "actual"]
     print(f"DTNext v{'.'.join(map(str, ver))} | Windows x64 桌面完整版 | SHA-256 {sha}")
-    passed = sum(p is None for _, p, _ in actual)
+    passed = sum(attempt.passed for attempt in actual)
     rate = f"{passed}/{len(actual)}（{passed / len(actual):.0%}）" if actual else "无"
     print(f"真实完成率 {rate}；模拟 {len(by_id) - len(actual)} 次，均不计入。")
     blocked = False
-    for key, (name, _, expected) in CASES.items():
-        samples = [(r, p, h) for r, p, h in actual if r["case"] == key]
-        passes = [r for r, p, _ in samples if p is None]
-        open_failures = [(r, p, h) for r, p, h in samples if p and r["id"] not in replaced]
-        status = "合格"
-        if open_failures:
-            r, p, h = open_failures[0]
-            count = len(open_failures)
-            status = f"阻断 {count} 次｜{r['id']}，{expected[p]}｜{'曾恢复，' if h else ''}按 --steps {key} 重走并填写 retest_of"
-        elif not passes:
-            status = f"缺真实记录｜入口：{expected[next(iter(expected))]}（--steps {key}）"
-        blocked |= status != "合格"
-        timing = f"{statistics.median(r['seconds'] for r in passes):g}秒" if passes else "—"
-        errors = sum(r["misclicks"] for r, _, _ in samples)
-        recovery = sum(h for _, _, h in samples)
-        print(f"{name}：{len(passes)}/{len(samples)}｜通过用时中位 {timing}｜误触 {errors}｜恢复 {recovery}｜{status}")
+    # 复验只清除对应阻断，原尝试仍计入完成率、误触和恢复次数。
+    for key, case in CASES.items():
+        samples = [attempt for attempt in actual if attempt.record["case"] == key]
+        blocked |= report_case(key, case, samples, replaced)
     print("不可标稳定：缺少真实验收或仍有阻断。" if blocked else "人工验收记录合格；可进入发布人复核，不代表已发布。")
     return int(blocked)
 
@@ -238,12 +286,12 @@ def main():
     if args.steps:
         if args.version or args.sha256:
             parser.error("--steps 不与候选参数同时使用")
-        print("\n".join(f"{key}: {expected}" for key, expected in CASES[args.steps][2].items()))
+        print("\n".join(f"{key}: {expected}" for key, expected in CASES[args.steps].steps.items()))
         return 0
     if args.version is None or args.sha256 is None:
         parser.error("需要 --version 和 --sha256，并从标准输入提供 JSON")
     try:
-        target = (version(args.version), digest(args.sha256))
+        target = Package(version(args.version), digest(args.sha256))
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         check(len(raw) <= MAX_INPUT, "记录文件超过 1 MiB")
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_pairs,
