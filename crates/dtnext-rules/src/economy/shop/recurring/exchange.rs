@@ -145,12 +145,7 @@ impl ExchangeMonth {
 }
 
 fn valid_tiers(pkg: &Package, tiers: &Value) -> bool {
-    tiers.array_items().all(|r| {
-        r["item"]
-            .field_str("id")
-            .zip(r["item"].field_str("type"))
-            .is_some_and(|(id, ty)| grantable(pkg, id, ty))
-    })
+    tiers.array_items().all(|row| grantable(pkg, &row["item"]))
 }
 
 fn finish(table: &Value, mut rows: Vec<Value>, mut progress: Map<String, Value>) -> Value {

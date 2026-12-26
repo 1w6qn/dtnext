@@ -1,17 +1,32 @@
-//! Native shop schedules resolve period-independent quotes. The player's ordinary purchase ledger
-//! remains authoritative; recurring stock never mutates another period or another shop's balance.
 use super::*;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::item_type_name;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE, BUILDING_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod exchange;
+mod extra;
+mod offers;
+mod packs;
+
+pub(super) use offers::NativeOffers;
 
 const OFFSET: i64 = 4 * 3600;
 const DAY: i64 = 86400;
+
+pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
+    retain_exchange_goods(t, pkg);
+    packs::bind(t, pkg);
+    retain_furniture(t, pkg)?;
+    packs::bind_conditions(t, pkg);
+    NativeOffers::load(t, pkg)?.merge_into(t);
+    bind_restocks(t, pkg);
+    t.extra = extra::catalog(t, pkg);
+    Ok(())
+}
+
 pub(super) fn month(now: i64) -> (i64, i64, i64, i64) {
     let (y, m, _) = civil_from_days(now.saturating_add(OFFSET).div_euclid(DAY));
     let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
@@ -22,6 +37,7 @@ pub(super) fn month(now: i64) -> (i64, i64, i64, i64) {
         days_from_civil(ny, nm, 1) * DAY - OFFSET - 1,
     )
 }
+
 fn date(s: &str) -> Option<i64> {
     let mut p = s.split('-');
     let d = days_from_civil(
@@ -31,18 +47,33 @@ fn date(s: &str) -> Option<i64> {
     );
     Some(d.checked_mul(DAY)?.checked_sub(OFFSET)?)
 }
-fn grantable(pkg: &Package, id: &str, ty: &str) -> bool {
+
+fn grantable(pkg: &Package, item: &Value) -> bool {
+    let (Some(id), Some(ty)) = (item.field_str("id"), item.field_str("type")) else {
+        return false;
+    };
     match ty {
         "CHAR" => pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some(),
         "CHAR_SKIN" => skin_exists(Some(pkg), id),
         _ => item_type_name(pkg, id).as_deref() == Some(ty),
     }
 }
+
 fn reward(pkg: &Package, id: &str, qty: i64) -> Option<Value> {
     (qty > 0).then_some(())?;
     let ty = item_type_name(pkg, id)?;
     Some(json!({"id":id,"count":qty,"type":ty}))
 }
+
+fn rewards<'a>(
+    pkg: &Package,
+    items: impl Iterator<Item = (&'a String, &'a Value)>,
+) -> Option<Vec<Value>> {
+    items
+        .map(|(id, count)| reward(pkg, id, count.as_i64()?))
+        .collect()
+}
+
 fn item_name<'a>(pkg: &'a Package, id: &str) -> Option<&'a str> {
     pkg.record(
         dtnext_rules_core::tables::ITEM_TABLE,
@@ -51,11 +82,13 @@ fn item_name<'a>(pkg: &'a Package, id: &str) -> Option<&'a str> {
     )?
     .nonempty_str("Name")
 }
+
 fn char_name<'a>(pkg: &'a Package, id: &str) -> Option<&'a str> {
     pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?
         .nonempty_str("Name")
 }
-pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
+
+fn retain_exchange_goods(t: &mut ShopTables, pkg: &Package) {
     for catalog in [
         &mut t.low,
         &mut t.high,
@@ -67,78 +100,19 @@ pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
         if let Some(goods) = catalog["goodList"].as_array_mut() {
             goods.retain(|r| {
                 r.field_str("progressGoodId").is_some_and(|s| !s.is_empty())
-                    || r["item"]
-                        .field_str("id")
-                        .zip(r["item"].field_str("type"))
-                        .is_some_and(|(id, ty)| grantable(pkg, id, ty))
+                    || grantable(pkg, &r["item"])
             });
         }
     }
-    let mut levels = Vec::new();
-    for (id, term) in t.exchange_facts["levelPacks"].object_entries() {
-        let Some(raw) = pkg.record(SHOP_TABLE, SHOP_GP_CONTAINER, id) else {
-            continue;
-        };
-        let Some((price, rewards)) = term[0].as_i64().zip(term[1].as_object()) else {
-            continue;
-        };
-        let Some(gid) = raw.nonempty_str("GiftPackageId") else {
-            continue;
-        };
-        let Some(lv) = gid.rsplit('_').next().and_then(|v| v.parse::<i64>().ok()) else {
-            continue;
-        };
-        if raw.str("GoodId") != Some(id.as_str()) || !(id.strip_prefix("GP_") == Some(gid)) {
-            continue;
-        };
-        let Some(mut items) = rewards
-            .iter()
-            .map(|(k, v)| reward(pkg, k, v.as_i64()?))
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        if price > 0 {
-            let Some(shard) = reward(pkg, "4003", price * 180) else {
-                continue;
-            };
-            items.insert(0, shard);
-        }
-        levels.push(json!({"goodId":id,"giftPackageId":gid,"playerLevel":lv,"displayName":raw.str("DisplayName"),"priority":lv,
-         "currencyUnit":"DIAMOND","currencyAvailableList":["DIAMOND"],"price":price,"originPrice":price,"availCount":1,
-         "discount":0,"items":items,"specialItemInfos":{},"tab":["Tab_permPackage_24"]}));
-    }
-    levels.sort_by_key(|r| (r["playerLevel"].as_i64(), r["price"].as_i64()));
-    t.gp["levelGP"] = Value::Array(levels);
-    for key in [
-        "oneTimeGP",
-        "monthlySub",
-        "chooseGroup",
-        "condtionTriggerGroup",
-    ] {
-        if let Some(rows) = t.gp[key].as_array_mut() {
-            rows.retain(|r| {
-                r.field_str("goodId").is_some_and(|id| {
-                    if key == "monthlySub" {
-                        monthly_sub_good_id(Some(pkg)).as_deref() == Some(id)
-                    } else {
-                        pkg.record(SHOP_TABLE, SHOP_GP_CONTAINER, id)
-                            .is_some_and(|def| {
-                                def.nonempty_str("DisplayName") == r.field_str("displayName")
-                                    && r["items"].array_items().all(|item| {
-                                        item.field_str("id")
-                                            .zip(item.field_str("type"))
-                                            .is_some_and(|(id, ty)| grantable(pkg, id, ty))
-                                    })
-                            })
-                    }
-                })
-            })
-        }
-    }
-    let fi = crate::load_furniture_index(pkg)?;
+}
+
+fn retain_furniture(t: &mut ShopTables, pkg: &Package) -> RuleResult {
+    let furniture = crate::load_furniture_index(pkg)?;
     if let Some(rows) = t.furni["goods"].as_array_mut() {
-        rows.retain(|r| r.field_str("furniId").is_some_and(|id| fi.contains(id)))
+        rows.retain(|r| {
+            r.field_str("furniId")
+                .is_some_and(|id| furniture.contains(id))
+        })
     }
     let known: BTreeSet<_> = t.furni["goods"]
         .array_items()
@@ -149,80 +123,66 @@ pub(super) fn bind(t: &mut ShopTables, pkg: &Package) -> RuleResult {
             r["goodList"]
                 .array_items()
                 .all(|g| g.field_str("goodId").is_some_and(|id| known.contains(id)))
-                && r["eventGoodList"]
-                    .array_items()
-                    .all(|g| g.field_str("furniId").is_some_and(|id| fi.contains(id)))
+                && r["eventGoodList"].array_items().all(|g| {
+                    g.field_str("furniId")
+                        .is_some_and(|id| furniture.contains(id))
+                })
         })
     }
-    let conditions:Vec<Value>=t.exchange_facts["conditionPacks"].object_entries().filter_map(|(id,terms)|{
-        let def=pkg.record(SHOP_TABLE,SHOP_GP_CONTAINER,id)?;
-        let ty=def.i64("CondTrigPackageType")?;
-        let (price,count)=(terms[0].as_i64()?,terms[1].as_i64()?);
-        let items=terms.get(2).map(|tail|tail.object_entries().map(|(id,n)|reward(pkg,id,n.as_i64()?)).collect::<Option<Vec<_>>>()).unwrap_or(Some(Vec::new()))?;
-        if !(1..=3).contains(&ty)||ty==2&&items.is_empty(){return None}
-        Some(json!({"goodId":id,"giftPackageId":def.str("GiftPackageId"),"displayName":def.str("DisplayName"),"type":ty,"price":price,"originPrice":price,
-          "currencyUnit":"CASH","currencyAvailableList":["CASH"],"availCount":count,"items":items,"gpTicketIdList":[],"discount":0,"specialItemInfos":{},"tab":["Tab_permPackage_24"]}))
-    }).collect();
-    t.gp["condtionTriggerGroup"] = Value::Array(conditions);
-    add_native_offers(t, pkg)?;
-    bind_rep(t, pkg);
-    t.extra = red(t, pkg);
     Ok(())
 }
 
-// A month identifies the same issue in the list, transaction and persisted LS ledger.
+// 目录、交易和 LS 购买记录共享同一月期编号，首期为 2019 年 5 月。
 pub(super) fn low(pattern: &Value, now: i64) -> Value {
-    let (y, m, start, end) = month(now);
-    let n = (y - 2019) * 12 + m - 4; // May 2019 = the first issue; historical 2026-11 = 91.
-    if n < 1 {
+    let (year, month, _, end) = month(now);
+    let issue = (year - 2019) * 12 + month - 4;
+    if issue < 1 {
         return json!({});
     }
-    let period = format!("lggShdShopnumber{n}");
+    let period = format!("lggShdShopnumber{issue}");
     let groups: Vec<_> = (1..=3).map(|i| format!("{period}_Group_{i}")).collect();
-    let mut rows = Vec::new();
-    let modern = now >= 1793505600;
-    for q in pattern["goodList"].array_items() {
-        let Some(idx) = q
-            .field_str("groupId")
-            .and_then(|g| g.rsplit('_').next())
-            .and_then(|x| x.parse::<usize>().ok())
-            .filter(|g| (1..=3).contains(g))
-        else {
-            continue;
-        };
-        if q.field_i64("slotId").is_none_or(|n| n <= 0) {
-            continue;
-        }
-        let Some(serial) = q
-            .field_str("goodId")
-            .and_then(|s| s.rsplit('_').next())
-            .and_then(|s| s.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        let mut r = q.clone();
-        r["goodId"] = json!(format!("LS_{period}_{serial}"));
-        r["groupId"] = json!(groups[idx - 1]);
-        if !modern && idx == 2 {
-            match r["item"]["id"].as_str() {
-                Some("30073" | "30083" | "30093") => r["availCount"] = json!(15),
-                Some("30103") => r["availCount"] = json!(10),
-                _ => {}
-            }
-        }
-        rows.push(r)
-    }
+    let rows: Vec<_> = pattern["goodList"]
+        .array_items()
+        .filter_map(|row| low_good(row, &period, &groups, now))
+        .collect();
     let thresholds = [0, 1490, 11990];
     let gates: Vec<_> = groups
         .iter()
         .zip(thresholds)
-        .map(|(g, th)| json!({"groupId":g,"lggThreshold":th}))
+        .map(|(group, threshold)| json!({"groupId": group, "lggThreshold": threshold}))
         .collect();
-    let _ = start;
-    json!({"type":1,"shopEndTime":end,"groups":groups,"groupsInfo":gates,"goodList":rows,"newFlag":[]})
+    json!({
+        "type": 1, "shopEndTime": end, "groups": groups, "groupsInfo": gates,
+        "goodList": rows, "newFlag": [],
+    })
 }
 
-fn bind_rep(t: &mut ShopTables, pkg: &Package) {
+fn low_good(pattern: &Value, period: &str, groups: &[String], now: i64) -> Option<Value> {
+    let suffix = |key| {
+        pattern
+            .field_str(key)?
+            .rsplit('_')
+            .next()?
+            .parse::<usize>()
+            .ok()
+    };
+    let group = suffix("groupId").filter(|i| (1..=groups.len()).contains(i))?;
+    pattern.field_i64("slotId").filter(|slot| *slot > 0)?;
+    let serial = suffix("goodId")?;
+    let mut row = pattern.clone();
+    row["goodId"] = json!(format!("LS_{period}_{serial}"));
+    row["groupId"] = json!(groups[group - 1]);
+    if now < 1_793_505_600 && group == 2 {
+        match row["item"]["id"].as_str() {
+            Some("30073" | "30083" | "30093") => row["availCount"] = json!(15),
+            Some("30103") => row["availCount"] = json!(10),
+            _ => {}
+        }
+    }
+    Some(row)
+}
+
+fn bind_restocks(t: &mut ShopTables, pkg: &Package) {
     let mut ids = BTreeMap::new();
     if let Some(rows) = t.rep["goodList"].as_array_mut() {
         for r in rows.iter_mut() {
@@ -253,421 +213,4 @@ fn bind_rep(t: &mut ShopTables, pkg: &Package) {
         increases.push(json!({"startTime":start,"goods":goods}));
     }
     t.rep["stockIncreases"] = Value::Array(increases)
-}
-
-fn red(t: &ShopTables, pkg: &Package) -> Value {
-    let old = &t.extra["goodList"];
-    let mut rows = Vec::new();
-    for (i, term) in t.exchange_facts["redContracts"].array_items().enumerate() {
-        let Some(start) = term[0].as_str().and_then(date) else {
-            continue;
-        };
-        let end = term[1].as_str().and_then(date).map_or(-1, |n| n - 1);
-        for (idx, price) in [(2, 150), (3, 600)] {
-            let Some(id) = term[idx].as_str() else {
-                continue;
-            };
-            let Some(name) = char_name(pkg, id) else {
-                continue;
-            };
-            let good = old
-                .array_items()
-                .find(|r| r["item"]["id"] == id)
-                .and_then(|r| r.field_str("goodId"))
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("ES_contract_{id}"));
-            rows.push(json!({"goodId":good,"displayName":name,"originPrice":price,"price":price,"discount":0,"slotId":(8-i)*2+idx,
-                "goodStartTime":start,"goodEndTime":end,"availCount":if i==0{1}else{6},"newFlagTimeStamp":start,"shopType":1,
-                "item":{"id":id,"count":1,"type":"CHAR"}}))
-        }
-    }
-    for (item, start) in [("32001", "2019-05-01"), ("STORY_REVIEW_COIN", "2021-10-15")] {
-        if let Some(r) = old.array_items().find(|r| r["item"]["id"] == item) {
-            let mut r = r.clone();
-            r["goodStartTime"] = json!(date(start));
-            rows.push(r)
-        }
-    }
-    for (i, term) in t.exchange_facts["redTokens"].array_items().enumerate() {
-        let Some(start) = term[0].as_str().and_then(date) else {
-            continue;
-        };
-        let end = term[1].as_str().and_then(date).map_or(-1, |n| n - 1);
-        let mut seq = 0;
-        for (idx, rarity, price) in [(2, 4, 45), (3, 5, 180), (4, 6, 720)] {
-            for job in term[idx].str_or_empty().split_whitespace() {
-                seq += 1;
-                let item = format!("tier{rarity}_{job}");
-                let Some(r) = reward(pkg, &item, 1) else {
-                    continue;
-                };
-                let legacy = if i == 2 {
-                    old.array_items()
-                        .find(|r| r["item"]["id"] == item)
-                        .and_then(|r| r.field_str("goodId"))
-                } else {
-                    None
-                };
-                let id = legacy
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("ES_token_{start}_{item}"));
-                rows.push(json!({"goodId":id,"displayName":item_name(pkg,&item),"originPrice":price,"price":price,"discount":0,"slotId":30+seq,
-              "availCount":4,"shopType":2,"goodStartTime":start,"goodEndTime":end,"newFlagTimeStamp":start,"item":r}))
-            }
-        }
-    }
-    if let Some(r) = old
-        .array_items()
-        .find(|r| r["item"]["id"] == "mod_unlock_token")
-    {
-        rows.push(r.clone())
-    }
-    json!({"goodList":rows})
-}
-
-pub(super) fn native_offers(
-    t: &ShopTables,
-    pkg: &Package,
-) -> RuleResult<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
-    let shop = pkg.root(SHOP_TABLE).or_internal("缺少原包商店表")?;
-    let mut skins = BTreeMap::new();
-    let mut gifts = BTreeMap::new();
-    let mut pieces = BTreeMap::new();
-    let mut sets = BTreeMap::new();
-    let b = pkg
-        .root(BUILDING_TABLE)
-        .and_then(|r| r.table("CustomData"));
-    let avatar = pkg
-        .root("display_meta_table")
-        .and_then(|r| r.table("PlayerAvatarData"));
-    let timelines = skin_windows(&t.skin);
-    for (id, windows) in &timelines {
-        let Some(raw) = pkg.record(SKIN_TABLE, SKIN_CONTAINER, id) else {
-            continue;
-        };
-        let Some(display) = raw.table("DisplaySkin") else {
-            continue;
-        };
-        let Some(name) = display.nonempty_str("SkinName") else {
-            continue;
-        };
-        let first = display.require_i64("GetTime")?;
-        let sort = display.require_i64("SortId")?;
-        let char_id = raw.require_str("CharId")?;
-        for &[start, end, price] in windows {
-            if start <= 0 || end != -1 && end < start || price < 0 || first > start {
-                continue;
-            }
-            let mut row = json!({"goodId":format!("SS_{id}"),"skinId":id,"charId":char_id,"skinName":name,
-                "price":price,"originPrice":price,"discount":0,"slotId":sort,"startDateTime":start,
-                "endDateTime":end,"currencyUnit":"DIAMOND","desc1":null,"desc2":null});
-            if first == start {
-                let desc = format!("购买首次发售时装【{name}】获得");
-                if let Some(bonus) = avatar
-                    .and_then(|a| {
-                        a.records("AvatarList").find(|x| {
-                            x.str("AvatarDesc") == Some(desc.as_str())
-                                && x.i64("AvatarStartTs") == Some(start)
-                        })
-                    })
-                    .and_then(|a| a.nonempty_str("AvatarId"))
-                {
-                    row["firstSaleAvatar"] = json!(bonus)
-                }
-            }
-            skins.insert((id.to_owned(), start), row);
-        }
-    }
-    let recommendations = shop.list("RecommendList").or_internal("缺少商店推荐列表")?;
-    for i in 0..recommendations.len() {
-        let tag = recommendations.table(i).or_internal("商店推荐记录无效")?;
-        let s = tag.require_i64("StartDatetime")?;
-        let e = tag.require_i64("EndDatetime")?;
-        if s <= 0 || e <= s {
-            continue;
-        }
-        let order = tag.require_i64("OrderNum")?;
-        let tmpl = tag.table("TemplateParam");
-        for rec in tag.records("GroupList").flat_map(|g| g.records("DataList")) {
-            let Some(id) = rec.nonempty_str("Param1") else {
-                continue;
-            };
-            match rec.require_enum("Cmd", "enum__Torappu_ShopRouteTarget")? {
-                "SKINSHOP" => {
-                    if let Some(row) = rec
-                        .nonempty_str("SkinId")
-                        .and_then(|skin| skins.get_mut(&(skin.to_owned(), s)))
-                    {
-                        row["goodId"] = json!(id);
-                        row["slotId"] = json!(order);
-                    }
-                }
-                "GIFTPACKAGE" => {
-                    let Some(terms) = t.exchange_facts["giftContents"]
-                        .get(id)
-                        .and_then(Value::as_object)
-                    else {
-                        continue;
-                    };
-                    let Some(param) = tmpl
-                        .and_then(|r| r.table("NormalGiftParam"))
-                        .filter(|r| r.str("GoodId") == Some(id))
-                    else {
-                        continue;
-                    };
-                    let Some(def) = pkg.record(SHOP_TABLE, SHOP_GP_CONTAINER, id).filter(|r| {
-                        r.nonempty_str("DisplayName") == param.nonempty_str("GiftPackageName")
-                    }) else {
-                        continue;
-                    };
-                    let Some(items) = terms
-                        .iter()
-                        .map(|(k, n)| reward(pkg, k, n.as_i64()?))
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    let Some(price) = param.i64("Price").filter(|x| *x > 0) else {
-                        continue;
-                    };
-                    let Some(limit) = param.i64("AvailCount").filter(|x| *x > 0) else {
-                        continue;
-                    };
-                    gifts.insert(id.to_owned(),json!({"goodId":id,"giftPackageId":def.str("GiftPackageId"),"displayName":def.str("DisplayName"),
-                    "priority":order,"availCount":limit,"currencyUnit":"CASH","currencyAvailableList":["CASH"],"price":price,"originPrice":price,
-                    "discount":0,"items":items,"specialItemInfos":{},"tab":[],"startDateTime":param.require_i64("ShowStartTs")?,"endDateTime":param.require_i64("ShowEndTs")?}));
-                }
-                "FURNSHOP" => {
-                    let Some((b, param)) = b.zip(tmpl.and_then(|p| p.table("NormalFurnParam")))
-                    else {
-                        continue;
-                    };
-                    let Some(theme) = param
-                        .nonempty_str("FurnPackId")
-                        .and_then(|id| b.dict_record("Themes", id))
-                    else {
-                        continue;
-                    };
-                    let mut goods = Vec::new();
-                    let mut members = Vec::new();
-                    let mut event = Vec::new();
-                    let mut decor = 0;
-                    let ids = theme.list("Furnitures").or_internal("家具主题缺少成员列表")?;
-                    let mut complete = true;
-                    for i in 0..ids.len() {
-                        let fid = ids.str(i).or_internal("主题家具编号无效")?;
-                        let m = b.dict_record("Furnitures", fid).or_internal("主题家具缺少对应配置")?;
-                        let group = b.dict_record("Groups", m.require_str("GroupId")?)
-                            .or_internal("主题家具缺少对应套件")?;
-                        let section = group.require_str("Name")?;
-                        let seq = group.require_i64("SortId")?;
-                        let quantity = m.i64("Quantity").filter(|n| *n > 0).or_internal("主题家具件数无效")?;
-                        decor += m.require_i64("Comfort")? * quantity;
-                        if m.require_str("ObtainApproach")?.contains("家具商店")
-                        {
-                            let quote = &t.exchange_facts["furniturePrices"][fid];
-                            let archived =
-                                t.furni["goods"].array_items().find(|q| q["furniId"] == fid);
-                            let Some((dia, coin)) =
-                                quote[0].as_i64().zip(quote[1].as_i64()).or_else(|| {
-                                    let q = archived?;
-                                    q["priceDia"].as_i64().zip(q["priceCoin"].as_i64())
-                                })
-                            else {
-                                complete = false;
-                                break;
-                            };
-                            let gid = format!("{id}_{fid}_{s}");
-                            goods.push(json!({"goodId":gid,"furniId":fid,"shopDisplay":1,"displayName":m.str("Name"),"priceCoin":coin,"priceDia":dia,
-                            "discount":0,"originPriceCoin":coin,"originPriceDia":dia,"saleBegin":s,"end":e,"count":if m.require_i64("IsOnly")?>0{quantity}else{-1},"sequence":seq}));
-                            members.push(
-                                json!({"goodId":gid,"count":quantity,"set":section,"sequence":seq}),
-                            );
-                        } else {
-                            event.push(json!({"furniId":fid,"name":m.str("Name"),"count":quantity,"set":section,"sequence":seq}));
-                        }
-                    }
-                    if !complete
-                        || members.is_empty()
-                        || members.len() != param.require_i64("Count")? as usize
-                    {
-                        continue;
-                    }
-                    let gs = theme.list("Groups").or_internal("家具主题缺少套件列表")?;
-                    for i in 0..gs.len() {
-                        let group = gs.str(i).and_then(|id| b.dict_record("Groups", id))
-                            .or_internal("家具主题套件无效")?;
-                        decor += group.require_i64("Comfort")?;
-                    }
-                    for g in goods {
-                        pieces.insert(g["goodId"].str_or_empty().to_owned(), g);
-                    }
-                    sets.insert((id.to_owned(),s),json!({"packageId":id,"icon":format!("icon_furngroup_{id}"),"name":theme.str("Name"),
-                   "description":theme.str("Desc"),"sequence":order,"saleBegin":s,"saleEnd":e,"decoration":decor,
-                   "goodList":members,"eventGoodList":event,"imageList":[]}));
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok((
-        skins.into_values().collect(),
-        gifts.into_values().collect(),
-        pieces.into_values().collect(),
-        sets.into_values().collect(),
-    ))
-}
-fn add_native_offers(t: &mut ShopTables, pkg: &Package) -> RuleResult {
-    let (skins, gifts, pieces, sets) = native_offers(t, pkg)?;
-    fn merge(table: &mut Value, field: &str, rows: Vec<Value>, key: &str) {
-        if !table[field].is_array() {
-            table[field] = json!([])
-        }
-        let dest = table[field].as_array_mut().unwrap();
-        let keys: BTreeSet<_> = rows.iter().filter_map(|row| row.field_str(key)).collect();
-        dest.retain(|r| r.field_str(key).is_some_and(|id| !keys.contains(id)));
-        dest.extend(rows);
-    }
-    t.skin["goodList"] = Value::Array(skins);
-    if let Some(fields) = t.skin.as_object_mut() {
-        fields.remove("windows");
-        fields.remove("recall");
-    }
-    merge(&mut t.gp, "oneTimeGP", gifts, "goodId");
-    merge(&mut t.furni, "goods", pieces, "goodId");
-    merge(&mut t.furni, "groups", sets, "packageId");
-    Ok(())
-}
-
-impl ShopTables {
-    pub(crate) fn gp_at(&self, now: i64) -> Cow<'_, Value> {
-        if !self.original {
-            return Cow::Borrowed(&self.gp);
-        }
-        let group = &self.gp["monthlyGroup"];
-        let Some(first) = group["startDateTime"].as_i64() else {
-            return Cow::Borrowed(&self.gp);
-        };
-        let (y, m, begin, end) = month(now);
-        let (by, bm, _, _) = month(first);
-        let shift = (y - by) * 12 + m - bm;
-        if shift == 0 {
-            return Cow::Borrowed(&self.gp);
-        }
-        let Some(base) = group["groupId"]
-            .as_str()
-            .and_then(|x| x.strip_prefix("gM_"))
-            .and_then(|n| n.parse::<i64>().ok())
-        else {
-            return Cow::Borrowed(&self.gp);
-        };
-        let group_id = format!("gM_{}", base + shift);
-        let mut all = Map::new();
-        for (_, pack) in group["packages"].object_entries() {
-            let Some(id) = pack.field_str("giftPackageId") else {
-                continue;
-            };
-            let hour = |date: &str| self::date(date).map(|t| t + 12 * 3600).unwrap();
-            let since = match id {
-                "M_2" => Some(hour("2023-01-17")),
-                "M_4" => Some(hour("2023-08-01")),
-                "M_5" | "M_6" => Some(hour("2024-08-01")),
-                _ => None,
-            };
-            if since.is_some_and(|start| now < start) {
-                continue;
-            }
-            let old_material = id == "M_4" && now < hour("2024-08-01");
-            if old_material && now >= self::date("2024-08-01").unwrap() {
-                continue;
-            }
-            let gid = format!("GP_{group_id}_{id}");
-            let mut row = pack.clone();
-            if old_material {
-                for item in row["items"].as_array_mut().into_iter().flatten() {
-                    if let Some(prefix) = item["id"]
-                        .as_str()
-                        .and_then(|s| s.strip_suffix("_voucher_perm"))
-                    {
-                        item["id"] = json!(format!("{prefix}_issue_voucher"));
-                    }
-                }
-                // Preview labels of permanent vouchers do not describe the expiring edition.
-                row["specialItemInfos"] = json!({});
-            }
-            row["goodId"] = json!(gid);
-            row["groupId"] = json!(group_id);
-            all.insert(gid, row);
-        }
-        let mut result = self.gp.clone();
-        result["monthlyGroup"] =
-            json!({"groupId":group_id,"startDateTime":begin,"endDateTime":end,"packages":all});
-        Cow::Owned(result)
-    }
-}
-
-fn skin_windows(facts: &Value) -> BTreeMap<String, Vec<[i64; 3]>> {
-    let mut direct = BTreeMap::<String, Vec<[i64; 3]>>::new();
-    for (id, rows) in facts["windows"].object_entries() {
-        for r in rows.array_items() {
-            if let (Some(start), Some(end), Some(price)) =
-                (r[0].as_i64(), r[1].as_i64(), r[2].as_i64())
-            {
-                if start > 0 && (end == -1 || end >= start) && price >= 0 {
-                    direct
-                        .entry(id.clone())
-                        .or_default()
-                        .push([start, end, price]);
-                }
-            }
-        }
-    }
-    let periods: Vec<_> = facts["recall"]["periods"]
-        .array_items()
-        .map(|r| r[0].as_i64().zip(r[1].as_i64()))
-        .collect();
-    for (id, entry) in facts["recall"]["members"].object_entries() {
-        let Some((index, price)) = entry[0]
-            .as_u64()
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| usize::try_from(i).ok())
-            .zip(entry[1].as_i64())
-        else {
-            continue;
-        };
-        if price < 0 || index >= periods.len() {
-            continue;
-        }
-        let rows = direct.entry(id.clone()).or_default();
-        let base = rows.clone();
-        for &(start, end) in periods[index..].iter().flatten() {
-            if start <= 0 || end < start {
-                continue;
-            }
-            let mut spans = vec![(start, end)];
-            for &[a, b, _] in &base {
-                let b = if b == -1 { i64::MAX } else { b };
-                let mut passthrough = Vec::new();
-                for (lo, hi) in spans {
-                    if b < lo || a > hi {
-                        passthrough.push((lo, hi));
-                    } else {
-                        if lo < a {
-                            passthrough.push((lo, a - 1))
-                        }
-                        if b < hi {
-                            passthrough.push((b + 1, hi))
-                        }
-                    }
-                }
-                spans = passthrough;
-            }
-            rows.extend(spans.into_iter().map(|(a, b)| [a, b, price]));
-        }
-    }
-    for rows in direct.values_mut() {
-        rows.sort_unstable();
-        rows.dedup();
-    }
-    direct
 }

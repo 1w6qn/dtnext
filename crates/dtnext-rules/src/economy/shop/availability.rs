@@ -100,7 +100,7 @@ pub(super) struct CreditShelf {
 impl super::ShopTables {
     pub fn bind_skin_windows(&mut self, package: &Package) -> RuleResult {
         if self.skin.get("windows").is_some() {
-            let (skins, _, _, _) = super::recurring::native_offers(self, package)?;
+            let skins = super::recurring::NativeOffers::load(self, package)?.skins;
             self.skin["goodList"] = Value::Array(skins);
             self.skin.as_object_mut().unwrap().remove("windows");
         }
