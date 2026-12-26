@@ -2,10 +2,12 @@
 mod atlas;
 #[path = "batch.rs"]
 mod batch;
-#[path = "workshop.rs"]
-mod workshop;
+mod commands;
+mod output;
 #[path = "practice.rs"]
 mod practice;
+#[path = "workshop.rs"]
+mod workshop;
 mod session {
     //! A cooperative stop finishes the current candidate and keeps previously
     //! verified work. A hard cancellation still discards the interrupted result.
@@ -87,17 +89,18 @@ mod session {
         (result, session.reason)
     }
 }
-use anyhow::{Context, Result, bail, ensure};
-use clap::{Args, Parser, Subcommand};
-use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, serve};
 use crate::{
     Catalog, DISCLAIMER, Engine, Entry, FPS, Job, MODEL, Observation, Options, Plan, Prepared,
     Settings, Stage, World, read_file,
 };
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Args, Parser, Subcommand};
+use dtnext_plan_stream::{Budget, Command, Event, Quality, Report, Stop, Verified, serve};
+use output::{print, publish, write_new};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -150,6 +153,20 @@ struct Cli {
     action: Option<Action>,
 }
 
+impl Cli {
+    fn settings(&self) -> Settings<'_> {
+        Settings {
+            resources: &self.resources,
+            cache: &self.cache,
+            release: self.release.as_deref(),
+            game: self.game.as_deref(),
+            roster: self.roster.as_deref(),
+            maxed: self.maxed,
+            rogue: self.rogue,
+        }
+    }
+}
+
 #[derive(Args)]
 struct PlanSource {
     /// 单份计划文件，也可以改用 --library 与 --stage
@@ -172,7 +189,7 @@ impl PlanSource {
     }
 }
 
-#[derive(Args, Default)]
+#[derive(Args)]
 struct Scenario {
     #[arg(long, default_value = DEFAULT_STAGE)]
     stage: String,
@@ -181,6 +198,16 @@ struct Scenario {
     variant: Option<u64>,
     #[arg(long)]
     observation: Option<PathBuf>,
+}
+
+impl Default for Scenario {
+    fn default() -> Self {
+        Self {
+            stage: DEFAULT_STAGE.into(),
+            variant: None,
+            observation: None,
+        }
+    }
 }
 
 #[derive(Args, Default)]
@@ -350,45 +377,6 @@ fn load_plan(path: &Path) -> Result<Plan> {
         v = p.take()
     }
     Ok(serde_json::from_value(v)?)
-}
-fn write_new(path: &Path, data: &impl Serialize) -> Result<()> {
-    publish(path, |out| {
-        serde_json::to_writer_pretty(&mut *out, data)?;
-        out.write_all(b"\n")?;
-        Ok(())
-    })
-}
-fn publish(path: &Path, emit: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
-    let file = path
-        .file_name()
-        .context("缺少输出文件名")?
-        .to_str()
-        .context("需要 UTF-8 文件名")?;
-    let temp = path.with_file_name(format!(".{file}.{}.part", std::process::id()));
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let result = (|| -> Result<()> {
-        emit(&mut out)?;
-        out.sync_all()?;
-        drop(out);
-        // Publish only complete results without racing another run or replacing
-        // a file supplied by the player.
-        fs::hard_link(&temp, path).context("输出路径已存在或文件系统不支持原子发布")?;
-        Ok(())
-    })();
-    let cleanup = fs::remove_file(&temp);
-    result?;
-    cleanup?;
-    Ok(())
-}
-fn print(v: &impl Serialize) -> Result<()> {
-    let mut out = io::stdout().lock();
-    serde_json::to_writer(&mut out, v)?;
-    writeln!(out)?;
-    out.flush()?;
-    Ok(())
 }
 
 #[derive(Default, Serialize)]
@@ -702,226 +690,14 @@ fn stream(prep: Arc<Prepared>, limits: Options) -> Result<()> {
     )?;
     Ok(())
 }
+
 pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
     let started = Instant::now();
-    let c = Catalog::open(Settings {
-        resources: &cli.resources,
-        cache: &cli.cache,
-        release: cli.release.as_deref(),
-        game: cli.game.as_deref(),
-        roster: cli.roster.as_deref(),
-        maxed: cli.maxed,
-        rogue: cli.rogue,
-    })?;
-    let cold = micros(started.elapsed());
-    let action = cli.action.unwrap_or_else(|| {
-        let mut solve = Solve::default();
-        solve.scenario.stage = DEFAULT_STAGE.into();
-        Action::Solve(solve)
-    });
-    match action {
-        Action::Catalog { prefix, operators } => {
-            let mut v = json!({"model":MODEL,"scope":DISCLAIMER,"catalog_us":cold,
-                "release":c.release,"version":c.version,"package":c.package_hash(),"coverage":c.inventory,
-                "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"maxed":c.roster().maxed});
-            if let Some(prefix) = prefix {
-                v["stages"] = json!(
-                    c.entries
-                        .values()
-                        .filter(|e| e.id.starts_with(&prefix))
-                        .collect::<Vec<_>>()
-                )
-            }
-            if operators {
-                v["operators"] = json!(c.roster().ops);
-                v["omitted"] = json!(c.roster().omitted)
-            }
-            print(&v)?
-        }
-        Action::Variants { stage } => {
-            let (identity, deck) = c.variants(&stage, &Budget::unlimited())?;
-            print(
-                &json!({"identity":identity,"scope":DISCLAIMER,"client_verified":false,
-                "assumption":crate::variants::ASSUMPTION,
-                "max_exhaustive_cases":crate::variants::MAX_CASES,"deck":deck}),
-            )?
-        }
-        Action::Robust {
-            stage,
-            limits,
-            rounds,
-            budget_ms,
-            out,
-        } => {
-            let b = budget(Instant::now(), budget_ms)?;
-            let report = crate::variants::robust(&c, &stage, limits, rounds, &b)?;
-            if let Some(path) = out {
-                write_new(&path, &report)?
-            }
-            print(&report)?
-        }
-        Action::Inspect(input) => {
-            let e = c.stage(&input.stage)?;
-            let s =
-                Stage::load_variant(&c, e, &Budget::unlimited(), input.variant).map_err(explain)?;
-            print(&inspect(&s, &get_obs(input.observation.as_deref())?)?)?
-        }
-        Action::Solve(config) => {
-            let Scenario {
-                stage,
-                variant,
-                observation,
-            } = config.scenario;
-            let prior = config.resume_plan.as_deref().map(load_plan).transpose()?;
-            let obs = if let Some(plan) = &prior {
-                ensure!(
-                    plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant == variant,
-                    "继续搜索时关卡或分支不符"
-                );
-                c.verify(plan, &Budget::unlimited())?;
-                plan.observation.clone()
-            } else if let (Some(path), Some(tick)) = (config.lock_plan, config.lock_through) {
-                let old = load_plan(&path)?;
-                ensure!(
-                    old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
-                    "锁定开局与当前关卡或分支不符"
-                );
-                let budget = Budget::unlimited();
-                let s = c.plan_stage(&old, &budget)?;
-                old.checkpoint(&s, tick, &budget)?
-            } else {
-                get_obs(observation.as_deref())?
-            };
-            let mut solved = solve(
-                &c,
-                c.stage(&stage)?,
-                variant,
-                config.limits,
-                config.budget_ms,
-                session::Input {
-                    observation: obs,
-                    prior,
-                    first_clear: config.first_clear,
-                    pause: config.pause_file,
-                },
-                config.compact,
-            )?;
-            if config.review
-                && let Some(plan) = &solved.plan
-            {
-                let s = c.plan_stage(plan, &Budget::unlimited())?;
-                workshop::review(&s, &mut solved)?;
-            }
-            if let Some(path) = config.out {
-                write_new(&path, &solved)?
-            }
-            if config.sheet {
-                if let Some(plan) = &solved.plan {
-                    let s = c.verify(plan, &Budget::unlimited())?;
-                    crate::sheet(&s, plan)?;
-                } else {
-                    writeln!(
-                        io::stdout().lock(),
-                        "{} [{}] · 未得到可复验方案：{}",
-                        solved.code,
-                        solved.stop,
-                        solved
-                            .hint
-                            .or(solved.reason.as_deref())
-                            .unwrap_or("限时内没有完成复验")
-                    )?;
-                }
-            } else {
-                let mut v = serde_json::to_value(solved)?;
-                v["catalog_us"] = json!(cold);
-                print(&v)?;
-            }
-        }
-        Action::Adjust(edit) => print(&edit.apply(&c)?)?,
-        Action::Verify {
-            plan,
-            all_variants: true,
-            ..
-        } => {
-            let p = plan.read(&c)?;
-            let cert = crate::variants::verify_all(&c, &p, &Budget::unlimited())?;
-            print(&json!({"scope":DISCLAIMER,"client_verified":false,
-                "verified":cert.all_model_perfect,"identity":p.identity,"certificate":cert}))?;
-            ensure!(cert.all_model_perfect, "not_all_variants_perfect");
-        }
-        Action::Verify {
-            plan,
-            all_variants: false,
-            practice,
-        } => {
-            let p = plan.read(&c)?;
-            let b = Budget::unlimited();
-            let s = c.verify(&p, &b)?;
-            let mut result = json!({"verified":true,"client_verified":false,"scope":DISCLAIMER,
-                "identity":p.identity,"warnings":s.warnings,"actions":p.actions.len(),"skills":p.skills.len(),
-                "outcome":p.outcome,"fingerprint":p.fingerprint,"replay_us":micros(b.elapsed())});
-            if practice {
-                result["practice"] = practice::seal(
-                    &c,
-                    &s,
-                    &p,
-                    cli.roster
-                        .as_deref()
-                        .context("演习需指定所选存档的 --roster 快照")?,
-                )?;
-            }
-            print(&result)?
-        }
-        Action::Show { plan } => {
-            let p = plan.read(&c)?;
-            let b = Budget::unlimited();
-            let s = c.verify(&p, &b)?;
-            crate::sheet(&s, &p)?
-        }
-        Action::Margin { plan, frames } => {
-            let p = plan.read(&c)?;
-            let b = Budget::unlimited();
-            let s = c.plan_stage(&p, &b)?;
-            print(&crate::margin(&s, &p, frames, &b)?)?
-        }
-        Action::Checkpoint { plan, tick, out } => {
-            let p = plan.read(&c)?;
-            let b = Budget::unlimited();
-            let s = c.plan_stage(&p, &b)?;
-            let obs = p.checkpoint(&s, tick, &b)?;
-            if let Some(path) = out {
-                write_new(&path, &obs)?
-            }
-            print(&obs)?
-        }
-        Action::Stream {
-            stage,
-            variant,
-            limits,
-        } => {
-            let b = Budget::unlimited();
-            let p = c
-                .stage(&stage)
-                .and_then(|e| c.prepare(e, variant, &b))
-                .map_err(explain)?;
-            drop(c);
-            stream(p, limits)?
-        }
-        Action::Polish(config) => {
-            let mut summary = batch::polish(&c, config)?;
-            summary["catalog_us"] = json!(cold);
-            print(&summary)?;
-            ensure!(
-                summary["errors"].as_array().is_some_and(Vec::is_empty),
-                "部分方案复验或写出失败，详见 errors"
-            );
-        }
-        Action::Sweep(config) => {
-            let mut summary = batch::execute(&c, config)?;
-            summary["catalog_us"] = json!(cold);
-            print(&summary)?
-        }
-    }
-    Ok(())
+    let catalog = Catalog::open(cli.settings())?;
+    let catalog_us = micros(started.elapsed());
+    let action = cli
+        .action
+        .unwrap_or_else(|| Action::Solve(Solve::default()));
+    action.execute(catalog, catalog_us, cli.roster.as_deref())
 }
