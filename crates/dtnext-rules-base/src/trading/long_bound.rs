@@ -1246,7 +1246,26 @@ impl LongOrderBound {
         }
         i64::try_from(cash + i128::from(startup)).ok()
     }
+}
 
+mod opening;
+mod visits;
+
+struct VisitPlan<'a> {
+    start: i64,
+    opening_clock: i64,
+    durations: &'a [i64],
+    limit: i64,
+    consecutive_anchored_visits: bool,
+}
+
+impl VisitPlan<'_> {
+    fn anchored(&self) -> bool {
+        self.consecutive_anchored_visits && self.opening_clock == self.start
+    }
+}
+
+impl LongOrderBound {
     /// durations 只包括能够在计划结束前交单的时段。调用者给出全布局的库存上限。
     pub fn new(
         package: &Package,
@@ -1263,318 +1282,87 @@ impl LongOrderBound {
         {
             return None;
         }
-        let opening_clock = crate::accrue::building_clock(state)?;
-        let mut holder = None;
-        let mut beta = false;
-        let mut traits = std::collections::BTreeMap::new();
-        let mut warmup_roles = std::collections::BTreeMap::new();
-        for key in state.object_keys(&["troop", "chars"])? {
-            let operator = Operator::read(state, &key)?;
-            let mut possible = TradeOrderTraits::default();
-            let mut roles = 0_u8;
-            for buff in operator.buffs(package, "TRADING", false, true) {
-                possible.apply_gain_buff(&buff);
-                possible.law |= buff.buff_id.starts_with("trade_ord_law");
-                let b = buff.buff_id.as_str();
-                if b.starts_with("trade_ord_pepe") || b.starts_with("trade_ord_closure") {
-                    return None;
-                }
-                if b.starts_with("trade_ord_long")
-                    && holder.replace(key.parse::<i64>().ok()?).is_some()
-                {
-                    return None;
-                }
-                if b.starts_with("trade_ord_wt&cost") {
-                    if b.contains("[00") { roles |= 1; }
-                    if b.contains("[01") { roles |= 2; beta = true; }
-                }
-            }
-            let inst = key.parse::<i64>().ok()?;
-            traits.insert(inst, possible);
-            warmup_roles.insert(inst, roles);
-        }
-        let holder = holder?;
+        let plan = VisitPlan {
+            start,
+            opening_clock: crate::accrue::building_clock(state)?,
+            durations,
+            limit,
+            consecutive_anchored_visits,
+        };
+        let roster = opening::Roster::read(package, state)?;
         let uid = state.get_i64(&status_path("uid")).unwrap_or_default();
-        let mut initial = 0;
-        let mut imported_clocks = 0;
-        let mut legacy_location = None;
-        let mut staffed = false;
-        let mut first_orders = Vec::new();
-        let mut first_mint_work = Vec::new();
-        let mut opening_histories = Vec::new();
-        let mut opening_locks = Vec::new();
-        let mut ids = BTreeSet::new();
         let slots = RoomSlot::registered(state);
-        let trade: Vec<_> = slots.iter().filter(|slot| slot.room_type == "TRADING").collect();
-        if trade.len() != state.object_len(&["building", "rooms", "TRADING"])? {
-            return None;
-        }
-        for RoomSlot { slot_id: slot, level, members, .. } in &trade {
-            let room = state.get(&["building", "rooms", "TRADING", slot])?;
-            let stock = room["stock"].as_array()?;
-            initial = initial.max(stock.len() as i64);
-            staffed |= members.contains(&holder);
-            if room["strategy"].as_str() != Some("O_GOLD")
-                || room["lastUpdateTime"].as_i64()? < start
-                || !(1..=3).contains(level)
-            {
-                return None;
-            }
-            let pending = room["next"]["order"].as_i64()?;
-            let max = room["next"]["maxPoint"].as_i64()?;
-            if pending < 0 || max <= 0 || !ids.insert(pending) {
-                return None;
-            }
-            for order in stock {
-                if !ids.insert(order["instId"].as_i64()?) {
-                    return None;
-                }
-            }
-            // 已成单和已锁单由调用方按导入收益另计。旧计时没有锁定内容，
-            // 结算按非固定分支走站级分布，允许所有可用的暖机档位。
-            let remaining = stored_trading_remaining(room["next"]["processPoint"].as_f64()?, max);
-            let order = crate::ext::ext_get(state, &pending_path(slot));
-            first_mint_work.push(remaining);
-            opening_histories.push((members.clone(), room["buff"]["speed"].as_f64().unwrap_or_default()));
-            // A due or unworked opening clock may be reset when a
-            // nonempty queue becomes temporarily full. Already consumed
-            // work at the exact boundary instead keeps its positive remainder.
-            let must_pay_incoming = stock.is_empty() || committed_opening_work(Some(opening_clock),
-                room["lastUpdateTime"].as_i64(), start, remaining, max);
-            opening_locks.push((stock.len(), committed_opening_work(Some(opening_clock),
-                room["lastUpdateTime"].as_i64(), start, remaining, max), remaining));
-            first_orders.push((stock.len(), order.is_some() || remaining < max as f64,
-                if must_pay_incoming { remaining } else { 0.0 }));
-            if let Some(order) = order {
-                if order["instId"].as_i64() != Some(pending) {
-                    return None;
-                }
-            } else if remaining < max as f64 {
-                let value = roll(uid, pending);
-                if (0..=2).any(|alpha| pick_count(*level, alpha, 0, value) > 3)
-                    || (beta && pick_count(*level, 0, 1, value) > 3)
-                {
-                    imported_clocks += 1;
-                    // Grant any fixed-rarity variant as well as the room's
-                    // ordinary distribution. The warmed distributions do
-                    // not depend on room rarity.
-                    let modes = u8::from((1..=3).any(|r| pick_count(r, 0, 0, value) > 3))
-                        | (u8::from(pick_count(3, 1, 0, value) > 3) << 1)
-                        | (u8::from(pick_count(3, 2, 0, value) > 3) << 2)
-                        | (u8::from(pick_count(3, 0, 1, value) > 3) << 3);
-                    legacy_location = Some((slot.clone(), stock.len(), room["buff"]["speed"].as_f64(), modes, pending));
-                }
-            }
-        }
-        // 每班每站至多装满一次，交付后才可继续生产。排除订单号饱和及旧号冲突。
-        let room_count = i64::try_from(trade.len()).ok()?;
-        let growth = limit
-            .checked_mul(room_count)?
-            .checked_mul(durations.len() as i64)?;
-        ids.last()?.checked_add(growth)?.checked_add(room_count)?;
-        let speed = crate::room_speed::long_order_rate_bound(package, state, &slots, holder, limit)?;
-        let curve = &speed.curve;
+        let mut opening = opening::Opening::read(state, uid, &slots, &roster, &plan)?;
+        let speed =
+            crate::room_speed::long_order_rate_bound(package, state, &slots, roster.holder, limit)?;
         let shortest = ORDER_SECONDS
             .iter()
             .map(|p| p.1)
             .min()?
             .checked_mul(SCALE)?;
         let long = order_seconds(4).checked_mul(SCALE)?;
-        // The first period has known queues. A partly completed job cannot be
-        // replaced by a different job without first finishing it. Its premium
-        // is already accounted separately; charge its optimistic completion
-        // time before starting the sequence of entirely new long orders.
-        let mut opening_times = vec![i64::MAX; curve.len()];
-        for &(stock, incoming, remaining) in &first_orders {
-            let (index, ready) = if incoming {
-                let rate = curve.get(stock)?.0;
-                let points = (remaining.floor() as i64).checked_mul(SCALE)?;
-                ((stock + 1).min(curve.len() - 1), points.checked_div(rate)?)
-            } else {
-                (stock, 0)
-            };
-            opening_times[index] = opening_times[index].min(ready);
-        }
-        // Faster rates and shorter durations overcount possible visit mints.
-        // ID availability inside one station-ordered segment is not in
-        // calendar order. Only the visit-wide minted count constrains IDs.
-        let warmup_at = (|| {
-            let warmup = state.object_keys(&["building", "chars"])?.iter()
-                .map(|key| possible_warmup_headstart(state, key, start)).max().unwrap_or(0);
-            Some((WARMUP_ALPHA_SECONDS.saturating_sub(warmup).max(0),
-                WARMUP_BETA_SECONDS.saturating_sub(warmup).max(0)))
-        })();
-        let releases = (|| {
-            // A fresh, unlocked opening job may use its existing ID for a
-            // full premium. Do not impose a minted-ID clock on that model.
-            if *ids.first()? < 0 || first_orders.iter().any(|&(_, incoming, _)| !incoming) {
-                return None;
-            }
-            let fastest = curve.iter().map(|&(rate, _)| rate).max()?;
-            let first: Vec<_> = first_mint_work.iter().map(|&work| {
-                // Full queues only stall (or reset a due clock), never make
-                // positive opening work disappear. Even a replacement cannot
-                // complete before the shortest new gold order.
-                let remaining = (work.floor() as i64).checked_mul(SCALE)?;
-                remaining.min(shortest).checked_div(fastest)
-            }).collect::<Option<_>>()?;
-            // Grant the largest saved warmup to every possible skill mode.
-            // This also covers a same-timestamp lock during reassignment.
-            let (alpha, beta) = warmup_at?;
-            premium_release_times(uid, *ids.last()?, &first,
-                shortest.checked_div(fastest)?, durations[0], alpha, beta)
-        })();
-        let first_histories = (|| {
-            if opening_clock != start { return None; }
-            let histories: Vec<_> = opening_histories.iter().map(|(members, stored)| {
-                if !stored.is_finite() || members.len() > 3 { return None; }
-                let staffed = members.iter().copied().filter(|&id| id > 0).try_fold(speed.base,
-                    |sum, id| sum.checked_add(*speed.members.get(&id)?))?;
-                Some(staffed.max(((1.0 + stored.max(0.0)) * SCALE as f64).ceil() as i64))
-            }).collect::<Option<_>>()?;
-            Some(histories)
-        })();
-        let first_joint_rate = first_histories.as_deref().and_then(|history| joint_trade_rate(&speed, history));
-        let boxes = (|| {
-            let limit = usize::try_from(limit).ok()?;
-            first_histories.as_ref()?.iter().zip(&opening_locks).map(|(&rate, &(stock, partial, remaining))| {
-                // Only genuinely in-progress work at an anchored clock is required.
-                if !partial || !remaining.is_finite() { return None; }
-                let work = ((remaining.floor() as i64).checked_mul(SCALE)?).min(shortest).saturating_sub(1).max(0);
-                Some((rate, work, limit.saturating_sub(stock)))
-            }).collect::<Option<Vec<_>>>()
-        })();
-        let mut rates = Vec::new();
-        let mut full_orders = Vec::new();
-        let mut first_joint_mint_caps = None;
-        let mut first_last_mint_test = None;
-        // 免费首单后只做最短单，每笔可换用当前库存下最快的班组，跨班保留剩余秒数。
-        // 真实站不可能更早达到相同库存，因此上界也覆盖沿用的旧投影。
-        let mut stock = (initial + 1).min(limit) as usize;
-        let delay = |n: usize| {
-            if n + 1 == curve.len() {
-                i64::MAX
-            } else {
-                shortest / curve[n].0
-            }
-        };
-        let mut left = delay(stock);
-        let mut max_orders = imported_clocks + i64::from(staffed);
-        let profiles = (consecutive_anchored_visits && opening_clock == start).then(|| stock_rate_prefix(curve)).flatten();
-        let mut historical_stock = usize::try_from(initial).ok()
-            .filter(|&n| profiles.as_ref().is_some_and(|p| n < p.len()));
-        for (i, &duration) in durations.iter().enumerate() {
-            if duration <= 0 {
-                return None;
-            }
-            let trace = historical_stock.zip(profiles.as_deref());
-            historical_stock = trace.and_then(|(prior, prefix)| history_stock_after_visit(prefix, prior, duration, shortest));
-            if i > 0 {
-                // If stock history is not established, allow the global
-                // peak projection with an empty queue. At every boundary
-                // partial work is still credited separately.
-                let (rate, broad) = future_whole_order_upper(curve, duration, long)?;
-                let full = trace.and_then(|(prior, prefix)| fit_future_orders_with_history(prefix, prior, duration, shortest, long))
-                    .map_or(broad, |fit| fit.min(broad));
-                rates.push(rate);
-                full_orders.push(full);
-                max_orders = max_orders.checked_add(full)?
-                    .checked_add(i64::from(i + 1 < durations.len()))?;
-                continue;
-            }
-            let opening_max = stock;
-            let mut remaining = duration;
-            let mut work = 0_i64;
-            while remaining > 0 {
-                let seconds = remaining.min(left);
-                work = work.checked_add(curve[stock].1.checked_mul(seconds)?)?;
-                remaining -= seconds;
-                left -= seconds;
-                if left == 0 && stock + 1 < curve.len() {
-                    stock += 1;
-                    left = delay(stock);
-                }
-            }
-            rates.push((work - 1) / duration + 1);
-            let continuous = work / long;
-            let mut full = continuous.min(
-                fit_long_orders(curve, opening_max, (i == 0).then_some(opening_times.as_slice()), duration, shortest, long,
-                    if i == 0 { releases.as_deref() } else { None })
-                    .unwrap_or(continuous),
-            );
-            if i == 0 {
-                if let (Some(rate), Some(original), Some((alpha, beta))) = (first_joint_rate, &releases, warmup_at) {
-                    while full > 0 {
-                        let Some(mut mints) = max_mints_with_premiums(duration, rate, trade.len(), shortest, long,
-                            full, original.len() - 1) else { break; };
-                        if let Some(boxed) = boxes.as_ref().and_then(|boxes| boxed_visit_mint_cap(&speed, boxes,
-                            duration, shortest, long, full, mints)) { mints = boxed; }
-                        first_last_mint_test = Some((full, mints));
-                        if first_joint_mint_caps.is_none() {
-                            first_joint_mint_caps = Some([original.len() - 1, mints]);
-                        }
-                        if mints == original.len() - 1 { break; }
-                        let Some(eligibility) = eligibility_for_mints(uid, *ids.last()?, mints, alpha, beta) else { break; };
-                        let Some(fitted) = fit_long_orders(curve, opening_max, Some(&opening_times), duration,
-                            shortest, long, Some(&eligibility)) else { break; };
-                        if fitted >= full { break; }
-                        full -= 1;
-                    }
-                }
-            }
-            full_orders.push(full);
-            // 除了每次换班前可能留在原站的一笔未完锁单，其余新增溢价单都要在
-            // 同一站完成全部工时。最后一次收货后锁定的单不再产生收益。
-            max_orders = max_orders
-                .checked_add(full)?
-                .checked_add(i64::from(i + 1 < durations.len()))?;
-        }
-        let legacy = (|| {
-            if !consecutive_anchored_visits || opening_clock != start || durations.len() != 2
-                || imported_clocks != 1 || staffed { return None; }
-            let (slot, stock, old, modes, order) = legacy_location?;
-            let old = old?;
-            if !old.is_finite() { return None; }
-            let retained = (((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64).checked_add(1)?;
-            let mut prefix = stock_rate_prefix(&speed.curve)?;
-            prefix.iter_mut().for_each(|rate| *rate = (*rate).max(retained));
-            let cap = fit_future_orders_with_history(&prefix, stock, durations[1], shortest, long)?;
-            let terminal_start = start.checked_add(durations[0])?;
-            Some(((slot, cap, modes), (order, terminal_start, terminal_start.checked_add(durations[1])?)))
-        })();
-        let (legacy_premium_terminal_cap, legacy_order_and_terminal_window) = legacy.unzip();
+        let visits = plan.project(state, &opening, &speed, shortest, long)?;
+        let (legacy_premium_terminal_cap, legacy_order_and_terminal_window) = opening
+            .legacy_terminal(&plan, &speed.curve, shortest, long)
+            .unzip();
         let mut result = Self {
-            holder,
-            rates,
-            full_orders,
-            imported_clocks, legacy_premium_terminal_cap, legacy_order_and_terminal_window,
-            first_mint_candidates: releases.as_ref().map(|times| times.len() - 1),
-            first_joint_mint_caps,
+            holder: roster.holder,
+            rates: visits.rates,
+            full_orders: visits.full_orders,
+            imported_clocks: opening.imported_clocks,
+            legacy_premium_terminal_cap,
+            legacy_order_and_terminal_window,
+            first_mint_candidates: visits.releases.as_ref().map(|times| times.len() - 1),
+            first_joint_mint_caps: visits.first_joint_mint_caps,
             first_crew_premium_cap: None,
             first_synchronized_ids: None,
-            first_rate_total: first_joint_rate,
-            total_trade_rooms: trade.len(),
-            widest_historical_rate: first_histories.as_ref().and_then(|room| room.iter().copied().max()),
-            max_orders,
+            first_rate_total: visits.first_joint_rate,
+            total_trade_rooms: opening.room_count(),
+            widest_historical_rate: visits
+                .first_histories
+                .as_ref()
+                .and_then(|room| room.iter().copied().max()),
+            max_orders: visits.max_orders,
             speed,
-            traits,
-            warmup_roles,
+            traits: roster.traits,
+            warmup_roles: roster.warmup_roles,
             shortest,
             long,
         };
-        if let Some(&old_full) = result.full_orders.first().filter(|&&full| full > 0) {
-            result.first_synchronized_ids = result.crew_order_clock(state, start, durations[0])
-                .and_then(|clock| clock.synchronized).map(|times| times.len());
-            let conditional = first_last_mint_test.filter(|&(tested, _)| tested == old_full).map(|(_, cap)| cap);
-            if let Some(crew_cap) = result.all_station_crew_ceiling(state, start, durations[0], old_full, conditional) {
-                // 以达到 old_full 为前提计算的上界未达标时，只能排除 old_full 本身。
-                let reduced = if conditional.is_some() && crew_cap < old_full { old_full - 1 }
-                    else { old_full.min(crew_cap) };
-                result.first_crew_premium_cap = Some(reduced);
-                result.full_orders[0] = reduced;
-                result.max_orders -= old_full - reduced;
-            }
-        }
+        result.tighten_first_crew_cap(state, start, durations[0], visits.last_mint_test);
         Some(result)
+    }
+
+    fn tighten_first_crew_cap(
+        &mut self,
+        state: &mut PlayerState,
+        start: i64,
+        seconds: i64,
+        last_mint_test: Option<(i64, usize)>,
+    ) {
+        let Some(&old_full) = self.full_orders.first().filter(|&&full| full > 0) else {
+            return;
+        };
+        self.first_synchronized_ids = self
+            .crew_order_clock(state, start, seconds)
+            .and_then(|clock| clock.synchronized)
+            .map(|times| times.len());
+        let conditional = last_mint_test
+            .filter(|&(tested, _)| tested == old_full)
+            .map(|(_, cap)| cap);
+        let Some(crew_cap) =
+            self.all_station_crew_ceiling(state, start, seconds, old_full, conditional)
+        else {
+            return;
+        };
+        // 以达到 old_full 为前提计算的上界未达标时，只能排除 old_full 本身。
+        let reduced = if conditional.is_some() && crew_cap < old_full {
+            old_full - 1
+        } else {
+            old_full.min(crew_cap)
+        };
+        self.first_crew_premium_cap = Some(reduced);
+        self.full_orders[0] = reduced;
+        self.max_orders -= old_full - reduced;
     }
 }
