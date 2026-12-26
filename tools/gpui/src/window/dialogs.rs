@@ -1,6 +1,35 @@
 use super::*;
 use tasks::{Pick, save};
 
+mod client;
+mod pickers;
+mod resources;
+
+struct Modal {
+    title: &'static str,
+    body: Div,
+    submit: Option<&'static str>,
+}
+
+impl Modal {
+    fn new(title: &'static str, body: Div) -> Self {
+        Self {
+            title,
+            body,
+            submit: None,
+        }
+    }
+
+    fn submit(mut self, text: &'static str) -> Self {
+        self.submit = Some(text);
+        self
+    }
+}
+
+fn dialog_body() -> Div {
+    col().gap(px(10.)).w_full()
+}
+
 pub(super) enum Dialog {
     Mode,
     Slots,
@@ -409,387 +438,57 @@ impl Desktop {
         }
     }
 
-    pub(super) fn modal(&self, dialog: &Dialog, cx: &Context<Self>) -> Div {
-        let p = self.theme.palette();
-        let mut body = col().gap(px(10.)).w_full();
-        let mut submit = None;
-        let option = |name: String, active: bool| {
-            row()
-                .justify_between()
-                .rounded(px(9.))
-                .px(px(14.))
-                .h(px(41.))
-                .bg(if active { p.selected } else { p.surface })
-                .child(bold(name, 16., p.text).truncate())
-                .when(active, |d| d.child(icon("check", 19., p.accent)))
-        };
-        let title = match dialog {
-            Dialog::Mode => {
-                for (name, official) in [("本地服", false), ("官服", true)] {
-                    body = body.child(click(
-                        name,
-                        option(name.into(), self.official == official),
-                        cx,
-                        move |a, _, _| {
-                            a.official = official;
-                            a.dialog = None;
-                        },
-                    ));
-                }
-                "选择服务器"
-            }
-            Dialog::StartPage => {
-                for (page, _, name) in PAGES {
-                    body = body.child(click(
-                        name,
-                        option(name.into(), self.prefs.start == page),
-                        cx,
-                        move |a, _, c| {
-                            a.preferences(
-                                Preferences {
-                                    start: page,
-                                    ..a.prefs.clone()
-                                },
-                                c,
-                            )
-                        },
-                    ));
-                }
-                "默认页面"
-            }
-            Dialog::Services => {
-                for s in &self.services {
-                    let item = s.clone();
-                    body = body.child(click(
-                        ("instance", s.pid as usize),
-                        option(
-                            format!("127.0.0.1:{}    PID {}", s.game, s.pid),
-                            self.service.as_ref().is_some_and(|v| v.pid == s.pid),
-                        ),
-                        cx,
-                        move |a, _, _| a.switch_service(Some(item.clone())),
-                    ));
-                }
-                "切换服务实例"
-            }
-            Dialog::Slots => {
-                for (i, slot) in self.library.slots.iter().enumerate() {
-                    let id = slot.id.clone();
-                    body = body.child(click(
-                        ("quick-slot", i),
-                        option(
-                            slot.name.clone(),
-                            Some(&id) == self.library.selected_slot.as_ref(),
-                        ),
-                        cx,
-                        move |a, w, c| {
-                            let id = id.clone();
-                            a.edit_library(move |repo| library::select_slot(repo, &id), w, c);
-                        },
-                    ));
-                }
-                body = body.child(click(
-                    "manage-slots",
-                    ghost("archive", "存档管理", p.accent),
-                    cx,
-                    |a, _, c| a.go(Page::Saves, c),
-                ));
-                "选择存档"
-            }
+    fn modal_content(&self, dialog: &Dialog, cx: &Context<Self>) -> Modal {
+        match dialog {
+            Dialog::Mode => Modal::new("选择服务器", self.mode_picker(cx)),
+            Dialog::StartPage => Modal::new("默认页面", self.start_page_picker(cx)),
+            Dialog::Services => Modal::new("切换服务实例", self.service_picker(cx)),
+            Dialog::Slots => Modal::new("选择存档", self.slot_picker(cx)),
             Dialog::Slot(id, input, maxed) => {
-                body = body.child(Input::new(input));
-                if id.is_none() {
-                    body = body.child(click(
-                        "template",
-                        row()
-                            .justify_between()
-                            .py(px(6.))
-                            .child(label("满配测试档", 16., p.text))
-                            .child(toggle(*maxed, p)),
-                        cx,
-                        |a, _, _| {
-                            if let Some(Dialog::Slot(_, _, maxed)) = &mut a.dialog {
-                                *maxed = !*maxed;
-                            }
-                        },
-                    ));
-                }
-                submit = Some("保存");
-                if id.is_some() {
+                let title = if id.is_some() {
                     "重命名存档"
                 } else {
                     "新建存档"
-                }
-            }
-            Dialog::OfficialImport(draft) => {
-                body = body.child(self.official_import_body(draft, cx));
-                "官服只读导入"
-            }
-            Dialog::Colors(inputs) => {
-                for (name, input) in ["背景", "面板", "文字", "强调色"].into_iter().zip(inputs)
-                {
-                    body = body.child(
-                        row()
-                            .gap(px(12.))
-                            .child(label(name, 15., p.text).w(px(60.)))
-                            .child(div().flex_1().child(Input::new(input))),
-                    );
-                }
-                submit = Some("应用主题");
-                "自定义主题"
-            }
-            Dialog::Acquire(schemas) => {
-                let info = &self.client;
-                let source = |title: &'static str, path: String, kind| {
-                    click(
-                        title,
-                        row()
-                            .justify_between()
-                            .gap(px(10.))
-                            .p(px(12.))
-                            .rounded(px(9.))
-                            .bg(p.surface)
-                            .child(
-                                col()
-                                    .min_w_0()
-                                    .gap(px(4.))
-                                    .child(bold(title, 16., p.text))
-                                    .child(label(path, 14., p.muted).truncate()),
-                            )
-                            .child(icon("folder", 21., p.accent)),
-                        cx,
-                        move |a, w, c| a.pick(kind, w, c),
-                    )
                 };
-                body = body.child(source(
-                    "游戏安装目录",
-                    info["path"]
-                        .as_str()
-                        .unwrap_or("选择本机国服 PC 客户端")
-                        .to_owned(),
-                    Pick::Client,
-                ));
-                if let (Some(client), Some(version)) =
-                    (info["version"].as_str(), info["resourceVersion"].as_str())
-                {
-                    body = body
-                        .child(label(
-                            format!("Windows {client}  ·  {version}"),
-                            14.,
-                            p.accent,
-                        ))
-                        .child(source(
-                            "客户端表结构",
-                            schemas
-                                .as_deref()
-                                .map(path_text)
-                                .unwrap_or_else(|| "选择包含 gacha_table.json 的目录".into()),
-                            Pick::Schemas,
-                        ));
-                    if schemas.is_some() {
-                        body = body.child(
-                            "从本机游戏文件离线生成资源包，校验通过后自动选用。游戏目录保持不变。",
-                        );
-                        submit = Some("获取并使用");
-                    } else {
-                        body = body.child("首次获取需要与客户端版本匹配的表结构。也可以将表结构放入 data/schemas。");
-                    }
-                } else if info["resourceToolsMissing"] == true
-                    && self.repo.join("Cargo.toml").is_file()
-                {
-                    body = body
-                        .child("缺少 data-package，需要先构建本地服务和工具。")
-                        .child(click(
-                            "build-tools",
-                            secondary("box", "构建本地工具", p),
-                            cx,
-                            |a, w, c| {
-                                a.run(
-                                    "正在离线构建本地服务和工具…",
-                                    |repo| {
-                                        job(repo, "maintenance", &["-Kind", "tools"])?;
-                                        tasks::inspect(repo)
-                                    },
-                                    |app, info, _, _| app.client = info,
-                                    w,
-                                    c,
-                                )
-                            },
-                        ));
-                } else {
-                    body = body.child(
-                        info["versionMessage"]
-                            .as_str()
-                            .or_else(|| info["resourceVersionMessage"].as_str())
-                            .or_else(|| info["message"].as_str())
-                            .unwrap_or("请先选择游戏安装目录。")
-                            .to_owned(),
-                    );
-                }
-                "从本机客户端获取资源包"
+                Modal::new(title, self.slot_editor(id.is_none(), input, *maxed, cx)).submit("保存")
             }
-            Dialog::Release(r) => {
-                let dir = self.library.root.join("releases").join(&r.id);
-                body = body
-                    .child(format!("资源日期    {}", resource_date(&r.version)))
-                    .child(format!("客户端    {}", r.client))
-                    .child(click(
-                        "release-path",
-                        secondary("folder", "打开版本目录", p),
-                        cx,
-                        move |_, _, c| c.open_with_system(Path::new(&path_text(&dir))),
-                    ));
-                submit = Some("校验资源");
-                "版本详情"
+            Dialog::OfficialImport(draft) => Modal::new(
+                "官服只读导入",
+                dialog_body().child(self.official_import_body(draft, cx)),
+            ),
+            Dialog::Colors(inputs) => {
+                Modal::new("自定义主题", self.color_editor(inputs)).submit("应用主题")
             }
-            Dialog::ClientInfo => {
-                for key in [
-                    "bridgeCompatibility",
-                    "versionMessage",
-                    "resourceVersionMessage",
-                    "pluginMessage",
-                ] {
-                    if let Some(text) = self.client[key].as_str() {
-                        body = body.child(text.to_owned());
-                    }
-                }
-                let artifact = &self.client["bridgeArtifact"];
-                body = body.child(if artifact["bridgeReady"] != true {
-                    "未找到用于比对的本地 DLL，无法检查更新。"
-                } else if self.client["bridgeStatus"] == "clean" {
-                    if artifact["proxyReady"] == true {
-                        "本地安装文件已就绪。"
-                    } else {
-                        "安装文件缺少代理加载器。"
-                    }
-                } else if self.client["bridgeStatus"] != "registered" {
-                    "请先核对现有安装，再检查更新。"
-                } else if artifact["updateAvailable"] == true {
-                    "本地构建与已安装的 DLL 不同，尚未替换。"
-                } else {
-                    "已安装的 DLL 与本地构建一致。"
-                });
-                if self.client["pluginToolIssue"].is_null() {
-                    body = body.child("插件配置工具可用。");
-                }
-                "客户端检测结果"
-            }
-            Dialog::PluginSummary => {
-                if let Some(items) = self.client["configuredPlugins"].as_array() {
-                    for item in items {
-                        let state = match item["enabled"].as_bool() {
-                            Some(true) => "已启用",
-                            Some(false) => "已停用",
-                            None => "使用默认值",
-                        };
-                        body = body.child(
-                            row()
-                                .justify_between()
-                                .h(px(32.))
-                                .flex_shrink_0()
-                                .child(
-                                    label(
-                                        item["label"].as_str().unwrap_or_default().to_owned(),
-                                        16.,
-                                        p.text,
-                                    )
-                                    .truncate(),
-                                )
-                                .child(label(state, 14., p.muted)),
-                        );
-                    }
-                } else if let Some(error) = self.client["pluginMessage"].as_str() {
-                    body = body.child(error.to_owned());
-                }
-                "插件配置 · 只读"
-            }
-            Dialog::Plugins(info) => {
-                if let Some(rows) = info["rows"].as_array() {
-                    for (i, item) in rows.iter().enumerate() {
-                        let Some(field) = item["fields"]
-                            .as_array()
-                            .and_then(|fields| fields.iter().find(|f| f["key"] == "enabled"))
-                        else {
-                            continue;
-                        };
-                        let on = field["value"] == true;
-                        let id = item["id"].as_str().unwrap_or_default().to_owned();
-                        let revision = info["revision"].as_str().unwrap_or_default().to_owned();
-                        let item_row = row().justify_between().h(px(38.)).child(label(
-                            item["label"].as_str().unwrap_or(&id).to_owned(),
-                            16.,
-                            p.text,
-                        ));
-                        body = if item["explanation"] == "" && info["running"] != true {
-                            body.child(click(
-                                ("plugin", i),
-                                item_row.child(toggle(on, p)),
-                                cx,
-                                move |a, w, c| {
-                                    a.plugins(Some((id.clone(), !on, revision.clone())), w, c)
-                                },
-                            ))
-                        } else {
-                            body.child(item_row.child(label(
-                                if on {
-                                    "已启用 · 只读"
-                                } else {
-                                    "已停用 · 只读"
-                                },
-                                14.,
-                                p.muted,
-                            )))
-                        };
-                    }
-                }
-                "插件管理"
-            }
+            Dialog::Acquire(schemas) => self.acquire_dialog(schemas.as_deref(), cx),
+            Dialog::Release(r) => self.release_dialog(r, cx),
+            Dialog::ClientInfo => Modal::new("客户端检测结果", self.client_details()),
+            Dialog::PluginSummary => Modal::new("插件配置 · 只读", self.plugin_summary()),
+            Dialog::Plugins(info) => Modal::new("插件管理", self.plugin_editor(info, cx)),
             Dialog::Bridge(update) => {
-                body = body
+                let body = dialog_body()
                     .child("请先退出游戏。确认后将更改以下游戏目录的客户端桥。")
                     .child(self.game_path().to_owned());
-                submit = Some(if *update { "更新" } else { "安装" });
-                "客户端桥"
+
+                Modal::new("客户端桥", body).submit(if *update { "更新" } else { "安装" })
             }
-            Dialog::Stop(s, restart, target) => {
-                body = body.child(format!(
-                    "将断开本地服务 127.0.0.1:{} 的连接并保存进度。",
-                    s.game
-                ));
-                if *restart {
-                    let target = target.as_deref().unwrap_or(&s.release);
-                    if target != s.release {
-                        let date = |id: &str| {
-                            self.library
-                                .releases
-                                .iter()
-                                .find(|r| r.id == id)
-                                .map(|r| resource_date(&r.version))
-                        };
-                        body = body.child(match (date(&s.release), date(target)) {
-                            (Some(old), Some(new)) if old != new => {
-                                format!("资源 {} → {}；同一存档重启。", old, new)
-                            }
-                            _ => "应用所选资源；同一存档重启。".into(),
-                        });
-                        submit = Some("应用资源并重启");
-                    } else {
-                        body = body.child("保持当前资源，不切换其他版本。");
-                        submit = Some("重启服务");
-                    }
-                } else {
-                    submit = Some("停止服务");
-                }
-                "确认操作"
-            }
+            Dialog::Stop(s, restart, target) => self.stop_dialog(s, *restart, target.as_deref()),
             Dialog::Update(_, info) => {
-                body = body
+                let body = dialog_body()
                     .child(format!("{}  →  {}", info["oldVersion"], info["newVersion"]))
                     .child(format!("SHA-256    {}", info["sha256"]));
-                submit = Some("安排更新");
-                "更新包校验通过"
+
+                Modal::new("更新包校验通过", body).submit("安排更新")
             }
-        };
+        }
+    }
+
+    pub(super) fn modal(&self, dialog: &Dialog, cx: &Context<Self>) -> Div {
+        let p = self.theme.palette();
+        let Modal {
+            title,
+            body,
+            mut submit,
+        } = self.modal_content(dialog, cx);
         let mut content = panel(p)
             .w(px(440.))
             .max_h(relative(0.86))
@@ -805,26 +504,7 @@ impl Desktop {
                     })),
             );
         if matches!(dialog, Dialog::ClientInfo | Dialog::PluginSummary) {
-            let artifact = &self.client["bridgeArtifact"];
-            let issue = self.client["pluginToolIssue"].as_str();
-            if let Some(message) = issue {
-                content = content.child(div().text_color(p.warning).child(message.to_owned()));
-            }
-            if issue.is_some()
-                || artifact["bridgeReady"] != true
-                || (self.client["bridgeStatus"] == "clean" && artifact["proxyReady"] != true)
-            {
-                if self.client["canBuildBridge"] == true {
-                    content = content.child(
-                        div()
-                            .text_color(p.muted)
-                            .child("构建只生成本地工具和安装文件，不会改动游戏目录。"),
-                    );
-                    submit = Some("构建本地组件");
-                } else {
-                    content = content.child("请从完整桌面包中恢复缺少的组件。");
-                }
-            }
+            content = self.component_notice(content, &mut submit);
         }
         content = content.child(body.id("dialog-body").min_h_0().overflow_y_scroll());
         if let Some(text) = submit {
