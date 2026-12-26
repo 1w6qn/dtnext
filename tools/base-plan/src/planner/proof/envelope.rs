@@ -2,6 +2,9 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
+mod production;
+mod trade;
+
 fn terminal_new_premium_cash_floor(target: i64, base: i128, bonus: i128) -> Option<i64> {
     if bonus <= 0 { return None; }
     let lacking = i128::from(target).checked_sub(base)?.max(0);
@@ -255,6 +258,37 @@ pub(super) struct Ceiling {
     pub(super) qualified_gold_upper: i64,
     pub(super) opening_trade_premium_reduction: i64,
     pub(super) terminal_trade_premium_reduction: i64,
+}
+
+impl Ceiling {
+    fn from_node(model: &Model<'_>, top: Node) -> Self {
+        Self {
+            rank: model.rank(&top, true),
+            qualified_gold_upper: top.bars,
+            opening_trade_premium_reduction: 0,
+            terminal_trade_premium_reduction: 0,
+            capacity: None,
+            possible: true,
+            station_frontier: false,
+            product_frontier_size: None,
+            recipe_cases: None,
+            cash_bands: None,
+            top,
+        }
+    }
+}
+
+struct CeilingPlan<'a> {
+    envelope: &'a Envelope,
+    model: &'a Model<'a>,
+    node: &'a Node,
+    visits: i64,
+    shifts: &'a [Shift],
+    seconds: i64,
+    report: bool,
+    opening_actions: Option<work::OpeningConstraint<'a>>,
+    keep: i64,
+    extra: i64,
 }
 
 impl Envelope {
@@ -1199,402 +1233,35 @@ impl Envelope {
     ) -> Ceiling {
         let mut top = node.fork();
         if visits == 0 {
-            return Ceiling {
-                rank: model.rank(&top, true),
-                qualified_gold_upper: top.bars,
-                opening_trade_premium_reduction: 0,
-                terminal_trade_premium_reduction: 0,
-                capacity: None,
-                possible: true,
-                station_frontier: false,
-                product_frontier_size: None,
-                recipe_cases: None,
-                cash_bands: None,
-                top,
-            };
+            return Ceiling::from_node(model, top);
         }
-        // 已完工未领取的批次独立于剩余排产，换方和上线都可能将其收入库存。
-        for r in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
-            if let Some(f) =
-                current_formula(&mut top.state, &r.id).and_then(|k| model.formulas.get(&k))
-            {
-                let n = top
-                    .state
-                    .get_i64(&[
-                        "building",
-                        "rooms",
-                        "MANUFACTURE",
-                        &r.id,
-                        "outputSolutionCnt",
-                    ])
-                    .unwrap_or(0)
-                    .max(0)
-                    .saturating_mul(f.count.max(0));
-                top.exp = top.exp.saturating_add(
-                    n.saturating_mul(*model.exp_items.get(&f.item_id).unwrap_or(&0)),
-                );
-                if f.item_id == GOLD_BAR {
-                    top.bars = top.bars.saturating_add(n);
-                }
-            }
-        }
-        let keep = model
-            .reserve
-            .max(model.options.end_gold_reserve.unwrap_or(0));
-        let rate = self.price;
-        let (wl, we) = self.weights;
-        let extra = self
-            .premium
-            .saturating_mul(visits)
-            .saturating_add(self.imported_premium);
-        let opening = wl
-            * (i128::from(node.lmd)
-                + i128::from(extra)
-                + i128::from(top.bars.saturating_sub(keep)) * i128::from(rate))
-            + we * i128::from(top.exp);
-        let mut joint = opening;
-        let mut exp: i64 = 0;
-        let mut bars: i64 = 0;
-        for production in &self.factories {
-            let (gold, xp) = production.limit(&mut top.state, visits, model.input_capacity);
-            // A visit can collect at most one recipe per factory. For a fixed
-            // recipe this also accounts for the exact remaining queue.
-            joint = joint.saturating_add(
-                (wl * i128::from(gold.saturating_mul(rate))).max(we * i128::from(xp)),
-            );
-            exp = exp.saturating_add(xp);
-            bars = bars.saturating_add(gold);
-        }
-        let mut lmd_limit = self.lmd.saturating_mul(visits);
-        let mut order_budget = self.long_orders.as_ref().map_or(i64::MAX, |bound| {
-            let remaining = self
-                .remaining_premiums(model, &mut top.state, shifts, opening_actions.is_none())
-                .map(|(count, _)| count)
-                .unwrap_or(bound.max_orders)
-                .min(bound.max_orders);
-            // 导入收益另计，无法区分其来源时不扣次。没有明细的步骤同样放宽。
-            if self.imported_premium != 0 {
-                return remaining;
-            }
-            let used = node
-                .steps
-                .iter()
-                .filter_map(|step| step.details.as_ref())
-                .flat_map(|s| &s.deliver_at_end)
-                .filter(|o| {
-                    o["goldBars"]
-                        .as_i64()
-                        .zip(o["lmd"].as_i64())
-                        .is_some_and(|(n, v)| v > n.saturating_mul(model.trading.gold_rate))
-                })
-                .count();
-            remaining.min((bound.max_orders - used as i64).max(0))
+        production::collect_completed(model, &mut top);
+        let plan = CeilingPlan {
+            envelope: self,
+            model,
+            node,
+            visits,
+            shifts,
+            seconds,
+            report,
+            opening_actions,
+            keep: model.reserve.max(model.options.end_gold_reserve.unwrap_or(0)),
+            extra: self.premium.saturating_mul(visits).saturating_add(self.imported_premium),
+        };
+        let production = plan.production(&mut top);
+        let hard_target = production.hard_target();
+        let output = self.work.as_ref().and_then(|work| {
+            work.output(
+                model,
+                &mut top.state,
+                shifts,
+                seconds,
+                opening_actions,
+                hard_target,
+                comparison,
+                |gold, xp, lane| production.rank_pair(gold, xp, lane),
+            )
         });
-        if visits == 2 && shifts.len() == 2 && node.steps.iter().next().is_none() {
-            if let Some(cap) = self.role_free_root_premium_upper.get() {
-                order_budget = order_budget.min(cap);
-            }
-        }
-        let opening_trade_premium_reduction = (|| {
-            let [first, second] = shifts else { return None; };
-            if visits != 2 || node.steps.iter().next().is_some() || first.end != second.start
-                || !second.visit_at_end || !second.can_plan() { return None; }
-            let selection = opening_actions.filter(|c| c.fixed_traders)?;
-            let long = self.long_orders.as_ref()?;
-            let full = *long.full_orders.first()?;
-            let chosen = self.fixed_opening_trade_premiums(model, &mut top.state, *first, selection.actions)?;
-            // The product frontier shares this bound. Only replace the
-            // fresh FIRST coupon; every old, boundary and later coupon
-            // keeps its original allowance.
-            let discount = full.saturating_sub(chosen).max(0);
-            let revised = order_budget.min(long.max_orders.saturating_sub(discount));
-            let reduction = order_budget.saturating_sub(revised);
-            order_budget = revised;
-            Some(reduction)
-        })().unwrap_or(0);
-        let mut terminal_trade_premium_reduction = 0;
-        // A room-specific payout cap can replace one visit's capacity only
-        // when this crew actually reaches that visit before another shift.
-        if let Some(selection) = opening_actions.filter(|c| {
-            c.fixed_traders && shifts[0].can_plan() && shifts[0].visit_at_end
-                && rules::trading::PRODUCTION_IDLE.enabled(&mut top.state)
-        }) {
-            let actions = selection.actions;
-            let opening_clock = rules::accrue::building_clock(&mut top.state);
-            let mut anchored = self.long_orders.is_some();
-            let mut possible_new = Some((0_i64, 0_i64));
-            let mut prior_holder = false;
-            let mut premium_on_hand = 0_i64;
-            let holder = self.long_orders.as_ref().map(|b| b.holder);
-            for (id, capacity) in &self.trade_capacity {
-                let prior = room_ids(&mut top.state, id);
-                let desired = actions.iter().find_map(|a| match a {
-                    Action::Assign(slot, crew) if slot == id => Some(crew.as_slice()),
-                    _ => None,
-                }).unwrap_or(&prior);
-                let vacant = desired.iter().all(|&w| w <= 0);
-                let exact_vacancy = vacant && opening_clock == Some(shifts[0].start);
-                let exact_lock = opening_clock == Some(shifts[0].start)
-                    && rules::trading::has_blocking_opening_lock(&mut top.state, id, shifts[0].start);
-                let opening_lock_blocks = visits == 1 && exact_lock;
-                if let Some(person) = holder {
-                    prior_holder |= prior.contains(&person) && !opening_lock_blocks;
-                }
-                let room = top.state.get(&["building", "rooms", "TRADING", id]);
-                let stock = room.as_ref().and_then(|r| r["stock"].as_array());
-                let on_time = room.as_ref().and_then(|r| r["lastUpdateTime"].as_i64()).is_some_and(|x| x >= shifts[0].start);
-                let known_strategy = room.as_ref().is_some_and(|r| r["strategy"].as_str() == Some("O_GOLD"));
-                if !on_time || stock.is_none() || !known_strategy { anchored = false; continue; }
-                let pending = dtnext_rules_core::ext::ext_get(&mut top.state, &["building", "pendingTrade", id]);
-                let valid_pending = pending.as_ref().is_none_or(|order| {
-                    room.as_ref().and_then(|r| r["next"]["order"].as_i64()).zip(order["instId"].as_i64())
-                        .is_some_and(|(a, b)| a >= 0 && a == b)
-                });
-                if !valid_pending { anchored = false; continue; }
-                if visits == 1 && pending.is_none() && room.as_ref().is_some_and(|row| {
-                    row["next"]["maxPoint"].as_i64().zip(row["next"]["processPoint"].as_f64())
-                        .is_none_or(|(max, left)| !left.is_finite() || left < max as f64)
-                }) {
-                    // A legacy missing lock may earn a premium under
-                    // the new roster. Keep the unanchored allowance.
-                    anchored = false;
-                }
-                if visits == 1 && holder.is_some_and(|id| desired.contains(&id)) {
-                    let site = self.long_orders.as_ref().and_then(|bound| {
-                        let duration = shifts[0].end.checked_sub(shifts[0].start)?;
-                        let broad = bound.new_in_station(&mut top.state, id, shifts[0].start, seconds)?;
-                        let cap = if exact_lock && shifts.len() == 1 {
-                            let work = bound.required_locked_opening_work(&mut top.state, id, shifts[0].start);
-                            room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())
-                                .and_then(|old| bound.crew_new_long_cap_after_incoming(&prior, desired, old, duration, work))
-                                .map_or(broad, |by_crew| broad.min(by_crew))
-                        } else { broad };
-                        Some((broad, cap))
-                    });
-                    // Unknown for a possible holder station fails open.
-                    possible_new = possible_new.zip(site).map(|((a, b), (c, d))| (a.max(c), b.max(d)));
-                }
-                let (mut cash, mut premiums) = (0_i64, 0_i64);
-                // Empty, idle-enabled rooms cannot work on a positive
-                // pending order after the same-time assignment. Closing a
-                // stock delivery at visit time does not add any elapsed work.
-                // The root imported premium allowance is separate.
-                let payable_pending = pending.as_ref().filter(|_| !(exact_vacancy && opening_lock_blocks));
-                for order in stock.unwrap().iter().chain(payable_pending).filter_map(|o| gold_order(id, o)) {
-                    cash = cash.saturating_add(order.lmd.max(0));
-                    premiums += i64::from(order.lmd > model.trading.gold_rate.saturating_mul(order.cost));
-                }
-                premium_on_hand = premium_on_hand.saturating_add(premiums);
-                let room_capped = if vacant {
-                    let not_due_at_opening = opening_clock.is_some_and(|latest| latest >= shifts[0].start)
-                        && room.as_ref().and_then(|r| r["next"]["processPoint"].as_f64()).is_some_and(|p| p.is_finite() && p > 0.0);
-                    // A legacy zero-point clock can complete while settling an earlier
-                    // same-timestamp assignment, before this room becomes empty.
-                    not_due_at_opening.then_some(cash)
-                } else if let (Some(bound), Some(speed)) = (&self.long_orders, room.as_ref().and_then(|r| r["buff"]["speed"].as_f64())) {
-                    let opening_lock_credited = exact_lock && payable_pending.and_then(|order| gold_order(id, order)).is_some();
-                    // Credit the known lock's payout but charge the work
-                    // that must precede any distinct new order.
-                    let incoming = if visits == 1 && shifts.len() == 1 && opening_lock_credited
-                        && model.options.max_drones == 0 && !model.options.drain_natural_drones
-                        && model.options.orundum.is_none()
-                    {
-                        // Cushion floating-point boundary normalization.
-                        bound.required_locked_opening_work(&mut top.state, id, shifts[0].start)
-                            .saturating_sub(1).max(0)
-                    } else { 0 };
-                    bound.pending_crew_cash_ceiling(&prior, desired, speed, shifts[0].end - shifts[0].start,
-                        model.trading.gold_rate, opening_lock_credited, incoming)
-                        .map(|from_work| from_work.saturating_add(cash))
-                } else { None };
-                if let Some(capped) = room_capped {
-                    lmd_limit = lmd_limit.saturating_sub(capacity.saturating_sub(capped).max(0));
-                }
-            }
-            if visits == 1 && anchored {
-                if let Some(bound) = &self.long_orders {
-                    if let Some((broad, fixed_crew)) = possible_new {
-                        let credit = premium_on_hand.saturating_add(bound.imported_clocks)
-                            .saturating_add(i64::from(prior_holder));
-                        let before = order_budget.min(broad.saturating_add(credit));
-                        order_budget = before.min(fixed_crew.saturating_add(credit));
-                        terminal_trade_premium_reduction = before.saturating_sub(order_budget);
-                    }
-                }
-            }
-        }
-        let cash = |bars: i64, batches: bool| {
-            let available = bars.saturating_sub(keep).max(0);
-            // 只有长单能溢价时，每领取一次加成至少需要四根。
-            let gain = match self.long_bonus {
-                Some(bonus) if batches => {
-                    let unit = i128::from(model.trading.gold_rate);
-                    let bonus = i128::from(bonus);
-                    let count = (available / 4).min(order_budget);
-                    let mut payout = i128::from(available) * unit + i128::from(count) * bonus;
-                    // 普通单最少两根。余一根时只能放弃这根，或少领一笔溢价。
-                    if !self.imported_unit_orders && available - count * 4 == 1 {
-                        payout -= if available == 1 {
-                            unit
-                        } else {
-                            unit.min(bonus)
-                        };
-                    }
-                    payout.min(i128::from(i64::MAX)) as i64
-                }
-                _ => available.saturating_mul(rate),
-            };
-            gain.saturating_add(extra)
-                .min(lmd_limit)
-        };
-        // 每帧只缓存与排班后缀无关的配方排名。
-        let pairs = (report || opening_actions.is_none()).then(|| RefCell::new(PairEvidence::default()));
-        // 只对上界按经验单位取整，实际结算保留原值。
-        let quantum = self.experience_quantum(model);
-        // 满足硬性目标的最大总库存仅作独立上界，不参与排名或现金区间计算。
-        let qualified_stock = Cell::new(None::<i64>);
-        let value = |gold: i64, xp: i64, lane: work::PairLane| {
-            let stock = top.bars.saturating_add(gold.min(bars));
-            let lmd = top.lmd.saturating_add(cash(stock, true));
-            let xp = round_experience_upper(top.exp.saturating_add(xp.min(exp)), quantum);
-            if stock < keep || lmd < model.options.min_lmd || xp < model.options.min_exp {
-                return None;
-            }
-            if matches!(lane, work::PairLane::Work) {
-                qualified_stock.set(qualified_stock.get().max(Some(stock)));
-            }
-            if let Some(pairs) = &pairs {
-                let mut pairs = pairs.borrow_mut();
-                let bucket = match lane {
-                    work::PairLane::Work => &mut pairs.work,
-                    work::PairLane::Recipe(mask) => pairs.recipe_masks.entry(mask).or_default(),
-                };
-                keep_best_cash(bucket, xp, lmd);
-            }
-            // 二分依赖松弛收益的单调性，实际交单不具备这一保证。
-            let mut least = 0;
-            let mut most = stock.saturating_sub(keep);
-            while least < most {
-                let mid = least + (most - least) / 2;
-                if top.lmd.saturating_add(cash(keep.saturating_add(mid), true)) >= lmd {
-                    most = mid;
-                } else {
-                    least = mid + 1;
-                }
-            }
-            Some(model.terminal_rank(
-                lmd,
-                xp,
-                node.drones,
-                node.changes,
-                stock.saturating_sub(least),
-            ))
-        };
-        let hard_target = if opening_actions.is_none() && (shifts.len() == 1 || (report && shifts.len() == 2)) &&
-            (model.options.min_lmd > top.lmd || model.options.min_exp > top.exp || keep > top.bars)
-        {
-            let gold_ok = |extra: i64| {
-                let stock = top.bars.saturating_add(extra);
-                stock >= keep && top.lmd.saturating_add(cash(stock, true)) >= model.options.min_lmd
-            };
-            let mut last = bars.max(0);
-            if gold_ok(last) {
-                let mut first = 0;
-                while first < last {
-                    let mid = first + (last - first) / 2;
-                    if gold_ok(mid) { last = mid; } else { first = mid + 1; }
-                }
-                Some(work::ProductionTarget {
-                    gold: first,
-                    experience: model.options.min_exp.saturating_sub(top.exp).max(0),
-                })
-            } else { None }
-        } else { None };
-        let mut capacity = None;
-        let mut possible = true;
-        let mut station_frontier = false;
-        let mut product_frontier_size = None;
-        let mut recipe_cases = None;
-        let mut coupled_rank = None;
-        let mut applied = false;
-        if let Some(output) = self
-            .work
-            .as_ref()
-            .and_then(|w| w.output(model, &mut top.state, shifts, seconds, opening_actions, hard_target, comparison, value))
-        {
-            applied = true;
-            if report {
-                let stock = top.bars.saturating_add(bars);
-                let lmd = top.lmd.saturating_add(cash(stock, false));
-                let xp = top.exp.saturating_add(exp);
-                let objective = (wl * i128::from(lmd) + we * i128::from(xp)).min(joint);
-                capacity = Some(json!({"objective":objective,"lmd":lmd,"exp":xp,"goldBars":stock}));
-            }
-            exp = exp.min(output.exp);
-            bars = bars.min(output.bars);
-            station_frontier = output.station_frontier;
-            product_frontier_size = output.product_frontier_size;
-            recipe_cases = output.recipe_cases;
-            coupled_rank = output.rank;
-            possible = coupled_rank.is_some();
-        }
-        top.exp = round_experience_upper(top.exp.saturating_add(exp), quantum);
-        top.bars = top.bars.saturating_add(bars);
-        top.lmd = top.lmd.saturating_add(cash(top.bars, applied));
-        let mut rank = model.rank(&top, true);
-        rank.0 = rank.0.min(joint);
-        if let Some(coupled) = coupled_rank {
-            rank = rank.min(coupled);
-        }
-        let best_band = |bands: &[CashBand]| bands.iter().filter_map(|b| {
-            let exp = round_experience_upper(b.max_exp, quantum);
-            (exp >= b.min_exp).then(|| model.terminal_rank(
-                b.lmd_upper, exp, node.drones, node.changes, top.bars,
-            ))
-        }).max();
-        let mut cash_bands_report = None;
-        if let Some(pairs) = applied.then_some(pairs).flatten() {
-            let PairEvidence { work, recipe_masks } = pairs.into_inner();
-            if let Some(cases) = recipe_cases.as_mut() {
-                for (&mask, lane) in &recipe_masks {
-                    if let Some((prior, tightened)) = cases.ranks.get(mask).copied().flatten()
-                        .zip(cash_bands(&work, Some(lane), model.options.min_exp)
-                            .and_then(|bands| best_band(&bands)))
-                    {
-                        cases.ranks[mask] = Some(prior.min(tightened));
-                    }
-                }
-                if let Some(tightened) = cases.ranks.iter().flatten().max().copied() {
-                    rank = rank.min(tightened);
-                }
-            }
-            if report || (shifts.len() == 1 && opening_actions.is_none() && wl > 0 && we > 0) {
-                let mut recipes = BTreeMap::new();
-                for lane in recipe_masks.into_values() {
-                    for (xp, lmd) in lane { keep_best_cash(&mut recipes, xp, lmd); }
-                }
-                cash_bands_report = cash_bands(
-                    &work, recipe_cases.as_ref().map(|_| &recipes), model.options.min_exp,
-                );
-                if let Some(banded) = cash_bands_report.as_deref().and_then(best_band) {
-                    rank = rank.min(banded);
-                }
-            }
-        }
-        Ceiling {
-            rank,
-            capacity,
-            possible,
-            station_frontier,
-            product_frontier_size,
-            recipe_cases,
-            qualified_gold_upper: if applied && opening_actions.is_none() {
-                qualified_stock.get().map_or(top.bars, |stock| stock.min(top.bars))
-            } else { top.bars },
-            opening_trade_premium_reduction,
-            terminal_trade_premium_reduction,
-            cash_bands: cash_bands_report,
-            top,
-        }
+        production.finish(top, output)
     }
 }
