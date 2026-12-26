@@ -193,8 +193,8 @@ fn help() {
         "DoctorateNext · cargo xtask
   locate <路径或处理器>                    从契约定位处理分支、规则和提交策略
   examples <关键词>                       查找同类端点及其契约位置
-  impact [符号、文件或包]                 查询引用、受影响包和直接依赖方，默认使用当前改动
-  state <分区>                            查找分区读写位置
+  impact [符号、文件或包 | --all]         默认分析当前改动，--all 按依赖方总数排列仓库内的包
+  state <分区> [--path 路径]              查找分区读写位置，可限定目录或文件
   coupling [--commits N] [--path 路径]     统计经常共同变更的文件
   以上查询支持 --json、--limit N 和 --help，不构建服务端。
   check [--plan] [--offline] [--dependents] [目标 ...]  按改动或指定目标检查，可追加一层直接依赖方

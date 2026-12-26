@@ -25,64 +25,88 @@ pub(crate) fn changed_files() -> Result<Vec<String>> {
     Ok(files)
 }
 
+const XTASK: &str = "xtask";
+const GUI: &str = "dtnext-gpui";
+const XTASK_MANIFEST: &str = "tools/xtask/Cargo.toml";
+
 #[derive(Default)]
 struct WorkspacePackages {
     members: HashMap<PathBuf, String>,
-    dependents: HashMap<PathBuf, BTreeSet<String>>,
+    dependents: HashMap<String, BTreeSet<String>>,
 }
 
-fn workspace_packages(cache: &mut Option<WorkspacePackages>) -> Result<&WorkspacePackages> {
+impl WorkspacePackages {
+    fn read(&mut self, manifest: &str) -> Result<()> {
+        let output = cargo()?
+            .args([
+                "metadata",
+                "--offline",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--manifest-path",
+                manifest,
+            ])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "无法读取 Cargo 工作区 {manifest}。\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let metadata: Value = serde_json::from_slice(&output.stdout)?;
+        let root = env::current_dir()?;
+        for package in metadata["packages"]
+            .as_array()
+            .context("缺少工作区包列表")?
+        {
+            let name = package["name"].as_str().context("缺少 Cargo 包名")?;
+            let path = package["manifest_path"]
+                .as_str()
+                .context("缺少 Cargo 清单路径")?;
+            let relative = Path::new(path).strip_prefix(&root)?;
+            self.members.insert(relative.to_owned(), name.to_owned());
+            for dependency in package["dependencies"]
+                .as_array()
+                .context("缺少 Cargo 依赖列表")?
+            {
+                if dependency["path"]
+                    .as_str()
+                    .is_some_and(|p| Path::new(p).starts_with(&root))
+                {
+                    let target = dependency["name"].as_str().context("缺少 Cargo 依赖名")?;
+                    self.dependents
+                        .entry(target.into())
+                        .or_default()
+                        .insert(name.into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn include_tools(&mut self) -> Result<()> {
+        self.read(XTASK_MANIFEST)?;
+        self.read("tools/gpui/Cargo.toml")
+    }
+}
+
+fn workspace_packages(cache: &mut Option<WorkspacePackages>) -> Result<&mut WorkspacePackages> {
     if let Some(packages) = cache {
         return Ok(packages);
     }
-    let output = cargo()?
-        .args([
-            "metadata",
-            "--offline",
-            "--no-deps",
-            "--format-version",
-            "1",
-        ])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "无法读取 Cargo 工作区。\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: Value = serde_json::from_slice(&output.stdout)?;
-    let root = metadata["workspace_root"]
-        .as_str()
-        .context("缺少工作区路径")?;
     let mut packages = WorkspacePackages::default();
-    for package in metadata["packages"]
-        .as_array()
-        .context("缺少工作区包列表")?
-    {
-        let name = package["name"].as_str().context("缺少 Cargo 包名")?;
-        let manifest = package["manifest_path"]
-            .as_str()
-            .context("缺少 Cargo 清单路径")?;
-        let relative = Path::new(manifest).strip_prefix(root)?;
-        packages
-            .members
-            .insert(relative.to_owned(), name.to_owned());
-        for dependency in package["dependencies"]
-            .as_array()
-            .context("缺少 Cargo 依赖列表")?
-        {
-            let Some(path) = dependency["path"].as_str() else {
-                continue;
-            };
-            if let Ok(dir) = Path::new(path).strip_prefix(root) {
-                packages
-                    .dependents
-                    .entry(dir.join("Cargo.toml"))
-                    .or_default()
-                    .insert(name.to_owned());
-            }
-        }
-    }
+    packages.read("Cargo.toml")?;
     Ok(cache.insert(packages))
+}
+
+pub(crate) fn dependency_graph() -> Result<HashMap<String, BTreeSet<String>>> {
+    let mut graph = WorkspacePackages::default();
+    graph.read("Cargo.toml")?;
+    graph.include_tools()?;
+    for member in graph.members.into_values() {
+        graph.dependents.entry(member).or_default();
+    }
+    Ok(graph.dependents)
 }
 
 fn target_path(target: &str) -> Result<String> {
@@ -103,7 +127,6 @@ fn target_path(target: &str) -> Result<String> {
 #[derive(Default, PartialEq)]
 struct Checks {
     workspace: bool,
-    gui: bool,
     contracts: bool,
     packages: BTreeSet<String>,
     dependents: BTreeSet<String>,
@@ -125,12 +148,14 @@ impl Checks {
             if matches!(ext, "md" | "txt" | "rst") {
                 continue;
             }
-            if file == "contract-gen"
-                || path.starts_with("contracts")
-                || path.starts_with("tools/contract-gen")
-            {
+            if file == "contract-gen" || path.starts_with("tools/contract-gen") {
                 checks.contracts = true;
-                if dependents && path.starts_with("contracts") {
+                checks.packages.insert("contract-gen".into());
+                continue;
+            }
+            if path.starts_with("contracts") {
+                checks.contracts = true;
+                if dependents {
                     checks.packages.insert("dtnext-contract".into());
                 }
                 continue;
@@ -145,16 +170,16 @@ impl Checks {
                 checks.workspace = true;
                 continue;
             }
-            if matches!(file.as_str(), "gui" | "dtnext-gpui") || path.starts_with("tools/gpui") {
-                checks.gui = true;
+            if file == GUI || path.starts_with("tools/gpui") {
+                checks.packages.insert(GUI.into());
                 continue;
             }
-            if file == "xtask" || path.starts_with("tools/xtask") {
+            if file == XTASK || path.starts_with("tools/xtask") {
                 if path.starts_with("tools/xtask/src/shared") || file == "tools/xtask/catalog.json"
                 {
-                    checks.gui = true;
+                    checks.packages.insert(GUI.into());
                 }
-                checks.manifests.insert("tools/xtask/Cargo.toml".into());
+                checks.packages.insert(XTASK.into());
                 continue;
             }
             if !explicit && !path.starts_with("tools") && !path.starts_with("crates") {
@@ -190,16 +215,13 @@ impl Checks {
             let workspace = workspace_packages(&mut workspace)?;
             if checks.workspace {
                 checks.packages.extend(workspace.members.values().cloned());
-            } else {
-                for (manifest, package) in &workspace.members {
-                    if !checks.packages.contains(package) {
-                        continue;
-                    }
-                    if let Some(callers) = workspace.dependents.get(manifest) {
-                        checks
-                            .dependents
-                            .extend(callers.difference(&checks.packages).cloned());
-                    }
+            }
+            workspace.include_tools()?;
+            for package in &checks.packages {
+                if let Some(callers) = workspace.dependents.get(package) {
+                    checks
+                        .dependents
+                        .extend(callers.difference(&checks.packages).cloned());
                 }
             }
         }
@@ -222,7 +244,7 @@ impl Checks {
             contract(&args)?;
         }
         let check = |manifest: Option<&str>| -> Result<Command> {
-            let host = manifest == Some("tools/xtask/Cargo.toml");
+            let host = manifest == Some(XTASK_MANIFEST);
             let mut cmd = if host {
                 Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             } else {
@@ -240,21 +262,34 @@ impl Checks {
             }
             Ok(cmd)
         };
-        if self.workspace || !self.packages.is_empty() {
+        let mut selected: BTreeSet<_> = self
+            .packages
+            .union(&self.dependents)
+            .map(String::as_str)
+            .collect();
+        let gui = selected.remove(GUI);
+        let xtask = selected.remove(XTASK);
+        if self.contracts {
+            selected.remove("contract-gen");
+        }
+        if self.workspace || !selected.is_empty() {
             let mut cmd = check(None)?;
             if self.workspace {
                 cmd.arg("--workspace");
             } else {
-                for package in self.packages.union(&self.dependents) {
+                for package in selected {
                     cmd.arg("-p").arg(package);
                 }
             }
             execute(&mut cmd, plan)?;
         }
+        if xtask {
+            execute(&mut check(Some(XTASK_MANIFEST))?, plan)?;
+        }
         for manifest in &self.manifests {
             execute(&mut check(Some(manifest))?, plan)?;
         }
-        if self.gui {
+        if gui {
             gui::check(offline, plan)?;
         }
         Ok(())
@@ -278,7 +313,7 @@ struct Options {
     /// 离线运行 Cargo
     #[arg(long)]
     offline: bool,
-    /// 共享接口变化时额外检查根工作区内直接依赖这些包的调用方，只扩展一层
+    /// 共享接口变化时追加一层直接依赖方，含独立的 xtask 和 GPUI 工作区
     #[arg(long)]
     dependents: bool,
     /// 包名、工具 ID 或源码路径。缺省按 HEAD 及未跟踪文件选择

@@ -79,7 +79,7 @@ pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
             "crates/dtnext-net/src/server",
             "crates/dtnext-net/src/bindings",
         ],
-        "",
+        &[],
     )?;
     for file in net.iter().filter(|f| {
         f.path.ends_with(&format!("/{domain}.rs"))
@@ -98,7 +98,11 @@ pub(super) fn locate(key: &str, report: &mut Report) -> Result<()> {
         report
             .notes
             .push("未解析到直接业务规则，手写处理器或间接调用需沿上述入口确认。".into());
-        if report.findings.contains_key("handler") {
+        if report.findings.contains_key("command") || report.findings.contains_key("shard") {
+            report
+                .checks
+                .insert("cargo xtask check --plan dtnext-shard".into());
+        } else if report.findings.contains_key("handler") {
             report
                 .checks
                 .insert("cargo xtask check --plan dtnext-net".into());
@@ -117,7 +121,7 @@ struct Trace {
     commands: BTreeSet<String>,
     variants: BTreeMap<String, BTreeSet<String>>,
     requests: BTreeSet<String>,
-    methods: BTreeSet<String>,
+    methods: BTreeSet<(String, Option<String>)>,
     rules: Vec<String>,
     operations: BTreeSet<String>,
     policies: BTreeSet<String>,
@@ -178,6 +182,40 @@ fn path(ts: &[Token], i: usize) -> String {
         .map(|t| t.word.as_str())
         .collect::<Vec<_>>()
         .join("::")
+}
+
+fn rule_aliases(files: &[File]) -> Result<BTreeMap<String, String>> {
+    let mut aliases = BTreeMap::new();
+    let root = files
+        .iter()
+        .find(|f| f.path == "crates/dtnext-rules/src/lib.rs")
+        .context("找不到 dtnext-rules 的公开入口")?;
+    let ts = root.tokens()?;
+    for (i, token) in ts.iter().enumerate() {
+        if token.word != "pub" || word(&ts, i + 1) != "use" {
+            continue;
+        }
+        let item = statement(&ts[i + 2..]);
+        let [module, _, _, first, ..] = item else {
+            continue;
+        };
+        let names = if first.word == "{" {
+            &first.inner[..]
+        } else {
+            &item[3..]
+        };
+        for entry in names.split(|t| t.word == ",") {
+            if let [original, keyword, alias] = entry
+                && keyword.word == "as"
+            {
+                aliases.insert(
+                    alias.word.clone(),
+                    format!("{}::{}", module.word, original.word),
+                );
+            }
+        }
+    }
+    Ok(aliases)
 }
 
 impl Trace {
@@ -318,7 +356,7 @@ impl Trace {
                     if let Some(n) = row.iter().position(|t| t.word == ">") {
                         let method = word(row, n + 1);
                         if !method.starts_with("commit_") && word(row, n + 2) == "(" {
-                            self.methods.insert(method.into());
+                            self.methods.insert((method.into(), None));
                         }
                     }
                 }
@@ -345,7 +383,7 @@ impl Trace {
                         &file.path,
                         pattern[0].line,
                     );
-                    self.methods.insert(word(pattern, next + 4).into());
+                    self.methods.insert((word(pattern, next + 4).into(), None));
                 }
             });
         }
@@ -355,7 +393,7 @@ impl Trace {
         if self.requests.is_empty() && self.commands.is_empty() && self.variants.is_empty() {
             return Ok(());
         }
-        let files = source::files(&["crates/dtnext-shard/src"], "")?;
+        let files = source::files(&["crates/dtnext-shard/src"], &[])?;
         for file in files.iter().filter(|f| f.path.contains("/player_ops/")) {
             if !self
                 .commands
@@ -395,7 +433,7 @@ impl Trace {
                     && word(row, 6) == "("
                     && !word(row, 5).starts_with("commit_")
                 {
-                    self.methods.insert(word(row, 5).into());
+                    self.methods.insert((word(row, 5).into(), None));
                 }
                 if policy.starts_with("OP_") && word(row, 4) == "(" {
                     self.rules.push(word(row, 3).into());
@@ -409,17 +447,20 @@ impl Trace {
             });
         }
         let mut visited = BTreeSet::new();
+        let mut parsed = BTreeMap::new();
         let mut action_symbols = BTreeSet::new();
-        while let Some(method) = self.methods.pop_first() {
-            if !visited.insert(method.clone()) {
-                continue;
-            }
-            for file in files
-                .iter()
-                .filter(|f| f.text.contains(&format!("fn {method}(")))
-            {
-                let tokens = file.tokens()?;
-                walk(&tokens, "", &mut |ts, i, _| {
+        while let Some((method, local)) = self.methods.pop_first() {
+            let definition = format!("fn {method}(");
+            for file in files.iter().filter(|f| {
+                local.as_ref().is_none_or(|path| path == &f.path) && f.text.contains(&definition)
+            }) {
+                if !visited.insert((&file.path, method.clone())) {
+                    continue;
+                }
+                if !parsed.contains_key(&file.path) {
+                    parsed.insert(&file.path, file.tokens()?);
+                }
+                walk(&parsed[&file.path], "", &mut |ts, i, _| {
                     if word(ts, i) == "fn"
                         && word(ts, i + 1) == method
                         && let Some(body) = function(&ts[i + 2..])
@@ -470,17 +511,20 @@ impl Trace {
             if word(ts, i + 1) != "(" {
                 return;
             }
-            if name.starts_with("commit_") {
+            let commit = name.starts_with("commit_");
+            if commit {
                 self.policies.insert(name.clone());
+            }
+            if commit || (i >= 2 && word(ts, i - 2) == "self" && word(ts, i - 1) == ".") {
                 if file.text.contains(&format!("fn {name}(")) {
-                    self.methods.insert(name.clone());
+                    self.methods.insert((name.clone(), Some(file.path.clone())));
                 }
             } else if i >= 2
                 && word(ts, i - 2) == "worker"
                 && word(ts, i - 1) == "."
                 && name.ends_with("_command")
             {
-                self.methods.insert(name.clone());
+                self.methods.insert((name.clone(), None));
             } else if i >= 3 && word(ts, i - 1) == ":" {
                 let call = path(ts, i);
                 if (call.starts_with("rules::")
@@ -501,11 +545,17 @@ impl Trace {
         if self.rules.is_empty() {
             return Ok(());
         }
-        let files = source::files(&["crates/dtnext-rules*"], "")?;
+        let files = source::files(&["crates/dtnext-rules*"], &[])?;
+        let aliases = rule_aliases(&files)?;
         let mut packages = BTreeSet::new();
         let mut matched_action = false;
         for rule in &self.rules {
-            let mut parts = rule.rsplit("::");
+            let public = rule
+                .strip_prefix("dtnext_rules::")
+                .or_else(|| rule.strip_prefix("rules::"))
+                .unwrap_or(rule);
+            let resolved = aliases.get(public);
+            let mut parts = resolved.unwrap_or(rule).rsplit("::");
             let name = parts.next().unwrap();
             let module = parts
                 .next()
@@ -516,7 +566,7 @@ impl Trace {
             }) {
                 if let Some(module) = module
                     && !file.path.ends_with(&format!("/{module}.rs"))
-                    && !file.path.ends_with(&format!("/{module}/mod.rs"))
+                    && !file.path.contains(&format!("/{module}/"))
                     && !file.path.contains(&format!("-{module}/"))
                 {
                     continue;
@@ -543,7 +593,9 @@ impl Trace {
                         } else {
                             related(body, file, report);
                         }
-                        report.add("rule", rule, &file.path, ts[i].line);
+                        let label = resolved
+                            .map_or_else(|| rule.clone(), |target| format!("{rule} → {target}"));
+                        report.add("rule", label, &file.path, ts[i].line);
                         packages.insert(file.path.split('/').nth(1).unwrap());
                     }
                 });

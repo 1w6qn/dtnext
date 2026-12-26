@@ -29,9 +29,19 @@ enum Query {
     /// 从端点路径、服务名或 domain::action 查找契约、转发、分片、规则与提交位置
     Locate { endpoint: String },
     /// 按符号、文件或包查询影响范围，默认使用工作区改动。引用按 Rust 标识符匹配，可能同名
-    Impact { target: Option<String> },
-    /// 查分区字面量的读写点。动态路径和跨函数别名需结合调用方确认
-    State { partition: String },
+    Impact {
+        target: Option<String>,
+        /// 按直接和间接依赖方总数排列三个工作区内的包
+        #[arg(long, conflicts_with = "target")]
+        all: bool,
+    },
+    /// 查分区路径和专用读写接口。动态路径和跨函数别名需结合调用方确认
+    State {
+        partition: String,
+        /// 只扫描指定目录或 Rust 文件
+        #[arg(long, default_value = "crates")]
+        path: String,
+    },
     /// 按路径、服务名、处理器或请求类型查找已实现的相似端点
     Examples { keyword: String },
     /// 从本地非合并提交中统计经常一起改动的源文件
@@ -45,7 +55,7 @@ enum Query {
         /// 超过此源文件数的批量提交不计入统计
         #[arg(long, default_value_t = 40)]
         max_files: usize,
-        /// 只看至少一侧符合该仓库相对路径前缀的文件对
+        /// 只看至少一侧符合该仓库相对路径前缀的文件对，沿 Git 重命名追踪到 HEAD
         #[arg(long)]
         path: Option<String>,
     },
@@ -142,8 +152,9 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     match options.query {
         Query::Locate { endpoint } => routes::locate(&endpoint, &mut report)?,
         Query::Examples { keyword } => routes::examples(&keyword, &mut report)?,
-        Query::Impact { target } => impact(target.as_deref(), &mut report)?,
-        Query::State { partition } => source::state(&partition, &mut report)?,
+        Query::Impact { all: true, .. } => overview(&mut report)?,
+        Query::Impact { target, .. } => impact(target.as_deref(), &mut report)?,
+        Query::State { partition, path } => source::state(&partition, &path, &mut report)?,
         Query::Coupling {
             commits,
             min,
@@ -152,6 +163,35 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         } => coupling::analyze(commits, min, max_files, path.as_deref(), &mut report)?,
     }
     report.print(options.json)
+}
+
+fn overview(report: &mut Report) -> Result<()> {
+    let graph = crate::check::dependency_graph()?;
+    let mut ranked = Vec::new();
+    for (package, direct) in &graph {
+        let mut seen = BTreeSet::from([package]);
+        let mut pending: Vec<_> = direct.iter().collect();
+        while let Some(name) = pending.pop() {
+            if seen.insert(name) {
+                pending.extend(&graph[name]);
+            }
+        }
+        ranked.push((std::cmp::Reverse((seen.len() - 1, direct.len())), package));
+    }
+    ranked.sort();
+    for (std::cmp::Reverse((total, direct)), name) in ranked {
+        report.add(
+            "package",
+            format!("{name}  直接依赖方 {direct}，含间接共 {total}"),
+            "",
+            0,
+        );
+    }
+    report.notes.push(format!(
+        "共 {} 个包。按仓库内 Cargo 路径依赖去重，包含构建和可选依赖。用 impact <包名> 查看直接依赖方。",
+        graph.len()
+    ));
+    Ok(())
 }
 
 fn impact(target: Option<&str>, report: &mut Report) -> Result<()> {
@@ -183,15 +223,7 @@ fn impact(target: Option<&str>, report: &mut Report) -> Result<()> {
     } else if target.is_none() {
         String::new()
     } else {
-        let mut targets = packages;
-        for path in &files {
-            if path.starts_with("tools/xtask/") {
-                targets.insert("xtask".into());
-            } else if path.starts_with("tools/gpui/") {
-                targets.insert("gui".into());
-            }
-        }
-        format!(" {}", targets.into_iter().collect::<Vec<_>>().join(" "))
+        format!(" {}", packages.into_iter().collect::<Vec<_>>().join(" "))
     };
     if !scope.trim().is_empty() || target.is_none() {
         report

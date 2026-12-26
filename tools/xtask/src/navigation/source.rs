@@ -8,7 +8,7 @@ pub(super) struct File {
     pub text: String,
 }
 
-pub(super) fn files(roots: &[&str], needle: &str) -> Result<Vec<File>> {
+pub(super) fn files(roots: &[&str], needles: &[&str]) -> Result<Vec<File>> {
     let mut args = vec![
         "ls-files",
         "-z",
@@ -29,7 +29,7 @@ pub(super) fn files(roots: &[&str], needle: &str) -> Result<Vec<File>> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e).context(format!("无法读取 {path}")),
         };
-        if text.contains(needle) {
+        if needles.is_empty() || needles.iter().any(|s| text.contains(s)) {
             files.push(File {
                 path: path.into(),
                 text,
@@ -108,7 +108,7 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
         "请指定 Rust 符号、包或已有文件"
     );
     let mut paths = Vec::new();
-    for file in files(&["crates", "tools"], name)? {
+    for file in files(&["crates", "tools"], &[name])? {
         let tokens = file.tokens()?;
         let mut seen = BTreeSet::new();
         walk(&tokens, "", &mut |ts, i, scope| {
@@ -144,7 +144,44 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
     Ok(paths)
 }
 
-fn access(method: &str) -> Option<&'static str> {
+fn partition_methods(partition: &str) -> &'static [(&'static str, &'static str)] {
+    match partition {
+        "status" => &[("wallet_balance", "read"), ("wallet_set", "write")],
+        "inventory" => &[
+            ("inventory_count", "read"),
+            ("inventory_set", "write"),
+            ("inventory_remove", "write"),
+            ("inventory_remove_with_delta", "write"),
+        ],
+        "dungeon" => &[
+            ("dungeon_stage", "read"),
+            ("dungeon_stage_entry", "read"),
+            ("set_dungeon_stage", "write"),
+            ("set_dungeon_stage_id", "write"),
+            ("put_dungeon_stage_entry", "write"),
+            ("seed_dungeon_stage", "write"),
+        ],
+        "troop" => &[
+            ("has_character_or_template", "read"),
+            ("add_favor_point", "write"),
+        ],
+        "building" => &[("update_building_char_ap", "write")],
+        "dnExt" => &[
+            ("ext_read", "read"),
+            ("ext_get", "read"),
+            ("ext_get_str", "read"),
+            ("ext_get_i64", "read"),
+            ("ext_object_keys", "read"),
+            ("ext_set", "write"),
+            ("ext_set_i64", "write"),
+            ("ext_write", "write"),
+            ("ext_remove", "write"),
+        ],
+        _ => &[],
+    }
+}
+
+fn path_access(method: &str) -> Option<&'static str> {
     match method {
         "set_value"
         | "set_i64"
@@ -155,12 +192,9 @@ fn access(method: &str) -> Option<&'static str> {
         | "remove_value"
         | "remove_value_with_delta"
         | "remove_value_inner"
+        | "restore_partition"
         | "replace_partition"
-        | "mark_partition_whole"
-        | "ext_set"
-        | "ext_set_i64"
-        | "ext_write"
-        | "ext_remove" => Some("write"),
+        | "mark_partition_whole" => Some("write"),
         "get"
         | "get_i64"
         | "get_i64_or_zero"
@@ -177,12 +211,8 @@ fn access(method: &str) -> Option<&'static str> {
         | "partition_stamp"
         | "append_partition_json"
         | "shares_partition"
-        | "slot_at"
-        | "ext_read"
-        | "ext_get"
-        | "ext_get_str"
-        | "ext_get_i64"
-        | "ext_object_keys" => Some("read"),
+        | "object_at"
+        | "slot_at" => Some("read"),
         _ => None,
     }
 }
@@ -196,37 +226,52 @@ fn first_key(args: &[Token]) -> &str {
     }
 }
 
-pub(super) fn state(partition: &str, report: &mut Report) -> Result<()> {
+pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<()> {
     ensure!(!partition.is_empty(), "请指定分区名");
+    let root = path.replace('\\', "/");
+    ensure!(
+        std::path::Path::new(&root).exists(),
+        "路径不存在「{path}」。"
+    );
     let literal = format!("{partition:?}");
-    let ext = partition == "dnExt";
-    let ext_call = regex::Regex::new(r"\bext_(?:get|read|object_keys|set|write|remove)")?;
-    for file in files(&["crates"], if ext { "" } else { &literal })? {
-        if ext && !file.text.contains(&literal) && !ext_call.is_match(&file.text) {
-            continue;
-        }
+    let methods = partition_methods(partition);
+    let mut needles = vec![literal.as_str()];
+    needles.extend(methods.iter().map(|(method, _)| method));
+    for file in files(&[&root], &needles)? {
         let tokens = file.tokens()?;
         let mut aliases = BTreeMap::new();
         walk(&tokens, "", &mut |ts, i, scope| {
             if i + 2 < ts.len() && matches!(word(ts, i), "let" | "const" | "static") {
-                let name = word(ts, i + 1);
-                let declaration = &ts[i + 2..];
+                let index = i + 1 + usize::from(word(ts, i + 1) == "mut");
+                let name = word(ts, index);
+                let declaration = &ts[index + 1..];
                 let mut value = declaration.iter().take_while(|t| t.word != ";");
                 if value.any(|t| t.word == "=") {
                     let path = value
                         .next()
                         .filter(|t| t.word != "&")
                         .or_else(|| value.next());
-                    if let Some(t) = path.filter(|t| t.word == "[") {
-                        aliases.insert((scope, name), word(&t.inner, 0));
+                    if let Some(t) = path {
+                        if t.word == "[" {
+                            aliases.insert((scope, name), word(&t.inner, 0));
+                        } else if t.word.starts_with('"') {
+                            aliases.insert((scope, name), t.word.as_str());
+                        }
                     }
                 }
             }
             let t = &ts[i];
-            let Some(kind) = access(&t.word) else { return };
-            if word(ts, i.wrapping_sub(1)) == "fn" {
+            let previous = word(ts, i.wrapping_sub(1));
+            if previous == "fn" {
                 return;
             }
+            let typed = methods.iter().find(|(name, _)| *name == t.word);
+            let Some(kind) = typed
+                .map(|(_, kind)| *kind)
+                .or_else(|| path_access(&t.word))
+            else {
+                return;
+            };
             let mut next = i + 1;
             if word(ts, next) == ":" && word(ts, next + 2) == "<" {
                 while next < ts.len() && word(ts, next) != ">" {
@@ -237,8 +282,11 @@ pub(super) fn state(partition: &str, report: &mut Report) -> Result<()> {
             if word(ts, next) != "(" {
                 return;
             }
-            if t.word.starts_with("ext_") {
-                if !ext {
+            if typed.is_some() {
+                if partition != "dnExt"
+                    && previous != "."
+                    && word(ts, i.wrapping_sub(3)) != "PlayerState"
+                {
                     return;
                 }
             } else {
@@ -248,6 +296,7 @@ pub(super) fn state(partition: &str, report: &mut Report) -> Result<()> {
                     "partition_stamp"
                         | "append_partition_json"
                         | "mark_partition_whole"
+                        | "restore_partition"
                         | "replace_partition"
                 ) && word(args, 0).starts_with('"')
                 {
@@ -273,11 +322,16 @@ pub(super) fn state(partition: &str, report: &mut Report) -> Result<()> {
                     return;
                 }
             }
-            report.add(kind, format!("{scope} · {}", t.word), &file.path, t.line);
+            let label = if scope.is_empty() {
+                t.word.clone()
+            } else {
+                format!("{scope} · {}", t.word)
+            };
+            report.add(kind, label, &file.path, t.line);
         });
     }
     report.notes.push(format!(
-        "分区 {partition}，按字面量、局部路径和扩展接口查找。动态路径、间接调用和同名方法需确认。"
+        "在 {root} 按字面量、局部路径和专用接口查找分区 {partition}。动态路径、间接调用和同名方法需确认。"
     ));
     Ok(())
 }
