@@ -356,7 +356,7 @@ pub(crate) mod shop_items {
     use dtnext_rules_core::item::consumable::{self, GrantSource};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
-    use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE, SHOP_CLIENT_TABLE};
+    use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_TABLE};
     use std::collections::BTreeMap;
 
     const MAX_COUNT: i64 = i32::MAX as i64;
@@ -428,7 +428,7 @@ pub(crate) mod shop_items {
             return Ok(None);
         }
         let rows = package
-            .root_record(ITEM_TABLE, ITEM_CLASS)
+            .root(ITEM_TABLE)
             .and_then(|table| table.list("ItemTimeLimit"))
             .or_internal("改名礼包物品期限表未加载")?;
         let mut dates = rows.records().filter(|row| row.str("Key") == Some(item_id));
@@ -460,13 +460,13 @@ pub(crate) mod shop_items {
             item_type != Some(reward.item_type.as_str()),
             "商店消耗品类型与内容包不一致",
         )?;
-        let timed_items = package
-            .keys(ITEM_TABLE, "ItemTimeLimit")
+        let time_limited = package
+            .contains_key(ITEM_TABLE, "ItemTimeLimit", &reward.id)
             .or_internal("商店物品期限索引未加载")?;
         let permanent = package.release.is_some()
             && reward.item_type == "VOUCHER_PICK"
             && voucher.is_some_and(|table| table.permanent_char_pick(package, &reward.id));
-        if permanent && !timed_items.iter().any(|id| id == &reward.id) {
+        if permanent && !time_limited {
             return Ok(-1);
         }
         if let Some(claim) = gift {

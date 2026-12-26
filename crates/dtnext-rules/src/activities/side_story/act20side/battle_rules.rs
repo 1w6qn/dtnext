@@ -68,7 +68,7 @@ pub mod content {
 
 
     pub(in super::super) fn activity_root(package: &Package) -> Option<Record<'_>> {
-        package.root_record(ACTIVITY, "clz_Torappu_ActivityTable")
+        package.root(ACTIVITY)
     }
 
     pub(in super::super) fn car_data(package: &Package) -> Option<Record<'_>> {

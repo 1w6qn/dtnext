@@ -314,7 +314,7 @@ fn settle_open_activity_missions(state: &mut PlayerState, package: &Package, now
 fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::{
         mission::{MissionTarget, conditions_met, first_progress, target_of},
-        tables::{GACHA_CLASS, GACHA_TABLE},
+        tables::GACHA_TABLE,
     };
 
     fn remaining(state: &mut PlayerState, package: &Package, now: i64) -> i64 {
@@ -357,7 +357,7 @@ fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, no
         return Ok(());
     }
     let Some(pool) = package
-        .root_record(GACHA_TABLE, GACHA_CLASS)
+        .root(GACHA_TABLE)
         .and_then(|root| root.table("RecruitPool"))
     else {
         return Ok(());
@@ -636,7 +636,7 @@ fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str)
 
 fn settle_ordinary_check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use crate::checkin::{
-        OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, check_in, long_term_check_in_reward,
+        OPEN_SERVER_TABLE, check_in, long_term_check_in_reward,
     };
 
     let Some(registered) = state
@@ -659,7 +659,7 @@ fn settle_ordinary_check_in(state: &mut PlayerState, package: &Package, now: i64
     }
 
     let groups = package
-        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
+        .root(OPEN_SERVER_TABLE)
         .and_then(|root| root.table("LongTermCheckInData"))
         .and_then(|data| data.list("GroupList"));
     if let Some(groups) = groups {

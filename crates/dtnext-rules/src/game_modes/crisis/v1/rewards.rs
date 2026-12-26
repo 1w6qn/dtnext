@@ -98,7 +98,7 @@ fn grant_supply(
             .and_then(|item| item.i64("ItemType"))
             .and_then(|ty| pkg.enum_name(ITEM_TYPE_ENUM, ty));
         if ty != Some(bundle.item_type.as_str())
-            || pkg.record(ITEM_TABLE, "ItemTimeLimit", &bundle.id).is_some()
+            || pkg.contains_key(ITEM_TABLE, "ItemTimeLimit", &bundle.id) != Some(false)
         {
             return Err(RuleError::internal("危机合约 V1 物资补给类型或期限不符"));
         }

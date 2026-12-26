@@ -1,5 +1,6 @@
 // PRTS「全息作战矩阵」规定基础指标强制生效但不计分，批次开放后常驻。
 
+pub use dtnext_data::tables::CRISIS_V2_TABLE;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
@@ -8,8 +9,6 @@ use super::crisis::{ensure_obj_child, ensure_season};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
 
-pub const CRISIS_V2_TABLE: &str = "crisis_v2_table";
-pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
 pub const RECAL_RUNE_FIELD: &str = "RecalRuneData";
 pub const ROOT: &str = "recalRune";
 pub const PENDING_BATTLE: &str = "pending";
@@ -140,7 +139,7 @@ impl RecalRuneTables {
                 != Some(false),
             ..Self::default()
         };
-        let root = some_or!(package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS), return tables);
+        let root = some_or!(package.root(CRISIS_V2_TABLE), return tables);
         let shared = some_or!(root.table(RECAL_RUNE_FIELD), return tables);
         if let Some(consts) = shared.table("ConstData") {
             tables.junior_reward_medals = consts.i64_or_zero("JuniorRewardMedalCount");

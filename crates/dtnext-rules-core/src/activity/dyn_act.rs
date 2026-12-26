@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use crate::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use crate::tables::ACTIVITY_TABLE;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 
@@ -10,7 +10,7 @@ const MAX_ENTRIES: usize = 16_384;
 
 pub fn require_dyn_act_config(package: &Package, activity_id: &str) -> RuleResult<Value> {
     let root = package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .root(ACTIVITY_TABLE)
         .or_internal("内容包缺少 ActivityTable")?;
     let entry = root
         .list("DynActs")

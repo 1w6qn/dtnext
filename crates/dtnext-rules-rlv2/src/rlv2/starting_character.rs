@@ -3,7 +3,7 @@ use dtnext_data::List;
 use dtnext_rules_core::{
     character::{
         initial_template_profile, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-        GAME_DATA_CLASS, GAME_DATA_TABLE,
+        GAME_DATA_TABLE,
     },
     equipment::{char_equips, lookup, EquipInfo},
     prelude::*,
@@ -100,7 +100,7 @@ pub(super) fn apply(
     if phase != before_phase {
         let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&base)?).ok()?;
         let max_levels = pkg
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .root(GAME_DATA_TABLE)?
             .int_lists("MaxLevel")?;
         let level = *max_levels.get(rarity)?.get(phase as usize)?;
         character["evolvePhase"] = json!(phase);

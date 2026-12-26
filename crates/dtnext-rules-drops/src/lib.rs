@@ -419,7 +419,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
         return false;
     };
     if scope.str("Id").is_some_and(|s| s != edition)
-        || !dtnext_data::record::strings(pkg.record_string_list(
+        || !dtnext_data::record::strings(pkg.list(
             "activity_table",
             "ActivityItems",
             edition,
@@ -451,14 +451,14 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
             zones: BTreeMap::new(),
             retro: BTreeMap::new(),
         };
-        if let Some(root) = pkg.root_record("activity_table", "clz_Torappu_ActivityTable") {
+        if let Some(root) = pkg.root("activity_table") {
             for r in root.records("ZoneToActivity") {
                 if let Some((z, a)) = r.str("Key").zip(r.str("Value")) {
                     x.zones.insert(z.to_owned(), a.to_owned());
                 }
             }
         }
-        if let Some(root) = pkg.root_record("retro_table", "clz_Torappu_RetroStageTable") {
+        if let Some(root) = pkg.root("retro_table") {
             for r in root.records("ZoneToRetro") {
                 let Some((z, a)) = r.str("Key").zip(r.str("Value")) else {
                     continue;

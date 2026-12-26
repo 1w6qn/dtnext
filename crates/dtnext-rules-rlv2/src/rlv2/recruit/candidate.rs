@@ -572,14 +572,14 @@ pub(in crate::rlv2) mod assist {
         }
 
         let max_levels = pkg
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .root(GAME_DATA_TABLE)
             .and_then(|record| record.int_lists("MaxLevel"))
             .unwrap_or_default();
         let band_effects = band_recruit_effect(state, pkg, &current);
         let ticket_direct = activation::native_ticket_direct_upgrade(pkg, &detail, &theme, &ticket_id);
         let initial = ticket["from"].as_str() == Some("initial");
         let limit = pkg
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .root(GAME_DATA_TABLE)
             .and_then(|record| record.i64("MaxSquadAssistDisplayNum"))
             .and_then(|limit| usize::try_from(limit).ok())
             .unwrap_or(0);

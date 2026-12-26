@@ -1,7 +1,7 @@
 use crate::stage::STAGE_TABLE;
 use dtnext_data::{Package, Record};
 
-pub use crate::tables::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+pub use crate::tables::OPEN_SERVER_TABLE;
 
 pub fn lookup<'a>(data: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
     let entries = data.list(field)?;

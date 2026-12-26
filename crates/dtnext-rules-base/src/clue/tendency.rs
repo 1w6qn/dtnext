@@ -2,7 +2,7 @@
 
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
+use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_TABLE};
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::room::seats;
 use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
@@ -283,7 +283,7 @@ pub(crate) fn record_contacts(
 
 fn named_faction<'a>(package: &'a Package, desc: &str) -> Option<&'a str> {
     let clues = package
-        .root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?
+        .root(CLUE_TABLE)?
         .list("Clues")?;
     (0..clues.len())
         .filter_map(|index| {

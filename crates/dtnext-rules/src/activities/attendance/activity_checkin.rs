@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_ENUM;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT_CLASS, ACTIVITY_ENUM};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_ENUM};
 use dtnext_rules_core::reward::RewardDecodeError;
 use crate::activities::shared::tables::{detail_entries, first_detail as detail};
 use crate::april_fool;
@@ -576,7 +576,7 @@ pub fn refresh(
     switch_releases: &SwitchReleases,
 ) -> RuleResult {
     refresh_status(state, package, now, switch_releases)?;
-    let root = some_or!(package.root_record(TABLE, ROOT_CLASS), return Ok(()));
+    let root = some_or!(package.root(TABLE), return Ok(()));
     let rows = some_or!(root.list("BasicInfo"), return Ok(()));
     // 保留内容包顺序和重复行，时间判定仍使用本次请求的业务时间。
     let windows = package.cached_projection(|| {

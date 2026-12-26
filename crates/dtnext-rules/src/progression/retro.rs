@@ -2,11 +2,10 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE, RETRO_ACT_LIST};
+use dtnext_rules_core::tables::{ITEM_TABLE, RETRO_ACT_LIST};
 use dtnext_rules_core::item::{full_potential_target, item_type_name, FULL_POTENTIAL_TYPE};
 
 pub use dtnext_rules_core::tables::RETRO_TABLE;
-pub use dtnext_rules_core::tables::RETRO_ROOT_CLASS;
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
 
 const DEFAULT_UNLOCK_COST: i64 = 1;
@@ -19,7 +18,7 @@ pub struct RetroUnlockOutcome {
 
 pub fn retro_unlock_cost(package: &Package) -> i64 {
     package
-        .root_record(RETRO_TABLE, RETRO_ROOT_CLASS)
+        .root(RETRO_TABLE)
         .and_then(|root| root.i64("RetroUnlockCost"))
         .map(|v| v.max(0))
         .unwrap_or(DEFAULT_UNLOCK_COST)
@@ -173,7 +172,7 @@ fn trail_stages(package: &Package, retro_id: &str) -> Vec<String> {
 /// 唯一物品上限。该标量字典必须遍历根向量，不能把索引偏移当成记录或整数值。
 fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
     let list = package
-        .root_record(ITEM_TABLE, ITEM_CLASS)?
+        .root(ITEM_TABLE)?
         .list("UniqueInfo")?;
     for record in list.records() {
         if record.str("Key") == Some(item_id) {

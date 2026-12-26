@@ -90,7 +90,7 @@ pub(super) struct Activity<'a> {
 
 pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
+        .root(TABLE)
         .and_then(|root| root.table("Activity"))
         .into_iter()
         .flat_map(|row| key_values(row.list("TypeActEnemyDuelData")))

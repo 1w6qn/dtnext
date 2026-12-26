@@ -262,10 +262,7 @@ fn recruit_free(
             return Ok(());
         }
         let max_levels = pkg
-            .root_record(
-                dtnext_rules_core::character::GAME_DATA_TABLE,
-                dtnext_rules_core::character::GAME_DATA_CLASS,
-            )
+            .root(dtnext_rules_core::character::GAME_DATA_TABLE)
             .and_then(|row| row.int_lists("MaxLevel"))
             .unwrap_or_default();
         let rarity = pkg

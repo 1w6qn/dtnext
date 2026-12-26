@@ -4,7 +4,7 @@ pub mod content {
     use crate::activities::shared::content::{Schedule, pairs, identifiers};
     use dtnext_rules_core::prelude::*;
     use std::collections::BTreeMap;
-    use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
+    use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
     pub(in super::super) const TYPE: &str = "TYPE_ACT29SIDE";
     pub(in super::super) const FAVOR: [&str; 4] = [
@@ -84,7 +84,7 @@ pub mod content {
 
     fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> RuleResult<Activity> {
         let activity = package
-            .root_record(TABLE, CLASS)
+            .root(TABLE)
             .and_then(|root| root.table("Activity"))
             .ok_or_else(|| missing("Activity"))?;
         let detail = records(activity, DETAIL)?

@@ -300,7 +300,7 @@ pub mod stages {
 
     use dtnext_data::Package;
     use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-    use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
+    use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
     use dtnext_state::PlayerState;
 
     use crate::activities::shared::{
@@ -384,7 +384,7 @@ pub mod stages {
         now: i64,
     ) -> Option<&'a str> {
         let archived_zone = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?.str("ZoneId")?;
-        let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
+        let root = package.root(RETRO_TABLE)?;
         let mappings = root.list("ZoneToRetro")?;
         let id = mappings.records()
             .find(|entry| entry.str("Key") == Some(archived_zone))?

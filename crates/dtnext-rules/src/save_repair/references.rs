@@ -215,7 +215,7 @@ fn default_skin(package: &Package, base: &str, target: &str, _phase: i64) -> Opt
     let skin_id = if base == target {
         format!("{base}#1")
     } else {
-        let root = package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable")?;
+        let root = package.root(SKIN_TABLE)?;
         let rows = root.list("BuildinPatchMap")?;
         (0..rows.len()).find_map(|index| {
             let row = rows.table(index)?;

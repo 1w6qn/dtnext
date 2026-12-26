@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_TABLE};
 use dtnext_state::ObjectRow;
 use crate::home::{appearance_package, validate_background, validate_theme};
 
@@ -23,7 +23,7 @@ pub struct RotationUpdateOutcome {
 }
 
 fn game_consts(package: &Package) -> RuleResult<Record<'_>> {
-    package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS).or_internal("缺少界面配置常量")
+    package.root(GAME_DATA_TABLE).or_internal("缺少界面配置常量")
 }
 
 fn limit(package: &Package, field: &str) -> RuleResult<usize> {

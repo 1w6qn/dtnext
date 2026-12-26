@@ -74,7 +74,7 @@ pub(super) fn system_sender<'a>(
         return sender;
     };
     let Some(senders) = package
-        .root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        .root("display_meta_table")
         .and_then(|root| root.table("MailSenderData"))
         .and_then(|data| data.list("SenderDict"))
     else {

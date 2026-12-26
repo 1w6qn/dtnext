@@ -1,11 +1,10 @@
+pub use dtnext_data::tables::CHECKIN_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use dtnext_data::List;
 use dtnext_rules_core::favor::FavorCurve;
 use dtnext_rules_core::prelude::*;
 
-pub const CHECKIN_TABLE: &str = "checkin_table";
-pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
-pub use dtnext_rules_core::tables::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+pub use dtnext_rules_core::tables::OPEN_SERVER_TABLE;
 pub const CHECKIN_GROUPS: &str = "Groups";
 pub const CHECKIN_MONTHLY_SUB: &str = "MonthlySubItem";
 pub use dtnext_rules_core::tables::HANDBOOK_TABLE as HANDBOOK_INFO_TABLE;
@@ -93,14 +92,14 @@ pub(crate) fn subscription_rewards(
         return Ok(Vec::new());
     }
     let root = package
-        .root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS)
+        .root(CHECKIN_TABLE)
         .or_internal("签到内容缺少月卡配置")?;
     let current_id = root
         .str("CurrentMonthlySubId")
         .or_internal("签到内容缺少当前月卡档位")?;
     // 过期内容包不能回退到最后一档，否则仍会发出月卡奖励。
     let groups = package
-        .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
+        .list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
         .or_internal("签到内容缺少月卡奖励列表")?;
     for group in groups.records() {
         let start = group.i64_or_zero("StartTime");
@@ -249,7 +248,7 @@ pub fn long_term_check_in_reward(
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少累计签到档位")?;
     let Some(data) = package
-        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
+        .root(OPEN_SERVER_TABLE)
         .and_then(|root| root.table("LongTermCheckInData"))
     else {
         return Ok(Vec::new());
@@ -388,7 +387,7 @@ fn new_pack_def<'a>(
     if reg <= 0 || reg > now {
         return None;
     }
-    let root = pkg.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
+    let root = pkg.root(OPEN_SERVER_TABLE)?;
     let row = root
         .records("NewbieCheckInPackageList")
         .filter(|r| {

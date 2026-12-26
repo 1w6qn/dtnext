@@ -4,7 +4,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::tables::{
-    BUILDING_TABLE, DISPLAY_META_CLASS, DISPLAY_META_TABLE,
+    BUILDING_TABLE, DISPLAY_META_TABLE,
 };
 
 use crate::grant::grant_reward;
@@ -49,7 +49,7 @@ fn complete_costumes(
 
 fn complete_furniture(state: &mut PlayerState, package: &Package) -> RuleResult {
     let catalog = package
-        .root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
+        .root(BUILDING_TABLE)
         .and_then(|root| root.table("CustomData"))
         .and_then(|data| data.list("Furnitures"));
     for (id, furniture) in dict_entries(catalog) {
@@ -70,7 +70,7 @@ fn complete_furniture(state: &mut PlayerState, package: &Package) -> RuleResult 
 }
 
 fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let root = some_or!(package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS), return Ok(()));
+    let root = some_or!(package.root(DISPLAY_META_TABLE), return Ok(()));
     // 先补齐默认名片再写皮肤，已有部分名片会导致默认初始化跳过。
     crate::home::initialize_starter_appearance(state, package, now)?;
     crate::business_card::initialize_default(state, package, now)?;
@@ -270,13 +270,9 @@ fn seed_operator_archives(
 
 fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> RuleResult {
     // 图鉴已知状态与击杀、逐关遭遇记录独立。
-    for id in package.keys("enemy_handbook_table", "EnemyData").unwrap_or_default() {
-        let path = ["dexNav", "enemy", "enemies", &id];
-        if !state.contains(&path)
-            && package
-                .record("enemy_handbook_table", "EnemyData", &id)
-                .is_some_and(|enemy| enemy.bool("HideInHandbook") != Some(true))
-        {
+    for (id, enemy) in package.records("enemy_handbook_table", "EnemyData") {
+        let path = ["dexNav", "enemy", "enemies", id];
+        if !state.contains(&path) && enemy.bool("HideInHandbook") != Some(true) {
             state.set_i64(&path, 1)?;
         }
     }
@@ -307,7 +303,7 @@ pub(crate) fn settle_earned_collection_rewards(
     now: i64,
 ) -> RuleResult<(usize, usize)> {
     state.try_update(|draft| {
-        let gallery_count = if let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) {
+        let gallery_count = if let Some(root) = package.root(DISPLAY_META_TABLE) {
             settle_gallery_rewards(draft, package, root, now)?
         } else {
             0

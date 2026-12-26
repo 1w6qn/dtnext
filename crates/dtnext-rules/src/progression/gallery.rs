@@ -74,7 +74,7 @@ fn built_in_skin_owned(
     let target = skin.nonempty_str("TmplId")
         .unwrap_or(base);
     let characters = some_or!(state.get(&["troop", "chars"]).and_then(|v| v.as_object().cloned()), return false);
-    let root = some_or!(package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable"), return false);
+    let root = some_or!(package.root(SKIN_TABLE), return false);
     characters.values().any(|character| {
         if character.field_str("charId") != Some(base) {
             return false;
@@ -461,13 +461,13 @@ pub mod performance_story {
 
     use dtnext_rules_core::prelude::*;
 
-    pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
+    pub use dtnext_rules_core::tables::DISPLAY_META_TABLE;
     pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
     pub const PERFORMANCE_TEMPLATE_PREFIX: &str = "PerformanceStory";
 
     pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
         let package = some_or!(package, return Vec::new());
-        let root = some_or!(package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS), return Vec::new());
+        let root = some_or!(package.root(DISPLAY_META_TABLE), return Vec::new());
         let list = some_or!(root.list(STORY_VARIANT_FIELD), return Vec::new());
         let mut out = Vec::new();
         for entry in list.records() {

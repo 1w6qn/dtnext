@@ -4,11 +4,10 @@ use dtnext_rules_core::mission::stage_complete_times;
 use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
 use super::*;
 
-const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 
 fn weekly_board_stage(pkg: &Package) -> Option<&str> {
-    pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?
+    pkg.root(SPECIAL_OPERATOR_TABLE)?
         .table("ConstData")?
         .str("WeeklyTaskBoardUnlock")
 }
@@ -22,7 +21,7 @@ struct SpecialOperatorIds(HashSet<String>);
 
 pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
     let known = pkg.cached_projection(|| {
-        let ids = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+        let ids = pkg.root(SPECIAL_OPERATOR_TABLE)
             .into_iter().flat_map(|root| root.records("OperatorBasicData"))
             .filter_map(|entry| entry.nonempty_str("Key").map(str::to_owned))
             .collect();
@@ -60,7 +59,7 @@ struct SpecialOperatorMissions {
 fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
     pkg.cached_projection(|| {
         // 同一轮播种可能满足后续任务的前置，保留表内顺序。
-        let rows = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+        let rows = pkg.root(SPECIAL_OPERATOR_TABLE)
             .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD));
         let training = dtnext_data::record::key_values(rows)
             .map(|(id, row)| meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
@@ -230,7 +229,7 @@ pub(crate) fn on_rlv2_settled(
 }
 
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
+    let root = pkg.root(SPECIAL_OPERATOR_TABLE)?;
     let entry = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?.find_by_str("Key", mission_id)?;
     Some(meta_from_record(pkg, mission_id, &entry.table("Value")?, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
 }

@@ -222,11 +222,8 @@ fn bank_reward_type<'a>(pkg: &'a Package, row: &Record<'a>) -> Option<&'a str> {
     bank_reward_field_str(row, "RewardType", "rewardType")
         .filter(|name| !name.is_empty())
         .or_else(|| {
-            let schema = pkg.class(row.class_name())?;
-            let key = ["RewardType", "rewardType"].into_iter().find(|key| schema.field(key)
-                .is_some_and(|field| matches!(field.kind, dtnext_data::schema::Kind::Int(_))))?;
-            // FlatBuffers omit zero-valued declared scalars; an absent schema field is not an enum zero.
-            pkg.enum_name(RLV2_BANK_REWARD_TYPE_ENUM, row.i64(key).unwrap_or(0))
+            let value = ["RewardType", "rewardType"].into_iter().find_map(|key| row.native_i64(key))?;
+            pkg.enum_name(RLV2_BANK_REWARD_TYPE_ENUM, value)
         })
 }
 

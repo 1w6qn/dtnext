@@ -192,7 +192,7 @@ pub mod content {
     use std::collections::BTreeMap;
     use dtnext_rules_core::prelude::*;
     use dtnext_data::List;
-    use dtnext_rules_core::tables::{RETRO_ROOT_CLASS, RETRO_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS};
+    use dtnext_rules_core::tables::{RETRO_TABLE, ACTIVITY_TABLE};
 
     const DETAIL_FIELD: &str = "TypeAct17sideData";
     const ACTIVITY_TYPE_ID: i64 = 13;
@@ -327,7 +327,7 @@ pub mod content {
     fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>, bool)> {
         let activity = activity_root(package).and_then(|row| row.table("Activity"));
         let retro = package
-            .root_record(RETRO_TABLE, RETRO_ROOT_CLASS)
+            .root(RETRO_TABLE)
             .and_then(|row| row.table("CustomData"));
         [(activity, false), (retro, true)]
             .into_iter()
@@ -340,7 +340,7 @@ pub mod content {
     }
 
     fn activity_root(package: &Package) -> Option<Record<'_>> {
-        package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        package.root(ACTIVITY_TABLE)
     }
 
     fn map<'a>(detail: Record<'a>, field: &str, id_field: &str) -> Option<Records<'a>> {

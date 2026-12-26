@@ -1,5 +1,5 @@
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
+    CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE,
 };
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
@@ -7,7 +7,7 @@ use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::CharGetOutcome;
 use dtnext_rules_core::tables::{
-    ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE,
+    ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_TABLE,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -197,13 +197,13 @@ impl GachaTables {
                 })
         };
         let special_percents = package
-            .root_record(GACHA_TABLE, "clz_Torappu_GachaData")
+            .root(GACHA_TABLE)
             .into_iter()
             .flat_map(|root| root.records("SpecialGachaPercentDict"))
             .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
             .collect();
         let standard_price = package
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .root(GAME_DATA_TABLE)
             .and_then(|row| row.i64("AdvancedGachaCrystalCost"))
             .filter(|v| *v > 0);
         let mut pools = BTreeMap::new();
@@ -299,7 +299,7 @@ impl GachaTables {
             })
             .collect();
         let mut limited_coin_end = HashMap::new();
-        if let Some(root) = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS) {
+        if let Some(root) = package.root(SHOP_CLIENT_TABLE) {
             for rec in root.records("LimitedShopSchedule") {
                 let (Some(pool), Some(item), Some(end)) = (
                     rec.str("GachaPoolId"),

@@ -485,7 +485,7 @@ fn potential_converters(
     package: &Package,
     classic: bool,
 ) -> Option<std::collections::BTreeMap<i64, (String, i64)>> {
-    let root = package.root_record(GACHA_TABLE, GACHA_CLASS)?;
+    let root = package.root(GACHA_TABLE)?;
     let field = if classic {
         "ClassicPotentialMaterialConverter"
     } else {
@@ -551,9 +551,9 @@ pub fn use_voucher_skin(
         {
             return Ok(BuyOutcome::rejected());
         }
-        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+        use dtnext_rules_core::character::GAME_DATA_TABLE;
         let vouchers = package
-            .and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
+            .and_then(|package| package.root(GAME_DATA_TABLE))
             .and_then(|root| root.i64("VoucherSkinRedeem"))
             .filter(|&count| (1..=i64::from(i32::MAX)).contains(&count))
             .or_bad_request("当前原包缺少普通时装自选凭证用量")?;

@@ -9,7 +9,7 @@ use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{
-    ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
+    ACTIVITY_TABLE, BUILDING_TABLE,
     ITEMS_CONTAINER, ITEM_TABLE,
 };
 
@@ -19,7 +19,7 @@ const RAP_STAGE: &str = "act17d7_01";
 
 pub(crate) fn fun_data(package: &Package) -> RuleResult<Record<'_>> {
     package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .root(ACTIVITY_TABLE)
         .and_then(|root| root.table("ActFunData")).or_internal("内容包缺少愚人节活动定义")
 }
 
@@ -332,7 +332,7 @@ pub(crate) fn grant(
         // 家具和头像不属于 ItemTable.Items，不能用普通物品索引把合法首通奖励拒掉。
         let known = match reward.item_type.as_str() {
             "FURN" => package
-                .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+                .root(BUILDING_TABLE)
                 .and_then(|r| r.table("CustomData"))
                 .and_then(|r| dict(r, "Furnitures", &reward.id))
                 .is_some(),

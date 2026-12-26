@@ -1,7 +1,7 @@
 use crate::activities::shared::content::pairs;
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 
 pub(super) struct Content<'a> {
     pub areas: BTreeMap<&'a str, Area<'a>>,
@@ -89,7 +89,7 @@ pub(super) struct Comment<'a> {
 
 pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
     let detail = package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .root(ACTIVITY_TABLE)
         .and_then(|root| root.table("SiracusaData"))
         .ok_or_else(|| invalid_content("SiracusaData"))?;
     let constants = detail

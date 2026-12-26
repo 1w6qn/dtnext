@@ -204,8 +204,8 @@ fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> RuleRe
         .and_then(|item| item.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     let pack = package.record(ITEM_TABLE, "ItemPackInfos", &reward.id);
-    let timed_items = package
-        .keys(ITEM_TABLE, "ItemTimeLimit")
+    let time_limited = package
+        .contains_key(ITEM_TABLE, "ItemTimeLimit", &reward.id)
         .ok_or_else(invalid_reward)?;
     if reward.item_type != "ITEM_PACK"
         || reward.id != "itempack_mod_4"
@@ -214,7 +214,7 @@ fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> RuleRe
             pack.str("PackId") == Some(reward.id.as_str())
                 && pack.list("Content").is_some_and(|list| !list.is_empty())
         })
-        || timed_items.iter().any(|id| id == &reward.id)
+        || time_limited
     {
         return Err(RuleError::internal(
             "危机合约 V2 消耗品缺少已核验的永久期限定义",

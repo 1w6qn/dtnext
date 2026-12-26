@@ -104,7 +104,7 @@ fn entry<'a>(root: Record<'a>, field: &str, id: &str) -> Option<Record<'a>> {
 
 pub(super) fn seasons(package: &Package, refresh_at: Option<i64>) -> impl Iterator<Item = Season<'_>> {
     let v2 = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
+        .root(TABLE)
         .and_then(|row| row.table("Activity"))
         .into_iter()
         .flat_map(|row| key_values(row.list("TypeActVecBreakV2Data")))

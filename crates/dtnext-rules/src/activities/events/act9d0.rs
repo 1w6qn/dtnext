@@ -8,7 +8,7 @@ use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
@@ -221,7 +221,7 @@ fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
     let zone = package
         .record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?
         .str("ZoneId")?;
-    let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
+    let root = package.root(RETRO_TABLE)?;
     let rows = root.list("ZoneToRetro")?;
     rows.records()
         .find_map(|row| {

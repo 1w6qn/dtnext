@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use super::{ORIGINAL, RERUN, TYPE};
 
 const DETAIL: &str = "TypeAct13SideData";
@@ -82,7 +82,7 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let (start, end, _) =
         open_window(package, id).or_bad_request("未知的长夜临光活动")?;
     let root = package
-        .root_record(TABLE, CLASS)
+        .root(TABLE)
         .ok_or_else(|| missing(TABLE))?;
     let activity = table(root, "Activity")?;
     let detail = records(activity, DETAIL)?

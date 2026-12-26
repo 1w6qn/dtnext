@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote,SpendKind,policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};

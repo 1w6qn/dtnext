@@ -1,7 +1,7 @@
 // 客户端通过 event.building 重拉基建事件，升级 DIY 只需刷新这个时间。
 
 use std::collections::{BTreeMap, BTreeSet};
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 use crate::furniture::{FurnitureIndex, placed_ids};
@@ -162,7 +162,7 @@ fn dorm_comfort(
     counts: &BTreeMap<String, i64>,
 ) -> i64 {
     let limit = package
-        .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+        .and_then(|pkg| pkg.root(BUILDING_TABLE))
         .and_then(|row| row.i64("FurniDuplicationLimit"))
         .filter(|limit| *limit > 0)
         .unwrap_or(i64::MAX);

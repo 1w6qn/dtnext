@@ -1,19 +1,19 @@
 // 背景和主题须有解锁时间，仅满足解锁条件不足以证明拥有。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS, HANDBOOK_TABLE};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
+use dtnext_rules_core::tables::{DISPLAY_META_TABLE, HANDBOOK_TABLE};
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
 fn home_background_data(package: &Package) -> Option<Record<'_>> {
     package
-        .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)?
+        .root(DISPLAY_META_TABLE)?
         .table(HOME_BACKGROUND_FIELD)
 }
 
 pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
-    let data = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let data = package.root(GAME_DATA_TABLE)?;
     let bg = data.str("DefaultCrpresetBgid")?;
     let theme = data.str("DefaultCrpresetThemeId")?;
     (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))
@@ -67,7 +67,7 @@ pub(crate) fn initialize_backgrounds(
             && row.i64("BgStartTime") == Some(-1)
             && !row.bool("IsSecret").unwrap_or_default()
             && !row.bool("IsMultiForm").unwrap_or_default()
-            && row.string_list("UnlockDesList").is_some_and(|list| list.is_empty())
+            && row.list("UnlockDesList").is_some_and(|list| list.is_empty())
             && !limited.contains(id)
             && !state.contains(&["background", "bgs", id])
         {

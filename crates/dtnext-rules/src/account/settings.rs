@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeBgmReject {
@@ -14,7 +14,7 @@ pub struct ChangeBgmOutcome {
 }
 
 fn music_record<'a>(package: &'a Package, music_id: &str) -> Option<Record<'a>> {
-    let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
+    let Some(root) = package.root(BUILDING_TABLE) else {
         return None;
     };
     let datas = root.table("MusicData")?.list("MusicDatas")?;
@@ -146,7 +146,7 @@ pub fn initialize_building_assist_slots(state: &mut PlayerState) -> RuleResult<b
 
 fn building_assist_slot_unlocked(state: &mut PlayerState, package: Option<&Package>, slot: usize) -> bool {
     let required = package
-        .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+        .and_then(|pkg| pkg.root(BUILDING_TABLE))
         .and_then(|data| data.list("AssistantUnlock"))
         .filter(|levels| levels.len() == EMPTY_ASSIST_SLOTS.len())
         .and_then(|levels| levels.i64(slot))

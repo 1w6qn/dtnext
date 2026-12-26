@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::mission::{
     activity_missions, complete_rewardless_activity_group, ActivityClaim, MissionOutcome,
 };
@@ -10,7 +10,7 @@ use super::season::state_path;
 
 // 任务确认走通用活动入口，直接按业务时间定位当期奖励，避免重建完整棋局目录。
 fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
-    let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+    let root = package.root(ACTIVITY_TABLE)?;
     let version = root
         .table("AutoChessData")?
         .records("VersionInfoDict")

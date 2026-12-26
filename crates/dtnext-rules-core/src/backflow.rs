@@ -7,7 +7,7 @@ use crate::{
     ext::{ext_get_i64, ext_set_i64},
     reset::{game_day_key, latest_game_day_start},
 };
-use open_server::{lookup, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+use open_server::{lookup, OPEN_SERVER_TABLE};
 
 pub const DAY: i64 = 86_400;
 pub const CURRENT: &[&str] = &["backflow", "currentV2"];
@@ -27,7 +27,7 @@ const OPEN_DAY: &[&str] = &["backflow", "openDay"];
 const RESOURCE_OPEN_REFRESH_AT: &[&str] = &["backflow", "resourceOpenRefreshAt"];
 
 pub fn table(pkg: &Package) -> Option<Record<'_>> {
-    pkg.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?
+    pkg.root(OPEN_SERVER_TABLE)?
         .table("PlayerReturn")
 }
 

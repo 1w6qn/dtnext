@@ -62,10 +62,10 @@ pub const STAGE_START_CONDS_CONTAINER: &str = "StageStartConds";
 pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
 // 为保留历史活动的可玩性，StageValidInfo 仅拦截尚未开放的关卡。
 pub use dtnext_rules_core::stage::STAGE_VALID_INFO_CONTAINER;
-pub use dtnext_rules_core::character::{GAME_DATA_TABLE, GAME_DATA_CLASS};
+pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 pub use dtnext_rules_core::character::{PLAYER_EXP_MAP, PLAYER_AP_MAP};
 /// 干员密录表（悖论模拟 mem_ 关卡不在 stage_table，只在这里收录）。
-pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, HANDBOOK_STAGE_CONTAINER};
+pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER};
 pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM;
 pub use dtnext_rules_core::stage::DUNGEON;
 pub use dtnext_rules_core::ext::PENDING_BATTLE;

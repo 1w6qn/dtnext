@@ -58,7 +58,7 @@ fn enemy(
     if reference.is_none() || reference.is_some_and(|r| r.bool("UseDb").unwrap_or_default()) {
         let target = reference.and_then(|r| r.i64("Level")).unwrap_or_default();
         let list = pkg
-            .record_list("enemy_database", "Enemies", id)
+            .list("enemy_database", "Enemies", id)
             .context("missing_enemy_database_record")?;
         let mut levels = BTreeMap::new();
         for item in list.records() {

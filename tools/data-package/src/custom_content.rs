@@ -199,10 +199,9 @@ fn schema(package: &Path, table: &str, container: &str) -> Result<()> {
         .table(table)
         .with_context(|| format!("基础包缺表 {table}"))?;
     let info = content
-        .containers
-        .get(container)
+        .container(container)
         .with_context(|| format!("基础包缺容器 {table}.{container}"))?;
-    let class_name = info.class.as_deref().context("容器没有记录类型")?;
+    let class_name = info.record_class().context("容器没有记录类型")?;
     let mut pending = vec![class_name];
     let mut visited = BTreeSet::new();
     let mut classes = BTreeMap::new();

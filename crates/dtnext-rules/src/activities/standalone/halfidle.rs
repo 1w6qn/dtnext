@@ -44,7 +44,7 @@ impl<'a> Content<'a> {
         if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(TYPE) {
             return None;
         }
-        let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
+        let root = package.root(TABLE)?;
         let detail = entries(root.table("Activity")?.list("TypeAct1VHalfIdleData"))
             .find_map(|(id, row)| (id == ID).then_some(row))?;
         let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();

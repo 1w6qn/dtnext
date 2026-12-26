@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::random::{fnv1a_add, RandomSource};
 use dtnext_rules_core::prelude::*;
 use crate::construction::ITEM_TYPE_GOLD;
@@ -320,28 +320,12 @@ pub struct SynthesisOutcome {
 const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
 
 pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
-    read_workshop_bonus(package, true)
-}
-
-#[doc(hidden)]
-pub fn load_workshop_bonus_legacy(package: &Package) -> HashMap<String, Vec<String>> {
-    read_workshop_bonus(package, false)
-}
-
-fn read_workshop_bonus(package: &Package, decode_list: bool) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return out);
+    let root = some_or!(package.root(BUILDING_TABLE), return out);
     let list = some_or!(root.list(WORKSHOP_BONUS_FIELD), return out);
     for entry in list.records() {
         let char_id = some_or!(entry.str("Key"), continue);
-        let mut ids = Vec::new();
-        if let Some(values) = if decode_list { entry.string_list("Value") } else { entry.list("Value") } {
-            for j in 0..values.len() {
-                if let Some(id) = values.str(j) {
-                    ids.push(id.to_string());
-                }
-            }
-        }
+        let ids: Vec<_> = dtnext_data::record::strings(entry.list("Value")).map(str::to_owned).collect();
         if !ids.is_empty() {
             out.insert(char_id.to_string(), ids);
         }
@@ -431,17 +415,10 @@ impl CharNameIndex {
 
 pub fn load_char_names(package: &Package) -> CharNameIndex {
     let mut catalog = CharNameIndex::default();
-    let char_ids = some_or!(package.keys(CHARACTER_TABLE, CHARS_CONTAINER), return catalog);
-    for char_id in char_ids {
-        let name = some_or!(super::skill_text::character_name(package, &char_id), continue);
-        if name.is_empty() {
-            continue;
-        }
-        catalog
-            .by_name
-            .entry(name.to_string())
-            .or_insert_with(|| char_id.clone());
-        catalog.by_id.insert(char_id, name.to_string());
+    for (char_id, row) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
+        let Some(name) = row.nonempty_str("Name") else { continue };
+        catalog.by_name.entry(name.to_owned()).or_insert_with(|| char_id.to_owned());
+        catalog.by_id.insert(char_id.to_owned(), name.to_owned());
     }
     catalog
 }

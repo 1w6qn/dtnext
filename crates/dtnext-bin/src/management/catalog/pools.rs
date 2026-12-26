@@ -68,7 +68,7 @@ fn pool_shaped(stem: &str) -> bool {
 
 fn native_images(package: &Package) -> BTreeMap<String, Vec<Value>> {
     let mut images = BTreeMap::<String, Vec<Value>>::new();
-    if let Some(root) = package.root_record("gacha_table", "clz_Torappu_GachaData") {
+    if let Some(root) = package.root("gacha_table") {
         for row in root.records("Carousel") {
             let (Some(pool), Some(sprite)) =
                 (row.nonempty_str("PoolId"), row.nonempty_str("SpriteId"))

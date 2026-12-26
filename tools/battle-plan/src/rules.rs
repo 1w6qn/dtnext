@@ -171,7 +171,7 @@ impl Rules {
         let mut hidden = BTreeMap::new();
         let mut replace = BTreeMap::new();
         let mut mods = Vec::new();
-        let mut excluded = strings(row.string_list("ExcludeCharIdList"))
+        let mut excluded = strings(row.list("ExcludeCharIdList"))
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
         ensure!(

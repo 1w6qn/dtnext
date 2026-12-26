@@ -145,7 +145,7 @@ pub mod content {
     }
 
     fn root(package: &Package) -> Option<Record<'_>> {
-        package.root_record(TABLE, "clz_Torappu_ActivityTable")
+        package.root(TABLE)
     }
 
     pub(in super::super) fn firework(package: &Package) -> Option<Record<'_>> {

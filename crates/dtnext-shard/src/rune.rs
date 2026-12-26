@@ -8,7 +8,7 @@ impl ShardWorker {
     fn rune_archive_tables(&self) -> Result<std::sync::Arc<rune::Tables>, ShardError> {
         self.resources.rune_archive.clone().ok_or_else(|| {
             let present = self.resources.package.as_deref().and_then(|pkg|
-                pkg.root_record("activity_table", "clz_Torappu_ActivityTable")?
+                pkg.root("activity_table")?
                     .table("Activity")?.dict_record("TypeAct5d1Data", rune::ACTIVITY_ID)
             ).is_some();
             ShardError::unavailable(if present {

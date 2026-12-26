@@ -10,12 +10,11 @@ pub use reservation::has_manufacture_reservation;
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
-pub use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_DATA_CLASS;
 pub const MANUFACT_DATA_FIELD: &str = "ManufactData";
 pub const OUTPUT_CAPACITY_FIELD: &str = "OutputCapacity";
 
 pub fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
-    package.root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+    package.root(BUILDING_TABLE)?
         .i64("ManufactReduceTimeUnit").filter(|value| *value > 0)
 }
 
@@ -25,7 +24,7 @@ pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
         return None;
     }
     package
-        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+        .root(BUILDING_TABLE)?
         .table(MANUFACT_DATA_FIELD)?
         .list("Phases")?
         .table((level - 1) as usize)?
@@ -372,7 +371,7 @@ pub fn accrue_manufacture_with(
 }
 
 pub fn manufact_input_capacity(package: &Package) -> Option<i64> {
-    package.root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+    package.root(BUILDING_TABLE)?
         .i64("ManufactInputCapacity").filter(|value| *value > 0)
 }
 

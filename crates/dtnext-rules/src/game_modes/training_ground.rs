@@ -6,7 +6,7 @@ use dtnext_rules_core::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards;
 
-pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
+pub use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
 pub const TRAINING_CAMP_DATA: &str = "TrainingCampData";
 pub const STAGE_DATA: &str = "StageData";
 pub const CONSTS: &str = "Consts";
@@ -35,7 +35,7 @@ impl TrainingGroundTables {
     pub fn load(package: &Package) -> Self {
         let mut tables = Self::default();
         let root = some_or!(
-            package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS),
+            package.root(STORY_REVIEW_META_TABLE),
             return tables,
         );
         let camp = some_or!(root.table(TRAINING_CAMP_DATA), return tables);

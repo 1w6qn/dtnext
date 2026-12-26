@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE, official_skills};
+use dtnext_rules_core::character::{GAME_DATA_TABLE, official_skills};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKIN_TABLE, SKINS_CONTAINER};
 use std::collections::BTreeMap;
 
@@ -138,7 +138,7 @@ pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value
     let phase = data.list("Phases")?.len().checked_sub(1)?.min(2);
     let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&data)?).ok()?;
     let level = pkg
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .root(GAME_DATA_TABLE)
         .and_then(|record| record.int_lists("MaxLevel"))
         .and_then(|levels| levels.get(rarity)?.get(phase).copied())
         .filter(|level| *level > 0)

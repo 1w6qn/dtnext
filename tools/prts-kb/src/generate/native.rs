@@ -143,7 +143,7 @@ impl Native {
                 });
         }
         let furniture = p
-            .root_record("building_data", "clz_Torappu_BuildingData")
+            .root("building_data")
             .and_then(|r| r.table("CustomData"))
             .context("原包缺少基建表")?;
         for row in furniture.records("Furnitures") {
@@ -186,7 +186,7 @@ impl Native {
             let id = std::str::from_utf8(id)?;
             let Some(name) = r.str("Name") else { continue };
             let shop = r.str("TemplateShopId").unwrap_or("");
-            let wallets = strings(p.record_string_list("activity_table", "ActivityItems", id))
+            let wallets = strings(p.list("activity_table", "ActivityItems", id))
                 .filter_map(|i| Some((i.to_string(), items.get(i)?.name.clone())))
                 .collect::<BTreeMap<_, _>>();
             if shop.is_empty() && wallets.is_empty() && !evidence.contains(id) {

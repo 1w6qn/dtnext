@@ -7,7 +7,7 @@ const FURNITURE_TYPE: &str = "enum__Torappu_BuildingData_FurnitureType";
 // 只采用完整的 QuickSetup 布局，预设是摆放位置和朝向的依据。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let missing = |what| RuleError::internal(format!("Maxed dormitory template: {what}"));
-    let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
+    let root = package.root(BUILDING_TABLE)
         .ok_or_else(|| missing("missing building content"))?;
     let custom = root.table("CustomData").ok_or_else(|| missing("missing furniture content"))?;
     let themes = custom.list("Themes").ok_or_else(|| missing("missing authored themes"))?;

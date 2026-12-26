@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::backflow::{
-    build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE},
+    build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_TABLE},
     owned_current, refresh,
     start_period, table, upgrade_mission_status_encoding, value_i64, CURRENT, DAY, LOGIN_DAY,
     MISSION_CLAIMABLE, MISSION_CLAIMED, OPEN, SEEN,
@@ -90,7 +90,7 @@ fn guide_done(state: &mut PlayerState, pkg: &Package) -> bool {
         return true;
     }
     let Some(missions) = pkg
-        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
+        .root(OPEN_SERVER_TABLE)
         .and_then(|root| root.table("OpenServerV3Data"))
         .and_then(|data| data.list("MissionData"))
     else {

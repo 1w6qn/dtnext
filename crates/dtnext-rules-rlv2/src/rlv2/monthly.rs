@@ -46,10 +46,7 @@ pub(super) fn month_available(pkg: &Package, theme: &str, row: &Record<'_>, now:
         return true;
     }
     // The first squad omits its zero-valued FlatBuffers StartTime.
-    let start = row.i64("StartTime").or_else(|| {
-        let field = pkg.class(row.class_name())?.field("StartTime")?;
-        (row.pos() != 0 && matches!(field.kind, dtnext_data::schema::Kind::Int(_))).then_some(0)
-    });
+    let start = row.native_i64("StartTime");
     start.is_some_and(|start| now >= topic_start.max(start))
         && row.i64("EndTime").is_some_and(|end| now < end)
 }

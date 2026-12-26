@@ -1,4 +1,4 @@
-use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+use super::OPEN_SERVER_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use dtnext_rules_core::activity::stage_cleared;
@@ -39,7 +39,7 @@ struct ResourceRules {
 impl ResourceRules {
     fn load(package: &Package) -> Arc<Option<Self>> {
         package.cached_projection(|| {
-            let table = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
+            let table = package.root(OPEN_SERVER_TABLE)?;
             table.table("OpenServerV3Data")?;
             let constants = table.table("Constant")?;
             let unlock_stage = constants.str("ResFullOpenUnlockStageId")?;
@@ -74,7 +74,7 @@ pub(crate) fn weekly_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&
 
 fn config(package: &Package) -> Option<Record<'_>> {
     package
-        .root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?
+        .root(OPEN_SERVER_TABLE)?
         .table("OpenServerV3Data")
 }
 

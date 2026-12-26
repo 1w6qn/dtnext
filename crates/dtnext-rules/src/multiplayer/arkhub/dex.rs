@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::{RuleError, random::{SeededRng, RandomSource}};
 
@@ -455,7 +455,7 @@ impl<'a> Content<'a> {
     pub(super) fn load(package: Option<&'a Package>) -> RuleResult<Self> {
         let load = || {
             let package = package?;
-            let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+            let root = package.root(ACTIVITY_TABLE)?;
             let activity = super::configuration(package)?;
             Some(Self {
                 package, activity,

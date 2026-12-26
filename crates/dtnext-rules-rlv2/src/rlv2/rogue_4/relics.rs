@@ -433,7 +433,7 @@ pub struct BattleFacts {
 
 // EnemyStatKey 没有敌人等级。缺失 leftHp 时使用内容包基础等级的目标价值。
 fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
-    let levels = pkg.record_list("enemy_database", "Enemies", enemy)?;
+    let levels = pkg.list("enemy_database", "Enemies", enemy)?;
     let loss = levels.table(0)?.table("EnemyData")?.table("LifePointReduce")?;
     (loss.bool("MDefined") == Some(true)).then(|| loss.i64_or_zero("MValue").max(0))
 }

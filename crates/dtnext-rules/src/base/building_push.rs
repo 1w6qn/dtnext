@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::{WorkshopFormula, ext, formula_unlock};
 
 const FORMULAS_SEEN: &[&str] = &["building", "pushWorkshopFormulas"];
@@ -29,7 +29,7 @@ fn refresh_music(
     messages: &mut Vec<Value>,
 ) -> RuleResult {
     let Some(music) = package
-        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+        .root(BUILDING_TABLE)
         .and_then(|root| root.table("MusicData"))
     else {
         return Ok(());

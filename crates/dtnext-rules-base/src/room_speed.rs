@@ -103,8 +103,7 @@ fn room_bean(room: &str) -> Option<&'static str> {
 
 fn basic_speed_buff(package: &Package, room: &str) -> Option<f64> {
     use crate::trading::BUILDING_TABLE;
-    use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
-    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let root = package.root(BUILDING_TABLE)?;
     let bean = room_bean(room)?;
     root.table(bean)?.f32("BasicSpeedBuff").filter(|&value| value.is_finite() && value >= 0.0).map(f64::from)
 }

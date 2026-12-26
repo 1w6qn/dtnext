@@ -10,7 +10,7 @@ pub(super) trait RogueTables {
 
 impl RogueTables for Package {
     fn rogue_root(&self) -> Option<Record<'_>> {
-        self.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        self.root(RLV2_TABLE)
     }
 
     fn rogue_topic(&self, theme: &str) -> Option<Record<'_>> {
@@ -159,11 +159,11 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
                 let bands = dtnext_data::record::key_values(detail.list("Items"))
                     .filter(|(_, item)| pkg.enum_name(RLV2_ITEM_TYPE_ENUM, item.i64_or_zero("Type")) == Some("BAND"))
                     .map(|(id, _)| id.to_owned()).collect();
-                let relics: std::collections::HashMap<_, _> = detail.records("Relics").enumerate().filter_map(|(ordinal, row)| {
+                let relics: std::collections::HashMap<_, _> = detail.record_positions("Relics").filter_map(|(ordinal, row)| {
                     Some((row.str("Key")?.to_owned(), Slot { ordinal, buffs: Default::default() }))
                 }).collect();
                 let mut upgrade_groups = std::collections::HashMap::new();
-                for (index, group) in detail.records("DifficultyUpgradeRelicGroups").enumerate() {
+                for (index, group) in detail.record_positions("DifficultyUpgradeRelicGroups") {
                     let Some(group) = group.table("Value") else { continue; };
                     let mut grades = std::collections::BTreeMap::new();
                     let mut valid = true;

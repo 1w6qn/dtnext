@@ -3,7 +3,7 @@
 use dtnext_rules_core::str_list;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
@@ -156,7 +156,7 @@ fn object_mut<'a>(root: &'a mut Value, key: &str) -> &'a mut Map<String, Value> 
 
 fn initial_total_fee(package: &Package) -> Option<i64> {
     package
-        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .root(GAME_DATA_TABLE)
         .and_then(|root| root.i64("InitCampaignTotalFee"))
         .filter(|value| *value > 0)
 }

@@ -1,7 +1,7 @@
 //! 泰拉饭的活动进度、涂写本与市场代币。
 
 use crate::battle::activity::{DropRound, Drops};
-use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
@@ -104,7 +104,7 @@ impl<'a> Handbook<'a> {
     fn load(package: &'a Package) -> RuleResult<Self> {
         let missing = || RuleError::internal("小刻的吃吃涂写本配置缺失");
         let details = package
-            .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+            .root(ACTIVITY_TABLE)
             .and_then(|root| root.table("Activity"))
             .and_then(|root| root.list("TypeAct36SideData"))
             .ok_or_else(missing)?;

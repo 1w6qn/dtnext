@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::tables::{
-    MEDAL_CONTAINER, MEDAL_TABLE, ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT,
+    MEDAL_CONTAINER, MEDAL_TABLE, ACTIVITY_TABLE as TABLE,
 };
 
 
@@ -36,7 +36,7 @@ const PRIVATE: &[&str] = &["dnExt", "arkhub"];
 const MISSIONS: &[&str] = &["mission", "missions", "ACTIVITY"];
 
 pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
-    let root = package.root_record(TABLE, ROOT)?.table("Activity")?;
+    let root = package.root(TABLE)?.table("Activity")?;
     root.dict_record("TypeActArkHubData", ACTIVITY_ID)
 }
 
@@ -261,7 +261,7 @@ fn check_entry(
 ) -> RuleResult {
     RuleError::reject_if(stage_state(state, "main_01-10") < 3, "奇象巡展需要通关主线 1-10")?;
     let entries = package
-        .and_then(|package| package.root_record(TABLE, ROOT))
+        .and_then(|package| package.root(TABLE))
         .and_then(|root| root.list("BasicInfo")).or_internal("奇象巡展活动日历未加载")?;
     let event = entries.find_by_str("Key", ACTIVITY_ID)
         .and_then(|entry| entry.table("Value")).or_bad_request("奇象巡展未开放")?;
@@ -485,7 +485,7 @@ fn pixel_display(state: &mut PlayerState) -> Value {
 }
 
 fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let list = some_or!(package.root_record(TABLE, ROOT).and_then(|root| root.list("MissionData")), return Ok(()));
+    let list = some_or!(package.root(TABLE).and_then(|root| root.list("MissionData")), return Ok(()));
     let mut aggregate = Vec::new();
     for mission in list.records() {
         if mission.str("MissionGroup") != Some(ACTIVITY_ID) {

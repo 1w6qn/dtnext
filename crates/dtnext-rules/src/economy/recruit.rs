@@ -6,9 +6,9 @@ use slot_profiles::{slot_rules, recruit_only};
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
+use dtnext_rules_core::tables::GACHA_TABLE;
 use dtnext_rules_core::item::Resource;
 use serde::{Deserialize, Serialize};
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
@@ -105,7 +105,7 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
-    let root = package.root_record(GACHA_TABLE, GACHA_CLASS).or_bad_request("内容包缺少公开招募配置")?;
+    let root = package.root(GACHA_TABLE).or_bad_request("内容包缺少公开招募配置")?;
     let max_minutes = root.table("RecruitPool").and_then(|pool| pool.table("RecruitConstants"))
         .and_then(|constants| constants.i64("MaxRecruitTime")).filter(|n| *n > 0)
         .or_bad_request("内容包缺少公开招募最长时限")?;
@@ -461,7 +461,7 @@ pub(crate) fn mark_initial_tags_pending(state: &mut PlayerState) -> RuleResult {
 }
 
 fn native_initial_tags(package: &Package, data: &RecruitData) -> Option<Vec<i64>> {
-    let row = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let row = package.root(GAME_DATA_TABLE)?;
     let list = row.list("InitRecruitTagList")?;
     if list.len() != TAG_COUNT { return None }
     let tags: Vec<i64> = (0..list.len()).map(|i| {
@@ -647,7 +647,7 @@ fn check_recruit_balance(state: &mut PlayerState, field: &str, count: i64, name:
 // CalcCommonRecruitBuildCost 累加时长和标签数的价格。FBO 会省略为零的价格字段。
 fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> RuleResult<i64> {
     let pool = package
-        .root_record(GACHA_TABLE, GACHA_CLASS)
+        .root(GACHA_TABLE)
         .and_then(|root| root.table("RecruitPool")).or_bad_request("内容包缺少公开招募配置")?;
     let constants = pool.table("RecruitConstants").or_bad_request("内容包缺少公开招募常量")?;
     let max_minutes = constants.i64_or_zero("MaxRecruitTime");

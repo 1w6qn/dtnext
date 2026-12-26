@@ -1,4 +1,4 @@
-use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use crate::character::GAME_DATA_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::prelude::*;
 use dtnext_state::WalletCurrency;
@@ -21,7 +21,7 @@ fn configured_period(package: &Package) -> Option<i64> {
         .cached_projection(|| {
             PackagePeriod(
                 package
-                    .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+                    .root(GAME_DATA_TABLE)
                     .and_then(|row| row.i64(REGEN_FIELD))
                     .and_then(seconds_from_minutes),
             )

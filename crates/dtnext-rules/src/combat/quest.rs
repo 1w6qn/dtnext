@@ -10,7 +10,6 @@ use crate::medal_progress::settle_activity_medals;
 use crate::grant::{grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
 const ZONE_TABLE: &str = "zone_table";
-const ZONE_ROOT_CLASS: &str = "clz_Torappu_ZoneTable";
 const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 
 pub fn squad_formation(
@@ -411,7 +410,7 @@ pub(crate) fn record_zone_mission(
     if rank != crate::battle::COMPLETE_STATE
         || crate::activities::missions::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
             "enemy_1313_wdfmr_2", "reachExit") < 1
-        || !package.root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
+        || !package.root(ZONE_TABLE)
             .and_then(|root| root.table("ZoneMetaData"))
             .and_then(|meta| meta.list("ZoneRecordMissionData"))
             .is_some_and(|rows| rows.records().any(|row| {
@@ -434,7 +433,7 @@ fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_i
         return false;
     }
     let Some(meta) = package
-        .root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
+        .root(ZONE_TABLE)
         .and_then(|root| root.table("ZoneMetaData"))
         .and_then(|meta| meta.list("ZoneRecordMissionData"))
     else {

@@ -392,7 +392,7 @@ pub(super) fn ensure_installed_catalog(
             return Ok(false);
         }
         let has_catalog = pkg
-            .root_record("activity_table", "clz_Torappu_ActivityTable")
+            .root("activity_table")
             .is_some_and(|root| {
                 root.has("AutoChessData")
                     && root

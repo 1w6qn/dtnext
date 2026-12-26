@@ -2,7 +2,7 @@
 
 pub mod item {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
     use dtnext_rules_core::tables::ITEM_TABLE;
 
@@ -108,7 +108,7 @@ pub mod item {
 
     fn ap_buy_threshold(package: &Package) -> Option<i64> {
         package
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .root(GAME_DATA_TABLE)?
             .i64("ApBuyThreshold")
             .filter(|&limit| limit > 0)
     }

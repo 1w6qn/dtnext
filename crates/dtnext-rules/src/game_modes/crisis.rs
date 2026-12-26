@@ -119,7 +119,7 @@ impl CrisisTables {
     pub fn with_package(mut self, package: Option<&Package>) -> Self {
         self.v2_professions = package.map(v2::ProfessionMasks::load).unwrap_or_default();
         self.v1_level_three_cost = package
-            .and_then(|package| package.root_record("crisis_table", "clz_Torappu_CrisisClientData"))
+            .and_then(|package| package.root("crisis_table"))
             .and_then(|record| record.i64("UnlockCoinLv3"))
             .filter(|cost| (0..=i64::from(i32::MAX)).contains(cost));
         self

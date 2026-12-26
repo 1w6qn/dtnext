@@ -464,7 +464,7 @@ pub(super) mod elapsed {
 pub(super) mod hire {
     //! processPoint 表示本次联络的剩余工作量。
 
-    use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+    use dtnext_rules_core::tables::BUILDING_TABLE;
     use crate::ext::ext_get_i64;
     use dtnext_rules_core::prelude::*;
 
@@ -523,7 +523,7 @@ pub(super) mod hire {
     fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Contact> {
         let level = state.get_i64(&["building", "roomSlots", slot, "level"])?;
         let phase = package
-            .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
+            .root(BUILDING_TABLE)?
             .table("HireData")?
             .list("Phases")?
             .table(usize::try_from(level.checked_sub(1)?).ok()?)?;

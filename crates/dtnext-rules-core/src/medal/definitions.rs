@@ -172,65 +172,62 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     }
     let mut defs = Vec::new();
     let mut roster_count = 0;
-    if let Some(keys) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) {
-        for id in keys {
-            let rec = some_or!(package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id), continue);
-            let mut params = str_list(&rec, "UnlockParam");
-            let template = rec.str("Template").unwrap_or("");
-            if original_casimir && template != "ActivityCoinCost" {
-                crate::activity::act13d5::original_medal_params(&id, &mut params);
-            }
-            if original_lone_trail {
-                lone_trail_original_params(package, &id, &mut params);
-            }
-            if let Some(edition) = firework_edition {
-                act38side::edition_params(package, edition, &id, &mut params);
-            }
-            if original_gunsmith {
-                gunsmith_original_params(package, &id, &mut params);
-            }
-            if original_ruin {
-                act44side::original_params(package, &id, &mut params);
-            }
-            if original_snow {
-                act46side::original_params(package, &id, &mut params);
-            }
-            if original_taichi && id == "medal_activity_16d5_02" {
-                params = vec!["act16d5".into(), "300".into()];
-            }
-            let stages = match (template, params.get(1)) {
-                ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
-                _ => None,
-            };
-            // 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
-            let roster_slot = match template {
-                "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount"
-                | "CharEvolvePhase" | "CharPotential" | "CharSkillCount"
-                | "CharSkillSpecCount" | "CharFavorCount" => {
-                    let slot = roster_count;
-                    roster_count += 1;
-                    Some(slot)
-                }
-                _ => None,
-            };
-            defs.push(MedalDef {
-                activity: MedalActivity::of(&id),
-                roster_slot,
-                id,
-                stages,
-                story_ids: if template == "UnlockStoryGroup" {
-                    params.first().and_then(|group| story_ids(package, group)).map(Box::new)
-                } else {
-                    None
-                },
-                counter_key: counter_key(template, &params),
-                template: template.to_string(),
-                params,
-                pre: str_list(&rec, "PreMedalIdList"),
-                has_reward_group: rec
-                    .list("MedalRewardGroup").is_some_and(|groups| groups.len() > 0),
-            });
+    for (id, rec) in package.records(MEDAL_TABLE, MEDAL_CONTAINER) {
+        let mut params = str_list(&rec, "UnlockParam");
+        let template = rec.str("Template").unwrap_or("");
+        if original_casimir && template != "ActivityCoinCost" {
+            crate::activity::act13d5::original_medal_params(id, &mut params);
         }
+        if original_lone_trail {
+            lone_trail_original_params(package, id, &mut params);
+        }
+        if let Some(edition) = firework_edition {
+            act38side::edition_params(package, edition, id, &mut params);
+        }
+        if original_gunsmith {
+            gunsmith_original_params(package, id, &mut params);
+        }
+        if original_ruin {
+            act44side::original_params(package, id, &mut params);
+        }
+        if original_snow {
+            act46side::original_params(package, id, &mut params);
+        }
+        if original_taichi && id == "medal_activity_16d5_02" {
+            params = vec!["act16d5".into(), "300".into()];
+        }
+        let stages = match (template, params.get(1)) {
+            ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
+            _ => None,
+        };
+        // 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
+        let roster_slot = match template {
+            "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount"
+            | "CharEvolvePhase" | "CharPotential" | "CharSkillCount"
+            | "CharSkillSpecCount" | "CharFavorCount" => {
+                let slot = roster_count;
+                roster_count += 1;
+                Some(slot)
+            }
+            _ => None,
+        };
+        defs.push(MedalDef {
+            activity: MedalActivity::of(id),
+            roster_slot,
+            id: id.to_owned(),
+            stages,
+            story_ids: if template == "UnlockStoryGroup" {
+                params.first().and_then(|group| story_ids(package, group)).map(Box::new)
+            } else {
+                None
+            },
+            counter_key: counter_key(template, &params),
+            template: template.to_string(),
+            params,
+            pre: str_list(&rec, "PreMedalIdList"),
+            has_reward_group: rec
+                .list("MedalRewardGroup").is_some_and(|groups| groups.len() > 0),
+        });
     }
     let baseline_keys = baseline_keys(&defs, &activity_consumption::Targets::for_package(package));
     let defs = Arc::new(MedalDefs {

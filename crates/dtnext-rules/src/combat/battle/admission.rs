@@ -99,7 +99,7 @@ pub mod policy {
     fn has_stage_fields(package: &Package, fields: &[&str]) -> bool {
         package.class("clz_Torappu_StageData").is_some_and(|class| {
             fields.iter().all(|name| class.field(name).is_some_and(|field| {
-                matches!(field.kind, dtnext_data::Kind::Int(_))
+                field.kind.is_integer()
             }))
         })
     }

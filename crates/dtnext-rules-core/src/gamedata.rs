@@ -1,9 +1,9 @@
-use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, PLAYER_EXP_MAP};
+use crate::character::{GAME_DATA_TABLE, PLAYER_AP_MAP, PLAYER_EXP_MAP};
 use dtnext_data::{Package, Record};
 use std::sync::Arc;
 
 pub fn root(package: &Package) -> Option<Record<'_>> {
-    package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+    package.root(GAME_DATA_TABLE)
 }
 
 pub fn feature_flag(package: &Package, field: &str) -> Option<bool> {

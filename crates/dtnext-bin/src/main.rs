@@ -819,7 +819,7 @@ async fn run_server() -> anyhow::Result<()> {
         state
     };
     let constants = manage_package.as_deref()
-        .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"));
+        .and_then(|p| p.root("gamedata_const"));
     let channel_supported = constants.as_ref().and_then(|r| r.str("CommunicationChannelBusType")) == Some("communication_channel");
     let gacha_supported = constants.as_ref().and_then(|r| r.str("GachaLogBusType")) == Some("ak_gacha_log");
     let bulletins = manage_package.as_deref().and_then(dtnext_rules::web_portal::bulletins);

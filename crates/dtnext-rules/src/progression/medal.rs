@@ -89,11 +89,11 @@ fn grant_permanent_voucher(
         .record(ITEM_TABLE, ITEMS_CONTAINER, item)
         .and_then(|row| row.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    let timed_items = package.keys(ITEM_TABLE, "ItemTimeLimit").or_internal("物品期限索引未加载")?;
+    let time_limited = package.contains_key(ITEM_TABLE, "ItemTimeLimit", item).or_internal("物品期限索引未加载")?;
     if item != "voucher_recruitR5_pick2"
         || item_type != Some("VOUCHER_PICK")
         || package.record(ITEM_TABLE, "CharVoucherItems", item).is_none()
-        || timed_items.iter().any(|id| id == item)
+        || time_limited
     {
         return Err(RuleError::internal("勋章选择券缺少已核验的永久期限定义"));
     }

@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
-use dtnext_data::schema::SchemaField;
+use dtnext_data::record::JsonFormat;
 use dtnext_rules_core::prelude::*;
-use dtnext_data::Kind;
 pub use dtnext_rules_core::activity::is_legacy_autochess as is_legacy_activity;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
@@ -33,17 +32,13 @@ pub struct AutoChessData {
 impl AutoChessData {
     // 包内 schema 缺少枚举类型信息，沿用原生 JSON 的整数表示。
     pub fn load(package: &Package) -> Option<Self> {
-        if let Some(bytes) = package.tables.get(TABLE)?.json() {
+        if let Some(bytes) = package.table(TABLE)?.json() {
             return Self::load_regulation_json(package, package.content_hash.clone(), bytes)
                 .or_else(|| Self::load_legacy_json(package.content_hash.clone(), bytes));
         }
-        let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
-        let shared = record_value(package, root.table("AutoChessData")?, 0)?;
-        let activity = root.table("Activity")?;
-        let field = package
-            .class(activity.class_name())?
-            .field("DefaultAutoChessData")?;
-        let seasons = field_value(package, activity, field, 0)?;
+        let root = package.root(TABLE)?;
+        let shared = JsonFormat::Strict.record(root.table("AutoChessData")?)?;
+        let seasons = JsonFormat::Strict.field(root.table("Activity")?, "DefaultAutoChessData")?;
         if seasons
             .as_object()?
             .iter()
@@ -406,103 +401,4 @@ fn legacy_enum_name<'a>(
         Some(package) => package.enum_text(enum_id, value),
         None => value.as_str(),
     }
-}
-
-fn record_value(package: &Package, record: Record<'_>, depth: usize) -> Option<Value> {
-    if depth > 64 {
-        return None;
-    }
-    let class = package.class(record.class_name())?;
-    let mut value = Map::new();
-    for field in &class.fields {
-        value.insert(
-            camel_case(&field.name),
-            field_value(package, record, field, depth + 1)?,
-        );
-    }
-    Some(Value::Object(value))
-}
-
-fn field_value(
-    package: &Package,
-    record: Record<'_>,
-    field: &SchemaField,
-    depth: usize,
-) -> Option<Value> {
-    if depth > 64 {
-        return None;
-    }
-    let name = field.name.as_str();
-    match field.kind {
-        Kind::Str => Some(record.str(name).map(Value::from).unwrap_or(Value::Null)),
-        Kind::Bool => Some(Value::from(record.bool(name).unwrap_or(false))),
-        Kind::Int(_) => Some(Value::from(record.i64(name).unwrap_or(0))),
-        Kind::F32 => Some(Value::from(record.f32(name).unwrap_or(0.0))),
-        Kind::Table => match record.table(name) {
-            Some(child) => record_value(package, child, depth + 1),
-            None if !record.has(name) => Some(Value::Null),
-            None => None,
-        },
-        Kind::VecTable => {
-            let is_dict = field.class.as_deref()?.starts_with("dict__");
-            let Some(list) = record.list(name) else {
-                return (!record.has(name)).then(|| {
-                    if is_dict {
-                        Value::Object(Map::new())
-                    } else {
-                        Value::Null
-                    }
-                });
-            };
-            if is_dict {
-                let mut values = Map::new();
-                for index in 0..list.len() {
-                    let pair = list.table(index)?;
-                    let class = package.class(pair.class_name())?;
-                    let key = match class.field("Key")?.kind {
-                        Kind::Str => pair.str("Key")?.to_owned(),
-                        Kind::Int(_) => pair.i64_or_zero("Key").to_string(),
-                        _ => return None,
-                    };
-                    let value = field_value(package, pair, class.field("Value")?, depth + 1)?;
-                    if values.insert(key, value).is_some() {
-                        return None;
-                    }
-                }
-                Some(Value::Object(values))
-            } else {
-                let values = (0..list.len())
-                    .map(|index| record_value(package, list.table(index)?, depth + 1))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Value::Array(values))
-            }
-        }
-        Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 | Kind::VecF64 => {
-            let list = some_or!(record.list(name), return (!record.has(name)).then_some(Value::Null));
-            let values = (0..list.len())
-                .map(|index| match field.kind {
-                    Kind::VecStr => list.str(index).map(Value::from),
-                    Kind::VecBool => list.bool(index).map(Value::from),
-                    Kind::VecInt(_) => list.i64(index).map(Value::from),
-                    Kind::VecF32 => list.f32(index).map(Value::from),
-                    Kind::VecF64 => list.f64(index).map(Value::from),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(Value::Array(values))
-        }
-        Kind::Unknown if field.ty.starts_with("vec:list_") => {
-            if !record.has(name) {
-                return Some(Value::Null);
-            }
-            Some(Value::from(record.int_lists(name)?))
-        }
-        Kind::F64 | Kind::Unknown => None,
-    }
-}
-
-fn camel_case(name: &str) -> String {
-    let mut characters = name.chars();
-    let first = some_or!(characters.next(), return String::new());
-    first.to_lowercase().chain(characters).collect()
 }

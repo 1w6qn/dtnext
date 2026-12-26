@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool::RAP_ACTIVITY, window::ActivityPeriod};
-use super::{activity_row_type, ROOT_CLASS, TABLE};
+use super::{activity_row_type, TABLE};
 
 const KIND: &str = "AVG_ONLY";
 
@@ -8,7 +8,7 @@ struct StoryEntries(Vec<usize>);
 
 fn activities(package: &Package) -> impl Iterator<Item = (&str, &str, Record<'_>)> {
     let rows = package
-        .root_record(TABLE, ROOT_CLASS)
+        .root(TABLE)
         .and_then(|root| root.list("BasicInfo"));
     let entries = package.cached_projection(|| {
         StoryEntries((0..rows.map_or(0, |rows| rows.len())).filter_map(|index| {

@@ -6,9 +6,9 @@ pub use dtnext_rules_core::character::{
 use dtnext_rules_core::character::{
     built_in_skin_allowed, active_profile_ref, char_i64, char_id_of, char_key, char_object,
     initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
-    set_char_value, set_profile_value, GAME_DATA_CLASS, GAME_DATA_TABLE,
+    set_char_value, set_profile_value, GAME_DATA_TABLE,
 };
-use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_CLASS, ITEM_TABLE};
+use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
@@ -408,7 +408,7 @@ pub fn boost_potential(
                 return Ok(CharOutcome::empty(char_inst_id));
             };
             let common = package
-                .root_record(ITEM_TABLE, ITEM_CLASS)
+                .root(ITEM_TABLE)
                 .is_some_and(|root| {
                     root.records("PotentialItems")
                         .filter(|row| row.i64("Key") == Some(rarity))
@@ -421,7 +421,7 @@ pub fn boost_potential(
                 return Ok(CharOutcome::empty(char_inst_id));
             }
             let Some(required) = package
-                .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+                .root(GAME_DATA_TABLE)
                 .and_then(|root| root.i64("CommonPotentialLvlUpCount"))
                 .filter(|value| *value > 0)
             else {

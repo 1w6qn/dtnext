@@ -1,7 +1,6 @@
+pub use dtnext_data::tables::FAVOR_TABLE;
 use crate::prelude::*;
 
-pub const FAVOR_TABLE: &str = "favor_table";
-pub const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
 
 /// 信赖点可能由加成累积为小数；达到整点门槛才提升显示百分比。
 pub fn whole_points(points: f64) -> i64 {
@@ -17,7 +16,7 @@ impl FavorCurve {
     }
 
     fn read(package: &Package) -> Option<Self> {
-        let root = package.root_record(FAVOR_TABLE, FAVOR_CLASS)?;
+        let root = package.root(FAVOR_TABLE)?;
         let cap = root.i64("MaxFavor").filter(|value| *value > 0)?;
         let rows = root.list("FavorFrames")?;
         let mut frames = Vec::with_capacity(rows.len());
@@ -71,7 +70,7 @@ pub fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
         let mut out = FavorFamilies::default();
         let keys = some_or!(package.keys("char_meta_table", "SpCharGroups"), return out);
         for key in keys {
-            let Some(members) = package.record_string_list("char_meta_table", "SpCharGroups", &key) else { continue };
+            let Some(members) = package.list("char_meta_table", "SpCharGroups", &key) else { continue };
             let mut ids = (0..members.len()).filter_map(|i| members.str(i))
                 .filter(|id| !id.is_empty()).map(str::to_owned).collect::<Vec<_>>();
             ids.push(key);

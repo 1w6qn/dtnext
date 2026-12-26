@@ -109,9 +109,8 @@ pub(super) fn for_package(pkg: &Package) -> Arc<BandRules> {
                 let condition = match row.str("UnlockCondDesc") {
                     _ if internal_variant => Condition::Other,
                     Some("") => Condition::Initial,
-                    None if !row.has("UnlockCondDesc") && pkg.class(row.class_name())
-                        .and_then(|class| class.field("UnlockCondDesc"))
-                        .is_some_and(|field| field.kind == dtnext_data::schema::Kind::Str) => Condition::Initial,
+                    None if !row.has("UnlockCondDesc") && row.class().field("UnlockCondDesc")
+                        .is_some_and(|field| field.kind == dtnext_data::FieldType::Scalar(dtnext_data::Kind::Str)) => Condition::Initial,
                     Some(text) if text.starts_with(prefix) => {
                         let remainder = text.strip_prefix(prefix).unwrap_or_default();
                         let name = if theme == "rogue_5" && remainder.starts_with(left) && remainder.ends_with(right) {

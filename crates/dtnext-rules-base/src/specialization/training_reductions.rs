@@ -136,7 +136,7 @@ pub(super) mod assistance {
 }
 
 pub(super) mod wisdom {
-    use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+    use dtnext_rules_core::tables::BUILDING_TABLE;
     use super::super::{assistance, is_dispersed, training_rooms, wisdom_points, wisdom_profession};
     use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
     use dtnext_rules_core::prelude::*;
@@ -163,7 +163,7 @@ pub(super) mod wisdom {
 
     pub(in super::super) fn cap(package: &Package) -> Option<i64> {
         package
-            .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+            .root(BUILDING_TABLE)
             .and_then(|root| root.i64("TrainingBonusMax"))
             .filter(|v| *v > 0)
     }

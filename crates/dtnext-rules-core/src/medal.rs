@@ -52,7 +52,7 @@ pub use definitions::{
 
 pub use crate::tables::{MEDAL_CONTAINER, MEDAL_TABLE};
 pub const FOOTBALL_TEMPLATE: &str = "Act1FootballScores";
-use crate::tables::{ACTIVITY_CLASS, TOWER_TABLE};
+use crate::tables::TOWER_TABLE;
 const TOWER_CONTAINER: &str = "Towers";
 pub use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
@@ -121,7 +121,7 @@ impl ZoneActivities {
     fn load(pkg: &Package) -> Self {
         let mut zones = HashMap::new();
         if let Some(list) = pkg
-            .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+            .root(ACTIVITY_TABLE)
             .and_then(|root| root.list(ACTIVITY_ZONE_MAP))
         {
             for index in 0..list.len() {

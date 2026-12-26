@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::random::{SeededRng, RandomSource};
@@ -141,7 +140,7 @@ impl FurnitureIndex {
 
 pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     let mut index = FurnitureIndex::default();
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return index);
+    let root = some_or!(package.root(BUILDING_TABLE), return index);
     let custom = some_or!(root.table("CustomData"), return index);
     let list = some_or!(custom.list("Furnitures"), return index);
     for (key, value) in dtnext_data::record::key_values(Some(list)) {

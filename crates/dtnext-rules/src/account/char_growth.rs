@@ -1,6 +1,6 @@
 // 客户端要求业务拒绝也返回 2xx 和空增量。
 use dtnext_rules_core::prelude::*;
-pub use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{
     official_skills, char_i64, char_id_of, char_object, cost_items, costs_affordable, pay_costs,
     set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
@@ -76,7 +76,7 @@ struct ConstMaps {
 }
 
 fn const_maps(package: &Package) -> Option<ConstMaps> {
-    let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let root = package.root(GAME_DATA_TABLE)?;
     Some(ConstMaps {
         exp: root.int_lists("CharacterExpMap")?,
         gold: root.int_lists("CharacterUpgradeCostMap")?,

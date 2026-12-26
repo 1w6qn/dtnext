@@ -63,7 +63,7 @@ pub(super) fn resolve_event<T>(
 /// report identifies the enemy, not its level, so disagreeing authored
 /// values must not be attributed to the wrong variant.
 pub(super) fn native_enemy_races<'p>(pkg: &'p Package, id: &str) -> Option<std::collections::BTreeSet<&'p str>> {
-    let levels = pkg.record_list("enemy_database", "Enemies", id)?;
+    let levels = pkg.list("enemy_database", "Enemies", id)?;
     let mut known = None;
     for row in levels.records() {
         let Some(tags) = row.table("EnemyData").and_then(|data| data.table("EnemyTags"))

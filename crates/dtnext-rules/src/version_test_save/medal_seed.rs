@@ -15,7 +15,7 @@ type ActivityLinks = BTreeMap<String, BTreeSet<String>>;
 // 活动勋章须能确认当前开放期次才可预授。
 fn activity_links(package: &Package) -> ActivityLinks {
     let Some(types) = package
-        .root_record(MEDAL_TABLE, "clz_Torappu_MedalData")
+        .root(MEDAL_TABLE)
         .and_then(|root| root.list("MedalTypeData"))
     else {
         return BTreeMap::new();
@@ -91,7 +91,7 @@ fn run_ordinary_recruitments(
     first_count: i64,
     target: i64,
 ) -> RuleResult {
-    use dtnext_rules_core::tables::{GACHA_CLASS, GACHA_TABLE};
+    use dtnext_rules_core::tables::GACHA_TABLE;
     use dtnext_state::WalletCurrency;
 
     let count = target.saturating_sub(first_count);
@@ -102,7 +102,7 @@ fn run_ordinary_recruitments(
         return Ok(());
     }
     const SEED: u64 = 0x4454_4E45_5854_0001;
-    let Some(pool) = package.root_record(GACHA_TABLE, GACHA_CLASS)
+    let Some(pool) = package.root(GACHA_TABLE)
         .and_then(|root| root.table("RecruitPool")) else { return Ok(()); };
     let max_minutes = pool.table("RecruitConstants")
         .and_then(|rules| rules.i64("MaxRecruitTime")).unwrap_or(0);
@@ -224,7 +224,7 @@ struct PublicMedalIndex {
 fn public_medal_index(package: &Package) -> PublicMedalIndex {
     let mut index = PublicMedalIndex::default();
     let Some(types) = package
-        .root_record(MEDAL_TABLE, "clz_Torappu_MedalData")
+        .root(MEDAL_TABLE)
         .and_then(|root| root.list("MedalTypeData"))
     else { return index };
     for entry in types.records() {

@@ -4,7 +4,7 @@ use super::*;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::item_type_name;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE, BUILDING_TABLE};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -328,16 +328,16 @@ pub(super) fn native_offers(
     t: &ShopTables,
     pkg: &Package,
 ) -> Option<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
-    let shop = pkg.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
+    let shop = pkg.root(SHOP_TABLE)?;
     let mut skins = BTreeMap::new();
     let mut gifts = BTreeMap::new();
     let mut pieces = BTreeMap::new();
     let mut sets = BTreeMap::new();
     let b = pkg
-        .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+        .root(BUILDING_TABLE)
         .and_then(|r| r.table("CustomData"));
     let avatar = pkg
-        .root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        .root("display_meta_table")
         .and_then(|r| r.table("PlayerAvatarData"));
     let timelines = skin_windows(&t.skin);
     for (id, windows) in &timelines {

@@ -1,6 +1,6 @@
 //! All purchases of a choose-one offer share one limit; each voucher has its own draw, never a standard-banner pity counter.
 use super::*;
-use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
+use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -30,7 +30,7 @@ fn build(pkg: &Package) -> Catalog {
     else {
         return result;
     };
-    let Some(shop) = pkg.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS) else {
+    let Some(shop) = pkg.root(SHOP_CLIENT_TABLE) else {
         return result;
     };
     for rule in facts["specialRecruit"].array_items() {

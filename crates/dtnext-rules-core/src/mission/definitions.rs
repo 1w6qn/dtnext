@@ -1,4 +1,3 @@
-use crate::some_or;
 use super::*;
 
 #[derive(Debug, Clone, Default)]
@@ -136,7 +135,7 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
 
 /// Period 以周一为 1，任务组和奖励组使用不同的 ID。
 fn daily_period_groups(pkg: &Package, now: i64) -> Option<(&str, &str)> {
-    let root = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable")?;
+    let root = pkg.root(MISSION_TABLE)?;
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
     let weekday = weekday_from_game_day(game_day_key(now));
     root.records("DailyMissionPeriodInfo")
@@ -166,11 +165,8 @@ pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
 
 /// 历史窗口可能重叠，按生效时间取最新组，同一时刻取索引中第一组。
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
-    pkg.keys(MISSION_TABLE, "WeeklyRewards")
-        .into_iter()
-        .flatten()
-        .filter_map(|key| {
-            let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", &key)?;
+    pkg.records(MISSION_TABLE, "WeeklyRewards")
+        .filter_map(|(_, rec)| {
             let begin = rec.i64_or_zero("BeginTime");
             let end = rec.i64_or_zero("EndTime");
             (begin..=end).contains(&now).then_some((begin, rec.str("GroupId")?))
@@ -225,12 +221,11 @@ pub fn period_rewards_for_group(
         "PeriodicalRewards"
     };
     let mut out = Vec::new();
-    for key in pkg.keys(MISSION_TABLE, container).unwrap_or_default() {
-        let rec = some_or!(pkg.record(MISSION_TABLE, container, &key), continue);
+    for (key, rec) in pkg.records(MISSION_TABLE, container) {
         if rec.str("GroupId") != Some(group) {
             continue;
         }
-        let def = PeriodRewardDef::from_record(pkg, &rec, key, is_weekly);
+        let def = PeriodRewardDef::from_record(pkg, &rec, key.to_owned(), is_weekly);
         let sort = rec.i64_or_zero("SortIndex");
         out.push((sort, def));
     }

@@ -41,7 +41,7 @@ impl<'a> Activity<'a> {
             return None;
         }
         let detail = package
-            .root_record(TABLE, "clz_Torappu_ActivityTable")?
+            .root(TABLE)?
             .table("Activity")?
             .list("DefaultInterlockData")?;
         let detail = rows(Some(detail))

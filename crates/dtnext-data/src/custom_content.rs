@@ -115,25 +115,10 @@ impl CustomContent {
             "无效的记录 ID",
         );
         let table = package.table(&entry.table).context("基础包缺表")?;
-        let index = table
-            .indexes
-            .get(&entry.container)
-            .context("基础包缺容器索引")?;
-        let meta = table
-            .containers
-            .get(&entry.container)
-            .context("基础包缺容器定义")?;
-        let class_name = meta.class.as_deref().context("容器值缺记录类型")?;
-        ensure!(
-            table.fbo().is_some()
-                && meta.key_kind == "utf8"
-                && meta.value_type.strip_prefix("dict__string__") == Some(class_name),
-            "容器必须是带索引的字符串键记录字典",
-        );
-        ensure!(
-            index.find(entry.id.as_bytes()).is_none(),
-            "ID 已存在于基础包"
-        );
+        let container = table.container(&entry.container).context("基础包缺容器索引")?;
+        let class_name = container.record_class().context("容器值缺记录类型")?;
+        ensure!(container.is_string_dictionary(), "容器必须是带索引的字符串键记录字典");
+        ensure!(!container.contains(&entry.id), "ID 已存在于基础包");
         let class = package.class(class_name).context("基础包缺记录 schema")?;
         validate_json_record(&entry.fields, class, &package.schema)?;
         if let Some(field) = identity {
@@ -166,15 +151,8 @@ impl CustomContent {
     pub(super) fn validate_references(&self, package: &Package) -> Result<()> {
         let mut review_ids = BTreeSet::new();
         if self.rows(REVIEW.0, REVIEW.1).is_some() {
-            let index = &package.tables[REVIEW.0].indexes[REVIEW.1];
-            for (key, _) in index.iter() {
-                let Some(group) = std::str::from_utf8(key)
-                    .ok()
-                    .and_then(|id| package.record(REVIEW.0, REVIEW.1, id))
-                else {
-                    continue;
-                };
-                for item in list_rows(group, "InfoUnlockDatas") {
+            for (_, group) in package.indexed_records(REVIEW.0, REVIEW.1) {
+                for item in group.records("InfoUnlockDatas") {
                     if let Some(id) = item.str("StoryId") {
                         review_ids.insert(id);
                     }
@@ -214,7 +192,7 @@ impl CustomContent {
                         .is_some_and(|level| level > 0),
                     "Phases[0].MaxLevel 必须大于 0"
                 );
-                for skill in list_rows(row, "Skills") {
+                for skill in row.records("Skills") {
                     require_reference(package, SKILL, skill, "SkillId")?;
                 }
             }
@@ -225,7 +203,7 @@ impl CustomContent {
                 if row.bool("IsStoryOnly") != Some(true) {
                     required_string(row, "LevelId")?;
                 }
-                for condition in list_rows(row, "UnlockCondition") {
+                for condition in row.records("UnlockCondition") {
                     ensure!(condition.str("StageId") != Some(id), "前置关卡指向自身");
                     require_reference(package, STAGE, condition, "StageId")?;
                 }
@@ -247,7 +225,7 @@ impl CustomContent {
                 validate_character_rewards(package, row, "CompletedRewards")?;
             }
             REVIEW => {
-                for item in list_rows(row, "InfoUnlockDatas") {
+                for item in row.records("InfoUnlockDatas") {
                     let story_id = required_string(item, "StoryId")?;
                     ensure!(review_ids.insert(story_id), "回顾剧情 ID {story_id} 重复");
                     required_string(item, "StoryTxt")?;
@@ -268,11 +246,6 @@ pub fn read_custom_content_bytes(path: &Path) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= CUSTOM_CONTENT_MAX_BYTES, "自定义内容超过 8 MiB");
     Ok(bytes)
-}
-
-fn list_rows<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    let list = row.list(field);
-    (0..list.map_or(0, |list| list.len())).filter_map(move |i| list?.table(i))
 }
 
 fn required_string<'a>(row: Record<'a>, field: &str) -> Result<&'a str> {
@@ -296,14 +269,14 @@ fn require_reference(
 }
 
 fn validate_required_stages(package: &Package, row: Record<'_>) -> Result<()> {
-    for stage in list_rows(row, "RequiredStages") {
+    for stage in row.records("RequiredStages") {
         require_reference(package, STAGE, stage, "StageId")?;
     }
     Ok(())
 }
 
 fn validate_character_rewards(package: &Package, row: Record<'_>, field: &str) -> Result<()> {
-    for item in list_rows(row, field) {
+    for item in row.records(field) {
         if item
             .i64("Type")
             .and_then(|value| package.enum_name(crate::enums::ITEM_TYPE, value))

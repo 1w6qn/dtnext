@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::tables::dictionary;
 use dtnext_rules_core::tables::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE,
+    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE,
 };
 
 
@@ -39,7 +39,7 @@ pub(crate) fn record_clear(
 }
 
 pub(super) fn refresh_permissions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let root = some_or!(package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS), return Ok(()));
+    let root = some_or!(package.root(RETRO_TABLE), return Ok(()));
     let tracked = state.get(&["dnExt", HISTORY, "stages"]);
     let tracked = some_or!(tracked.as_ref().and_then(Value::as_object), return Ok(()));
     let mut additions = Vec::new();

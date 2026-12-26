@@ -1,25 +1,21 @@
+pub use dtnext_data::tables::{CHARACTER_TABLE, CHAR_PATCH_TABLE, GAME_DATA_TABLE, SKIN_TABLE};
 use crate::prelude::*;
 use dtnext_data::List;
 use crate::activity::stage_state;
 use crate::stage::required_state;
-use crate::favor::{FAVOR_CLASS, FAVOR_TABLE};
+use crate::favor::FAVOR_TABLE;
 use crate::reward::ITEM_TYPE_ENUM;
 
-pub const CHARACTER_TABLE: &str = "character_table";
 pub const CHARS_CONTAINER: &str = "Characters";
-pub const SKIN_TABLE: &str = "skin_table";
 pub const SKINS_CONTAINER: &str = "CharSkins";
-pub const CHAR_PATCH_TABLE: &str = "char_patch_table";
 pub const PATCH_CHARS_CONTAINER: &str = "PatchChars";
 pub const PATCH_INFOS_CONTAINER: &str = "Infos";
-pub const GAME_DATA_TABLE: &str = "gamedata_const";
-pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
 pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 
 pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
     package
-        .and_then(|package| package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS))
+        .and_then(|package| package.root(GAME_DATA_TABLE))
         .and_then(|root| root.list("FriendAssistRarityLimit"))
         .and_then(|list| (0..list.len()).map(|i| list.i64(i)).collect())
         .unwrap_or_default()
@@ -56,7 +52,7 @@ pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
 }
 
 pub fn load_max_favor(package: &Package) -> Option<i64> {
-    package.root_record(FAVOR_TABLE, FAVOR_CLASS)?.i64("MaxFavor").filter(|value| *value > 0)
+    package.root(FAVOR_TABLE)?.i64("MaxFavor").filter(|value| *value > 0)
 }
 
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
@@ -123,7 +119,7 @@ fn built_in_skin_entries<'a>(
     field: &str,
     base: &str,
 ) -> Option<dtnext_data::List<'a>> {
-    let root = package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable")?;
+    let root = package.root(SKIN_TABLE)?;
     let rows = root.list(field)?;
     (0..rows.len()).find_map(|index| {
         let row = rows.table(index)?;

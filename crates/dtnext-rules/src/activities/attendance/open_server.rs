@@ -7,7 +7,7 @@ use crate::ext::{ext_get_i64, ext_set_i64};
 
 pub mod v3;
 
-pub use dtnext_rules_core::backflow::open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+pub use dtnext_rules_core::backflow::open_server::OPEN_SERVER_TABLE;
 
 pub const SCHEDULE_FIELD: &str = "Schedule";
 pub const DATA_MAP_FIELD: &str = "DataMap";
@@ -18,7 +18,7 @@ const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
 fn active_schedule_id(package: &Package, now: i64) -> Option<&str> {
-    package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?
+    package.root(OPEN_SERVER_TABLE)?
         .records(SCHEDULE_FIELD)
         .find(|row| row.i64_or_zero("StartTs") <= now && now <= row.i64_or_zero("EndTs"))?
         .str("Id")

@@ -54,7 +54,7 @@ fn add(state: &mut PlayerState, pkg: &Package, current: &Value, action: &Value) 
         Some("owned") => {
             let source = recruit::owned_operator(state, action).or_bad_request("账号未持有该干员")?;
             let rarity = character::character_rarity(&row).or_bad_request("缺少干员稀有度")?;
-            let levels = pkg.root_record(character::GAME_DATA_TABLE, character::GAME_DATA_CLASS)
+            let levels = pkg.root(character::GAME_DATA_TABLE)
                 .and_then(|row| row.int_lists("MaxLevel")).or_bad_request("缺少干员等级表")?;
             let mut op = recruit::build_recruit_candidate(&source, 0, rarity, 0, &levels);
             if source["evolvePhase"] == 2 {

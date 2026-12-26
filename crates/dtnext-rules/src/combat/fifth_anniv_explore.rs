@@ -2,7 +2,7 @@ use dtnext_rules_core::str_list;
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::reward::item_type_name;
 use serde::{Deserialize, Serialize};
 use crate::{
@@ -176,7 +176,7 @@ struct Content<'a> {
 impl<'a> Content<'a> {
     fn read(package: &'a Package) -> Option<Self> {
         let row = package
-            .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
+            .root(ACTIVITY_TABLE)?
             .table("FifthAnnivExploreData")?;
         Some(Self {
             groups: records(&row, "ExploreGroupData")?,

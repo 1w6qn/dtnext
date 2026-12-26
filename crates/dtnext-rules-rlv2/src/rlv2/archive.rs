@@ -2,7 +2,7 @@
 
 pub(in crate::rlv2) mod endbook {
     use dtnext_rules_core::{prelude::{PlayerState, RuleResult}, some_or};
-    use dtnext_rules_core::tables::{STORY_REVIEW_META_ROOT_CLASS, STORY_REVIEW_META_TABLE};
+    use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
     use crate::rlv2::content::RogueTables;
     use dtnext_data::{Package, Record, record::key_values};
     use crate::rlv2::common::enrollment_open;
@@ -57,7 +57,7 @@ pub(in crate::rlv2) mod endbook {
     fn native_picture<'a>(
         pkg: &'a Package, theme: &str, kind: &str, matches: impl Fn(&str, &Record<'_>) -> bool,
     ) -> Option<&'a str> {
-        let root = pkg.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)?;
+        let root = pkg.root(STORY_REVIEW_META_TABLE)?;
         let components = root.table("ActArchiveData")?.dict_record("Components", theme)?.table("Pic")?;
         let resources = root.table("ActArchiveResData")?;
         let mut candidates = key_values(resources.list("Pics")).filter_map(|(id, row)| {

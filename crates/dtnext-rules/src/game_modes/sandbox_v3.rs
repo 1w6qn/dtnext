@@ -72,7 +72,7 @@ impl Content {
             dtnext_json::from_slice(bytes)?
         } else {
             package
-                .root_record(TABLE, "clz_Torappu_SandboxPermTable")
+                .root(TABLE)
                 .and_then(|record| record.json())
                 .context("读取重启锚点内容表")?
         };

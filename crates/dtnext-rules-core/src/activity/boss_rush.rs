@@ -2,7 +2,7 @@ use dtnext_data::record::{rows, strings};
 use crate::prelude::*;
 use super::is_boss_rush;
 use crate::reward::{item_type_name, RewardBundle};
-use crate::tables::{ACTIVITY_CLASS as ROOT, ACTIVITY_TABLE as TABLE};
+use crate::tables::ACTIVITY_TABLE as TABLE;
 
 pub const TYPE: &str = "BOSS_RUSH";
 
@@ -17,7 +17,7 @@ pub struct Season<'a> {
 fn details(package: &Package) -> impl Iterator<Item = Record<'_>> {
     rows(
         package
-            .root_record(TABLE, ROOT)
+            .root(TABLE)
             .and_then(|root| root.table("Activity"))
             .and_then(|activity| activity.list("DefaultBossRushData")),
     )

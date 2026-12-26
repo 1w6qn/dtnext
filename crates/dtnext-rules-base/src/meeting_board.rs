@@ -3,7 +3,7 @@ pub use history::public_card as public_board_visitor;
 pub use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time};
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, CLUE_ROOT_CLASS, CLUE_TABLE};
+use dtnext_rules_core::tables::{BUILDING_TABLE, CLUE_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,8 +16,8 @@ pub struct MeetingBoardConstants {
 }
 
 pub fn load_meeting_board_constants(package: &Package) -> Option<MeetingBoardConstants> {
-    let clue = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?.table("MessageLeaveBoardConstData")?;
-    let building = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let clue = package.root(CLUE_TABLE)?.table("MessageLeaveBoardConstData")?;
+    let building = package.root(BUILDING_TABLE)?;
     Some(MeetingBoardConstants {
         visitor_bonus: clue.i64("VisitorBonus").filter(|n| *n >= 0)?,
         visitor_bonus_limit: clue.i64("VisitorBonusLimit").filter(|n| *n >= 0)?,
@@ -218,7 +218,7 @@ pub fn start_info_share(state: &mut PlayerState, package: Option<&Package>, now:
 
 /// 客户端从 transferExpireTime 读取截止时间，从 transferringSocialPoint 读取发起者奖励。
 fn info_share_constants(package: &Package) -> RuleResult<(i64, i64)> {
-    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS).or_internal("内容包缺少情报分享规则")?;
+    let root = package.root(CLUE_TABLE).or_internal("内容包缺少情报分享规则")?;
     let duration = root.i64("CommunicationDuration").filter(|value| *value > 0)
         .or_internal("内容包的情报分享时长无效")?;
     let bonus = root.i64("InitiatorBonus").filter(|value| *value >= 0)
@@ -377,7 +377,7 @@ pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
 
 fn friend_slot_inc(package: &Package, level: i64) -> Option<i64> {
     let index = usize::try_from(level.checked_sub(1)?).ok()?;
-    package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
+    package.root(BUILDING_TABLE)?
         .table("MeetingData")?
         .list("Phases")?
         .table(index)?
@@ -387,7 +387,7 @@ fn friend_slot_inc(package: &Package, level: i64) -> Option<i64> {
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> RuleResult<usize> {
     let package = package.or_internal("好友上限需要内容包")?;
     let base = package
-        .root_record(dtnext_rules_core::character::GAME_DATA_TABLE, dtnext_rules_core::character::GAME_DATA_CLASS)
+        .root(dtnext_rules_core::character::GAME_DATA_TABLE)
         .and_then(|row| row.i64("BaseMaxFriendNum"))
         .and_then(|value| usize::try_from(value).ok())
         .filter(|value| *value > 0)
@@ -460,7 +460,7 @@ pub fn credit_active_share_visit(
     _previous_share_visit: i64,
 ) -> RuleResult<i64> {
     crate::mission::on_visit_building(state, package)?;
-    if let Some(duration) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
+    if let Some(duration) = package.root(CLUE_TABLE)
         .and_then(|clue| clue.i64("CommunicationDuration")).filter(|value| *value > 0)
     {
         if deadline > 0 && (deadline.saturating_sub(duration)..deadline).contains(&now) {

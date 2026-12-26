@@ -4,57 +4,40 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use anyhow::{bail, ensure, Context, Result};
-use memmap2::Mmap;
+use anyhow::{ensure, Context, Result};
 
 mod custom_content;
-mod projection;
 pub mod enums;
 pub mod fbo;
 pub mod index;
 pub mod manifest;
+mod projection;
 pub mod record;
-pub mod schema;
 pub mod resources;
+pub mod schema;
 pub mod shop_schedule;
-pub use index::Index;
-pub use record::{List, Record};
-pub use schema::{Kind, Schema};
+mod table;
+pub mod tables;
 pub use custom_content::{
     read_custom_content_bytes, CustomContent, CustomContentEntry, CUSTOM_CONTENT_MAX_BYTES,
 };
+pub use index::Index;
+pub use record::{List, Record};
+pub use schema::{FieldType, Kind, Schema};
+pub use table::{Container, Table};
 
 pub struct Package {
     pub root: PathBuf,
     pub content_hash: String,
     /// Only populated by the immutable release verifier; a standalone package has no release.
     pub release: Option<resources::ReleaseIdentity>,
-    pub tables: HashMap<String, Table>,
+    tables: HashMap<String, Table>,
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
     custom_rlv2_layouts: bool,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
     local_inputs: std::sync::OnceLock<Vec<Arc<dyn std::any::Any + Send + Sync>>>,
-}
-
-/// 顶层容器（dict/vec 字段）的元信息：manifest 里每条索引登记一份。
-pub struct ContainerMeta {
-    pub key_kind: String,
-    pub value_type: String,
-    pub class: Option<String>,
-}
-
-enum TablePayload {
-    Fbo(Mmap),
-    Json(Vec<u8>),
-}
-
-pub struct Table {
-    pub name: String,
-    payload: TablePayload,
-    pub indexes: HashMap<String, Index>,
-    pub containers: HashMap<String, ContainerMeta>,
 }
 
 impl Package {
@@ -64,35 +47,55 @@ impl Package {
         }
         let mut cache = self.prefix_stage_ids.write().unwrap();
         Arc::clone(cache.entry(prefix).or_insert_with(|| {
-            let mut ids = self.keys("stage_table", "Stages").unwrap_or_default();
-            ids.retain(|key| key.starts_with(prefix));
+            let mut ids: Vec<_> = self
+                .key_iter(tables::STAGE_TABLE, "Stages")
+                .into_iter()
+                .flatten()
+                .filter(|key| key.starts_with(prefix))
+                .map(str::to_owned)
+                .collect();
             ids.sort_unstable();
             ids.into()
         }))
     }
 
     /// A builder may request other projection types, but must not recursively request itself.
-    pub fn cached_projection<T: Send + Sync + 'static>(
-        &self,
-        build: impl FnOnce() -> T,
-    ) -> Arc<T> {
+    pub fn cached_projection<T: Send + Sync + 'static>(&self, build: impl FnOnce() -> T) -> Arc<T> {
         self.projections.get_or_init(build)
     }
 
     /// Inputs authored outside the native tables, bound to this package instance.
-    pub fn bind_rule_inputs(&self, inputs: Vec<Arc<dyn std::any::Any + Send + Sync>>) -> Result<()> {
+    pub fn bind_rule_inputs(
+        &self,
+        inputs: Vec<Arc<dyn std::any::Any + Send + Sync>>,
+    ) -> Result<()> {
         let mut types = std::collections::HashSet::new();
-        ensure!(inputs.iter().all(|input| types.insert(input.as_ref().type_id())), "duplicate local rule input type");
+        ensure!(
+            inputs
+                .iter()
+                .all(|input| types.insert(input.as_ref().type_id())),
+            "duplicate local rule input type"
+        );
         if let Err(other) = self.local_inputs.set(inputs) {
-            let same = self.local_inputs.get().is_some_and(|active| active.len() == other.len()
-                && other.iter().all(|value| active.iter().any(|old| Arc::ptr_eq(old, value))));
-            ensure!(same, "different local rule inputs already bound to this package instance");
+            let same = self.local_inputs.get().is_some_and(|active| {
+                active.len() == other.len()
+                    && other
+                        .iter()
+                        .all(|value| active.iter().any(|old| Arc::ptr_eq(old, value)))
+            });
+            ensure!(
+                same,
+                "different local rule inputs already bound to this package instance"
+            );
         }
         Ok(())
     }
 
     pub fn rule_input<T: Send + Sync + 'static>(&self) -> Option<&T> {
-        self.local_inputs.get()?.iter().find_map(|value| value.downcast_ref())
+        self.local_inputs
+            .get()?
+            .iter()
+            .find_map(|value| value.downcast_ref())
     }
 
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
@@ -105,7 +108,11 @@ impl Package {
     }
 
     fn load(dir: &Path, selected: Option<&[&str]>) -> Result<Self> {
-        Self::from_manifest(dir.to_path_buf(), manifest::PackageManifest::load(dir)?, selected)
+        Self::from_manifest(
+            dir.to_path_buf(),
+            manifest::PackageManifest::load(dir)?,
+            selected,
+        )
     }
 
     fn from_manifest(
@@ -114,87 +121,37 @@ impl Package {
         selected: Option<&[&str]>,
     ) -> Result<Self> {
         let schema_path = root.join(manifest.schema_file());
-        let requires_schema = manifest.requires_schema();
+        let mut doc = if manifest.requires_schema() || schema_path.try_exists()? {
+            schema::SchemaDoc::load(&schema_path)?
+        } else {
+            schema::SchemaDoc::default()
+        };
         let mut tables = HashMap::new();
         for table in manifest.tables {
-            anyhow::ensure!(!table.name.is_empty(), "missing table name for {}", table.file);
+            ensure!(
+                !table.name.is_empty(),
+                "missing table name for {}",
+                table.file
+            );
             if selected.is_some_and(|wanted| !wanted.contains(&table.name.as_str())) {
                 continue;
             }
-            let path = root.join(&table.file);
-            let payload = match table.encoding() {
-                "fbo" => {
-                    let file = std::fs::File::open(&path)
-                        .with_context(|| format!("open {}", path.display()))?;
-                    let mmap = unsafe { Mmap::map(&file) }
-                        .with_context(|| format!("mmap {}", path.display()))?;
-                    TablePayload::Fbo(mmap)
-                }
-                "aes-json" => TablePayload::Json(
-                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
-                ),
-                other => bail!("table {}: unknown payload encoding {other}", table.name),
-            };
-
-            let mut indexes = HashMap::new();
-            let mut containers = HashMap::new();
-            for idx in table.indexes.unwrap_or_default() {
-                anyhow::ensure!(
-                    !idx.field.is_empty() && !idx.file.is_empty(),
-                    "missing index field or file in table {}", table.name
-                );
-                // 旧发行的生成器可能把此内联枚举误当成记录偏移；只读原 FBO 向量。
-                if table.name == "gamedata_const"
-                    && schema::is_inline_damage_type_dictionary(&idx.field, &idx.value_type)
-                {
-                    continue;
-                }
-                let value_type = idx.value_type;
-                let class = value_type.find("clz_").map(|i| value_type[i..].to_string());
-                let fpath = root.join(idx.file);
-                let index = Index::open(&fpath)
-                    .with_context(|| format!("open index {}", fpath.display()))?;
-                containers.insert(
-                    idx.field.clone(),
-                    ContainerMeta {
-                        key_kind: idx.key_kind.unwrap_or_else(|| "utf8".to_owned()),
-                        value_type,
-                        class,
-                    },
-                );
-                indexes.insert(idx.field, index);
-            }
-
-            let name = table.name;
-            tables.insert(
-                name.clone(),
-                Table {
-                    name,
-                    payload,
-                    indexes,
-                    containers,
-                },
+            let name = table.name.clone();
+            let table = Table::open(&root, table, &mut doc.classes)
+                .with_context(|| format!("table {name}"))?;
+            ensure!(
+                tables.insert(name.clone(), table).is_none(),
+                "duplicate table {name}"
             );
-        }
-
-        let mut schema = if requires_schema || schema_path.try_exists()? {
-            Schema::load(&schema_path)?
-        } else {
-            Schema::default()
-        };
-
-        if let Some(fbo) = tables.get("gamedata_const").and_then(Table::fbo) {
-            schema.resolve_game_data_consts_layout(fbo);
-        }
-        if let Some(fbo) = tables.get("medal_table").and_then(Table::fbo) {
-            schema.resolve_medal_layout(fbo);
         }
         Ok(Package {
             root,
             content_hash: manifest.content_hash,
             release: None,
             tables,
-            schema,
+            schema: doc
+                .compile()
+                .with_context(|| format!("compile schema {}", schema_path.display()))?,
             custom_content: None,
             custom_rlv2_layouts: false,
             prefix_stage_ids: RwLock::default(),
@@ -251,97 +208,18 @@ impl Package {
         self.custom_content
     }
 
-    pub fn table(&self, name: &str) -> Option<&Table> {
-        self.tables.get(name)
-    }
-
-    pub fn table_count(&self) -> usize {
-        self.tables.len()
-    }
-
-    pub fn record(&self, table: &str, field: &str, key: &str) -> Option<Record<'_>> {
-        let custom = self.custom_content.as_ref()
-            .and_then(|content| content.fields(table, field, key));
-        let table = self.table(table)?;
-        let buf = table.fbo()?;
-        let class_name = table.containers.get(field)?.class.as_deref()?;
-        let class = self.schema.class(class_name)?;
-        if let Some(value) = custom {
-            return Record::from_json(value, class, &self.schema);
-        }
-        let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        Record::new(buf, offset, class, &self.schema)
-    }
-
-    /// 字典中的列表索引指向向量起点，不能按单条记录解析。
-    pub fn record_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
-        let table = self.table(table)?;
-        let buf = table.fbo()?;
-        let class_name = table.containers.get(field)?.class.as_deref()?;
-        let class = self.schema.class(class_name)?;
-        let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        List::from_vector(buf, offset, Kind::VecTable, Some(class), &self.schema)
-    }
-
-    pub fn record_string_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
-        let table = self.table(table)?;
-        let buf = table.fbo()?;
-        if table.containers.get(field)?.value_type != "dict__string__list_string" {
-            return None;
-        }
-        let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        List::from_vector(buf, offset, Kind::VecStr, None, &self.schema)
-    }
-
-    /// 按基础包索引顺序遍历单条记录容器，跳过不可读记录。保留原始键，不叠加自定义内容。
-    pub fn indexed_records<'a>(
-        &'a self,
-        table: &str,
-        field: &str,
-    ) -> impl Iterator<Item = (&'a [u8], Record<'a>)> {
-        let source = self.table(table).and_then(|table| {
-            let class = self.schema.class(table.containers.get(field)?.class.as_deref()?)?;
-            Some((table.indexes.get(field)?, table.fbo()?, class))
-        });
-        source.into_iter().flat_map(move |(index, buf, class)| {
-            index.iter().filter_map(move |(key, offset)| {
-                Record::new(buf, offset as usize, class, &self.schema).map(|row| (key, row))
-            })
-        })
-    }
-
-    /// 枚举某容器的主键。基础键沿索引顺序，自定义键按字典序追加。
-    pub fn keys(&self, table: &str, field: &str) -> Option<Vec<String>> {
-        let table = self.table(table)?;
-        let index = table.indexes.get(field)?;
-        let mut keys: Vec<_> = index
-            .iter()
-            .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
-            .collect();
-        if let Some(rows) = self.custom_content.as_ref()
-            .and_then(|content| content.rows(&table.name, field))
-        {
-            keys.extend(rows.keys().cloned());
-        }
-        Some(keys)
-    }
-
-    /// manifest 未登记根记录的类名，调用方必须显式传入。
-    pub fn root_record(&self, table: &str, class_name: &str) -> Option<Record<'_>> {
-        let table = self.table(table)?;
-        let buf = table.fbo()?;
-        let class = self.schema.class(class_name)?;
-        let head: [u8; 4] = buf.get(0..4)?.try_into().ok()?;
-        let root = u32::from_le_bytes(head) as usize;
-        Record::new(buf, root, class, &self.schema)
-    }
-
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.schema.enum_name(enum_name, value)
     }
 
-    pub fn enum_text<'a>(&'a self, enum_name: &str, value: &'a serde_json::Value) -> Option<&'a str> {
-        value.as_str().filter(|s| !s.is_empty())
+    pub fn enum_text<'a>(
+        &'a self,
+        enum_name: &str,
+        value: &'a serde_json::Value,
+    ) -> Option<&'a str> {
+        value
+            .as_str()
+            .filter(|s| !s.is_empty())
             .or_else(|| self.enum_name(enum_name, value.as_i64()?))
     }
 
@@ -355,21 +233,5 @@ impl Package {
 
     pub fn schema_stats(&self) -> (usize, usize) {
         (self.schema.class_count(), self.schema.enum_count())
-    }
-}
-
-impl Table {
-    pub fn fbo(&self) -> Option<&[u8]> {
-        match &self.payload {
-            TablePayload::Fbo(bytes) => Some(bytes),
-            TablePayload::Json(_) => None,
-        }
-    }
-
-    pub fn json(&self) -> Option<&[u8]> {
-        match &self.payload {
-            TablePayload::Json(bytes) => Some(bytes),
-            TablePayload::Fbo(_) => None,
-        }
     }
 }

@@ -1,7 +1,7 @@
 // 中枢等级决定无人机兑换币种，容量按自然充能结算后的库存判断。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 
 /// 未解锁时的旧口径：1 源石换 10 架。
 const DIAMOND_TO_LABOR: i64 = 10;
@@ -31,7 +31,7 @@ struct LaborConstants {
 }
 
 fn load_constants(package: Option<&Package>) -> RuleResult<LaborConstants> {
-    let root = package.and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+    let root = package.and_then(|pkg| pkg.root(BUILDING_TABLE))
         .or_internal("内容包缺少无人机兑换规则")?;
     let positive = |key| root.i64(key).filter(|n| *n > 0)
         .ok_or_else(|| RuleError::internal(format!("内容包无人机兑换参数无效：{key}")));
@@ -55,7 +55,7 @@ fn control_level(state: &mut PlayerState) -> i64 {
 /// 制造和贸易共用无人机协助门槛；正在升级的中枢只计已完工等级。
 pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bool {
     package
-        .and_then(|pkg| pkg.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+        .and_then(|pkg| pkg.root(BUILDING_TABLE))
         .and_then(|root| root.i64("LaborAssistUnlockLevel"))
         .is_some_and(|required| required >= 0 && control_level(state) >= required)
 }

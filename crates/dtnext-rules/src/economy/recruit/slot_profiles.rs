@@ -2,7 +2,7 @@
 
 pub(super) mod slot_rules {
     use dtnext_data::Package;
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
     use dtnext_rules_core::tables::BUILDING_TABLE;
 
@@ -16,19 +16,17 @@ pub(super) mod slot_rules {
         const DIFFICULTY: &str = "enum__Torappu_LevelData_Difficulty";
         let main = package.enum_value(KIND, "MAIN")?;
         let normal = package.enum_value(DIFFICULTY, "NORMAL")?;
-        let mut ids = package.keys(STAGE_TABLE, STAGES_CONTAINER)?.into_iter().filter(|id| {
-            package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some_and(|stage| {
-                stage.str("Code") == Some(code)
-                    && stage.i64_or_zero("StageType") == main
-                    && stage.i64("Difficulty") == Some(normal)
-            })
+        let mut ids = package.records(STAGE_TABLE, STAGES_CONTAINER).filter_map(|(id, stage)| {
+            (stage.str("Code") == Some(code)
+                && stage.i64_or_zero("StageType") == main
+                && stage.i64("Difficulty") == Some(normal)).then_some(id)
         });
         let first = ids.next()?;
-        ids.next().is_none().then_some(first)
+        ids.next().is_none().then(|| first.to_owned())
     }
 
     fn load(package: &Package) -> Option<Vec<Gate>> {
-        let constants = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+        let constants = package.root(GAME_DATA_TABLE)?;
         let labels = constants.list("NormalRecruitLockedString")?;
         // 旧字段仍由客户端用来确定招募槽位数量，不是购买价格。
         let slots = constants.list("NormalGachaUnlockPrice")?.len();
@@ -78,7 +76,7 @@ pub(super) mod recruit_only {
 
     fn phases(package: &Package) -> impl Iterator<Item = Phase<'_>> {
         let rows = package
-            .root_record(TABLE, "clz_Torappu_ActivityTable")
+            .root(TABLE)
             .and_then(|root| root.table("Activity"))
             .and_then(|activity| activity.list("RecruitOnlyData"));
         rows.into_iter().flat_map(move |rows| {

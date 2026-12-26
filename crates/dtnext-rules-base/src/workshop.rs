@@ -275,13 +275,8 @@ fn active_bonus_projection(
     package: &Package,
     char_id: &str,
     buffs: &[ActiveBuff],
-    decode_bonus: bool,
 ) -> Value {
-    let mut bonuses = if decode_bonus {
-        load_workshop_bonus(package)
-    } else {
-        crate::workshop_synth::load_workshop_bonus_legacy(package)
-    };
+    let mut bonuses = load_workshop_bonus(package);
     let Some(bonus_ids) = bonuses.remove(char_id) else {
         return json!({});
     };
@@ -337,7 +332,7 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
         let projection = if let Some((_, operator, ap)) = workshop_operator(state, &slot_id) {
             let buffs = operator.buffs(package, WORKSHOP_ROOM, false, highest_per_slot);
             let active_bonus = if charge_projection && (!decode_bonus || ap > 0.0) {
-                active_bonus_projection(package, &operator.id, &buffs, decode_bonus)
+                active_bonus_projection(package, &operator.id, &buffs)
             } else {
                 json!({})
             };

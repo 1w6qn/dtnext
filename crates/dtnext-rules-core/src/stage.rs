@@ -1,3 +1,4 @@
+pub use dtnext_data::tables::STAGE_TABLE;
 use crate::activity::stage_state;
 use crate::prelude::*;
 use crate::reward::{item_type_name, RewardBundle};
@@ -63,11 +64,11 @@ mod unlock {
             progress_by_stage: HashMap::new(),
             stages_by_progress: HashMap::new(),
         };
-        let keys = some_or!(package.keys(STAGE_TABLE, STAGES_CONTAINER), return index);
-        for key in keys {
+        let Some(rows) = package.record_entries(STAGE_TABLE, STAGES_CONTAINER) else { return index };
+        for (key, row) in rows {
             let mut conditions = Vec::new();
             let mut progress = 0;
-            if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &key) {
+            if let Some(record) = row {
                 progress = record.i64_or_zero("SlProgress");
                 conditions = prerequisites(package, &record)
                     .map(|(stage, need)| (stage.trim().to_owned(), need))
@@ -75,7 +76,7 @@ mod unlock {
             }
             let position = index.ids.len();
             if progress > 0 {
-                index.progress_by_stage.insert(key.clone(), progress);
+                index.progress_by_stage.insert(key.to_owned(), progress);
                 index
                     .stages_by_progress
                     .entry(progress)
@@ -89,7 +90,7 @@ mod unlock {
                     .or_default()
                     .push(position);
             }
-            index.ids.push(key);
+            index.ids.push(key.to_owned());
             index.conditions.push(conditions);
         }
         index
@@ -97,7 +98,6 @@ mod unlock {
 }
 pub use unlock::UnlockIndex;
 
-pub const STAGE_TABLE: &str = "stage_table";
 pub const STAGES_CONTAINER: &str = "Stages";
 pub const MILESTONE_CONTAINER: &str = "SixStarMilestoneInfo";
 pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
@@ -293,12 +293,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
     if wanted.is_empty() || !is_paradox_stage(package, wanted) {
         return None;
     }
-    let keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)?;
-    for key in keys {
-        let record = some_or!(
-            package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key),
-            continue
-        );
+    for (key, record) in package.records(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER) {
         if record.str("StageId") != Some(wanted) {
             continue;
         }
@@ -336,7 +331,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
             }
         }
         return Some(ParadoxMeta {
-            char_id: record.str("CharId").unwrap_or(&key).to_string(),
+            char_id: record.str("CharId").unwrap_or(key).to_string(),
             stage_id: wanted.to_string(),
             zone_id: record.str("ZoneId").unwrap_or("").to_string(),
             level_id: record.str("LevelId").unwrap_or("").to_string(),
@@ -352,15 +347,9 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
 pub fn is_paradox_stage(package: &Package, id: &str) -> bool {
     struct ParadoxStages(std::collections::HashSet<String>);
     let stages = package.cached_projection(|| {
-        let keys = package
-            .keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)
-            .unwrap_or_default();
         ParadoxStages(
-            keys.into_iter()
-                .filter_map(|key| {
-                    let row = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key)?;
-                    Some(row.str("StageId")?.to_owned())
-                })
+            package.records(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)
+                .filter_map(|(_, row)| row.str("StageId").map(str::to_owned))
                 .collect(),
         )
     });

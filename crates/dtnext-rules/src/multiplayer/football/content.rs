@@ -24,7 +24,7 @@ pub fn is_activity(package: &Package, id: &str) -> bool {
 
 pub(super) fn cups(package: &Package) -> impl Iterator<Item = Cup<'_>> {
     let detail = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
+        .root(TABLE)
         .and_then(|root| root.table("Activity"))
         .and_then(|activity| activity.list("ActFootballData"));
     entries(detail).filter_map(|(id, detail)| {

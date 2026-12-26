@@ -296,7 +296,7 @@ pub(crate) fn pinned_recipient(state: &mut PlayerState, pkg: &Package) -> Option
         return Some(id);
     }
     let default = pkg
-        .root_record(TABLE, "clz_Torappu_SpecialOperatorTable")
+        .root(TABLE)
         .and_then(|root| root.table("ConstData"))
         .and_then(|row| row.str("PinnedSpecialOperator"));
     if let Some(id) = default.filter(|id| owned_instance(state, id).is_some()) {

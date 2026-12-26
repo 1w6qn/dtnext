@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::report::report_fields;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use serde::{Deserialize, Serialize};
 use super::{
@@ -15,8 +15,8 @@ mod limits {
     use dtnext_rules_core::some_or;
     use std::ops::RangeInclusive;
 
-    use dtnext_data::{Kind, Package};
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_data::Package;
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
 
     use super::MAX_ROUNDS;
 
@@ -43,19 +43,11 @@ mod limits {
 
     pub(crate) fn batch_policy(package: &Package) -> BatchPolicy {
         *package.cached_projection(|| {
-            let schema = some_or!(package.schema.class(GAME_DATA_CLASS), return BatchPolicy::Invalid);
-            let row = some_or!(package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS), return BatchPolicy::Invalid);
-            if !schema.field(OPEN).is_some_and(|field| field.kind == Kind::Bool) {
-                return BatchPolicy::Invalid;
-            }
-            // FlatBuffers bool defaults to false when the authored slot is omitted.
-            if row.bool(OPEN) != Some(true) {
-                return BatchPolicy::Disabled;
-            }
-            if ![MIN, MAX].into_iter().all(|name| schema.field(name)
-                .is_some_and(|field| matches!(field.kind, Kind::Int(_))))
-            {
-                return BatchPolicy::Invalid;
+            let row = some_or!(package.root(GAME_DATA_TABLE), return BatchPolicy::Invalid);
+            match row.native_bool(OPEN) {
+                Some(true) => {}
+                Some(false) => return BatchPolicy::Disabled,
+                None => return BatchPolicy::Invalid,
             }
             let (Some(min), Some(max)) = (row.i64(MIN), row.i64(MAX)) else {
                 return BatchPolicy::Invalid;
@@ -196,7 +188,7 @@ fn activity_open(package: &Package, id: &str, now: i64) -> bool {
 
 fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     let Some(map) = package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .root(ACTIVITY_TABLE)
         .and_then(|root| root.list("ZoneToActivity"))
     else {
         return false;

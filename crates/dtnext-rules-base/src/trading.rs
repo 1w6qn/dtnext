@@ -3,8 +3,7 @@
 
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap};
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
+use dtnext_rules_core::character::GAME_DATA_TABLE;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{Operator, buff_group_key, ActiveBuff};
 use dtnext_rules_core::prelude::*;
@@ -76,7 +75,7 @@ impl TradingConstants {
 }
 
 pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
-    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let root = package.root(BUILDING_TABLE)?;
     let phases = root.table("TradingData")?.list("Phases")?;
     let mut order_limits = [0; 3];
     let mut order_rarities = [0; 3];
@@ -91,7 +90,7 @@ pub fn load_trading_constants(package: &Package) -> Option<TradingConstants> {
     if gold.next().is_some() { return None; }
     Some(TradingConstants {
         gold_rate,
-        diamond_rate: package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        diamond_rate: package.root(GAME_DATA_TABLE)
             .and_then(|row| row.i64("DiamondMaterialToShardExchangeRatio"))
             .filter(|&n| (1..=i64::from(i32::MAX) / 2).contains(&n)),
         reduce_time_unit: root.i64("TradingReduceTimeUnit").filter(|value| *value > 0)?,

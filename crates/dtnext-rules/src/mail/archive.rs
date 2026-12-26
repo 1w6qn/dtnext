@@ -6,7 +6,7 @@ use dtnext_rules_core::{
     gamedata,
     reset::GAME_RESET_UTC_OFFSET_SECONDS,
     reward::item_type_name,
-    tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE},
+    tables::DISPLAY_META_TABLE,
 };
 
 const ARCHIVE_TYPE: &str = "enum__Torappu_MailArchiveItemType";
@@ -19,7 +19,7 @@ pub struct MailArchiveCatalog {
 pub fn archive_catalog(package: &Package) -> std::sync::Arc<MailArchiveCatalog> {
     package.cached_projection(|| {
         let archive = package
-            .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
+            .root(DISPLAY_META_TABLE)
             .and_then(|root| root.table("MailArchiveData"));
         let opens_at = archive
             .as_ref()

@@ -5,8 +5,6 @@ mod content {
     use dtnext_data::Package;
     use serde_json::{Map, Value};
 
-    const ROOT: &str = "clz_Torappu_SandboxPermTable";
-
     pub struct Content {
         pub(super) topics: Value,
         pub(super) basic: Value,
@@ -28,7 +26,7 @@ mod content {
             }
 
             let root = package
-                .root_record(TABLE, ROOT)
+                .root(TABLE)
                 .context("读取生息演算内容表根记录")?;
             let detail = root.table("Detail").context("读取生息演算主题表")?;
             let mut topics = Map::new();

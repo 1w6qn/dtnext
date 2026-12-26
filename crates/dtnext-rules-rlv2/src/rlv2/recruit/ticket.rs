@@ -112,7 +112,7 @@ pub(in crate::rlv2) mod activation {
             return Ok(false);
         }
         let max_levels = pkg
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            .root(GAME_DATA_TABLE)
             .and_then(|record| record.int_lists("MaxLevel"))
             .unwrap_or_default();
         let mut rows: Vec<(i64, Value)> = Vec::new();

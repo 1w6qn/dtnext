@@ -1,7 +1,7 @@
 // 原生 supplement=true 表示本周已补充，不能再次领取。满仓时保留机会。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 use dtnext_state::{ObjectStamp, PartitionStamp};
 use std::sync::{Arc, Weak};
 use super::retro::RETRO_TRAIL_LIST;
@@ -36,7 +36,7 @@ struct Constants {
 
 impl Constants {
     fn load(pkg: &Package) -> RuleResult<Self> {
-        let root = pkg.root_record(RETRO_TABLE, RETRO_ROOT_CLASS).or_internal("回溯内容缺少根记录")?;
+        let root = pkg.root(RETRO_TABLE).or_internal("回溯内容缺少根记录")?;
         let initial = content_count(root.i64("InitRetroCoin"), "InitRetroCoin")?;
         let per_week = content_count(root.i64("RetroCoinPerWeek"), "RetroCoinPerWeek")?;
         let levels = root.list("RetroCoinMaxOfLevels").or_internal("回溯内容缺少等级上限")?;

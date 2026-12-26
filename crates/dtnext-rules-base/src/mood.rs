@@ -110,20 +110,17 @@ const MANPOWER_DISPLAY_FACTOR: &str = "ManpowerDisplayFactor";
 
 /// 旧表缺字段时沿用既有 AP 单位，未转换存档前不能采用不一致的新单位。
 pub fn validate_raw_mood_scale(package: &Package) -> RuleResult {
-    use dtnext_data::Kind;
-    use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
-
-    let Some(field) = package.class(BUILDING_ROOT_CLASS)
+    let Some(field) = package.root_class(BUILDING_TABLE)
         .and_then(|class| class.field(MANPOWER_DISPLAY_FACTOR))
     else {
         return Ok(());
     };
-    if !matches!(field.kind, Kind::Int(_)) {
+    if !field.kind.is_integer() {
         return Err(RuleError::internal(format!(
             "基建内容包 {MANPOWER_DISPLAY_FACTOR} 的类型 {} 不是整数", field.ty,
         )));
     }
-    let actual = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+    let actual = package.root(BUILDING_TABLE)
         .and_then(|root| root.i64(MANPOWER_DISPLAY_FACTOR))
         .ok_or_else(|| RuleError::internal(format!(
             "基建内容包声明了 {MANPOWER_DISPLAY_FACTOR}，但未能读取其值",
@@ -374,7 +371,7 @@ fn project_mood(
         .flat_map(|(_, info)| info.members.iter())
         .filter_map(|inst| char_ids.get(inst).map(|char_id| (*inst, char_id.clone())))
         .collect();
-    let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData");
+    let root = package.root(BUILDING_TABLE);
     let control_relief = root
         .and_then(|root| root.table("ControlData"))
         .and_then(|control| control.i64("BasicCostBuff"))

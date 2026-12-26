@@ -1,13 +1,12 @@
 // 密录的 FAVOR 使用显示信赖值，须经 FavorFrames 换算为存档中的 favorPoint。
 
+pub use dtnext_data::tables::CHAR_META_TABLE;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::record::strings;
 use crate::grant::grant_rewards;
 
-pub const CHAR_META_TABLE: &str = "char_meta_table";
-pub const CHAR_META_CLASS: &str = "clz_Torappu_CharMetaTable";
-pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, MEDAL_TABLE, MEDAL_CLASS};
-pub use super::favor::{FAVOR_CLASS, FAVOR_TABLE};
+pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, MEDAL_TABLE};
+pub use super::favor::FAVOR_TABLE;
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const MISSION_COND_ENUM: &str = "enum__Torappu_SpCharMissionCondType";
 pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM as UNLOCK_TYPE_ENUM;
@@ -43,7 +42,7 @@ fn sp_char_mission<'a>(
     char_id: &str,
     mission_id: &str,
 ) -> Option<Record<'a>> {
-    let root = package.root_record(CHAR_META_TABLE, CHAR_META_CLASS)?;
+    let root = package.root(CHAR_META_TABLE)?;
     let list = root.list("SpCharMissions")?;
     for index in 0..list.len() {
         let entry = list.table(index)?;
@@ -158,7 +157,7 @@ fn handbook_avg_group<'a>(
     char_id: &str,
     story_id: &str,
 ) -> Option<Record<'a>> {
-    let root = package.root_record(HANDBOOK_TABLE, HANDBOOK_CLASS)?;
+    let root = package.root(HANDBOOK_TABLE)?;
     let list = root.list("HandbookDict")?;
     for index in 0..list.len() {
         let entry = list.table(index)?;
@@ -171,7 +170,7 @@ fn handbook_avg_group<'a>(
 }
 
 fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Option<String> {
-    let root = package.root_record(MEDAL_TABLE, MEDAL_CLASS)?;
+    let root = package.root(MEDAL_TABLE)?;
     let medal = root.records("MedalList").find(|medal| {
         medal.str("Template") == Some(CHAR_STORY_UNLOCK_TEMPLATE)
             && strings(medal.list("UnlockParam")).take(2).eq([char_id, story_id])

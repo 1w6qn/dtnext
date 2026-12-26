@@ -1,9 +1,7 @@
-use dtnext_data::record::key_values;
+use dtnext_data::record::{key_values, JsonFormat, JsonProjection};
 use std::collections::BTreeMap;
-use dtnext_data::schema::SchemaField;
 use dtnext_rules_core::prelude::*;
-use dtnext_data::Kind;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
 pub(super) const ACTIVITY_TYPE: &str = "MULTIPLAY_V3";
 
@@ -39,7 +37,7 @@ impl Season {
 
 fn detail_rows(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     package
-        .root_record(TABLE, ROOT)
+        .root(TABLE)
         .and_then(|root| root.table("Activity"))
         .into_iter()
         .flat_map(|row| key_values(row.list("TypeActMultiV3Data")))
@@ -75,7 +73,9 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Season> {
     let row = detail_rows(package)
         .find_map(|(key, row)| (key == id).then_some(row))
         .ok_or_else(|| RuleError::internal(format!("缺少共竞赛季内容 {id}")))?;
-    let mut data = record_value(package, row, 0);
+    let mut data = JsonFormat::Projection(&SeasonFields(package))
+        .record(row)
+        .or_internal("共竞赛季内容无法读取")?;
     for key in [
         "ConstData",
         "MapDataDict",
@@ -129,82 +129,16 @@ pub(super) fn load(package: &Package, id: &str) -> RuleResult<Season> {
     })
 }
 
-fn record_value(package: &Package, record: Record<'_>, depth: usize) -> Value {
-    if depth > 32 {
-        return Value::Null;
-    }
-    if record.class_name() == "clz_Torappu_ItemBundle" {
-        return json!(RewardBundle::from_record(package, record));
-    }
-    let class = some_or!(package.class(record.class_name()), return Value::Null);
-    Value::Object(
-        class
-            .fields
-            .iter()
-            .map(|field| {
-                (
-                    field.name.clone(),
-                    field_value(package, record, field, depth + 1),
-                )
-            })
-            .collect(),
-    )
-}
+struct SeasonFields<'a>(&'a Package);
 
-fn field_value(package: &Package, record: Record<'_>, field: &SchemaField, depth: usize) -> Value {
-    let name = field.name.as_str();
-    match field.kind {
-        Kind::Str => json!(record.str(name)),
-        Kind::Bool => json!(record.bool(name).unwrap_or(false)),
-        Kind::Int(_) => {
-            let value = record.i64(name).unwrap_or(0);
-            enum_name(package, record, name, value).map_or_else(|| json!(value), Value::from)
-        }
-        Kind::F32 => json!(record.f32(name).unwrap_or(0.0)),
-        Kind::Table => record
-            .table(name)
-            .map_or(Value::Null, |row| record_value(package, row, depth)),
-        Kind::VecTable
-            if field
-                .class
-                .as_deref()
-                .is_some_and(|name| name.starts_with("dict__")) =>
-        {
-            let mut entries = Map::new();
-            if let Some(list) = record.list(name) {
-                for row in list.records() {
-                    let Some(key) = row.str("Key") else { continue };
-                    let class = some_or!(package.class(row.class_name()), continue);
-                    let value = some_or!(class.field("Value"), continue);
-                    if depth <= 32 {
-                        entries.insert(key.to_owned(), field_value(package, row, value, depth + 1));
-                    }
-                }
-            }
-            Value::Object(entries)
-        }
-        Kind::VecTable | Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 | Kind::VecF64 => {
-            Value::Array(
-                record
-                    .list(name)
-                    .into_iter()
-                    .flat_map(|list| {
-                        (0..list.len()).filter_map(move |index| match field.kind {
-                            Kind::VecTable => list
-                                .table(index)
-                                .map(|row| record_value(package, row, depth)),
-                            Kind::VecStr => list.str(index).map(Value::from),
-                            Kind::VecBool => list.bool(index).map(Value::from),
-                            Kind::VecInt(_) => list.i64(index).map(Value::from),
-                            Kind::VecF32 => list.f32(index).map(Value::from),
-                            Kind::VecF64 => list.f64(index).map(Value::from),
-                            _ => None,
-                        })
-                    })
-                    .collect(),
-            )
-        }
-        Kind::F64 | Kind::Unknown => Value::Null,
+impl JsonProjection for SeasonFields<'_> {
+    fn record(&self, row: Record<'_>) -> Option<Value> {
+        (row.class_name() == "clz_Torappu_ItemBundle")
+            .then(|| json!(RewardBundle::from_record(self.0, row)))
+    }
+
+    fn integer(&self, row: Record<'_>, field: &str, value: i64) -> Value {
+        enum_name(self.0, row, field, value).map_or_else(|| Value::from(value), Value::from)
     }
 }
 

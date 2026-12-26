@@ -49,7 +49,7 @@ pub mod diy {
         }
         let limit = usize::try_from(level - 1).ok().and_then(|index| {
             package
-                .root_record(crate::room::BUILDING_TABLE, "clz_Torappu_BuildingData")?
+                .root(crate::room::BUILDING_TABLE)?
                 .table("DormData")?
                 .list("Phases")?
                 .table(index)?
@@ -73,10 +73,10 @@ pub mod diy {
 
 pub mod historical {
     use dtnext_data::Package;
-    use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+    use dtnext_rules_core::tables::BUILDING_TABLE;
 
     pub fn dorm_lock_active(package: &Package, now: i64) -> Option<bool> {
-        let time = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
+        let time = package.root(BUILDING_TABLE)?
             .table("StationManageConstData")?
             .i64("DormLockUpdateTime")
             .filter(|time| *time > 0)?;

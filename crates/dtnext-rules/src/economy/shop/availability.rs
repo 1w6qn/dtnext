@@ -114,7 +114,7 @@ impl super::ShopTables {
     /// Resolve archived non-inferable quotations against this package, not the identity of the release.
     pub fn load_restored_local_shelves(&mut self, package: &Package) -> RuleResult<()> {
         if package
-            .root_record(super::SHOP_TABLE, super::SHOP_CLIENT_CLASS)
+            .root(super::SHOP_TABLE)
             .is_none()
         {
             return Ok(());

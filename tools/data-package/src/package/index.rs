@@ -1,41 +1,14 @@
 mod containers {
     use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, string_bytes};
-    use dtnext_data::schema::{
-        game_data_consts_channel_layout, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
-    };
+    use dtnext_data::index::{encode_index, KeyKind, Pair};
+    use dtnext_data::schema::{is_key_value, parse_kind, FieldSpec as Field};
+    use dtnext_data::tables::root_class;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
     use anyhow::{Context, Result, ensure};
 
     use crate::tables::TableSchema;
-    use dtnext_data::schema::FieldSpec as Field;
-
-    impl TableSchema {
-        pub(super) fn resolve_game_data_consts_layout(&mut self, fbo: &[u8]) {
-            if self.root != GAME_DATA_CONSTS_CLASS {
-                return;
-            }
-            let Some(fields) = self.tables.get_mut(GAME_DATA_CONSTS_CLASS) else {
-                return;
-            };
-            let Some((slot, shift)) = game_data_consts_channel_layout(
-                fbo,
-                fields
-                    .iter()
-                    .map(|field| (field.name.as_str(), field.ty.as_str(), field.slot)),
-            ) else {
-                return;
-            };
-            for field in fields.iter_mut() {
-                if shift.as_ref().is_some_and(|tail| tail.contains(&field.slot)) {
-                    field.slot += 2;
-                }
-            }
-            fields.push(Field { name: "CommunicationChannelBusType".into(), ty: "string".into(), slot });
-            fields.sort_by_key(|field| field.slot);
-        }
-    }
 
     pub fn load_schemas(dir: &Path) -> Result<BTreeMap<String, TableSchema>> {
         let mut paths: Vec<PathBuf> = Vec::new();
@@ -59,6 +32,13 @@ mod containers {
                 std::fs::read(&path).with_context(|| format!("read schema {}", path.display()))?;
             let schema: TableSchema = dtnext_json::from_slice(&bytes)
                 .with_context(|| format!("parse schema {}", path.display()))?;
+            if let Some(expected) = root_class(name) {
+                ensure!(
+                    schema.root == expected,
+                    "schema {name} has root {}, expected {expected}",
+                    schema.root
+                );
+            }
             for (class, fields) in &schema.tables {
                 for field in fields {
                     field
@@ -111,43 +91,76 @@ mod containers {
         Some(String::from_utf8_lossy(string_bytes(buf, offset)?).into_owned())
     }
 
-    #[derive(Clone, Copy)]
-    #[repr(u8)]
-    pub enum KeyKind {
-        U32 = 0,
-        Utf8 = 1,
-    }
-
-    impl KeyKind {
-        pub fn name(self) -> &'static str {
-            match self {
-                Self::U32 => "u32",
-                Self::Utf8 => "utf8",
-            }
-        }
-    }
-
     pub struct Container {
         pub field: String,
         pub key_kind: KeyKind,
         pub value_type: String,
-        /// 值表或记录表相对 FBO 起点的绝对字节偏移。
-        pub record_offsets: Vec<u32>,
-        pub keys: Vec<Vec<u8>>,
+        pub entries: Vec<(Vec<u8>, u32)>,
     }
 
-    fn record_key_fields(fields: &[Field]) -> Vec<&Field> {
-        let mut candidates: Vec<&Field> = fields.iter().filter(|f| f.ty == "string").collect();
-        // 同优先级沿用 schema 声明顺序。
-        candidates.sort_by_key(|f| !f.name.to_ascii_lowercase().ends_with("id"));
-        candidates
+    enum IndexSource<'a> {
+        Record(Vec<&'a Field>),
+        Pair {
+            key_slot: usize,
+            key_kind: KeyKind,
+            indirect_value_slot: Option<usize>,
+        },
     }
 
-    fn key_from_record(buf: &[u8], record_pos: usize, candidates: &[&Field]) -> Option<String> {
-        candidates.iter().find_map(|field| {
-            let offset = field_pos(buf, record_pos, field.slot)?;
-            index_string(buf, offset).filter(|key| !key.is_empty())
-        })
+    impl<'a> IndexSource<'a> {
+        fn for_class(ty: &str, fields: &'a [Field]) -> Result<Option<Self>> {
+            if !is_key_value(ty) {
+                let mut candidates: Vec<_> = fields.iter().filter(|f| f.ty == "string").collect();
+                // 同优先级沿用 schema 声明顺序。
+                candidates.sort_by_key(|f| !f.name.to_ascii_lowercase().ends_with("id"));
+                return Ok(Some(Self::Record(candidates)));
+            }
+            Ok(Pair::from_fields(ty, fields)?.map(|pair| Self::Pair {
+                key_slot: pair.key_slot,
+                key_kind: pair.key_kind,
+                indirect_value_slot: (!parse_kind(&pair.value.ty).0.is_inline()).then_some(pair.value.slot),
+            }))
+        }
+
+        fn key_kind(&self) -> KeyKind {
+            match self {
+                Self::Record(_) => KeyKind::Utf8,
+                Self::Pair { key_kind, .. } => *key_kind,
+            }
+        }
+
+        fn entry(&self, buf: &[u8], pos: usize) -> Option<(String, usize)> {
+            match self {
+                Self::Record(candidates) => {
+                    let key = candidates.iter().find_map(|field| {
+                        let offset = field_pos(buf, pos, field.slot)?;
+                        index_string(buf, offset).filter(|key| !key.is_empty())
+                    })?;
+                    Some((key, pos))
+                }
+                Self::Pair {
+                    key_slot,
+                    key_kind,
+                    indirect_value_slot,
+                } => {
+                    let key_pos = field_pos(buf, pos, *key_slot);
+                    let key = match key_kind {
+                        KeyKind::Utf8 => index_string(buf, key_pos?)?,
+                        KeyKind::U32 => match key_pos {
+                            Some(offset) => read_int(buf, offset, 4)?,
+                            None => 0,
+                        }
+                        .to_string(),
+                    };
+                    // 内联零值可省略整个 Value 槽，索引统一指向键值对表。
+                    let target = match indirect_value_slot {
+                        Some(slot) => read_table(buf, field_pos(buf, pos, *slot)?)?,
+                        None => pos,
+                    };
+                    Some((key, target))
+                }
+            }
+        }
     }
 
     pub fn build_containers(fbo: &[u8], schema: &TableSchema) -> Result<Vec<Container>> {
@@ -162,14 +175,7 @@ mod containers {
             let Some(ty) = field.ty.strip_prefix("vec:") else {
                 continue;
             };
-            if schema.root == GAME_DATA_CONSTS_CLASS
-                && is_inline_damage_type_dictionary(&field.name, ty)
-            {
-                continue;
-            }
-            let is_dict = ty.starts_with("dict__") || ty.starts_with("kvp__");
-            let is_record_vec = ty.starts_with("clz_");
-            if !is_dict && !is_record_vec {
+            if !is_key_value(ty) && !ty.starts_with("clz_") {
                 continue;
             }
             let Some(field_off) = field_pos(fbo, root_pos, field.slot) else {
@@ -183,80 +189,36 @@ mod containers {
                 field.name
             );
 
-            let mut records = Vec::new();
             let fields = schema
                 .tables
                 .get(ty)
                 .with_context(|| format!("{} references missing schema class {ty}", field.name))?;
-            let (dict_fields, key_kind, candidates) = if is_dict {
-                let key = fields
-                    .iter()
-                    .find(|f| f.name == "Key")
-                    .with_context(|| format!("{ty} has no Key"))?;
-                let value = fields
-                    .iter()
-                    .find(|f| f.name == "Value")
-                    .with_context(|| format!("{ty} has no Value"))?;
-                let kind = match key.ty.as_str() {
-                    "string" => KeyKind::Utf8,
-                    "int" | "enum" => KeyKind::U32,
-                    _ => continue,
-                };
-                (Some((key, value)), kind, Vec::new())
-            } else {
-                (None, KeyKind::Utf8, record_key_fields(fields))
+            let Some(source) = IndexSource::for_class(ty, fields)? else {
+                continue;
             };
-
+            let mut entries = Vec::with_capacity(len);
             for i in 0..len {
                 let Some(elem_pos) = read_table(fbo, base + 4 * i) else {
                     continue;
                 };
-                if let Some((kf, vf)) = dict_fields {
-                    let Some(key_off) = field_pos(fbo, elem_pos, kf.slot) else {
-                        continue;
-                    };
-                    let Some(key) = (match key_kind {
-                        KeyKind::Utf8 => index_string(fbo, key_off),
-                        KeyKind::U32 => read_int(fbo, key_off, 4).map(|n| n.to_string()),
-                    }) else {
-                        continue;
-                    };
-                    let Some(value_off) = field_pos(fbo, elem_pos, vf.slot) else {
-                        continue;
-                    };
-                    let Some(record_pos) = read_table(fbo, value_off) else {
-                        continue;
-                    };
-                    records.push((key.into_bytes(), record_pos as u32));
-                } else {
-                    let Some(key) = key_from_record(fbo, elem_pos, &candidates) else {
-                        continue;
-                    };
-                    records.push((key.into_bytes(), elem_pos as u32));
+                if let Some((key, offset)) = source.entry(fbo, elem_pos) {
+                    let offset = u32::try_from(offset).context("DPI1 record offset exceeds u32")?;
+                    entries.push((key.into_bytes(), offset));
                 }
             }
-
-            records.sort_by(|(a, _), (b, _)| a.cmp(b));
-            let (keys, record_offsets) = records.into_iter().unzip();
-
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
             out.push(Container {
                 field: field.name.clone(),
-                key_kind,
+                key_kind: source.key_kind(),
                 value_type: ty.to_string(),
-                record_offsets,
-                keys,
+                entries,
             });
         }
         Ok(out)
     }
 
     pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<()> {
-        let bytes = dtnext_data::index::encode_index(
-            &container.keys,
-            &container.record_offsets,
-            container.key_kind as u8,
-            fbo_len as u64,
-        )?;
+        let bytes = encode_index(&container.entries, container.key_kind, fbo_len as u64)?;
         std::fs::write(out_path, bytes)?;
         Ok(())
     }
@@ -305,9 +267,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         };
         let fbo =
             fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
-        if name == "gamedata_const" {
-            schema.resolve_game_data_consts_layout(&fbo);
-        }
+        dtnext_data::schema::resolve_table_layout(name, &fbo, &mut schema.tables);
         let containers = match containers::build_containers(&fbo, schema) {
             Ok(c) => c,
             Err(err) => {
@@ -322,7 +282,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         drop(fbo);
         let mut indexes = Vec::with_capacity(containers.len());
         for container in containers {
-            if container.keys.is_empty() {
+            if container.entries.is_empty() {
                 continue;
             }
             let file = format!("index/{}.{}.idx", name, container.field);
@@ -338,7 +298,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
                 field: container.field,
                 key_kind: Some(container.key_kind.name().to_owned()),
                 value_type: container.value_type,
-                count: Some(container.keys.len()),
+                count: Some(container.entries.len()),
                 file,
                 extra,
             });

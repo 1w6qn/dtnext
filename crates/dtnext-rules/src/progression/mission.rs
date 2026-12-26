@@ -17,7 +17,7 @@ pub use super::mission_progress::{
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::mission::{
-    ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
+    ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE, SPECIAL_OPERATOR_MISSION_TYPE,
     activity_group, activity_mission, activity_missions, advance_collection_branch,
     battle_stat_count, binary_progress, claimable_progress, complete_rewardless_activity_group,
     conditions_met, group_unlocked, int_or, mission_node, param_at, saved_value, state_of,

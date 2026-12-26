@@ -20,7 +20,6 @@ use std::sync::Arc;
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
 
-const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";
 const TOWERS: &str = "Towers";
 const LEVELS: &str = "Levels";
 const MAIN_CARDS: &str = "MainCards";
@@ -123,7 +122,7 @@ pub struct TowerSweepOutcome {
 struct DetailConst<'a>(Option<Record<'a>>);
 
 fn detail_const(package: Option<&Package>) -> DetailConst<'_> {
-    DetailConst(package.and_then(|pkg| pkg.root_record(TOWER_TABLE, TOWER_CLASS))
+    DetailConst(package.and_then(|pkg| pkg.root(TOWER_TABLE))
         .and_then(|root| root.table("DetailConst")))
 }
 

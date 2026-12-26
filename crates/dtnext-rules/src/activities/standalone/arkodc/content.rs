@@ -29,7 +29,7 @@ impl Activity {
         }
 
         let activities = package
-            .root_record(ACTIVITY_TABLE, "clz_Torappu_ActivityTable")?
+            .root(ACTIVITY_TABLE)?
             .table("Activity")?
             .list("TypeAct53SideData")?;
         let detail = activities.records()

@@ -430,10 +430,7 @@ pub fn reward_kind(package: &dtnext_data::Package, id: &str) -> Option<String> {
             .map(str::to_owned)
         })
         .or_else(|| {
-            let root = package.root_record(
-                "building_data",
-                dtnext_rules_core::tables::BUILDING_ROOT_CLASS,
-            )?;
+            let root = package.root("building_data")?;
             root.table("CustomData")?
                 .dict_record("Furnitures", id)
                 .map(|_| "FURN".to_owned())

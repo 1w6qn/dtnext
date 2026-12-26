@@ -85,10 +85,8 @@ struct ShopLevel {
 /// Only accept an exact ID and the required shape from the selected package;
 /// current activities with similar names and standalone extracts are not inputs.
 pub(super) fn native_activity(package: &Package, id: &str, required: &str) -> Option<Value> {
-    let details = package.root_record(ACTIVITY_TABLE, dtnext_rules_core::tables::ACTIVITY_CLASS)?
-        .table("Activity")?;
-    let class = package.class(details.class_name())?;
-    let mut matches = class.fields.iter().filter_map(|field| {
+    let details = package.root(ACTIVITY_TABLE)?.table("Activity")?;
+    let mut matches = details.class().fields.iter().filter_map(|field| {
         let row = details.dict_record(&field.name, id)?;
         row.has(required).then_some(row)
     });

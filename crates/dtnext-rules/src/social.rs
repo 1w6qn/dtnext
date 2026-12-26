@@ -1,7 +1,6 @@
 //! dtnext-social 持有跨账号关系，玩家分片维护本账号的提醒。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_data::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,17 +12,11 @@ pub struct FriendRules {
 }
 
 pub fn friend_rules(package: Option<&Package>) -> FriendRules {
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-    let Some(package) = package else { return FriendRules::default() };
-    let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS);
-    let class = package.schema.class(GAME_DATA_CLASS);
-    let nonnegative = |name: &str| {
-        let root = root?;
-        if !matches!(class?.field(name)?.kind, Kind::Int(_)) { return None }
-        // FlatBuffers 省略默认值 0；缺表、缺字段和非法值不是 0。
-        if !root.has(name) { return Some(0) }
-        root.i64(name).filter(|n| *n >= 0)
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
+    let Some(root) = package.and_then(|pkg| pkg.root(GAME_DATA_TABLE)) else {
+        return FriendRules::default();
     };
+    let nonnegative = |name: &str| root.native_i64(name).filter(|n| *n >= 0);
     FriendRules {
         daily_add_uids: nonnegative("FriendAddUidLimit").and_then(|n| usize::try_from(n).ok()),
         same_friend_cooldown_secs: nonnegative("RequestSameFriendCd"),
@@ -33,24 +26,15 @@ pub fn friend_rules(package: Option<&Package>) -> FriendRules {
 
 /// Stable roster period in the content table's local-day schedule.
 pub fn quest_assist_epoch(package: &Package, now: i64) -> Option<i64> {
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::reset::GAME_RESET_UTC_OFFSET_SECONDS;
-    const SLOT_CLASS: &str = "clz_Torappu_GameDataConsts_CharAssistRefreshTimeState";
-    let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    let root = package.root(GAME_DATA_TABLE)?;
     let schedule = root.list("CharAssistRefreshTime")?;
-    let row_schema = package.schema.class(SLOT_CLASS)?;
-    if schedule.is_empty()
-        || !matches!(row_schema.field("Hour")?.kind, Kind::Int(_))
-        || !matches!(row_schema.field("Minute")?.kind, Kind::Int(_))
-    {
-        return None;
-    }
+    if schedule.is_empty() { return None; }
     let mut slots = Vec::with_capacity(schedule.len());
     for row in schedule.records() {
-        // FlatBuffers omit the zero-valued minute, but a malformed value is
-        // not a midnight/default refresh.
-        let hour = if row.has("Hour") { row.i64("Hour")? } else { 0 };
-        let minute = if row.has("Minute") { row.i64("Minute")? } else { 0 };
+        let hour = row.native_i64("Hour")?;
+        let minute = row.native_i64("Minute")?;
         if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
             return None;
         }
@@ -146,7 +130,7 @@ impl QuestAssistPlan {
         self, state: &mut PlayerState, pkg: Option<&Package>, now: i64,
         profession: &str, profiles: Vec<Value>, local: Vec<Value>,
     ) -> RuleResult<Option<(i64, Vec<Value>, Vec<Value>)>> {
-        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+        use dtnext_rules_core::character::GAME_DATA_TABLE;
         if self != quest_assist_plan(state, pkg, now, self.ask, self.squad.as_deref())? {
             return Ok(None);
         }
@@ -154,7 +138,7 @@ impl QuestAssistPlan {
         let mut stars = Vec::new();
         if !profiles.is_empty() {
             let pkg = pkg.or_internal("助战内容包未加载")?;
-            let limit = pkg.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+            let limit = pkg.root(GAME_DATA_TABLE)
                 .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
                 .and_then(|v| usize::try_from(v).ok()).or_internal("缺少有效助战展示上限")?;
             let mut used = BTreeSet::new();
@@ -212,14 +196,14 @@ pub const LOCAL_QUEST_ASSIST_PREFIX: &str = "dtnext-quest-assist:";
 
 pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssistCatalog {
     use dtnext_rules_core::character::{
-        CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE,
+        CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE,
         char_profession, initial_template_profile,
     };
     use dtnext_rules_core::tables::RARITY_ENUM;
     use serde_json::{Map, json};
 
     let Some(package) = package else { return LocalQuestAssistCatalog::default(); };
-    let display_limit = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+    let display_limit = package.root(GAME_DATA_TABLE)
         .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
         .and_then(|limit| usize::try_from(limit).ok())
         .unwrap_or(0);

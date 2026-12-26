@@ -1,3 +1,4 @@
+pub use dtnext_data::tables::MISSION_TABLE;
 use crate::activity::{stage_cleared, window::ActivityWindow};
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::prelude::*;
@@ -142,8 +143,7 @@ pub struct MissionOutcome {
 }
 
 pub const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
-pub const MISSION_TABLE: &str = "mission_table";
-pub use crate::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+pub use crate::tables::ACTIVITY_TABLE;
 const ACTIVITY_MISSION_FIELD: &str = "MissionData";
 pub const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const MISSION_TYPE_ENUM: &str = dtnext_data::enums::MISSION_TYPE;
@@ -505,16 +505,16 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
     pkg.cached_projection(|| {
         let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
-        for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
-            let meta = some_or!(meta_of(pkg, &mission_id), continue);
+        for (mission_id, row) in pkg.records(MISSION_TABLE, "Missions") {
+            let meta = meta_from_record(pkg, mission_id, &row, None);
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
                 groups
                     .entry(meta.mission_group.clone())
                     .or_default()
                     .ids
-                    .push(mission_id.clone());
+                    .push(mission_id.to_owned());
             }
-            definitions.insert(mission_id, Arc::new(meta));
+            definitions.insert(mission_id.to_owned(), Arc::new(meta));
         }
         for (group, SubGroup { ids, gated_head }) in &mut groups {
             ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
@@ -708,7 +708,7 @@ fn mission_window<'a>(
 }
 
 fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
+    pkg.root(ACTIVITY_TABLE)?
         .list(ACTIVITY_MISSION_FIELD)
 }
 
@@ -752,7 +752,7 @@ pub fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<Mission
 }
 
 pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+    let root = pkg.root(ACTIVITY_TABLE)?;
     let group = root.list("MissionGroup")?.find_by_str("Id", group_id)?;
     Some(GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE))
 }

@@ -38,7 +38,7 @@ pub mod main_buff {
     }
 
     fn content(package: &Package) -> Option<Record<'_>> {
-        package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.table("Activity")?
+        package.root(ACTIVITY_TABLE)?.table("Activity")?
             .dict_record("MainlineBuffData", ID)
     }
 

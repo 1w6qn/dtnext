@@ -8,7 +8,7 @@ pub use dtnext_data::shop_schedule::ShopListKind;
 use dtnext_data::shop_schedule::{ListWindowPolicy, ShopSchedule};
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
+use dtnext_rules_core::tables::SHOP_CLIENT_TABLE as SHOP_TABLE;
 
 pub(crate) mod availability;
 mod catalog;
@@ -725,7 +725,7 @@ fn gp_window_open(value: &Value, now: i64) -> bool {
 
 pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     let package = package?;
-    let root = package.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
+    let root = package.root(SHOP_TABLE)?;
     let id = root.str("ShopMonthlySubGoodId")?;
     if id.is_empty() {
         return None;

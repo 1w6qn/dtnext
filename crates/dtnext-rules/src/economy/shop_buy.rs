@@ -10,7 +10,7 @@ use dtnext_rules_core::item::{is_consumable_type, Resource};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{
-    GACHA_CLASS, GACHA_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ITEM_TABLE,
+    GACHA_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ITEM_TABLE,
 };
 
 mod collectibles;

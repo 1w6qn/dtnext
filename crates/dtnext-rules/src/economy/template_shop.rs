@@ -22,7 +22,7 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{matching_replication_items, replication_entries};
 use dtnext_rules_core::tables::{
-    ACTIVITY_CLASS, ACTIVITY_TABLE, DISPLAY_META_CLASS, DISPLAY_META_TABLE,
+    ACTIVITY_TABLE, DISPLAY_META_TABLE,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -86,7 +86,7 @@ impl TemplateShopTables {
                 let Some([window]) = index.windows.get(shop_id).map(Vec::as_slice) else {
                     continue;
                 };
-                if !dtnext_data::record::strings(package.record_string_list(
+                if !dtnext_data::record::strings(package.list(
                     ACTIVITY_TABLE,
                     "ActivityItems",
                     &window.activity_id,
@@ -142,7 +142,7 @@ impl TemplateShopTables {
             return None;
         }
         let token = crate::act9d0::token(package, edition)?;
-        let items = package.record_string_list(ACTIVITY_TABLE, "ActivityItems", edition)?;
+        let items = package.list(ACTIVITY_TABLE, "ActivityItems", edition)?;
         (items.len() == 1
             && items.str(0) == Some(token)
             && shop["price"]["id"].as_str() == Some(token)
@@ -179,7 +179,7 @@ impl TemplateShopTables {
         let index = shop_windows(Some(package))?;
         let window = index.unique_open(shop_id, now)?;
         let items =
-            package.record_string_list(ACTIVITY_TABLE, "ActivityItems", &window.activity_id)?;
+            package.list(ACTIVITY_TABLE, "ActivityItems", &window.activity_id)?;
         if items.len() != 1 {
             return None;
         }
@@ -482,7 +482,7 @@ struct ShopWindow {
 
 fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     let package = package?;
-    let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+    let root = package.root(ACTIVITY_TABLE)?;
     let list = root.list("BasicInfo")?;
     Some(package.cached_projection(|| {
         let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
@@ -700,14 +700,14 @@ fn local_act9d0_good_supported(
                     if shop["dtnextAct9d0DirectFurniture"].as_bool() == Some(true) {
                         // First-run catalogs grant the real furniture. Never use this opt-in
                         // for an edition with its own duplicate-conversion definition.
-                        use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+                        use dtnext_rules_core::tables::BUILDING_TABLE;
                         return package
                             .record("replicate_table", "Replications", edition)
                             .is_none()
                             && reward["count"].as_i64() == Some(1)
                             && good["availCount"].as_i64() == Some(1)
                             && package
-                                .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
+                                .root(BUILDING_TABLE)
                                 .and_then(|root| root.table("CustomData"))
                                 .and_then(|custom| custom.list("Furnitures"))
                                 .and_then(|rows| rows.find_by_str("Key", id))
@@ -827,7 +827,7 @@ pub(crate) fn grant_template_rewards(
             }
         } else if reward.item_type == "NAME_CARD_SKIN" {
             let valid = package
-                .and_then(|pkg| pkg.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS))
+                .and_then(|pkg| pkg.root(DISPLAY_META_TABLE))
                 .and_then(|root| root.table("NameCardV2Data"))
                 .is_some_and(|data| {
                     data.records("SkinData").any(|row| {

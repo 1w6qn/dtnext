@@ -73,7 +73,7 @@ impl ShardWorker {
             let project_friend_assist = if matches!(kind, AccountSync::Status) {
                 dtnext_rules::initialize_friend_assist_slots(state, package)?;
                 let contract = package
-                    .and_then(|p| p.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+                    .and_then(|p| p.root("gamedata_const"))
                     .and_then(|row| row.list("FriendAssistRarityLimit"))
                     .filter(|list| (0..list.len()).all(|i| list.i64(i).is_some()))
                     .map_or(0, |list| list.len());

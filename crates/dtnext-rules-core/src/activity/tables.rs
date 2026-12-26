@@ -1,4 +1,4 @@
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
+use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_data::record::key_values;
 use dtnext_data::{List, Package, Record};
 
@@ -10,7 +10,7 @@ pub fn verified_basic<'a>(package: &'a Package, id: &str, kind: &str) -> Option<
 
 pub fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
     package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
+        .root(ACTIVITY_TABLE)?
         .table("Activity")?
         .list(field)
 }

@@ -11,7 +11,7 @@ pub(in crate::rlv2) mod bands {
         RelicBuff, add_property_i64, pick_n, recruit,
         rng_below, seed,
     };
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
     use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
     use dtnext_rules_core::random::SeededRng;
@@ -197,7 +197,7 @@ pub(in crate::rlv2) mod bands {
                 return;
             };
             let max_levels = pkg
-                .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+                .root(GAME_DATA_TABLE)
                 .and_then(|record| record.int_lists("MaxLevel"))
                 .unwrap_or_default();
             let baseline = recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);

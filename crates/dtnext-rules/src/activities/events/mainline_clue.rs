@@ -8,7 +8,7 @@ use dtnext_rules_core::medal::stat_number;
 use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
-pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};
+pub use dtnext_rules_core::tables::ACTIVITY_TABLE;
 pub const ANNIV7TH_FIELD: &str = "Anniv7thData";
 
 const TERMINAL_UNLOCK: &[&str] = &["mainline", "clue", "unlock"];
@@ -19,7 +19,7 @@ const AFFECTED_ENEMIES_DEFEATED: &[&str] = &["mainlineClue", "affectedEnemiesDef
 
 fn config(package: &Package) -> Option<Record<'_>> {
     package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_ROOT_CLASS)?
+        .root(ACTIVITY_TABLE)?
         .table(ANNIV7TH_FIELD)
 }
 

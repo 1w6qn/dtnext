@@ -8,16 +8,14 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::stage::{
     prerequisites, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
-use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn detail(package: &Package) -> Option<Record<'_>> {
-    let activity = package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
-        .table("Activity")?;
+    let activity = package.root(ACTIVITY_TABLE)?.table("Activity")?;
     // 初代 schema 中该容器曾以 enum 名导出，用记录类型定位同一个原生字段。
-    let field = package
-        .class(activity.class_name())?
+    let field = activity
+        .class()
         .fields
         .iter()
         .find(|field| field.ty == "vec:dict__string__clz_Torappu_ActVecBreakData")?;

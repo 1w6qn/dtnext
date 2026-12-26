@@ -1,9 +1,8 @@
+pub use dtnext_data::tables::CAMPAIGN_TABLE;
 use crate::prelude::*;
 
-pub const CAMPAIGN_TABLE: &str = "campaign_table";
-
 pub fn campaign_root(package: &Package) -> Option<Record<'_>> {
-    package.root_record(CAMPAIGN_TABLE, "clz_Torappu_CampaignTable")
+    package.root(CAMPAIGN_TABLE)
 }
 
 pub fn in_period(entry: Record<'_>, now: i64) -> bool {

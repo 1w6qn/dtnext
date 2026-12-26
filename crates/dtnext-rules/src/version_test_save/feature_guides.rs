@@ -164,7 +164,7 @@ impl Capabilities {
 fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     let released = |value: Option<i64>| value.is_some_and(|start| start > 0 && start <= now);
-    let rogue_unlocked = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+    let rogue_unlocked = package.root(RLV2_TABLE)
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"))
         .is_some_and(|stage| stage_cleared(state, stage));
     if rogue_unlocked {
@@ -181,7 +181,7 @@ fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) 
                 format!("{topic}_ro_entry"));
         }
     }
-    if let Some(root) = package.root_record(SANDBOX_TABLE, "clz_Torappu_SandboxPermTable") {
+    if let Some(root) = package.root(SANDBOX_TABLE) {
         for topic in package.keys(SANDBOX_TABLE, "BasicInfo").unwrap_or_default() {
             let Some(number) = topic.strip_prefix("sandbox_").filter(|n| {
                 !n.is_empty() && !n.starts_with('0') && n.bytes().all(|byte| byte.is_ascii_digit())

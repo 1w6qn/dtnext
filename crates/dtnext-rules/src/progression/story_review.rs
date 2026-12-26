@@ -1,5 +1,6 @@
 // 回顾组与 status.flags 可能是 Raw 叶子，须整体读写。
 
+pub use dtnext_data::tables::{STORY_REVIEW_TABLE, STORY_TABLE};
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPeriod};
@@ -8,11 +9,9 @@ use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_rewards;
 use crate::retro::{RestoreRewardOutcome, grant_restore_reward, restore_already_owned};
 
-pub const STORY_REVIEW_TABLE: &str = "story_review_table";
 pub const REVIEWS_CONTAINER: &str = "StoryReviews";
-pub const STORY_TABLE: &str = "story_table";
 pub const STORIES_CONTAINER: &str = "Stories";
-pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
+pub use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
 pub const MINI_ACT_TRIAL_DATA: &str = "MiniActTrialData";
 pub const MINI_ACT_TRIAL_MAP: &str = "MiniActTrialDataMap";
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
@@ -542,7 +541,7 @@ pub fn group_key_of(story_id: &str, groups: &Map<String, Value>) -> String {
 }
 
 fn trial_group<'a>(package: &'a Package, group_id: &str) -> Option<Record<'a>> {
-    package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)?
+    package.root(STORY_REVIEW_META_TABLE)?
         .table(MINI_ACT_TRIAL_DATA)?.dict_record(MINI_ACT_TRIAL_MAP, group_id)
 }
 

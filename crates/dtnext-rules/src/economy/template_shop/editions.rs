@@ -354,7 +354,7 @@ pub(crate) mod act38side {
 pub(super) mod mainss {
     use crate::grant::grant_activity_rewards;
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
+    use dtnext_rules_core::tables::{DISPLAY_META_TABLE, ITEM_TABLE};
 
     pub(in super::super) const EP15_SHOP: &str = "shop_act2mainss";
     const EP15: &str = "act2mainss";
@@ -417,7 +417,7 @@ pub(super) mod mainss {
             let rewards = match (reward.item_type.as_str(), reward.id.as_str()) {
                 ("HOME_THEME", "tm_mainline_1") if self.activity == EP15 && reward.count == 1 => {
                     let themes = package
-                        .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
+                        .root(DISPLAY_META_TABLE)
                         .and_then(|root| root.table("HomeBackgroundData"))
                         .and_then(|root| root.list("ThemeList"));
                     if !themes.is_some_and(|themes| {

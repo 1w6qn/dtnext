@@ -3,14 +3,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_config::{AssetPlatform, Config};
-use dtnext_data::{Kind, Package, Record};
+use dtnext_data::{tables::ACTIVITY_TABLE as TABLE, Package, Record};
 use dtnext_store::{ConfigStore, ConfigWrite};
 use std::sync::Arc;
 
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:18444";
 const CLOCK_KEY: &str = "history/frozen_time";
 const SEED_KEY: &str = "history/roster_seed";
-const TABLE: &str = "activity_table";
 const ROWS: &str = "BasicInfo";
 
 pub(crate) struct AssetPin {
@@ -59,11 +58,7 @@ impl<'a> Activity<'a> {
         Some(Self {
             id: row.str("Id")?,
             name: row.str("Name").unwrap_or_default(),
-            // 只有 schema 声明了该布尔字段，FlatBuffers 省略的值才能按默认 false 读取。
-            is_replicate: package.class(row.class_name())
-                .and_then(|class| class.field("IsReplicate"))
-                .filter(|field| field.kind == Kind::Bool)
-                .map(|_| row.bool("IsReplicate").unwrap_or(false)),
+            is_replicate: row.native_bool("IsReplicate"),
             kind: row
                 .i64("Type")
                 .and_then(|kind| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, kind))
@@ -90,12 +85,10 @@ impl<'a> Activity<'a> {
 
 /// 只读取选中内容包。列表代表有时间表，不表示每个活动的玩法都已实现。
 pub(crate) fn list(package: &Package, today: i64, json: bool) -> Result<()> {
-    let keys = package
-        .keys(TABLE, ROWS)
-        .context("内容包缺少 activity_table.BasicInfo 索引")?;
-    let mut rows: Vec<_> = keys
-        .iter()
-        .filter_map(|id| Activity::from_row(package, package.record(TABLE, ROWS, id)?))
+    let mut rows: Vec<_> = package
+        .record_entries(TABLE, ROWS)
+        .context("内容包缺少 activity_table.BasicInfo 索引")?
+        .filter_map(|(_, row)| Activity::from_row(package, row?))
         .filter(|row| row.end < today)
         .collect();
     rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(b.id)));

@@ -2,7 +2,7 @@ mod production;
 use production::{elapsed, hire};
 
 use std::collections::{HashMap, HashSet};
-use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 
@@ -36,7 +36,7 @@ pub struct BuildingConstants {
 }
 
 pub fn load_building_constants(package: &Package) -> Option<BuildingConstants> {
-    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let root = package.root(BUILDING_TABLE)?;
     Some(BuildingConstants {
         labor_recover_time: root.i64("LaborRecoverTime").filter(|value| *value > 0)?,
         basic_favor_per_day: root.i64("BasicFavorPerDay").filter(|value| *value >= 0)?,

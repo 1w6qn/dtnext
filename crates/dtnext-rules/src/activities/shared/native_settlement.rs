@@ -33,7 +33,7 @@ fn edition_alias<'a>(pkg: &'a Package, edition: &str, shown: &'a str) -> &'a str
     // The shared stage may display the latest rerun item. A replacement is
     // legal only if a unique same-family item is present in ActivityItems.
     let family = |id: &'a str| id.strip_suffix("_rep_1").unwrap_or(id);
-    let Some(items) = pkg.record_string_list(ACTIVITY_TABLE, "ActivityItems", edition) else { return shown };
+    let Some(items) = pkg.list(ACTIVITY_TABLE, "ActivityItems", edition) else { return shown };
     let mut matches = (0..items.len()).filter_map(|i| items.str(i))
         .filter(|id| family(id) == family(shown));
     match (matches.next(), matches.next()) {

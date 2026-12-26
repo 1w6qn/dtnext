@@ -3,7 +3,6 @@
 use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
@@ -54,7 +53,7 @@ fn receive_bonuses(root: Record<'_>) -> Option<BTreeMap<i64, i64>> {
 }
 
 pub fn load_clue_constants(package: &Package) -> RuleResult<ClueConstants> {
-    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
+    let root = package.root(CLUE_TABLE)
         .or_internal("内容包缺少线索配置")?;
     let nonnegative = |field, min| root.i64(field).filter(|&n| n >= min)
         .ok_or_else(|| RuleError::internal(format!("内容包线索参数缺失或无效：{field}")));
@@ -532,7 +531,7 @@ fn phase_efficiency(level: i64) -> f64 {
 
 fn gathering_speed(package: &Package, level: i64) -> Option<i64> {
     let index = usize::try_from(level.checked_sub(1)?).ok()?;
-    package.root_record(crate::construction::BUILDING_TABLE, crate::manufacture::BUILDING_DATA_CLASS)?
+    package.root(crate::construction::BUILDING_TABLE)?
         .table("MeetingData")?.list("Phases")?.table(index)?
         .i64("GatheringSpeed").filter(|value| *value > 0)
 }
@@ -547,7 +546,7 @@ fn solo_clue_rule<'a>(package: &'a Package, buff: &ActiveBuff) -> Option<(&'a st
         return None;
     }
     let threshold = points.parse::<i64>().ok()?.checked_mul(MOOD_AP_PER_POINT)?;
-    let clues = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?;
+    let clues = package.root(CLUE_TABLE)?;
     let mut matches = clues.records("Clues").filter(|row| row.str("ClueName") == Some(name));
     let faction = matches.next()?.nonempty_str("ClueType")?;
     (threshold > 0 && matches.all(|row| row.str("ClueType") == Some(faction)))

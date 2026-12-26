@@ -1,7 +1,7 @@
 //! 回收站按已完成房间的业务时间累计。线格式见 2.7.91 PlayerBuildingRecycle。
 
 use crate::building_timeline::ActivationFlag;
-use dtnext_rules_core::tables::{BUILDING_TABLE as TABLE, BUILDING_ROOT_CLASS as BEAN};
+use dtnext_rules_core::tables::BUILDING_TABLE as TABLE;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::building_skills::ActiveBuff;
 use dtnext_rules_core::prelude::*;
@@ -35,7 +35,7 @@ fn room_path<'a>(slot: &'a str, field: &'a str) -> [&'a str; 5] {
 }
 
 fn config(package: &Package) -> Option<Record<'_>> {
-    package.root_record(TABLE, BEAN)?.table("RecycleRoomConsts")
+    package.root(TABLE)?.table("RecycleRoomConsts")
 }
 
 fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase> {
@@ -49,7 +49,7 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase
         return None;
     }
     let level = state.get_i64(&[base[0], base[1], base[2], "level"])?;
-    let root = package.root_record(TABLE, BEAN)?;
+    let root = package.root(TABLE)?;
     let data = root.table("RecycleData")?;
     let info = data
         .list("Phases")?

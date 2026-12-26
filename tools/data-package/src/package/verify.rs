@@ -5,9 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use dtnext_data::{
-    Kind, Package, Schema,
+    FieldType, Kind, Package, Schema,
     manifest::{PackageManifest, PackageTable},
     resources::{self, OpenedRelease, sha256},
 };
@@ -369,11 +369,11 @@ fn inspect_tables(
                     true,
                 );
             }
-            inspect_indexes(root, table, bytes.len(), out);
+            inspect_indexes(root, table, Some(bytes.len()), out);
         } else {
             // 分开报告同一张表下丢失的索引，避免修完一个文件才看到下一个。
             payloads_complete = false;
-            inspect_indexes(root, table, 0, out);
+            inspect_indexes(root, table, None, out);
         }
         out.data["tables"]
             .as_array_mut()
@@ -387,7 +387,7 @@ fn inspect_tables(
     ))
 }
 
-fn inspect_indexes(root: &Path, table: &PackageTable, size: usize, out: &mut Report) {
+fn inspect_indexes(root: &Path, table: &PackageTable, size: Option<usize>, out: &mut Report) {
     let mut used = BTreeSet::new();
     for idx in table.indexes.iter().flatten() {
         let subject = format!("{}/{}", table.name, idx.field);
@@ -402,32 +402,11 @@ fn inspect_indexes(root: &Path, table: &PackageTable, size: usize, out: &mut Rep
             );
         }
         if let Some(raw) = out.read(root, &idx.file, &subject) {
-            let verified =
-                dtnext_data::index::validate_index_for_table(&raw, (size != 0).then_some(size));
-            let kind = match idx.key_kind.as_deref() {
-                None => None,
-                Some("u32") => Some(0),
-                Some("utf8") => Some(1),
-                Some(_) => Some(u8::MAX),
-            };
-            let error = match verified {
-                Ok((count, actual))
-                    if kind.is_some_and(|v| v != actual)
-                        || idx.count.is_some_and(|v| v != count) =>
-                {
-                    Some(format!(
-                        "登记 count/key_kind {:?}/{:?} 与实际 {count}/{actual} 不符",
-                        idx.count, idx.key_kind
-                    ))
-                }
-                Ok(_) => None,
-                Err(e) => Some(format!("{e:#}")),
-            };
-            if let Some(detail) = error {
+            if let Err(error) = dtnext_data::index::validate_index_for_table(&raw, size, idx) {
                 out.issue(
                     "invalidIndex",
                     &subject,
-                    &format!("{}: {detail}", idx.file),
+                    &format!("{}: {error:#}", idx.file),
                     "使用本包的正确 schema 重新生成索引；勿覆盖有效发布",
                     true,
                 );
@@ -697,26 +676,23 @@ impl Probe {
             );
             return Ok(());
         }
-        ensure!(t.fbo().is_some(), "目标表不是 FBO");
+        let buf = t.fbo().context("目标表不是 FBO")?;
         let field = self.field.as_deref().context("未选择字段")?;
         let row = if let (Some(container), Some(key)) = (&self.container, &self.key) {
-            let def = t.containers.get(container).context("未登记索引容器")?;
-            let class = def.class.as_deref().context("索引没有记录类")?;
+            let def = t.container(container).context("未登记索引容器")?;
+            let class = def.record_class().context("索引容器不是单记录形态")?;
             ensure!(pkg.class(class).is_some(), "schema 缺少索引类 {class}");
-            if def.value_type.contains("__list_") {
-                bail!("索引容器不是单记录形态：{}", def.value_type);
-            }
             pkg.record(&self.table, container, key)
                 .context("索引键不存在或记录无法解码")?
         } else {
             let class = self.class.as_deref().context("未选择根类")?;
-            ensure!(pkg.class(class).is_some(), "schema 缺少根类 {class}");
-            pkg.root_record(&self.table, class)
-                .context("根记录无法解码")?
+            if let Some(expected) = dtnext_data::tables::root_class(&self.table) {
+                ensure!(class == expected, "表根类型应为 {expected}，实际选择 {class}");
+            }
+            let class = pkg.class(class).with_context(|| format!("schema 缺少根类 {class}"))?;
+            dtnext_data::Record::root(buf, class, &pkg.schema).context("根记录无法解码")?
         };
-        let def = pkg
-            .class(row.class_name())
-            .and_then(|class| class.field(field))
+        let def = row.class().field(field)
             .with_context(|| format!("{} 缺少 schema 字段 {field}", row.class_name()))?;
         ensure!(
             self.schema_type.as_ref().is_none_or(|ty| *ty == def.ty)
@@ -726,22 +702,12 @@ impl Probe {
             def.slot
         );
         let compatible = match self.kind.as_str() {
-            "string" => def.kind == Kind::Str,
-            "integer" => matches!(def.kind, Kind::Int(_)),
-            "number" => matches!(def.kind, Kind::Int(_) | Kind::F32 | Kind::F64),
-            "boolean" => def.kind == Kind::Bool,
-            "object" => def.kind == Kind::Table,
-            "array" => {
-                matches!(
-                    def.kind,
-                    Kind::VecStr
-                        | Kind::VecF32
-                        | Kind::VecF64
-                        | Kind::VecBool
-                        | Kind::VecInt(_)
-                        | Kind::VecTable
-                ) || def.ty.starts_with("vec:list_")
-            }
+            "string" => def.kind == FieldType::Scalar(Kind::Str),
+            "integer" => def.kind.is_integer(),
+            "number" => matches!(def.kind, FieldType::Scalar(Kind::Int(_) | Kind::F32 | Kind::F64)),
+            "boolean" => def.kind == FieldType::Scalar(Kind::Bool),
+            "object" => def.kind == FieldType::Scalar(Kind::Table),
+            "array" => def.kind.is_list(),
             _ => false,
         };
         ensure!(
@@ -752,13 +718,15 @@ impl Probe {
             def.slot
         );
         let readable = match def.kind {
-            Kind::Str => row.str(field).is_some(),
-            Kind::Int(_) => row.i64(field).is_some(),
-            Kind::F32 => row.f32(field).is_some(),
-            Kind::F64 => row.f64(field).is_some(),
-            Kind::Bool => row.bool(field).is_some(),
-            Kind::Table => row.table(field).is_some(),
-            _ => row.list(field).is_some() || row.int_lists(field).is_some(),
+            FieldType::Scalar(Kind::Str) => row.str(field).is_some(),
+            FieldType::Scalar(Kind::Int(_)) => row.i64(field).is_some(),
+            FieldType::Scalar(Kind::F32) => row.f32(field).is_some(),
+            FieldType::Scalar(Kind::F64) => row.f64(field).is_some(),
+            FieldType::Scalar(Kind::Bool) => row.bool(field).is_some(),
+            FieldType::Scalar(Kind::Table) => row.table(field).is_some(),
+            FieldType::Scalar(Kind::Unknown) => false,
+            FieldType::List(_) => row.list(field).is_some(),
+            FieldType::NestedList(_) => row.nested_lists(field).is_some(),
         };
         ensure!(
             readable,

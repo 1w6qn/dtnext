@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -414,7 +413,7 @@ fn clean_room_plan(
     existing: &Slots,
 ) -> Result<(BuildCost, i64, Option<&'static str>), CleanRoomReject> {
     use CleanRoomReject::*;
-    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS).ok_or(MissingLayoutData)?;
+    let root = package.root(BUILDING_TABLE).ok_or(MissingLayoutData)?;
     let layout = package
         .record(BUILDING_TABLE, "Layouts", &layout_id(state, package).ok_or(MissingLayoutData)?)
         .ok_or(MissingLayoutData)?;
@@ -579,7 +578,7 @@ fn write_cleared_slot(
 }
 
 pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return Ok(()));
+    let root = some_or!(package.root(BUILDING_TABLE), return Ok(()));
     let control = some_or!(root.str("ControlSlotId"), return Ok(()));
     let layout = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
     let Some(slots) = package.record(BUILDING_TABLE, "Layouts", &layout)
@@ -617,7 +616,7 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
 }
 
 pub(crate) fn build_new_maxed_base(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let root = some_or!(package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS), return Ok(()));
+    let root = some_or!(package.root(BUILDING_TABLE), return Ok(()));
     let meeting = root.str("MeetingSlotId").or_internal("满配基建缺少会客室布局锚点")?;
     let plan = plan_maxed_base_layout(state, package, meeting)?;
 

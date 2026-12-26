@@ -106,10 +106,10 @@ pub mod credit_shop {
 
     /// 同一内容包声明的跨日余额上限，不限制当天的信用获取。
     pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
-        use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+        use dtnext_rules_core::character::GAME_DATA_TABLE;
 
         package
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .root(GAME_DATA_TABLE)?
             .i64("CreditLimit")
             .filter(|limit| *limit > 0)
     }
@@ -372,10 +372,10 @@ pub mod limited_shop {
 
     use crate::gacha::GachaTables;
     use crate::shop::{ShopListKind, ShopTables};
-    use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::item::item_type_name;
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
+    use dtnext_rules_core::tables::SHOP_CLIENT_TABLE;
     use std::collections::{BTreeMap, HashSet};
 
     const MODEL: &str = "EPGS_COIN";
@@ -387,13 +387,13 @@ pub mod limited_shop {
 
     fn contract_terms(package: &Package) -> Option<ContractTerms> {
         let rate = package
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+            .root(GAME_DATA_TABLE)?
             .i64("LmtgstoEpgsratio")
             .filter(|&n| (1..=i64::from(i32::MAX)).contains(&n))?;
         if item_type_name(package, MODEL).as_deref() != Some("EPGS_COIN") {
             return None;
         }
-        let shop = package.root_record(SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS)?;
+        let shop = package.root(SHOP_CLIENT_TABLE)?;
         let mut windows = BTreeMap::new();
         for row in shop.records("LimitedShopSchedule") {
             let (Some(pool), Some(coin), Some(start), Some(end)) = (

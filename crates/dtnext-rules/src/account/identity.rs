@@ -49,7 +49,7 @@ pub mod business_card {
     use std::collections::HashSet;
     use dtnext_rules_core::prelude::*;
 
-    pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
+    pub use dtnext_rules_core::tables::DISPLAY_META_TABLE;
 
     const COMPONENT_ORDER: i64 = 1;
     const SKIN_ID: i64 = 2;
@@ -65,7 +65,7 @@ pub mod business_card {
 
     fn card_data(package: &Package) -> RuleResult<Record<'_>> {
         package
-            .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
+            .root(DISPLAY_META_TABLE)
             .and_then(|root| root.table("NameCardV2Data")).or_internal("内容包缺少名片配置")
     }
 
@@ -104,7 +104,7 @@ pub mod business_card {
         if skin.str("Id") != Some(id)
             || skin.i64_or_zero("UnlockConditionCnt") != 0
             || skin.bool("IsTimeLimit").unwrap_or_default()
-            || !skin.string_list("UnlockDescList").is_some_and(|list| list.is_empty())
+            || !skin.list("UnlockDescList").is_some_and(|list| list.is_empty())
             || !skin.list("TimeLimitInfoList").is_some_and(|list| list.is_empty())
             || !skin.i64("SkinTmplCnt").is_some_and(|count| count > 0)
             || skin.i64("SkinStartTime").is_some_and(|since| since > now)
@@ -253,7 +253,7 @@ pub mod user_profile {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::item::{buy_ap_unlimited, current_ap, grant_ap, Resource};
     use dtnext_rules_core::reset::game_day_key;
-    use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
+    use dtnext_rules_core::tables::DISPLAY_META_TABLE;
     use dtnext_state::WalletCurrency;
 
     pub const NICKNAME_ACCEPTED: i64 = 0;
@@ -308,7 +308,7 @@ pub mod user_profile {
         now: i64,
     ) -> RuleResult {
         let Some(data) = package
-            .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
+            .root(DISPLAY_META_TABLE)
             .and_then(|root| root.table("PlayerAvatarData"))
         else {
             return Ok(());
@@ -362,7 +362,7 @@ pub mod user_profile {
     }
 
     fn avatar_assistant(package: &Package, avatar_id: &str) -> Option<bool> {
-        let avatar = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)?
+        let avatar = package.root(DISPLAY_META_TABLE)?
             .table("PlayerAvatarData")?.list("AvatarList")?.find_by_str("AvatarId", avatar_id)?;
         Some(avatar.i64("AvatarType") == Some(1))
     }

@@ -6,12 +6,12 @@ pub mod social_ops {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::{
         char_object, character_rarity, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-        GAME_DATA_CLASS, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+        GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
     };
     use dtnext_rules_core::squad::{slot_skill_index, slot_string};
     use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
 
-    pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
+    pub use dtnext_rules_core::tables::MEDAL_TABLE;
 
     const ASSIST_LIST: &[&str] = &["social", "assistCharList"];
 
@@ -22,7 +22,7 @@ pub mod social_ops {
 
     fn assist_limits(package: Option<&Package>) -> Option<(&Package, Vec<i64>)> {
         let package = package?;
-        let slots = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?.list("FriendAssistRarityLimit")?;
+        let slots = package.root(GAME_DATA_TABLE)?.list("FriendAssistRarityLimit")?;
         if slots.is_empty() {
             return None;
         }
@@ -360,7 +360,7 @@ pub mod social_ops {
 
     /// 模板组名并不编码分组：如 Sandbox01/02 位于 rogueMedal，只按官方 GroupId 查找。
     pub(crate) fn medal_group_medals(package: &Package, template_group: &str) -> Option<Vec<String>> {
-        let root = package.root_record(MEDAL_TABLE, MEDAL_ROOT_CLASS)?;
+        let root = package.root(MEDAL_TABLE)?;
         let group = root.records("MedalTypeData")
             .filter_map(|entry| entry.table("Value"))
             .flat_map(|value| value.records("GroupData"))
@@ -579,7 +579,7 @@ pub(crate) mod social_events {
 }
 
 pub mod building_events {
-    use dtnext_rules_core::tables::{CLUE_ROOT_CLASS, CLUE_TABLE};
+    use dtnext_rules_core::tables::CLUE_TABLE;
     use crate::ext::{ext_get, ext_get_i64, ext_set};
     use dtnext_rules_core::prelude::*;
 
@@ -645,7 +645,7 @@ pub mod building_events {
             .and_then(|slots| slots.into_iter().next())
         {
             let share = state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
-            let duration = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
+            let duration = package.root(CLUE_TABLE)
                 .and_then(|root| root.i64("CommunicationDuration"))
                 .filter(|value| *value > 0);
             // 原始访问时刻决定会话归属；迟到投递不计入后续新分享。

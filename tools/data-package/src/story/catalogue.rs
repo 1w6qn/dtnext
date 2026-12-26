@@ -53,7 +53,7 @@ impl Review {
             "指定原包的剧情回顾表与本机安装不一致，不能使用该标题或分类"
         );
         ensure!(
-            table.indexes.contains_key(REVIEW_FIELD),
+            table.container(REVIEW_FIELD).is_some(),
             "原包没有剧情回顾索引"
         );
         entries(&package)

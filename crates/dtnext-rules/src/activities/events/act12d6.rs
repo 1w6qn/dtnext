@@ -165,8 +165,7 @@ fn content(package: &Package) -> Arc<LegacyContent> {
 
 fn parse_content(package: &Package) -> RuleResult<Value> {
     let bytes = package
-        .tables
-        .get("roguelike_table").and_then(|table| table.json()).or_internal("缺少 roguelike_table")?;
+        .table("roguelike_table").and_then(|table| table.json()).or_internal("缺少 roguelike_table")?;
     let table: Value = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("读取 roguelike_table：{err}")))?;
     for field in [

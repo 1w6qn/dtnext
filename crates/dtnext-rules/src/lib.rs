@@ -53,7 +53,7 @@ pub use activities::{
 };
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward,
-    CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,
+    CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD,
     OPEN_SERVER_TABLE, SCHEDULE_FIELD,
 };
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};

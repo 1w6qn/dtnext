@@ -1,6 +1,6 @@
 //! 跨玩家到访与表情留言；使用国服周一 04:00 边界，保留本周及上周。
 use super::{
-    BoardContent, CLUE_ROOT_CLASS, CLUE_TABLE, MeetingBoardConstants, load_meeting_board_constants,
+    BoardContent, CLUE_TABLE, MeetingBoardConstants, load_meeting_board_constants,
     meeting_slot, set_weekly_credit,
 };
 use crate::{
@@ -42,7 +42,7 @@ fn load(state: &mut PlayerState) -> RuleResult<History> {
 }
 
 fn limit(pkg: &Package, name: &str) -> Option<usize> {
-    pkg.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?
+    pkg.root(CLUE_TABLE)?
         .table("MessageLeaveBoardConstData")?.i64(name)
         .filter(|v| (1..=100).contains(v)).map(|v| v as usize)
 }
@@ -173,7 +173,7 @@ pub fn emoji(state: &mut PlayerState, now: i64, ts: i64, uid: &str, emoji: &str)
 }
 
 pub fn emote_time(pkg: &Package) -> RuleResult<i64> {
-    pkg.root_record(super::BUILDING_TABLE, super::BUILDING_ROOT_CLASS)
+    pkg.root(super::BUILDING_TABLE)
         .and_then(|root| root.i64("MeetingMessageBoardEmoteTime"))
         .filter(|n| *n > 0)
         .or_internal("内容包缺少会客室留言冷却时间")

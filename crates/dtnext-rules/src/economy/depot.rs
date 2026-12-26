@@ -30,17 +30,11 @@ mod material_vouchers {
         pub(super) fn compile(package: &Package) -> Self {
             let mut candidates: HashMap<String, Vec<(i64, VoucherItem)>> = HashMap::new();
             let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
-            for item_id in package
-                .keys(ITEM_TABLE, ITEMS_CONTAINER)
-                .unwrap_or_default()
-            {
-                let Some(row) = package.record(ITEM_TABLE, ITEMS_CONTAINER, &item_id) else {
-                    continue;
-                };
+            for (item_id, row) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
                 let Some(relations) = row.list("VoucherRelateList") else {
                     continue;
                 };
-                let Some(reward_type) = real_type(package, &item_id) else {
+                let Some(reward_type) = real_type(package, item_id) else {
                     continue;
                 };
                 for relation in relations.records() {
@@ -58,14 +52,14 @@ mod material_vouchers {
                         || !seen
                             .entry(voucher_id.to_owned())
                             .or_default()
-                            .insert(item_id.clone())
+                            .insert(item_id.to_owned())
                     {
                         continue;
                     }
                     candidates.entry(voucher_id.to_owned()).or_default().push((
                         row.i64("SortId").unwrap_or(i64::MAX),
                         VoucherItem {
-                            id: item_id.clone(),
+                            id: item_id.to_owned(),
                             count: 1,
                             ty: reward_type.clone(),
                         },
@@ -359,17 +353,8 @@ fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec
         struct OperatorsByName(HashMap<String, Option<String>>);
         let by_name = package.cached_projection(|| {
             let mut map = HashMap::new();
-            for id in package
-                .keys(CHARACTER_TABLE, CHARS_CONTAINER)
-                .unwrap_or_default()
-            {
-                if !id.starts_with("char_") {
-                    continue;
-                }
-                let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
-                    continue;
-                };
-                if record.bool("IsNotObtainable") == Some(true) {
+            for (id, record) in package.records(CHARACTER_TABLE, CHARS_CONTAINER) {
+                if !id.starts_with("char_") || record.bool("IsNotObtainable") == Some(true) {
                     continue;
                 }
                 let Some(name) = record.nonempty_str("Name") else {
@@ -377,7 +362,7 @@ fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec
                 };
                 map.entry(name.to_owned())
                     .and_modify(|entry| *entry = None)
-                    .or_insert(Some(id));
+                    .or_insert(Some(id.to_owned()));
             }
             OperatorsByName(map)
         });
@@ -776,10 +761,7 @@ fn redemption_pool(
         if let Some(pool) = observed() {
             // An empirical observation window is not an item expiry. Existing instance expiry and stock
             // are always checked in redeem_voucher. Never ignore an explicit item/voucher restriction.
-            let limits = package
-                .keys(ITEM_TABLE, "ItemTimeLimit")
-                .or_bad_request(MISSING_RULES)?;
-            if limits.iter().any(|k| k == id) {
+            if package.contains_key(ITEM_TABLE, "ItemTimeLimit", id).or_bad_request(MISSING_RULES)? {
                 return Err(RuleError::bad_request(MISSING_RULES));
             }
             if let Some(row) = table.and_then(|t| t.raw.get(id)) {

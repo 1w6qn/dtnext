@@ -1,7 +1,7 @@
 // 只有分片能确认付款，客户端提交的商品信息不能证明已支付。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::GAME_DATA_TABLE;
 use serde::{Deserialize, Serialize};
 use crate::calendar::civil_from_days;
 use crate::grant::grant_rewards;
@@ -297,10 +297,7 @@ fn deliver_subscription(
         return Ok(None);
     }
     let Some(max_days) = package
-        .root_record(
-            GAME_DATA_TABLE,
-            GAME_DATA_CLASS,
-        )
+        .root(GAME_DATA_TABLE)
         .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
         .filter(|days| *days >= 30)
     else {

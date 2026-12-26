@@ -1,9 +1,9 @@
 use crate::character::{SKINS_CONTAINER, SKIN_TABLE};
-use crate::tables::{DISPLAY_META_CLASS as CLASS, DISPLAY_META_TABLE as TABLE};
+use crate::tables::DISPLAY_META_TABLE as TABLE;
 use crate::prelude::*;
 
 pub fn meta(package: &Package) -> RuleResult<Record<'_>> {
-    package.root_record(TABLE, CLASS).or_internal("内容包缺少形艺特辑展示配置")
+    package.root(TABLE).or_internal("内容包缺少形艺特辑展示配置")
 }
 
 pub fn magazine_data(package: &Package) -> RuleResult<Record<'_>> {

@@ -146,7 +146,7 @@ impl Edition {
 
 pub fn editions(pkg: &Package) -> Arc<Vec<Edition>> {
     pkg.cached_projection(|| {
-        let rows = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        let rows = pkg.root(ACTIVITY_TABLE)
             .and_then(|root| root.table("Activity"))
             .and_then(|activity| activity.list("DefaultCollectionData"));
         let mut editions: Vec<_> = dtnext_data::record::key_values(rows)

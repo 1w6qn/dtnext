@@ -35,12 +35,10 @@ pub fn lookup<'a>(package: &'a Package, id: &str) -> Option<(EquipInfo<'a>, Reco
 }
 
 pub fn char_equips<'a>(package: &'a Package, char_id: &str) -> Vec<EquipInfo<'a>> {
-    let keys = package.keys(TABLE, EQUIPS).unwrap_or_default();
-    keys.into_iter()
-        .filter_map(|id| {
-            let row = package.record(TABLE, EQUIPS, &id)?;
+    package.records(TABLE, EQUIPS)
+        .filter_map(|(id, row)| {
             let owner = row.str("CharId").filter(|owner| *owner == char_id)?;
-            Some(EquipInfo::from_record(id, owner, row))
+            Some(EquipInfo::from_record(id.to_owned(), owner, row))
         })
         .collect()
 }

@@ -94,7 +94,7 @@ mod stats {
     /// Per-character FavorKeyFrames clamp by their own last level (not 200%).
     pub(crate) fn favor(pkg: &Package, points: u32) -> Result<(i64, i64)> {
         let root = pkg
-            .root_record("favor_table", "clz_Torappu_FavorTable")
+            .root("favor_table")
             .context("缺少信赖表")?;
         let selected = root
             .records("FavorFrames")
@@ -169,7 +169,7 @@ mod maxed {
     impl Maxed {
         pub(super) fn load(pkg: &Package) -> Result<Self> {
             let favor = pkg
-                .root_record("favor_table", "clz_Torappu_FavorTable")
+                .root("favor_table")
                 .and_then(|r| r.i64("MaxFavor"))
                 .context("缺少本版信赖上限")?
                 .try_into()?;
@@ -680,7 +680,7 @@ struct NormalAttackTypes(BTreeMap<String, Effect>);
 
 impl NormalAttackTypes {
     fn load(pkg: &Package) -> Self {
-        let Some(table) = pkg.root_record("gamedata_const", "clz_Torappu_GameDataConsts") else {
+        let Some(table) = pkg.root("gamedata_const") else {
             return Self::default();
         };
         Self(
