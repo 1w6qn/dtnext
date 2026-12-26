@@ -1,12 +1,15 @@
+mod movement;
+
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
+use crate::rlv2::event_kind::SECRET_SHOP;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
 
+pub(in crate::rlv2) use movement::movement_effects;
+
 const THEME: &str = "rogue_6";
 const SCRAP_PATH: &[&str] = &["rlv2", "current", "module", "scrap"];
-const SECRET_SHOP: i64 = 2_097_152;
-const BATTLE_MASK: i64 = 134_217_735;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::rlv2) enum Kind {
@@ -59,6 +62,12 @@ fn scrap_mut(current: &mut Value) -> RuleResult<&mut Value> {
 
 fn inventory(current: &Value) -> Option<&Map<String, Value>> {
     read_scrap(current)?.get("inventory")?.as_object()
+}
+
+fn inventory_mut(current: &mut Value) -> RuleResult<Option<&mut Map<String, Value>>> {
+    Ok(scrap_mut(current)?
+        .get_mut("inventory")
+        .and_then(Value::as_object_mut))
 }
 
 pub(in crate::rlv2) fn has_instance(current: &Value, id: &str) -> bool {
@@ -205,8 +214,7 @@ pub(in crate::rlv2) fn gain(
     let bonus = if id == "rogue_6_scrap_G_07" { 3 } else { 0 };
     for next in std::iter::once(id).chain(std::iter::repeat_n("rogue_6_scrap_G_08", bonus)) {
         let candidate_kind = if next == id { kind } else { Kind::Goods };
-        let items = scrap_mut(current)?
-            .get_mut("inventory").and_then(Value::as_object_mut).or_internal("零件箱实例表缺失")?;
+        let items = inventory_mut(current)?.or_internal("零件箱实例表缺失")?;
         let seq_path = ["rlv2", "run", "scrapSeq"];
         let mut slot = crate::ext::ext_get_i64(state, &seq_path)
             .unwrap_or(1)
@@ -369,7 +377,7 @@ fn at_shop(current: &Value) -> Option<(String, String, i64)> {
     let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(current)?;
     let node_type = map_node.field_i64("type")?;
     let pending = current["player"]["pending"].as_array()?;
-    if !matches!(node_type, 8 | 4096 | SECRET_SHOP)
+    if !shop::is_rogue_6_merchant(node_type)
         || pending.first().and_then(|event| event["type"].as_str()) != Some("BATTLE_SHOP")
     {
         return None;
@@ -456,7 +464,7 @@ fn first_instance(current: &Value, id: &str) -> Option<String> {
 }
 
 pub(in crate::rlv2) fn sale_refreshes_shop(current: &Value, inst: &str) -> bool {
-    at_shop(current).is_some_and(|(_, _, ty)| matches!(ty, 8 | 4096))
+    at_shop(current).is_some_and(|(_, _, ty)| matches!(ty, EV_SHOP | EV_BATTLE_SHOP))
         && inventory(current)
             .and_then(|rows| rows.get(inst))
             .and_then(|v| v.get("id"))
@@ -695,7 +703,7 @@ pub(in crate::rlv2) fn apply_leak_penalty(current: &Value, player: &mut Value, l
 
 pub(in crate::rlv2) fn appreciate_natural(pkg: &Package, current: &mut Value, amount: i64) -> RuleResult {
     if amount == 0 { return Ok(()); }
-    if let Some(items) = scrap_mut(current)?.get_mut("inventory").and_then(Value::as_object_mut) {
+    if let Some(items) = inventory_mut(current)? {
         for item in items.values_mut() {
             let natural = item.field_str("id").and_then(|id| kind(pkg, id)) == Some(Kind::Goods);
             if natural { add_value(item, amount); }
@@ -714,10 +722,7 @@ pub(in crate::rlv2) fn on_battle(pkg: &Package, current: &mut Value, perfect: bo
             positive_valuation(amount)
         });
     let mut destroyed = Vec::new();
-    if let Some(items) = scrap_mut(current)?
-        .get_mut("inventory")
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(items) = inventory_mut(current)? {
         for (inst, item) in items {
             match item.field_str("id") {
                 Some("rogue_6_scrap_G_02") => add_value(item, 2),
@@ -748,10 +753,7 @@ pub(in crate::rlv2) fn on_recruit(state: &mut PlayerState) -> RuleResult {
         Some(value) if read_scrap(&value).is_some() => value,
         _ => return Ok(()),
     };
-    if let Some(items) = scrap_mut(&mut current)?
-        .get_mut("inventory")
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(items) = inventory_mut(&mut current)? {
         for item in items
             .values_mut()
             .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_04"))
@@ -802,231 +804,9 @@ pub(in crate::rlv2) fn on_new_floor(
     Ok(pushes)
 }
 
-fn matches_node(filter: i64, kind: i64) -> bool {
-    // EVENTS excludes combat; the content enum includes multiple higher bits.
-    match filter {
-        536_739_583 => true,
-        402_521_848 => kind & BATTLE_MASK == 0,
-        mask => mask & kind != 0,
-    }
-}
-
 fn positive_valuation(text: &str) -> Option<i64> {
     if !text.bytes().all(|c| c.is_ascii_digit()) { return None; }
     text.parse::<i64>().ok().filter(|&value| value > 0)
-}
-
-pub(in crate::rlv2) fn movement_effects(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    current: &mut Value,
-    player: &mut Value,
-    now: i64,
-    node_kind: i64,
-    distance: i64,
-    reveals: i64,
-    vehicle: Option<&str>,
-) -> RuleResult<Vec<Value>> {
-    let data = module_definition(pkg).or_internal("零件定义缺失")?;
-    let life_death = data.dict_record("GoodsScrapData", "rogue_6_scrap_G_14")
-        .and_then(|row| {
-            let desc = row.str("ScrapDesc")?.strip_prefix("初始估价较低，每次移动后，消耗")?;
-            let (cost, gain) = desc.strip_suffix("估价")?.split_once("源石锭，获得")?;
-            Some((positive_valuation(cost)?, positive_valuation(gain)?))
-        });
-    let mut pushes = Vec::new();
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!(
-            "scrap-move|{distance}|{node_kind}|{}",
-            player
-                .get("trace")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len)
-        ),
-    ));
-    let battling = node_kind & BATTLE_MASK != 0;
-    if let Some(items) = scrap_mut(current)?
-        .get_mut("inventory")
-        .and_then(Value::as_object_mut)
-    {
-        for item in items.values_mut() {
-            let delta = match item.field_str("id") {
-                Some("rogue_6_scrap_G_03") => reveals,
-                Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
-                Some("rogue_6_scrap_G_10") if distance > 0 => -2,
-                Some("rogue_6_scrap_G_14") if distance > 0 => {
-                    let Some((cost, gain)) = life_death else { continue };
-                    if player["property"]["gold"].i64_or_zero() < cost { continue; }
-                    add_property_i64(player, "gold", -cost);
-                    run_counter_add(state, &["goldSpent"], cost);
-                    gain
-                }
-                Some("rogue_6_scrap_G_15") if !battling => 2,
-                Some("rogue_6_scrap_G_16") => distance,
-                Some("rogue_6_scrap_G_18") if matches!(node_kind, 8 | 4096 | SECRET_SHOP) => 10,
-                _ => continue,
-            };
-            add_value(item, delta);
-        }
-    }
-    if matches!(node_kind, 8 | 4096 | SECRET_SHOP) {
-        for buff in effective_buffs(pkg, current, "node_into_reward") {
-            if buff.text("node").as_deref() == Some("BATTLE_SHOP,SCRAP_SHOP") {
-                if let Some(id) = buff.text("id").filter(|id| kind(pkg, id).is_some()) {
-                    pushes.extend(gain(state, pkg, current, &id, now)?);
-                }
-            }
-        }
-    }
-    let inst = some_or!(vehicle, return Ok(pushes));
-    let active = inventory(current).and_then(|items| items.get(inst)).or_bad_request("所选加工品已不存在")?;
-    let id = active.field_str("id").or_internal("加工品实例缺少 id")?
-        .to_string();
-    let def =
-        move_definition(pkg, &id).or_bad_request("加工品定义不存在")?;
-    let used = active.field_i64("useCnt").unwrap_or(0);
-    let count = def.require_i64("Count")?;
-    RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
-    match id.as_str() {
-        "rogue_6_scrap_M_09" => {
-            let max = player["property"]["population"]["max"].i64_or_zero();
-            player["property"]["population"]["max"] = json!(max.saturating_add(2));
-        }
-        "rogue_6_scrap_M_10" => add_property_i64(player, "gold", 4),
-        "rogue_6_scrap_M_12" => {
-            let remaining = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
-            current["module"]["gridZone"]["stepRemain"] = json!(remaining.saturating_add(3));
-        }
-        _ => {}
-    }
-    if used + 1 == count || has_relic_buff(pkg, current, "scrap_broken_on_use") {
-        remove(current, inst)?;
-        pushes.push(broke(&id));
-        pushes.push(vehicle_change());
-        for effect in effective_buffs(pkg, current, "immediate_reward_on_vehicle_broken") {
-            let pool_id = some_or!(effect.text("id"), continue);
-            for _ in 0..(effect.num("count").unwrap_or(1.) as i64).clamp(0, 32) {
-                let reward = if kind(pkg, &pool_id).is_some() {
-                    Some(pool_id.clone())
-                } else if pool_id.starts_with("pool_scrap_") {
-                    return Err(super::reward_pools::missing(&pool_id));
-                } else {
-                    None
-                };
-                if let Some(reward) = reward {
-                    pushes.extend(gain(state, pkg, current, &reward, now)?);
-                }
-            }
-        }
-    } else {
-        scrap_mut(current)?["inventory"][inst]["useCnt"] = json!(used + 1);
-    }
-    run_counter_add(state, &["scrapMoves"], 1);
-    if node_kind == 67_108_864 {
-        if let Some(passive) = first_instance(current, "rogue_6_scrap_P_07") {
-            remove(current, &passive)?;
-            let zone = player["cursor"]["zone"].i64_or_zero();
-            let mut revealed = Vec::new();
-            if let Some(nodes) = current
-                .pointer_mut(&format!("/map/zones/{zone}/nodes"))
-                .and_then(Value::as_object_mut)
-            {
-                for (id, node) in nodes {
-                    if node.field_i64("visibility") != Some(0) {
-                        node["visibility"] = json!(0);
-                        revealed.push(id.clone());
-                    }
-                }
-            }
-            if let Some(items) = scrap_mut(current)?
-                .get_mut("inventory")
-                .and_then(Value::as_object_mut)
-            {
-                for item in items.values_mut().filter(|item| {
-                    item.field_str("id") == Some("rogue_6_scrap_G_03")
-                }) {
-                    add_value(item, revealed.len() as i64);
-                }
-            }
-            pushes.push(broke("rogue_6_scrap_P_07"));
-        }
-    }
-    if node_kind == EV_REST && first_instance(current, "rogue_6_scrap_P_09").is_some() {
-        return Err(super::reward_pools::missing("pool_scrap_3"));
-    }
-    let mut activated = BTreeSet::new();
-    let mut effects = Vec::new();
-    let mut expire = Vec::new();
-    for (inst, item) in inventory(current)
-        .into_iter()
-        .flat_map(|items| items.iter())
-    {
-        let id = some_or!(item.field_str("id"), continue);
-        let def = some_or!(data.dict_record("PassiveScrapData", id), continue);
-        let filter = def.enum_value("Node").or_internal("被动加工品节点类型配置无效")?;
-        if !matches_node(filter, node_kind) || !activated.insert(id.to_string()) {
-            continue;
-        }
-        let feature = id.replacen("rogue_6_scrap_", "rogue_6_feature_scrap_", 1);
-        let buffs = some_or!(relic_buffs(pkg, THEME, &feature), continue);
-        effects.extend(buffs.into_iter().map(|buff| (feature.clone(), buff)));
-        if matches!(
-            id,
-            "rogue_6_scrap_P_01" | "rogue_6_scrap_P_02" | "rogue_6_scrap_P_03"
-        ) {
-            expire.push((inst.clone(), id.to_string()));
-        }
-    }
-    for (inst, id) in expire {
-        remove(current, &inst)?;
-        pushes.push(broke(&id));
-    }
-    let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    for (feature, buff) in effects {
-        match buff.key.as_str() {
-            "immediate_reward" => {
-                if let Some(id) = buff.text("id") {
-                    let count = buff.num("count").unwrap_or(1.) as i64;
-                    pushes.extend(super::super::rogue_6_relics::grant_effect(
-                        state, pkg, &detail, current, player, &id, count, now, &format!("passive|{inst}|{feature}"),
-                    )?);
-                }
-            }
-            "battle_extra_drop" if battling => {
-                crate::ext::ext_set_i64(
-                    state,
-                    &["rlv2", "battle", "scrapExtraRelics"],
-                    buff.num("count").unwrap_or(1.) as i64,
-                )?;
-            }
-            "char_attribute_add" if battling => {
-                if let Some(atk) = buff.num("attack_speed") {
-                    if let Some(pending) = player
-                        .get_mut("pending")
-                        .and_then(Value::as_array_mut)
-                        .and_then(|p| {
-                            p.iter_mut()
-                                .find(|e| e.field_str("type") == Some("BATTLE"))
-                        })
-                    {
-                        if let Some(list) = pending
-                            .pointer_mut("/content/battle/unKeepBuff")
-                            .and_then(Value::as_array_mut)
-                        {
-                            list.push(json!({
-                                "key":"char_attribute_add",
-                                "blackboard":[{"key":"attack_speed","value":atk}],
-                            }));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn apply_band(
