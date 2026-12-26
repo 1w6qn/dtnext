@@ -37,7 +37,21 @@ mod artifacts {
     }
 
     pub(crate) fn build(cmd: &mut Command, plan: bool) -> Result<BTreeMap<String, PathBuf>> {
+        build_with_args(cmd, plan, &[])
+    }
+
+    pub(crate) fn build_with_args(
+        cmd: &mut Command,
+        plan: bool,
+        rustc_args: &[&str],
+    ) -> Result<BTreeMap<String, PathBuf>> {
         let mut bins = BTreeMap::new();
+        if !plan {
+            cmd.arg("--message-format=json-render-diagnostics");
+        }
+        if !rustc_args.is_empty() {
+            cmd.arg("--").args(rustc_args);
+        }
         if plan {
             crate::execute(cmd, true)?;
             return Ok(bins);
@@ -45,7 +59,6 @@ mod artifacts {
         let before = source();
         let mut rebuilt = BTreeMap::new();
         let mut child = cmd
-            .arg("--message-format=json-render-diagnostics")
             .stdout(Stdio::piped())
             .spawn()
             .context("无法启动 Cargo 构建")?;
@@ -256,6 +269,59 @@ fn cargo() -> Result<Command> {
     Ok(cmd)
 }
 
+// 只替换开发版服务端的最终链接器，依赖和构建脚本继续使用原工具链与缓存。
+fn build_command(dev_server: bool) -> Result<(Command, &'static [&'static str])> {
+    let mut cmd = cargo()?;
+    if dev_server && has_local_lld() {
+        cmd.arg("rustc");
+        return Ok((
+            cmd,
+            &[
+                "-Clinker=rust-lld",
+                "-Clinker-flavor=ld.lld",
+                "-Clink-self-contained=yes",
+            ],
+        ));
+    }
+    cmd.arg("build");
+    Ok((cmd, &[]))
+}
+
+fn has_local_lld() -> bool {
+    if !cfg!(windows)
+        || [
+            "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER",
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS",
+        ]
+        .iter()
+        .any(|key| env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
+        return false;
+    }
+    let Ok(repo) = env::current_dir() else {
+        return false;
+    };
+    let workspace = Workspace::discover(&repo);
+    if !workspace.local {
+        return false;
+    }
+    let mut rustc = Command::new(workspace.cargo.with_file_name("rustc.exe"));
+    if workspace.configure(&mut rustc).is_err() {
+        return false;
+    }
+    let Ok(output) = rustc.args(["--print", "target-libdir"]).output() else {
+        return false;
+    };
+    let path = String::from_utf8_lossy(&output.stdout);
+    let lib = Path::new(path.trim());
+    output.status.success()
+        && lib.ends_with("x86_64-pc-windows-gnu/lib")
+        && lib.join("self-contained/libmingw32.a").is_file()
+        && lib.with_file_name("bin/rust-lld.exe").is_file()
+}
+
 fn scratch_dir(prefix: &str) -> Result<tempfile::TempDir> {
     let root = env::current_dir()?.join("tmp");
     fs::create_dir_all(&root)?;
@@ -299,6 +365,7 @@ struct Build {
     /// 指定一个或多个工具，默认构建主工作区
     #[arg(conflicts_with_all = ["server_only","production"])]
     tools: Vec<String>,
+    /// 仅构建服务端。Windows 本地 GNU 开发版优先用 Rust LLD，显式链接器配置优先
     #[arg(long, conflicts_with = "production")]
     server_only: bool,
     #[arg(long, conflicts_with = "production")]
@@ -328,8 +395,8 @@ fn build(args: &[String]) -> Result<()> {
         anyhow::bail!("loader-dll 不能与 --production 同时使用");
     }
     if !cargo_tools.is_empty() || !proxy {
-        let mut cmd = cargo()?;
-        cmd.arg("build");
+        let server_only = options.server_only || options.tools == ["server"];
+        let (mut cmd, rustc_args) = build_command(server_only && !options.release)?;
         if let Some(dir) = &options.target_dir {
             cmd.arg("--target-dir").arg(dir);
         }
@@ -342,7 +409,7 @@ fn build(args: &[String]) -> Result<()> {
                 cmd.args(["-p", tool_catalog::required(id).package]);
             }
         } else {
-            if options.server_only {
+            if server_only {
                 let server = tool_catalog::required("server");
                 cmd.args(["-p", server.package, "--bin", server.bin()]);
             } else if options.tools.is_empty() {
@@ -358,7 +425,7 @@ fn build(args: &[String]) -> Result<()> {
                 cmd.arg("--release");
             }
         }
-        let bins = artifacts::build(&mut cmd, options.plan)?;
+        let bins = artifacts::build_with_args(&mut cmd, options.plan, rustc_args)?;
         if options.production && !options.plan {
             for id in PRODUCTION {
                 let name = tool_catalog::required(id).bin();
@@ -435,17 +502,17 @@ fn run(args: &[String]) -> Result<()> {
     }
     let selected =
         tool(id).with_context(|| format!("未知工具「{id}」。运行 cargo xtask help 查看用法。"))?;
-    let mut cmd = cargo()?;
+    let (mut cmd, rustc_args) = build_command(id == "server")?;
     ensure!(
         selected.windows.extension().is_some_and(|e| e == "exe"),
         "{id} 只能构建，不能运行"
     );
     let bin = selected.bin();
-    cmd.args(["build", "-p", selected.package, "--bin", bin]);
+    cmd.args(["-p", selected.package, "--bin", bin]);
     if offline {
         cmd.arg("--offline");
     }
-    let mut bins = artifacts::build(&mut cmd, plan)?;
+    let mut bins = artifacts::build_with_args(&mut cmd, plan, rustc_args)?;
     let path = if plan {
         bin.into()
     } else {
