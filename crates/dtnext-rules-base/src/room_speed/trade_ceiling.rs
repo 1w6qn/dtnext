@@ -1,7 +1,9 @@
 //! 固定设施和练度时，按贸易站三席放宽排班、资源和跨站联动。
 use super::*;
 use std::collections::BTreeMap;
-use crate::trading::{named_order_limit, static_order_limit};
+
+mod opening;
+mod profile;
 
 #[derive(Default)]
 struct Trader<'a> {
@@ -114,6 +116,77 @@ pub fn trade_opening_base_with_required_center(
     Some(((1.0 + 3.0 * basic + old.max(new)) * 10_000.0 + 0.5).ceil() as i64 + 2)
 }
 
+#[derive(Default)]
+struct Crew<'a> {
+    seats: Vec<(bool, Trader<'a>)>,
+    retain: bool,
+    members: BTreeMap<i64, i64>,
+    member_stock: BTreeMap<i64, [i64; 2]>,
+}
+
+impl Crew<'_> {
+    fn rates(
+        self,
+        package: &Package,
+        opening: &opening::Opening,
+        control: f64,
+        limit: i64,
+    ) -> Option<TradeRates> {
+        let mut best = vec![(0.0_f64, 0.0_f64); limit as usize + 1];
+        let basic = basic_speed_buff(package, "TRADING")?;
+        let fresh_base = 1.0 + 3.0 * basic.max(0.0) + control;
+        let mut priced = CrewExclusion::default();
+        for (i, (ha, a)) in self.seats.iter().enumerate() {
+            for (j, (hb, b)) in self.seats.iter().enumerate().skip(i + 1) {
+                for (k, (hc, c)) in self.seats.iter().enumerate().skip(j + 1) {
+                    let team = [a, b, c];
+                    let extra = a.limit + b.limit + c.limit;
+                    let gain = a.bonus(extra, &team, false)?
+                        + b.bonus(extra, &team, false)?
+                        + c.bonus(extra, &team, false)?;
+                    // 两种库存技能合用时，未超限的计数之和等于容量，超限时为两倍库存减容量。
+                    let scale = team.iter().map(|w| w.count.max(w.diff)).sum::<f64>();
+                    let capacity = (opening.base_limit + extra).min(limit);
+                    // 匿名空位覆盖贡献者子集。仅对新班次计价，历史峰值另算。
+                    let possible_gain = a.bonus(extra, &team, true)?
+                        + b.bonus(extra, &team, true)?
+                        + c.bonus(extra, &team, true)?;
+                    let whole_stock_peak = possible_gain + scale.max(0.0) * (2 * limit) as f64;
+                    let fresh =
+                        ((fresh_base + whole_stock_peak).max(1.0) * 10000.0 + 0.5).ceil() as i64;
+                    priced.observe([i, j, k], fresh.saturating_add(1));
+                    for (stock, (any, long)) in best.iter_mut().enumerate() {
+                        let value = gain + scale * capacity.max(2 * stock as i64 - 1) as f64;
+                        *any = any.max(value);
+                        if *ha || *hb || *hc || self.retain {
+                            *long = long.max(value);
+                        }
+                        // 与库存无关的组合只更新零点，最后一次性合并。
+                        if scale == 0.0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let rate = |gain: f64| {
+            let fresh = 3.0 * basic.max(0.0) + control + gain;
+            ((1.0 + opening.saved_speed.max(fresh)) * 10000.0 + 0.5).ceil() as i64 + 1
+        };
+        let (a, b) = best[0];
+        Some(TradeRates {
+            curve: best
+                .into_iter()
+                .map(|(x, y)| (rate(a.max(x)), rate(b.max(y))))
+                .collect(),
+            base: ((1.0 + 3.0 * basic.max(0.0) + control) * 10000.0 + 0.5).ceil() as i64 + 2,
+            members: self.members,
+            member_stock: self.member_stock,
+            fresh_team_caps: priced.finish(),
+        })
+    }
+}
+
 /// 含基础工时，按万分之一点/秒向上取整。按库存依次给出任意站及长单持有人所在站的上界。
 pub(crate) fn long_order_rate_bound(
     package: &Package,
@@ -131,262 +204,8 @@ pub(crate) fn long_order_rate_bound(
     // 资源池同时校验内容包哈希和最高档技能选取所需的业务时钟。
     let production = crate::resource_points::production_ceiling(package, state, slots, &[])?;
     let control = crate::mood::trade_control_ceiling(package, state, &production, None, None)?;
-    let fixed: HashSet<_> = slots
-        .iter()
-        .filter(|slot| {
-            !matches!(slot.room_type.as_str(), "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
-        })
-        .flat_map(|slot| slot.members.iter().copied())
-        .collect();
-    let mut old = 0.0_f64;
-    let mut level = 0;
-    for slot in slots.iter().filter(|slot| slot.room_type == "TRADING") {
-        if slot.level > 3 || slot.members.len() > 3 {
-            return None;
-        }
-        level = level.max(slot.level);
-        let speed = state
-            .get_f64(&["building", "rooms", "TRADING", &slot.slot_id, "buff", "speed"])
-            .unwrap_or_default();
-        let imported_limit = state.get_i64_or_zero(&["building", "rooms", "TRADING", &slot.slot_id, "buff", "limit"]);
-        if speed <= -1.0 || imported_limit > limit {
-            return None;
-        }
-        old = old.max(speed);
-    }
-    let base = crate::trading::load_trading_constants(package)?.order_limit(level);
-    let mut roster = Vec::new();
-    let mut central = Vec::new();
-    let mut unknown = false;
-    let mut lines = slots.iter().filter(|slot| slot.room_type == "MANUFACTURE").count() as i64;
-    for key in state.object_keys(&["troop", "chars"])? {
-        let inst = key.parse::<i64>().ok()?;
-        let operator = Operator::read(state, &key)?;
-        let skills = |room| operator.buffs(package, room, false, true);
-        if fixed.contains(&inst) {
-            roster.push((inst, operator.id, Vec::new()));
-            continue;
-        }
-        central.extend(
-            skills("CONTROL").into_iter().filter(|b| {
-                named_order_limit(b).is_some() || crate::mood::control_trade_limit(b) > 0
-            }),
-        );
-        let buffs = skills("TRADING");
-        unknown |= character_name(package, &operator.id).is_none();
-        lines += durin_provider_lines(&buffs, i64::MAX);
-        roster.push((inst, operator.id, buffs));
-    }
-    if slots
-        .iter()
-        .flat_map(|slot| &slot.members)
-        .any(|id| !roster.iter().any(|r| r.0 == *id))
-    {
-        return None;
-    }
-    // 假定所有制造站生产赤金，提供者全部在岗且额外产线均可跨站使用。
-    let gold = lines
-        + roster
-            .iter()
-            .flat_map(|r| &r.2)
-            .filter(|b| b.buff_id.starts_with("trade_ord_line_gold"))
-            .map(|b| gold_line_provider_value(&b.description, lines))
-            .sum::<i64>();
-    let mut retain = false;
-    let mut workers = Vec::new();
-    let mut conditions = Vec::new();
-    for (inst, id, buffs) in &roster {
-        if fixed.contains(inst) {
-            continue;
-        }
-        let mut worker = Trader::default();
-        for b in &central {
-            if let Some((name, value)) = named_order_limit(b) {
-                if character_name(package, id) == Some(name) {
-                    worker.limit += value.max(0);
-                }
-            } else if crate::mood::matches_described_faction(package, id, &b.description) {
-                worker.limit += crate::mood::control_trade_limit(b);
-            }
-        }
-        let mut groups = HashSet::new();
-        for b in buffs {
-            let group = buff_group_key(&b.buff_id);
-            if !groups.insert(group) {
-                return None;
-            }
-            let delta = static_order_limit(b, level).unwrap_or(0);
-            worker.limit += delta.max(0);
-            worker.penalty += delta.min(0);
-            if !ROOM_SPEEDS[1].2.iter().any(|p| group.starts_with(p)) {
-                continue;
-            }
-            let desc = b.description.as_str();
-            let p = parse_percent_values(desc);
-            let positive = || p.iter().copied().filter(|v| *v > 0.0).sum::<f64>();
-            worker.speed += match group {
-                "trade_ord_limit_count" => {
-                    worker.count = order_state_speed_value(&b.buff_id, desc, 1, 1)?;
-                    0.0
-                }
-                "trade_ord_limit_diff" => {
-                    worker.diff = order_state_speed_value(&b.buff_id, desc, 0, 1)?;
-                    0.0
-                }
-                "trade_ord_spd_variable3" => {
-                    worker.variable = Some(b);
-                    0.0
-                }
-                "trade_ord_spd_variable2" => {
-                    if p.iter().any(|&v| v < 0.0) { return None; }
-                    station_scaled_bonus(desc, f64::MAX)?
-                }
-                "trade_ord_line_durin" | "trade_ord_line_gold" | "trade_ord_spd&gold" => {
-                    if p.iter().any(|&v| v < 0.0) { return None; }
-                    gold_line_value(desc, gold)
-                }
-                "trade_ord_spd&dorm&lv" => p.first()?.max(0.0) * dorm_level_total(slots) as f64,
-                "trade_ord_spd&limit&bd" | "trade_ord_spd_bd_n2" => {
-                    if p.iter().any(|&v| v < 0.0) { return None; }
-                    resource_scaled_bonus(desc, &production.pool, true)?
-                }
-                "trade_ord_spd&share" => p.first()?.max(0.0) * 2.0,
-                "trade_ord_spd&limit_tag" | "trade_ord_spd_par" if p.len() == 1 => {
-                    if worker.tag.is_some() { return None; }
-                    worker.tag = Some((conditions.len(), p[0].max(0.0)));
-                    conditions.push((
-                        term_member_names(package, &description_term_id(desc)?),
-                        false,
-                    ));
-                    0.0
-                }
-                "trade_ord_spd&multiPar" => {
-                    // 具名联动逐个解析同站姓名，失败时整站保留前一班投影。
-                    let names = term_member_names(package, "cc.angel");
-                    if b.buff_id != "trade_ord_spd&multiPar[100]"
-                        || !names.iter().any(|s| s == "能天使")
-                        || p.len() != 2
-                    {
-                        return None;
-                    }
-                    retain |= unknown;
-                    if worker.partner.is_some() { return None; }
-                    worker.partner = Some((conditions.len(), p[1].max(0.0)));
-                    conditions.push((names, false));
-                    p[0].max(0.0)
-                }
-                "trade_ord_spd&cost_P" => {
-                    // 姓名无法解析时，条件投影可能退回直接百分比。
-                    if worker.partner.is_some() { return None; }
-                    worker.partner = Some((conditions.len(), positive()));
-                    conditions.push((vec![keyword_after(desc, "当与")?.to_owned()], true));
-                    0.0
-                }
-                "trade_ord_spd"
-                | "trade_ord_spd&cost"
-                | "trade_ord_spd&limit"
-                | "trade_ord_spd&par"
-                | "trade_ord_spd&wt"
-                | "trade_ord_spd_ext"
-                    if !count_based(desc) =>
-                {
-                    positive()
-                }
-                _ => return None,
-            };
-        }
-        workers.push((*inst, id, worker));
-    }
-    let mut crew = Vec::new();
-    let mut ceilings = BTreeMap::new();
-    let mut stock_profiles = BTreeMap::new();
-    for (inst, id, mut worker) in workers {
-        let name = character_name(package, id);
-        worker.matches = conditions
-            .iter()
-            .map(|(names, fallback)| name.map_or(*fallback, |n| names.iter().any(|s| s == n)))
-            .collect();
-        let stock_coeff = worker.count.max(worker.diff).max(0.0);
-        let mut fixed = worker.speed.max(0.0)
-            + worker.tag.map_or(0.0, |(_, v)| v.max(0.0) * 3.0)
-            + worker.partner.map_or(0.0, |(_, v)| v.max(0.0));
-        if let Some(variable) = worker.variable {
-            fixed += trade_limit_speed_value(&variable.buff_id, &variable.description, limit)?.max(0.0);
-        }
-        let individual = fixed + stock_coeff * (2 * limit) as f64;
-        ceilings.insert(inst, (individual * 10000.0 + 0.5).ceil() as i64);
-        stock_profiles.insert(inst, [
-            (fixed * 10000.0 + 0.5).ceil() as i64,
-            (stock_coeff * 10000.0).ceil() as i64,
-        ]);
-        if inst == holder
-            || worker.tag.is_some()
-            || worker.partner.is_some()
-            || worker.matches.contains(&true)
-            || worker.limit > 0
-            || worker.speed > 0.0
-            || worker.variable.is_some()
-            || worker.count > 0.0
-            || worker.diff > 0.0
-        {
-            crew.push((inst == holder, worker));
-        }
-    }
-    // 空位也按满员给基础加成。能沿用旧投影时，来源班次可没有长单持有人。
-    crew.extend((0..3).map(|_| {
-        (
-            false,
-            Trader {
-                matches: vec![false; conditions.len()],
-                ..Trader::default()
-            },
-        )
-    }));
-    let mut best = vec![(0.0_f64, 0.0_f64); limit as usize + 1];
-    let basic = basic_speed_buff(package, "TRADING")?;
-    let fresh_base = 1.0 + 3.0 * basic.max(0.0) + control;
-    let mut priced = CrewExclusion::default();
-    for (i, (ha, a)) in crew.iter().enumerate() {
-        for (j, (hb, b)) in crew.iter().enumerate().skip(i + 1) {
-            for (k, (hc, c)) in crew.iter().enumerate().skip(j + 1) {
-                let team = [a, b, c];
-                let extra = a.limit + b.limit + c.limit;
-                let gain =
-                    a.bonus(extra, &team, false)? + b.bonus(extra, &team, false)? + c.bonus(extra, &team, false)?;
-                // 两种库存技能合用时，未超限的计数之和等于容量，超限时为两倍库存减容量。
-                let scale = team.iter().map(|w| w.count.max(w.diff)).sum::<f64>();
-                let capacity = (base + extra).min(limit);
-                // Each positive active subset also occurs as a team with
-                // anonymous zero seats. Price only the members contributing
-                // to that fresh projection; inherited peaks are separate.
-                let possible_gain = a.bonus(extra, &team, true)? + b.bonus(extra, &team, true)? + c.bonus(extra, &team, true)?;
-                let whole_stock_peak = possible_gain + scale.max(0.0) * (2 * limit) as f64;
-                let fresh = ((fresh_base + whole_stock_peak).max(1.0) * 10000.0 + 0.5).ceil() as i64;
-                priced.observe([i, j, k], fresh.saturating_add(1));
-                for (stock, (any, long)) in best.iter_mut().enumerate() {
-                    let value = gain + scale * capacity.max(2 * stock as i64 - 1) as f64;
-                    *any = any.max(value);
-                    if *ha || *hb || *hc || retain {
-                        *long = long.max(value);
-                    }
-                    // 与库存无关的组合只更新零点，最后一次性合并。
-                    if scale == 0.0 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let rate = |gain: f64| {
-        let fresh = 3.0 * basic.max(0.0) + control + gain;
-        ((1.0 + old.max(fresh)) * 10000.0 + 0.5).ceil() as i64 + 1
-    };
-    let (a, b) = best[0];
-    Some(TradeRates {
-        curve: best.into_iter().map(|(x, y)| (rate(a.max(x)), rate(b.max(y)))).collect(),
-        base: ((1.0 + 3.0 * basic.max(0.0) + control) * 10000.0 + 0.5).ceil() as i64 + 2,
-        members: ceilings,
-        member_stock: stock_profiles,
-        fresh_team_caps: priced.finish(),
-    })
+    let opening = opening::Opening::read(package, state, slots, limit)?;
+    let roster = opening::Roster::read(package, state, slots, &opening)?;
+    let crew = roster.crew(package, &production, &opening, holder, limit)?;
+    crew.rates(package, &opening, control, limit)
 }
