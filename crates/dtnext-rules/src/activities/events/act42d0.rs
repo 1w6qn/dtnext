@@ -1,5 +1,6 @@
 use super::{BattleActivity as Activity, Schedule};
 use std::collections::BTreeSet;
+use crate::PlayerEdit;
 use crate::grant::grant_rewards_with_chars;
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
@@ -147,7 +148,7 @@ pub struct Finish {
 
 pub struct Claim {
     pub items: Vec<Value>,
-    pub medals: Vec<String>,
+    pub push_message: Option<Vec<Value>>,
 }
 
 pub fn start(
@@ -274,13 +275,19 @@ pub fn finish(
     Ok(slot.settle(state, Receipt { battle, outcome })?.outcome)
 }
 
-pub fn claim(
-    state: &mut PlayerState,
+pub struct RecvMilestone {
+    pub act_id: String,
+    pub milestones: Vec<String>,
+}
+
+pub fn recv_milestone(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    activity_id: &str,
-    milestones: &[String],
+    command: RecvMilestone,
 ) -> RuleResult<Claim> {
+    let state = player.state;
+    let activity_id = command.act_id.as_str();
     let activity = activities(package)
         .find(|a| a.id == activity_id && a.schedule.rewarding(now))
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
@@ -290,7 +297,7 @@ pub fn claim(
         .get(&got_path)
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
-    let requested: BTreeSet<_> = milestones.iter().map(String::as_str).collect();
+    let requested: BTreeSet<_> = command.milestones.iter().map(String::as_str).collect();
     let mut selected = Vec::new();
     for row in activity.milestones() {
         let id = row.require_str("MilestoneId")?;
@@ -319,12 +326,15 @@ pub fn claim(
     if bundles.is_empty() {
         return Ok(Claim {
             items: Vec::new(),
-            medals: Vec::new(),
+            push_message: None,
         });
     }
     let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
     state.set_value(&got_path, Value::Array(got))?;
     let medals =
         crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?;
-    Ok(Claim { items, medals })
+    let push_message = (!medals.is_empty()).then(|| {
+        vec![json!({"path":"medalFinish","payload":{"idList":medals}})]
+    });
+    Ok(Claim { items, push_message })
 }

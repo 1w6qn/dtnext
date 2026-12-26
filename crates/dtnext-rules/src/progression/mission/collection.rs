@@ -60,18 +60,31 @@ pub(super) fn confirm(
     Ok(out)
 }
 
-pub fn claim_milestone(
-    state: &mut PlayerState,
+pub struct GetCollectionReward {
+    pub activity_id: String,
+    pub index: i64,
+}
+
+#[derive(Default)]
+pub struct CollectionRewards {
+    pub items: Vec<Value>,
+}
+
+pub fn get_collection_reward(
+    player: crate::PlayerEdit<'_>,
     pkg: &Package,
     now: i64,
-    activity_id: &str,
-    index: i64,
-) -> RuleResult<Vec<Value>> {
+    command: GetCollectionReward,
+) -> RuleResult<CollectionRewards> {
     let editions = editions(pkg);
-    let edition = some_or!(editions.iter().find(|edition| edition.id == activity_id), return Ok(Vec::new()));
-    let row = some_or!(edition.milestones.get(&index), return Ok(Vec::new()));
-    let items = take_milestone(state, pkg, now, edition, index, row)?;
-    Ok(items.iter().map(reward_item_without_char).collect())
+    let Some(edition) = editions.iter().find(|edition| edition.id == command.activity_id) else {
+        return Ok(CollectionRewards::default());
+    };
+    let Some(row) = edition.milestones.get(&command.index) else {
+        return Ok(CollectionRewards::default());
+    };
+    let items = take_milestone(player.state, pkg, now, edition, command.index, row)?;
+    Ok(CollectionRewards { items: items.iter().map(reward_item_without_char).collect() })
 }
 
 pub(super) fn claim_automatic_milestones(

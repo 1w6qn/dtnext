@@ -1,19 +1,25 @@
 use dtnext_contract::{request, response};
 use dtnext_rules::TemplateShopPurchase;
-use dtnext_shard::player_ops;
-use dtnext_shard::PlayerUpdate;
+use dtnext_shard::{PlayerUpdate, player_ops};
 
 use super::PlayerResponse;
 use crate::server::PostContext;
 
-crate::bindings::player_commands! {
-    buy_good(request: request::TemplateBuyGoodRequest) => PlayerUpdate::template_shop(|outcome, delta| {
-        Ok(response::template_shop_buy_good_body(&serde_json::to_vec(&outcome.items)?, delta))
-    }).bind(TemplateShopPurchase {
-        shop_id: request.shop_id,
-        good_id: request.good_id,
-        count: request.count,
-    });
-    get_good_list(req: request::TemplateGetGoodListRequest) =>
-        player_ops::shop::TemplateShopGetGoodList { shop_id: req.shop_id };
+crate::bindings::forward_commands! {
+    template_shop;
+    [player_ops::shop] { get_good_list as TemplateShopGetGoodList, }
 }
+
+macro_rules! bind_purchase {
+    (buy_good, $command:ident, $request:ident, { $($field:ident),* }, $encoder:ident,
+     {item_list: Json, delta: Delta}) => {
+        crate::bindings::player_commands! {
+            buy_good(req: request::$request) => PlayerUpdate::template_shop(|outcome, delta| {
+                Ok(response::$encoder(&serde_json::to_vec(&outcome.items)?, delta))
+            }).bind(TemplateShopPurchase { $($field: req.$field,)* });
+        }
+    };
+    (get_good_list, $($args:tt)*) => {};
+}
+
+dtnext_contract::for_each_delta_handler!(template_shop, bind_purchase);

@@ -73,13 +73,4 @@ player_operation! { |uid, now|
             operation_info!("player::account", item_id, result = outcome.result, "useRenameCard");
             Ok(player.delta_reply(|delta| response::use_rename_card_body(outcome.result, delta)))
         });
-    ConfirmShareMission { share_mission_id: String } [Ordinary] =>
-        commit_package_request(persist::OP_CONFIRM_SHARE_MISSION, "分享任务数据未加载", |player, package| {
-            let items = rules::share::confirm_share_mission(
-                &mut player.player, package, now, &share_mission_id,
-            )?;
-            let items = serde_json::to_vec(&items)?;
-            let part = player.take_delta_part();
-            Ok(response::confirm_share_mission_body(&items, part.as_bytes()))
-        });
 }

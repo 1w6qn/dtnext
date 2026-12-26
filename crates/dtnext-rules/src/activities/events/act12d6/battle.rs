@@ -33,11 +33,16 @@ pub(super) fn start(
     squad: &Value,
     battle_id: &str,
     login_time: i64,
-) -> RuleResult<Value> {
+) -> RuleResult<Started> {
     if let Some(active) = run.meta.battle.as_ref().filter(|active| {
         run.phase() == IN_BATTLE && active.position == to && active.stage == stage && active.squad == *squad
     }) {
-        return Ok(json!({"result":0,"battleId":active.id,"chestEnemy":active.chest_enemy}));
+        return Ok(Started {
+            result: 0,
+            battle_id: active.id.clone(),
+            chest_enemy: active.chest_enemy,
+            push_message: None,
+        });
     }
     if run.phase() == MOVE {
         dungeon::move_to(run, to)?;
@@ -97,7 +102,7 @@ pub(super) fn start(
     });
     recruit::clear_active(run);
     run.set_phase(IN_BATTLE);
-    Ok(json!({"result":0,"battleId":battle_id,"chestEnemy":chest_enemy}))
+    Ok(Started { result: 0, battle_id: battle_id.to_owned(), chest_enemy, push_message: None })
 }
 
 pub(super) fn abort(run: &mut Run<'_>) -> RuleResult {

@@ -290,7 +290,7 @@ pub(super) fn initial_reward(
     phase: &str,
     branch: &str,
     select: &str,
-) -> RuleResult<Value> {
+) -> RuleResult<Items> {
     run.require(phase)?;
     let option = run.current["initialRewards"][branch]["items"]
         .as_array()
@@ -308,7 +308,7 @@ pub(super) fn initial_reward(
             .as_array()
             .is_some_and(|items| items.iter().any(|item| number(&item["count"]) > 0))
         {
-            return Ok(json!({"items":[gained]}));
+            return Ok(Items::new(vec![gained]));
         }
     }
     run.current["initialRewards"][branch]["done"] = json!(true);
@@ -320,16 +320,16 @@ pub(super) fn initial_reward(
         FIRST_RECRUIT
     };
     run.set_phase(next);
-    Ok(json!({"items":[gained]}))
+    Ok(Items::new(vec![gained]))
 }
 
-pub(super) fn initial_scene(run: &mut Run<'_>, choice: &str) -> RuleResult<Value> {
+pub(super) fn initial_scene(run: &mut Run<'_>, choice: &str) -> RuleResult<Items> {
     run.require(FIRST_SCENE)?;
     RuleError::reject_if(run.current["initialRewards"]["scene"]["choices"][choice] != true, "开局行动奖励不存在")?;
     let items = apply_choice(run, choice)?;
     run.current["initialRewards"]["scene"]["done"] = json!(true);
     run.set_phase(FIRST_RECRUIT);
-    Ok(json!({"items":items}))
+    Ok(Items::new(items))
 }
 
 pub(super) fn zone(run: &Run<'_>) -> i64 {
@@ -436,7 +436,7 @@ fn generate_floor(run: &mut Run<'_>, floor: i64) -> RuleResult {
     Ok(())
 }
 
-pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> RuleResult<Value> {
+pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> RuleResult<Updated> {
     run.require(MOVE)?;
     let from = position(run)?;
     let target = json!(to);
@@ -454,7 +454,7 @@ pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> RuleResult<Value> {
     on_enter(run, battle)?;
     if battle {
         run.set_phase(BATTLE);
-        return Ok(json!({}));
+        return Ok(Updated::default());
     }
     inc(&mut run.meta.counters["into_node_nobattle"], 1);
     if kind == "SHOP" {
@@ -466,10 +466,10 @@ pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> RuleResult<Value> {
         node_mut(run, to)["scenes"] = json!([scene]);
         run.set_phase(CHOICE);
     }
-    Ok(json!({}))
+    Ok(Updated::default())
 }
 
-pub(super) fn finish_node(run: &mut Run<'_>) -> RuleResult<Value> {
+pub(super) fn finish_node(run: &mut Run<'_>) -> RuleResult<Updated> {
     let pos = position(run)?;
     let current = node(run, pos);
     match run.phase() {
@@ -486,7 +486,7 @@ pub(super) fn finish_node(run: &mut Run<'_>) -> RuleResult<Value> {
     recruit::clear_active(run);
     if !last {
         run.set_phase(MOVE);
-        return Ok(json!({}));
+        return Ok(Updated::default());
     }
     let floor = zone(run);
     run.current["record"]["passedZone"] = json!(floor + 1);
@@ -507,7 +507,7 @@ pub(super) fn finish_node(run: &mut Run<'_>) -> RuleResult<Value> {
         generate_floor(run, floor + 1)?;
         run.set_phase(MOVE);
     }
-    Ok(json!({}))
+    Ok(Updated::default())
 }
 
 fn encounter(run: &mut Run<'_>, kind: &str) -> RuleResult<Value> {
@@ -656,7 +656,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> RuleResult<Vec<Value>> {
     }
 }
 
-pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> RuleResult<Value> {
+pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> RuleResult<Items> {
     run.require(CHOICE)?;
     let pos = position(run)?;
     let current = node_mut(run, pos)["scenes"]
@@ -747,7 +747,7 @@ pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> RuleResult<Value
             }
         }
     }
-    Ok(json!({"items":items}))
+    Ok(Items::new(items))
 }
 
 fn shop(run: &mut Run<'_>) -> Vec<Value> {
@@ -774,7 +774,7 @@ fn shop(run: &mut Run<'_>) -> Vec<Value> {
     }).collect()
 }
 
-pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> RuleResult<Value> {
+pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> RuleResult<Items> {
     run.require(SHOP)?;
     RuleError::reject_if(select.is_empty(), "请选择有效的商品")?;
     let pos = position(run)?;
@@ -795,7 +795,7 @@ pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> RuleResult<Value> {
     for entry in selected {
         gained.push(gain(run, text(&entry["itemId"]), number(&entry["count"]))?);
     }
-    Ok(json!({"items":gained}))
+    Ok(Items::new(gained))
 }
 
 fn battle_ticket(run: &mut Run<'_>, index: &str) -> Option<Value> {
@@ -839,7 +839,7 @@ pub(super) fn battle_rewards(run: &mut Run<'_>, kind: &str, bonus: bool) -> Vec<
     rewards
 }
 
-pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> RuleResult<Value> {
+pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> RuleResult<Items> {
     run.require(REWARD)?;
     let selected = select
         .as_array().filter(|rows| !rows.is_empty()).or_bad_request("请选择有效的战斗奖励")?;
@@ -869,5 +869,5 @@ pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> RuleResult<Val
         .into_iter()
         .map(|(id, count)| gain(run, &id, count))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"items":items}))
+    Ok(Items::new(items))
 }

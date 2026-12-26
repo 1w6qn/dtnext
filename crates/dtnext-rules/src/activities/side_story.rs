@@ -12,6 +12,7 @@ pub mod act32side;
 pub mod act35side;
 pub mod act36side;
 pub mod act38side;
+pub use act38side::workshop as firework_workshop;
 pub mod act42side;
 pub mod act44side;
 pub mod act45side;

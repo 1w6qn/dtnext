@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
@@ -10,42 +9,15 @@ pub use year5::chapter_ready as needs_refresh;
 use year5::EG6;
 const EG6_PATH: &[&str] = &["dungeon", "cowLevel", EG6];
 
-pub enum Command {
-    Archive { topic_id: String, claim: ArchiveClaim },
-    Explore(ExploreCommand),
-}
+pub use fifth_anniv_archive::{archive_claim, archive_enter, ArchiveClaim, ArchiveEnter};
+pub use fifth_anniv_explore::{
+    explore_all, explore_event, explore_give_up, explore_init, explore_pass, explore_settle,
+    explore_single, explore_target, EventResult, ExploreAll, ExploreEvent, ExploreGiveUp,
+    ExploreInit, ExplorePass, ExploreSettle, ExploreSingle, ExploreTarget,
+};
 
-pub enum ArchiveClaim {
-    Entry,
-    Node(String),
-}
-
-pub enum ExploreCommand {
-    ClaimMission(String),
-    ClaimMissions(Vec<String>),
-    SelectGroup { group_id: String, heritage: bool },
-    SelectEvent { index: usize },
-    SelectTarget { index: usize },
-    ConfirmPassTarget,
-    Settle,
-    GiveUp,
-}
-
-pub enum Outcome {
-    ArchiveEntered(Vec<Value>),
-    ArchiveNodeClaimed(Vec<GrantedItem>),
-    MissionClaimed(Vec<GrantedItem>),
-    MissionsClaimed(Vec<GrantedItem>),
-    GroupSelected,
-    EventSelected {
-        success: bool,
-        abilities_delta: BTreeMap<String, i64>,
-        choice_id: String,
-    },
-    TargetSelected,
-    TargetPassed,
-    Settled,
-    GaveUp,
+pub struct Rewards<T> {
+    pub reward: Vec<T>,
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
@@ -57,34 +29,21 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub fn handle(
+pub(super) fn check_open(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    command: &Command,
-    seed: u64,
-) -> RuleResult<Outcome> {
+    claiming: bool,
+) -> RuleResult<bool> {
     let chapter_ready = needs_refresh(state, package, now);
-    RuleError::reject_if(!chapter_ready && !late_claim(state, package, now, command), "慈悲灯塔尚未开放")?;
-    match command {
-        Command::Archive { topic_id, claim } => {
-            fifth_anniv_archive::handle(state, package, now, topic_id, claim)
-        }
-        Command::Explore(command) => {
-            let outcome =
-                fifth_anniv_explore::handle(state, package, now, command, chapter_ready, seed)?;
-            fifth_anniv_archive::refresh(state, package, now)?;
-            Ok(outcome)
-        }
+    if !chapter_ready && !(claiming && late_claim(state, package, now)) {
+        return Err(RuleError::bad_request("慈悲灯塔尚未开放"));
     }
+    Ok(chapter_ready)
 }
 
-fn late_claim(state: &mut PlayerState, package: &Package, now: i64, command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Archive { .. }
-            | Command::Explore(ExploreCommand::ClaimMission(_) | ExploreCommand::ClaimMissions(_))
-    ) && package
+fn late_claim(state: &mut PlayerState, package: &Package, now: i64) -> bool {
+    package
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, year5::ID)
         .is_some_and(|row| {
             row.i64("EndTime").is_some_and(|end| now > end)

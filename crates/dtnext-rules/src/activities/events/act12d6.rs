@@ -1,7 +1,9 @@
 //! 首期集成战略使用独立于 rlv2 的局内状态与结算契约。
 
+use crate::PlayerEdit;
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 
 mod battle;
@@ -29,67 +31,6 @@ const BATTLE: &str = "BATTLE_WAIT_START";
 const IN_BATTLE: &str = "BATTLE_WAIT_END";
 const ENDED: &str = "GAME_END";
 
-#[derive(Debug)]
-pub enum Command {
-    Create {
-        mode: String,
-    },
-    GiveUp,
-    Finish,
-    Upgrade {
-        buff_id: String,
-    },
-    Claim {
-        milestone_id: String,
-    },
-    ClaimAll,
-    ChooseInitialRelic {
-        select: String,
-    },
-    ChooseInitialScene {
-        choice_id: String,
-    },
-    ChooseInitialRecruit {
-        select: String,
-    },
-    MoveTo {
-        x: i64,
-        y: i64,
-    },
-    FinishNode,
-    BuyGoods {
-        select: Vec<String>,
-    },
-    SelectReward {
-        select: Value,
-    },
-    SelectChoice {
-        choice: String,
-    },
-    ActivateTicket {
-        ticket_index: String,
-    },
-    RecruitChar {
-        ticket_index: String,
-        inst_id: String,
-    },
-    UpgradeChar {
-        ticket_index: String,
-        inst_id: String,
-    },
-    BattleStart {
-        x: i64,
-        y: i64,
-        stage_id: String,
-        squad: Value,
-    },
-    BattleEnd {
-        data: String,
-        battle_data: Value,
-        battle_log: Option<String>,
-    },
-}
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 struct Position {
     x: i64,
@@ -114,6 +55,7 @@ struct Run<'a> {
     current: Value,
     stable: Value,
     meta: RunMeta,
+    write_back: bool,
 }
 
 impl Run<'_> {
@@ -255,24 +197,27 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub fn execute(
+fn reward_config<'a>(
     state: &mut PlayerState,
-    package: &Package,
+    package: &'a Package,
     now: i64,
     activity_id: &str,
-    command: Command,
-    nonce: &str,
-) -> RuleResult<Value> {
+) -> RuleResult<progress::Config<'a>> {
     let config = progress::Config::load(package).or_bad_request("当前内容包未提供灰蕈迷境活动")?;
     RuleError::reject_if(activity_id != ID || !config.rewarding(now), "灰蕈迷境活动未开放")?;
     progress::refresh(state, &config, now)?;
-    match command {
-        Command::Claim { milestone_id } => {
-            return progress::claim(state, package, now, &config, Some(&milestone_id));
-        }
-        Command::ClaimAll => return progress::claim(state, package, now, &config, None),
-        _ => {}
-    }
+    Ok(config)
+}
+
+fn with_run<T>(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+    apply: impl FnOnce(&mut Run<'_>, &mut PlayerState, &progress::Config<'_>) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let state = player.state;
+    let config = reward_config(state, package, now, activity_id)?;
     RuleError::reject_if(!config.playing(now) || !config.entered(state, now), "灰蕈迷境冒险未开放或前置关卡未通关")?;
     let table = content(package);
     let content = table.0.as_ref().map_err(Clone::clone)?;
@@ -280,6 +225,7 @@ pub fn execute(
     let stable = state.get(STABLE).unwrap_or(Value::Null);
     let mut run = Run {
         content,
+        write_back: true,
         now,
         current: prior
             .as_object()
@@ -297,97 +243,10 @@ pub fn execute(
     if config.full_unlock(now) {
         run.meta.full_unlock = true;
     }
-    let response = match command {
-        Command::Create { mode } => {
-            run.require(NONE)?;
-            dungeon::create(
-                &mut run,
-                &mode,
-                nonce,
-                state.get_i64_or_zero(LAST_PASSED),
-            )?;
-            progress::start(state, &config, now)?;
-            state.remove_value(RECEIPT)?;
-            json!({})
-        }
-        Command::GiveUp => {
-            match run.phase() {
-                IN_BATTLE => battle::abort(&mut run)?,
-                ENDED => return Err(RuleError::bad_request("请先结算已结束的探险")),
-                NONE => {}
-                _ => {
-                    state.set_i64(LAST_PASSED, number(&run.current["record"]["passedZone"]))?;
-                    run.current = empty_current();
-                    run.meta = RunMeta::default();
-                }
-            }
-            json!({})
-        }
-        Command::Finish => {
-            if run.phase() == NONE {
-                if let Some(receipt) = state.get(RECEIPT) {
-                    return Ok(receipt);
-                }
-            }
-            run.require(ENDED)?;
-            records::settle(&mut run)?;
-            let record = &run.current["record"];
-            let unlocked = record["unlockRelic"].as_array().map_or(0, Vec::len) as i64;
-            let response = progress::settle(state, &config, number(&record["totalScore"]), unlocked, now)?;
-            state.set_i64(LAST_PASSED, number(&record["passedZone"]))?;
-            run.current = empty_current();
-            run.meta = RunMeta::default();
-            state.set_value(RECEIPT, &response)?;
-            response
-        }
-        Command::ChooseInitialRelic { select } => {
-            dungeon::initial_reward(&mut run, FIRST_RELIC, "relic", &select)?
-        }
-        Command::ChooseInitialScene { choice_id } => dungeon::initial_scene(&mut run, &choice_id)?,
-        Command::ChooseInitialRecruit { select } => {
-            dungeon::initial_reward(&mut run, FIRST_RECRUIT, "recruit", &select)?
-        }
-        Command::MoveTo { x, y } => dungeon::move_to(&mut run, Position { x, y })?,
-        Command::FinishNode => dungeon::finish_node(&mut run)?,
-        Command::BuyGoods { select } => dungeon::buy(&mut run, &select)?,
-        Command::SelectReward { select } => dungeon::select_reward(&mut run, &select)?,
-        Command::SelectChoice { choice } => dungeon::select_choice(&mut run, &choice)?,
-        Command::ActivateTicket { ticket_index } => {
-            recruit::activate(&mut run, state, package, &ticket_index)?
-        }
-        Command::RecruitChar {
-            ticket_index,
-            inst_id,
-        } => recruit::select(&mut run, state, package, &ticket_index, &inst_id, false)?,
-        Command::UpgradeChar {
-            ticket_index,
-            inst_id,
-        } => recruit::select(&mut run, state, package, &ticket_index, &inst_id, true)?,
-        Command::BattleStart {
-            x,
-            y,
-            stage_id,
-            squad,
-        } => battle::start(
-            &mut run,
-            package,
-            Position { x, y },
-            &stage_id,
-            &squad,
-            nonce,
-            dtnext_rules_core::report::login_time_of(state),
-        )?,
-        Command::BattleEnd {
-            data,
-            battle_data,
-            battle_log,
-        } => battle::end(&mut run, &data, &battle_data, battle_log.as_deref())?,
-        Command::Upgrade { buff_id } => {
-            run.require(NONE)?;
-            return progress::upgrade(state, &config, &buff_id);
-        }
-        Command::Claim { .. } | Command::ClaimAll => unreachable!(),
-    };
+    let response = apply(&mut run, state, &config)?;
+    if !run.write_back {
+        return Ok(response);
+    }
     save_changed(state, &mut CURRENT.to_vec(), &prior, &run.current)?;
     save_changed(state, &mut STABLE.to_vec(), &stable, &run.stable)?;
     if run.phase() == NONE {
@@ -396,4 +255,421 @@ pub fn execute(
         state.set_value(META, json!(run.meta))?;
     }
     Ok(response)
+}
+
+#[derive(Default)]
+pub struct Updated {
+    pub push_message: Option<Vec<Value>>,
+}
+
+pub struct Items<T = Value> {
+    pub items: Vec<T>,
+    pub push_message: Option<Vec<Value>>,
+}
+
+impl<T> Items<T> {
+    fn new(items: Vec<T>) -> Self {
+        Self { items, push_message: None }
+    }
+}
+
+pub struct CreateGame {
+    pub activity_id: String,
+    pub mode: String,
+}
+
+pub fn create_game(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: CreateGame,
+    nonce: String,
+) -> RuleResult<Updated> {
+    with_run(player, package, now, &command.activity_id, |run, state, config| {
+        run.require(NONE)?;
+        dungeon::create(run, &command.mode, &nonce, state.get_i64_or_zero(LAST_PASSED))?;
+        progress::start(state, config, now)?;
+        state.remove_value(RECEIPT)?;
+        Ok(Updated::default())
+    })
+}
+
+pub struct GiveUpGame {
+    pub activity_id: String,
+}
+
+pub fn give_up_game(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: GiveUpGame,
+) -> RuleResult<Updated> {
+    with_run(player, package, now, &command.activity_id, |run, state, _| {
+        match run.phase() {
+            IN_BATTLE => battle::abort(run)?,
+            ENDED => return Err(RuleError::bad_request("请先结算已结束的探险")),
+            NONE => {}
+            _ => {
+                state.set_i64(LAST_PASSED, number(&run.current["record"]["passedZone"]))?;
+                run.current = empty_current();
+                run.meta = RunMeta::default();
+            }
+        }
+        Ok(Updated::default())
+    })
+}
+
+pub struct FinishGame {
+    pub activity_id: String,
+}
+
+pub struct Settlement {
+    pub buff_token: i64,
+    pub milestone_token: i64,
+    pub unlock_relic_buff_token: i64,
+    pub unlock_relic_milestone_token: i64,
+    pub push_message: Option<Vec<Value>>,
+}
+
+// 存档回执缺少响应字段属于编码错误，沿用分片的 HTTP 500 响应体。
+fn receipt_number(receipt: &Value, key: &str) -> serde_json::Result<i64> {
+    receipt[key].as_i64().ok_or_else(|| {
+        serde_json::Error::custom(format!("灰蕈迷境 requires an integer {key}"))
+    })
+}
+
+impl Settlement {
+    fn from_receipt(receipt: Value) -> serde_json::Result<Self> {
+        Ok(Self {
+            buff_token: receipt_number(&receipt, "buffToken")?,
+            milestone_token: receipt_number(&receipt, "milestoneToken")?,
+            unlock_relic_buff_token: receipt_number(&receipt, "unlockRelicBuffToken")?,
+            unlock_relic_milestone_token: receipt_number(&receipt, "unlockRelicMilestoneToken")?,
+            push_message: None,
+        })
+    }
+}
+
+pub fn finish_game(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: FinishGame,
+) -> RuleResult<serde_json::Result<Settlement>> {
+    with_run(player, package, now, &command.activity_id, |run, state, config| {
+        if run.phase() == NONE {
+            if let Some(receipt) = state.get(RECEIPT) {
+                run.write_back = false;
+                return Ok(receipt);
+            }
+        }
+        run.require(ENDED)?;
+        records::settle(run)?;
+        let record = &run.current["record"];
+        let unlocked = record["unlockRelic"].as_array().map_or(0, Vec::len) as i64;
+        let receipt = progress::settle(state, config, number(&record["totalScore"]), unlocked, now)?;
+        state.set_i64(LAST_PASSED, number(&record["passedZone"]))?;
+        run.current = empty_current();
+        run.meta = RunMeta::default();
+        state.set_value(RECEIPT, &receipt)?;
+        Ok(receipt)
+    }).map(Settlement::from_receipt)
+}
+
+pub struct UpgradeOutBuff {
+    pub activity_id: String,
+    pub buff_id: String,
+}
+
+pub struct Upgraded {
+    pub result: &'static str,
+    pub push_message: Option<Vec<Value>>,
+}
+
+pub fn upgrade_out_buff(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: UpgradeOutBuff,
+) -> RuleResult<Upgraded> {
+    with_run(player, package, now, &command.activity_id, |run, state, config| {
+        run.require(NONE)?;
+        run.write_back = false;
+        progress::upgrade(state, config, &command.buff_id)
+    })
+}
+
+pub struct MilestoneReward {
+    pub activity_id: String,
+    pub mid: String,
+}
+
+pub fn milestone_reward(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: MilestoneReward,
+) -> RuleResult<Items<crate::GrantedItem>> {
+    let config = reward_config(player.state, package, now, &command.activity_id)?;
+    progress::claim(player.state, package, now, &config, Some(&command.mid))
+}
+
+pub struct MilestoneRewardTryBest {
+    pub activity_id: String,
+}
+
+pub fn milestone_reward_try_best(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: MilestoneRewardTryBest,
+) -> RuleResult<Items<crate::GrantedItem>> {
+    let config = reward_config(player.state, package, now, &command.activity_id)?;
+    progress::claim(player.state, package, now, &config, None)
+}
+
+pub struct ChooseInitialRelic {
+    pub select: String,
+}
+
+pub fn choose_initial_relic(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ChooseInitialRelic,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| {
+        dungeon::initial_reward(run, FIRST_RELIC, "relic", &command.select)
+    })
+}
+
+pub struct ChooseInitialScene {
+    pub choice_id: String,
+}
+
+pub fn choose_initial_scene(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ChooseInitialScene,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| {
+        dungeon::initial_scene(run, &command.choice_id)
+    })
+}
+
+pub struct ChooseInitialRecruit {
+    pub select: String,
+}
+
+pub fn choose_initial_recruit(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ChooseInitialRecruit,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| {
+        dungeon::initial_reward(run, FIRST_RECRUIT, "recruit", &command.select)
+    })
+}
+
+pub struct MoveTo {
+    pub x: i64,
+    pub y: i64,
+}
+
+pub fn move_to(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: MoveTo,
+) -> RuleResult<Updated> {
+    with_run(player, package, now, ID, |run, _, _| {
+        dungeon::move_to(run, Position { x: command.x, y: command.y })
+    })
+}
+
+pub struct FinishNode {}
+
+pub fn finish_node(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: FinishNode,
+) -> RuleResult<Updated> {
+    with_run(player, package, now, ID, |run, _, _| dungeon::finish_node(run))
+}
+
+pub struct BuyGoods {
+    pub select: Vec<String>,
+}
+
+pub fn buy_goods(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BuyGoods,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| dungeon::buy(run, &command.select))
+}
+
+pub struct SelectReward {
+    pub select: Value,
+}
+
+pub fn select_reward(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SelectReward,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| dungeon::select_reward(run, &command.select))
+}
+
+pub struct SelectChoice {
+    pub choice: String,
+}
+
+pub fn select_choice(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SelectChoice,
+) -> RuleResult<Items> {
+    with_run(player, package, now, ID, |run, _, _| dungeon::select_choice(run, &command.choice))
+}
+
+pub struct ActivateTicket {
+    pub ticket_index: String,
+}
+
+pub fn activate_ticket(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ActivateTicket,
+) -> RuleResult<Updated> {
+    with_run(player, package, now, ID, |run, state, _| {
+        recruit::activate(run, state, package, &command.ticket_index)
+    })
+}
+
+pub struct RecruitChar {
+    pub ticket_index: String,
+    pub inst_id: String,
+}
+
+pub struct Characters {
+    pub chars: Vec<Value>,
+    pub push_message: Option<Vec<Value>>,
+}
+
+pub fn recruit_char(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RecruitChar,
+) -> RuleResult<Characters> {
+    with_run(player, package, now, ID, |run, state, _| {
+        recruit::select(run, state, package, &command.ticket_index, &command.inst_id, false)
+    })
+}
+
+pub struct UpgradeChar {
+    pub ticket_index: String,
+    pub inst_id: String,
+}
+
+pub fn upgrade_char(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: UpgradeChar,
+) -> RuleResult<Characters> {
+    with_run(player, package, now, ID, |run, state, _| {
+        recruit::select(run, state, package, &command.ticket_index, &command.inst_id, true)
+    })
+}
+
+pub struct BattleStart {
+    pub x: i64,
+    pub y: i64,
+    pub stage_id: String,
+    pub squad: Value,
+}
+
+pub struct Started {
+    pub result: i64,
+    pub battle_id: String,
+    pub chest_enemy: i64,
+    pub push_message: Option<Vec<Value>>,
+}
+
+pub fn battle_start(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BattleStart,
+    nonce: String,
+) -> RuleResult<Started> {
+    with_run(player, package, now, ID, |run, state, _| {
+        battle::start(
+            run,
+            package,
+            Position { x: command.x, y: command.y },
+            &command.stage_id,
+            &command.squad,
+            &nonce,
+            dtnext_rules_core::report::login_time_of(state),
+        )
+    })
+}
+
+pub struct BattleEnd {
+    pub data: String,
+    pub battle_data: Value,
+    pub battle_log: Option<String>,
+}
+
+pub struct BattleResult {
+    pub result: i64,
+    pub ap_fail_return: i64,
+    pub rewards: Value,
+    pub unusual_rewards: Value,
+    pub additional_rewards: Value,
+    pub diamond_material_rewards: Value,
+    pub furniture_rewards: Value,
+    pub push_message: Option<Vec<Value>>,
+}
+
+impl BattleResult {
+    fn from_receipt(mut receipt: Value) -> serde_json::Result<Self> {
+        let result = receipt_number(&receipt, "result")?;
+        let ap_fail_return = receipt_number(&receipt, "apFailReturn")?;
+        let mut field = |key: &str| {
+            receipt.get_mut(key).map(Value::take)
+                .ok_or_else(|| serde_json::Error::custom(format!("灰蕈迷境响应缺少 {key}")))
+        };
+        Ok(Self {
+            result,
+            ap_fail_return,
+            rewards: field("rewards")?,
+            unusual_rewards: field("unusualRewards")?,
+            additional_rewards: field("additionalRewards")?,
+            diamond_material_rewards: field("diamondMaterialRewards")?,
+            furniture_rewards: field("furnitureRewards")?,
+            push_message: None,
+        })
+    }
+}
+
+pub fn battle_end(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BattleEnd,
+) -> RuleResult<serde_json::Result<BattleResult>> {
+    with_run(player, package, now, ID, |run, _, _| {
+        battle::end(run, &command.data, &command.battle_data, command.battle_log.as_deref())
+    }).map(BattleResult::from_receipt)
 }

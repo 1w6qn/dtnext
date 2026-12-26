@@ -1,41 +1,33 @@
-use dtnext_contract::request;
-use dtnext_shard::player_ops;
+use dtnext_shard::player_ops::mail;
 
 use super::PlayerResponse;
-use crate::server::bad_request;
-use crate::server::PostContext;
+use crate::server::{bad_request, PostContext};
 
-crate::bindings::player_commands! {
-    get_meta_info_list(_: request::GetMetaInfoListRequest) =>
-        player_ops::mail::MailMeta {};
-    list_mail_box(req: request::ListMailBoxRequest) =>
-        player_ops::mail::MailList {
+crate::bindings::forward_commands! {
+    mail => [mail] {
+        get_meta_info_list(_) => mail::MailMeta {};
+        list_mail_box(req) => mail::MailList {
             mail_ids: req.mail_id_list.unwrap_or_default(),
             sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
             survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
         };
-    receive_all_mail(req: request::ReceiveAllMailRequest) =>
-        player_ops::mail::MailReceiveAll {
+        receive_all_mail(req) => mail::MailReceiveAll {
             mail_ids: req.mail_id_list.unwrap_or_default(),
             sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
             survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
         };
-    remove_all_received_mail(req: request::RemoveAllRecievedMailRequest) =>
-        player_ops::mail::MailRemoveAll {
+        remove_all_received_mail(req) => mail::MailRemoveAll {
             mail_ids: req.mail_id_list.unwrap_or_default(),
             sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
             survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
         };
-    mail_collection_get_list(_: request::MailCollectionGetListRequest) =>
-        player_ops::mail::MailCollectionSnapshot {};
-    receive_mail(req: request::ReceiveMailRequest) prepare {
-        let Ok(mail_type) = mail_type_text(req.mail_type) else {
-            return bad_request();
-        };
-    } => player_ops::mail::MailReceive {
-        mail_id: req.mail_id,
-        mail_type,
+        receive_mail(req) prepare {
+            let Ok(mail_type) = mail_type_text(req.mail_type) else {
+                return bad_request();
+            };
+        } => mail::MailReceive { mail_id: req.mail_id, mail_type };
     };
+    [mail] { mail_collection_get_list as MailCollectionSnapshot, }
 }
 
 fn mail_type_text(value: serde_json::Value) -> Result<Option<String>, ()> {

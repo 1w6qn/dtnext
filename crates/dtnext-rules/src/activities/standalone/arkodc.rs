@@ -10,6 +10,7 @@ pub(crate) use activity::{
 };
 pub use activity::{rewarding, stage_belongs};
 
+use crate::PlayerEdit;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::hash_map::DefaultHasher;
@@ -115,15 +116,22 @@ fn content(package: &Package, topic: &str) -> RuleResult<Content> {
     Content::load(package, topic).or_internal("旅行小记内容不可用")
 }
 
-pub fn save_position(
-    state: &mut PlayerState,
+pub struct ArkOdcSavePosition {
+    pub group_id: String,
+    pub topic_id: String,
+    pub position: [f64; 3],
+}
+
+pub fn ark_odc_save_position(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    group_id: &str,
-    topic_id: &str,
-    position: [f64; 3],
+    command: ArkOdcSavePosition,
 ) -> RuleResult {
-    open(state, package, now, group_id, topic_id)?;
+    let state = player.state;
+    let topic_id = command.topic_id.as_str();
+    let position = command.position;
+    open(state, package, now, &command.group_id, topic_id)?;
     RuleError::reject_if(position.iter().any(|value| !(*value as f32).is_finite()), "旅行小记坐标无效")?;
     let [x, y, z] = position;
     state.set_value(
@@ -184,17 +192,32 @@ fn set_variables(
     Ok(())
 }
 
-pub fn interact(
-    state: &mut PlayerState,
+pub struct ArkOdcTriggerInteraction {
+    pub group_id: String,
+    pub topic_id: String,
+    pub operation_id: Option<String>,
+    pub actor_id: Option<String>,
+    pub avg_id: Option<String>,
+    pub award_id: Option<String>,
+}
+
+pub struct InteractionRewards {
+    pub items: Vec<Value>,
+}
+
+pub fn ark_odc_trigger_interaction(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    group_id: &str,
-    topic_id: &str,
-    operation_id: &str,
-    actor_id: &str,
-    avg_id: Option<&str>,
-    award_id: Option<&str>,
-) -> RuleResult<Vec<Value>> {
+    command: ArkOdcTriggerInteraction,
+) -> RuleResult<InteractionRewards> {
+    let state = player.state;
+    let group_id = command.group_id.as_str();
+    let topic_id = command.topic_id.as_str();
+    let operation_id = command.operation_id.as_deref().unwrap_or_default();
+    let actor_id = command.actor_id.as_deref().unwrap_or_default();
+    let avg_id = command.avg_id.as_deref().filter(|id| !id.is_empty());
+    let award_id = command.award_id.as_deref().filter(|id| !id.is_empty());
     open(state, package, now, group_id, topic_id)?;
     let content = content(package, topic_id)?;
     let actor = content
@@ -220,7 +243,7 @@ pub fn interact(
             .iter()
             .all(|(key, value)| variable(state, topic_id, key) >= *value);
         if claimed || (award_id.is_none() && effects_applied) {
-            return Ok(Vec::new());
+            return Ok(InteractionRewards { items: Vec::new() });
         }
         return Err(RuleError::bad_request("旅行小记互动条件未满足"));
     }
@@ -246,17 +269,23 @@ pub fn interact(
     };
     let medals = settle_activity_medals(state, package, now, ActivityScope::ArkOdc(topic_id))?;
     crate::system_push::enqueue_medals(state, medals)?;
-    Ok(items)
+    Ok(InteractionRewards { items })
 }
 
-pub fn restart(
-    state: &mut PlayerState,
+pub struct ArkOdcRestart {
+    pub group_id: String,
+    pub topic_id: String,
+}
+
+pub fn ark_odc_restart(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    group_id: &str,
-    topic_id: &str,
+    command: ArkOdcRestart,
 ) -> RuleResult {
-    open(state, package, now, group_id, topic_id)?;
+    let state = player.state;
+    let topic_id = command.topic_id.as_str();
+    open(state, package, now, &command.group_id, topic_id)?;
     let content = content(package, topic_id)?;
     if !content.reset_ids.iter().any(|id| {
         content
@@ -294,15 +323,33 @@ pub fn finish_guide(state: &mut PlayerState, package: &Package, now: i64) -> Rul
     set_variables(state, topic_id, &content, &[("bool_end_guide_done", 1)])
 }
 
-pub fn start_battle(
-    state: &mut PlayerState,
+pub struct ArkOdcBattleStart {
+    pub group_id: String,
+    pub topic_id: String,
+    pub stage_id: String,
+}
+
+#[derive(Default)]
+pub struct BattleStarted {
+    pub result: i64,
+    pub battle_id: String,
+    pub is_ap_protect: bool,
+    pub ap_fail_return: i64,
+    pub notify_power_score_not_enough_if_failed: bool,
+    pub in_ap_protect_period: bool,
+}
+
+pub fn ark_odc_battle_start(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
+    command: ArkOdcBattleStart,
     uid: &str,
-    group_id: &str,
-    topic_id: &str,
-    stage_id: &str,
-) -> RuleResult<String> {
+) -> RuleResult<BattleStarted> {
+    let state = player.state;
+    let group_id = command.group_id.as_str();
+    let topic_id = command.topic_id.as_str();
+    let stage_id = command.stage_id.as_str();
     let activity = open(state, package, now, group_id, topic_id)?;
     RuleError::reject_if(!activity.battle_stage_ids.iter().any(|id| id == stage_id), "未知的旅行小记战斗关卡")?;
     let content = content(package, topic_id)?;
@@ -353,7 +400,7 @@ pub fn start_battle(
     stages::record_start(state, stage_id)?;
     SLOT.start(state, &battle)?;
     ext_set_i64(state, &[ROOT, "sequence"], sequence)?;
-    Ok(id)
+    Ok(BattleStarted { battle_id: id, ..BattleStarted::default() })
 }
 
 fn battle_origin<'a>(battle: &'a Battle, actor: &str, operation: &str) -> Option<&'a BattleOrigin> {
@@ -363,26 +410,59 @@ fn battle_origin<'a>(battle: &'a Battle, actor: &str, operation: &str) -> Option
     })
 }
 
-pub fn finish_battle(
-    state: &mut PlayerState,
+pub struct ArkOdcBattleFinish {
+    pub data: String,
+    pub battle_data: Value,
+    pub operation_id: String,
+    pub actor_id: String,
+}
+
+#[derive(Default)]
+pub struct BattleResult {
+    pub result: i64,
+    pub ap_fail_return: i64,
+    pub exp_scale: f64,
+    pub gold_scale: f64,
+    pub item_return: &'static [Value],
+    pub rewards: &'static [Value],
+    pub first_rewards: &'static [Value],
+    pub unlock_stages: &'static [Value],
+    pub unusual_rewards: &'static [Value],
+    pub override_rewards: &'static [Value],
+    pub additional_rewards: &'static [Value],
+    pub diamond_material_rewards: &'static [Value],
+    pub furniture_rewards: &'static [Value],
+    pub pry_result: &'static [Value],
+    pub alert: &'static [Value],
+    pub suggest_friend: bool,
+}
+
+impl BattleResult {
+    fn settled() -> Self {
+        Self { exp_scale: 1.2, gold_scale: 1.2, ..Self::default() }
+    }
+}
+
+pub fn ark_odc_battle_finish(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    data: &str,
-    battle_data: &Value,
-    operation_id: &str,
-    actor_id: &str,
-) -> RuleResult {
-    if battle_data.field_str("isCheat")
+    command: ArkOdcBattleFinish,
+) -> RuleResult<BattleResult> {
+    let state = player.state;
+    let operation_id = command.operation_id.as_str();
+    let actor_id = command.actor_id.as_str();
+    if command.battle_data.field_str("isCheat")
         .is_some_and(|flag| !flag.is_empty() && flag != "0")
     {
         return Err(RuleError::bad_request("旅行小记战报校验失败"));
     }
     let (battle, report) = match SLOT.resolve(
         state,
-        |b: &Battle| dtnext_rules_core::report::match_stage_report(data, b.login_time, &b.id, &b.stage_id),
+        |b: &Battle| dtnext_rules_core::report::match_stage_report(&command.data, b.login_time, &b.id, &b.stage_id),
         |battle| {
             battle_origin(&battle, actor_id, operation_id)?;
-            Some((battle, ()))
+            Some((battle, BattleResult::settled()))
         },
     )? {
         Report::Pending(battle, report) => (battle, report),
@@ -412,5 +492,5 @@ pub fn finish_battle(
         }
     }
     SLOT.settle(state, battle)?;
-    Ok(())
+    Ok(BattleResult::settled())
 }

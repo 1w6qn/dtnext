@@ -247,11 +247,11 @@ pub(super) fn activate(
     state: &mut PlayerState,
     package: &Package,
     ticket_index: &str,
-) -> RuleResult<Value> {
+) -> RuleResult<Updated> {
     require_recruitment(run)?;
     let ticket = Ticket::load(run, ticket_index)?;
     if run.meta.active_ticket.as_deref() == Some(ticket_index) {
-        return Ok(json!({}));
+        return Ok(Updated::default());
     }
     let owned: BTreeMap<_, _> = state.object_rows(&["troop", "chars"])
         .into_iter().flatten()
@@ -392,7 +392,7 @@ pub(super) fn activate(
     entry["recruit"] = Value::Array(recruit);
     entry["upgrade"] = Value::Array(upgrades);
     run.meta.active_ticket = Some(ticket_index.to_owned());
-    Ok(json!({}))
+    Ok(Updated::default())
 }
 
 pub(super) fn select(
@@ -402,7 +402,7 @@ pub(super) fn select(
     ticket_index: &str,
     inst_id: &str,
     upgrade_ticket: bool,
-) -> RuleResult<Value> {
+) -> RuleResult<Characters> {
     require_recruitment(run)?;
     let ticket = Ticket::load(run, ticket_index)?;
     RuleError::reject_if(run.meta.active_ticket.as_deref() != Some(ticket_index), "请先激活这张招募券或进阶券")?;
@@ -411,7 +411,7 @@ pub(super) fn select(
     // 旧客户端提交 -1 表示放弃本张券。
     if inst_id == "-1" {
         consume_ticket(run, ticket_index, count);
-        return Ok(json!({"chars":[]}));
+        return Ok(Characters { chars: Vec::new(), push_message: None });
     }
     let id = inst_id
         .parse::<i64>()
@@ -474,7 +474,7 @@ pub(super) fn select(
         inc(&mut run.meta.counters[counter], 1);
     }
     consume_ticket(run, ticket_index, count);
-    Ok(json!({"chars":[candidate]}))
+    Ok(Characters { chars: vec![candidate], push_message: None })
 }
 
 fn consume_ticket(run: &mut Run<'_>, ticket_index: &str, count: i64) {

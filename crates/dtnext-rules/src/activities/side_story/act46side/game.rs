@@ -282,7 +282,7 @@ impl Game {
         activity: &Activity,
         stage: &Stage,
         run: &mut RunState,
-        action: Action<'_>,
+        action: Action,
     ) -> RuleResult<TurnOutcome> {
         if self.node_list.len() != stage.node_icon_style_indices.len()
             || self.node_list.len() < 2
@@ -299,12 +299,11 @@ impl Game {
                 self.end_round(stage, run)?;
                 (false, false)
             }
-            _ => return Err(RuleError::internal("无效的重建回合操作")),
         };
         Ok(TurnOutcome {
             task_progressed: progressed,
             combo,
-            before_task_ids: before,
+            before_task_id_list: before,
         })
     }
 

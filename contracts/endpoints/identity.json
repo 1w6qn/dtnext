@@ -998,7 +998,7 @@
       "state": "implemented",
       "source": "client-observed",
       "type_source": "client",
-      "handler": "progression::confirm_share_mission",
+      "handler": "share::confirm_share_mission",
       "auth": true,
       "body": {
         "mode": "optional-object",

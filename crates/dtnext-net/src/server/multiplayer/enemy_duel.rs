@@ -15,15 +15,9 @@ struct Admission {
     player_brief: Value,
 }
 
-crate::bindings::player_commands! {
-    single_battle_start(r: request::EnemyDuelSingleBattleStartRequest) => EnemyDuelCommand {
-        action: "singleBattleStart".to_owned(),
-        args: r.into_args(),
-    };
-    single_battle_finish(r: request::EnemyDuelSingleBattleFinishRequest) => EnemyDuelCommand {
-        action: "singleBattleFinish".to_owned(),
-        args: r.into_args(),
-    };
+crate::bindings::json_commands! {
+    enemy_duel => operation EnemyDuelCommand(owned_path);
+    manual [create_team, join_team, start_match, query_match, multi_battle_start, multi_battle_finish];
 }
 
 pub(crate) async fn create_team(

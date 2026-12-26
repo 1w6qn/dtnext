@@ -1,27 +1,29 @@
-use dtnext_contract::request;
-use dtnext_shard::player_ops;
+use dtnext_shard::player_ops::gacha;
 
 use super::PlayerResponse;
-use crate::server::PostContext;
+use crate::server::{bad_request, PostContext};
 
-crate::bindings::player_commands! {
-    advanced_gacha(request::AdvancedGachaRequest => player_ops::gacha::GachaAdvanced { pool_id, use_tkt, item_id });
-    get_pool_detail(req: request::GetDetailGachaRequest) =>
-        player_ops::gacha::GachaPoolDetail {
+crate::bindings::forward_commands! {
+    gacha => [gacha] {
+        get_pool_detail(req) => gacha::GachaPoolDetail {
             pool_id: req.pool_id,
             group_type: req.gacha_obj_group_type,
         };
-    choose_pool_up(request::ChoosePoolUpRequest => player_ops::gacha::GachaChoosePoolUp { pool_id, choose_char });
-    get_free_char(request::GetFreeCharRequest => player_ops::gacha::GachaFreeChar { pool_id });
-    ten_advanced_gacha(req: request::TenAdvancedGachaRequest) prepare {
-        let Some(item_list) = ticket_items(req.item_list) else {
-            return crate::server::bad_request();
+        ten_advanced_gacha(req) prepare {
+            let Some(item_list) = ticket_items(req.item_list) else {
+                return bad_request();
+            };
+        } => gacha::GachaTenAdvanced {
+            pool_id: req.pool_id,
+            use_tkt: req.use_tkt,
+            item_list,
         };
-    } => player_ops::gacha::GachaTenAdvanced {
-        pool_id: req.pool_id,
-        use_tkt: req.use_tkt,
-        item_list,
     };
+    [gacha] {
+        advanced_gacha as GachaAdvanced,
+        choose_pool_up as GachaChoosePoolUp,
+        get_free_char as GachaFreeChar,
+    }
 }
 
 fn ticket_items(value: serde_json::Value) -> Option<Vec<(String, i64)>> {

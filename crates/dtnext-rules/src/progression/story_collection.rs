@@ -21,10 +21,34 @@ pub mod legacy {
     use dtnext_rules_core::activity::window::ActivityPeriod;
     use super::{DropRound, Drops, COMPLETE_STATE};
     use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
+    use crate::PlayerEdit;
 
     const CLEAR: i64 = 2;
     const NEW_STORY: i64 = 1;
     const READ_STORY: i64 = 2;
+
+    pub struct GetReward {
+        pub activity_id: String,
+        pub reward_id: String,
+    }
+
+    pub struct UnlockStory {
+        pub activity_id: String,
+        pub reward_id: String,
+    }
+
+    pub struct FinishStory {
+        pub activity_id: String,
+        pub story_id: String,
+    }
+
+    pub struct ClaimedReward {
+        pub reward: Value,
+    }
+
+    pub struct UnlockedStory {
+        pub story_id: String,
+    }
 
     fn available<'a>(
         state: &mut PlayerState,
@@ -58,13 +82,15 @@ pub mod legacy {
         Ok(())
     }
 
-    pub fn claim_reward(
-        state: &mut PlayerState,
+    pub fn get_reward(
+        player: PlayerEdit<'_>,
         package: &Package,
         now: i64,
-        id: &str,
-        reward_id: &str,
-    ) -> RuleResult<Value> {
+        command: GetReward,
+    ) -> RuleResult<ClaimedReward> {
+        let state = player.state;
+        let id = command.activity_id.as_str();
+        let reward_id = command.reward_id.as_str();
         let activity = available(state, package, now, id)?;
         let row = activity.records("MileStoneItemList")
             .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集奖励")?;
@@ -99,7 +125,7 @@ pub mod legacy {
         };
         init(state, id)?;
         state.set_i64(&claimed, 1)?;
-        Ok(output)
+        Ok(ClaimedReward { reward: output })
     }
 
     fn story_log_id<'a>(package: &'a Package, activity_id: &str, story_txt: &str) -> Option<&'a str> {
@@ -110,12 +136,14 @@ pub mod legacy {
     }
 
     pub fn unlock_story(
-        state: &mut PlayerState,
+        player: PlayerEdit<'_>,
         package: &Package,
         now: i64,
-        id: &str,
-        reward_id: &str,
-    ) -> RuleResult<String> {
+        command: UnlockStory,
+    ) -> RuleResult<UnlockedStory> {
+        let state = player.state;
+        let id = command.activity_id.as_str();
+        let reward_id = command.reward_id.as_str();
         let activity = available(state, package, now, id)?;
         let row = activity.records("MileStoneStoryList")
             .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集剧情奖励")?;
@@ -136,16 +164,18 @@ pub mod legacy {
             init(state, id)?;
             state.set_i64(&saved, NEW_STORY)?;
         }
-        Ok(story_txt.to_owned())
+        Ok(UnlockedStory { story_id: story_txt.to_owned() })
     }
 
     pub fn finish_story(
-        state: &mut PlayerState,
+        player: PlayerEdit<'_>,
         package: &Package,
         now: i64,
-        id: &str,
-        story_key: &str,
+        command: FinishStory,
     ) -> RuleResult {
+        let state = player.state;
+        let id = command.activity_id.as_str();
+        let story_key = command.story_id.as_str();
         let activity = available(state, package, now, id)?;
         let story_txt = activity.records("StoryInfoList")
             .find(|story| story.str("StoryKey") == Some(story_key))

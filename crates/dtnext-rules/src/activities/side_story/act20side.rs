@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use crate::activities::shared::currency::ShopCoin;
+use crate::PlayerEdit;
 use crate::activities::shared::sidestory::Archive;
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::activity::stage_cleared;
@@ -33,45 +34,52 @@ const SLOTS: [&str; 6] = [
     "CAR_OS_02",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Act20SideScope {
-    Activity(String),
-    Retro(String),
+pub struct BattleCar {
+    pub car: Value,
 }
 
-#[derive(Debug)]
+pub fn battle_car(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BattleCar,
+) -> RuleResult {
+    let state = player.state;
+    if let Some(id) = active_id(package, now) {
+        require_workshop(state, package, now, id, false)?;
+    } else {
+        require_retro_workshop(state, package, now)?;
+    }
+    let car = validate_car(state, package, &command.car)?;
+    state.set_value(&["car", "battleCar"], car)?;
+    Ok(())
+}
+
+pub struct ExhibitionCar {
+    pub activity_id: String,
+    pub car: Value,
+}
+
+pub fn exhibition_car(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExhibitionCar,
+) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    require_workshop(state, package, now, id, false)?;
+    let car = validate_car(state, package, &command.car)?;
+    let parts = installed(&car);
+    state.set_value(&["car", "exhibitionCar"], car)?;
+    state.set_value(&["activity", TYPE, id, "hasJoinedExhibition"], Value::Bool(true))?;
+    record_act20side(state, package, now, id, Act20sideEvent::ConfirmExhiCar(&parts))?;
+    Ok(())
+}
+
 pub enum Act20SideCommand {
-    BattleCar {
-        car: Value,
-    },
-    ExhibitionCar {
-        activity_id: String,
-        car: Value,
-    },
-    Judge {
-        activity_id: String,
-        candidates: Vec<Value>,
-    },
-    Pick {
-        activity_id: String,
-        picked: i64,
-    },
-    ClaimPacks {
-        activity_id: String,
-    },
-    Recycle {
-        activity_id: String,
-    },
-    CompetitionStart {
-        scope: Act20SideScope,
-        stage_id: String,
-        car: Value,
-    },
-    CompetitionFinish {
-        scope: Act20SideScope,
-        data: String,
-        battle_data: Value,
-    },
+    Judge { activity_id: String, candidates: Vec<Value> },
+    Pick { activity_id: String, picked: i64 },
 }
 
 pub fn execute(
@@ -84,57 +92,129 @@ pub fn execute(
 ) -> RuleResult<Value> {
     let mut rng = StdRng::seed_from_u64(seed);
     match command {
-        Act20SideCommand::BattleCar { car } => {
-            if let Some(id) = active_id(package, now) {
-                require_workshop(state, package, now, id, false)?;
-            } else {
-                require_retro_workshop(state, package, now)?;
-            }
-            let car = validate_car(state, package, &car)?;
-            state.set_value(&["car", "battleCar"], car)?;
-            Ok(json!({}))
+        Act20SideCommand::Judge { activity_id, candidates } => {
+            exhibition::judge(state, package, now, &activity_id, &mut rng, candidates)
         }
-        Act20SideCommand::ExhibitionCar { activity_id, car } => {
-            require_workshop(state, package, now, &activity_id, false)?;
-            let car = validate_car(state, package, &car)?;
-            let parts = installed(&car);
-            state.set_value(&["car", "exhibitionCar"], car)?;
-            state.set_value(
-                &["activity", TYPE, &activity_id, "hasJoinedExhibition"],
-                Value::Bool(true),
-            )?;
-            record_act20side(
-                state,
-                package,
-                now,
-                &activity_id,
-                Act20sideEvent::ConfirmExhiCar(&parts),
-            )?;
-            Ok(json!({}))
+        Act20SideCommand::Pick { activity_id, picked } => {
+            exhibition::pick(state, package, now, &activity_id, picked, &mut rng, uid)
         }
-        Act20SideCommand::Judge {
-            activity_id,
-            candidates,
-        } => exhibition::judge(state, package, now, &activity_id, &mut rng, candidates),
-        Act20SideCommand::Pick {
-            activity_id,
-            picked,
-        } => exhibition::pick(state, package, now, &activity_id, picked, &mut rng, uid),
-        Act20SideCommand::ClaimPacks { activity_id } => {
-            claim_packs(state, package, now, &activity_id, &mut rng)
-        }
-        Act20SideCommand::Recycle { activity_id } => recycle(state, package, now, &activity_id),
-        Act20SideCommand::CompetitionStart {
-            scope,
-            stage_id,
-            car,
-        } => competition::start(state, package, now, &scope, &stage_id, &car, rng.gen()),
-        Act20SideCommand::CompetitionFinish {
-            scope,
-            data,
-            battle_data,
-        } => competition::finish(state, package, now, &scope, &data, &battle_data),
     }
+}
+
+enum Act20SideScope {
+    Activity(String),
+    Retro(String),
+}
+
+pub struct CompetitionStart {
+    pub activity_id: String,
+    pub stage_id: String,
+    pub car: Value,
+}
+
+pub struct RetroCompetitionStart {
+    pub retro_id: String,
+    pub stage_id: String,
+    pub car: Value,
+}
+
+#[derive(Default)]
+pub struct CompetitionStarted {
+    pub result: i64,
+    pub battle_id: String,
+    pub ap_fail_return: i64,
+    pub is_ap_protect: bool,
+    pub in_ap_protect_period: bool,
+    pub notify_power_score_not_enough_if_failed: bool,
+}
+
+pub fn competition_start(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: CompetitionStart,
+    seed: u64,
+) -> RuleResult<CompetitionStarted> {
+    competition::start(
+        player.state, package, now, &Act20SideScope::Activity(command.activity_id),
+        &command.stage_id, &command.car, StdRng::seed_from_u64(seed).gen(),
+    )
+}
+
+pub fn retro_competition_start(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RetroCompetitionStart,
+    seed: u64,
+) -> RuleResult<CompetitionStarted> {
+    competition::start(
+        player.state, package, now, &Act20SideScope::Retro(command.retro_id),
+        &command.stage_id, &command.car, StdRng::seed_from_u64(seed).gen(),
+    )
+}
+
+pub struct CompetitionFinish {
+    pub activity_id: String,
+    pub data: String,
+    pub battle_data: Value,
+}
+
+pub struct RetroCompetitionFinish {
+    pub retro_id: String,
+    pub data: String,
+    pub battle_data: Value,
+}
+
+#[derive(Default)]
+pub struct CompetitionResult {
+    pub result: i64,
+    pub ap_fail_return: i64,
+    pub exp_scale: i64,
+    pub gold_scale: i64,
+    pub item_return: Option<Value>,
+    pub rewards: &'static [Value],
+    pub first_rewards: &'static [Value],
+    pub unlock_stages: &'static [Value],
+    pub unusual_rewards: &'static [Value],
+    pub override_rewards: &'static [Value],
+    pub additional_rewards: &'static [Value],
+    pub diamond_material_rewards: &'static [Value],
+    pub furniture_rewards: &'static [Value],
+    pub pry_result: &'static [Value],
+    pub alert: &'static [Value],
+    pub suggest_friend: bool,
+    pub extra: Option<Value>,
+    pub performance: i64,
+    pub expression: i64,
+    pub operation: i64,
+    pub total: i64,
+    pub level: Value,
+    pub is_new: bool,
+}
+
+pub fn competition_finish(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: CompetitionFinish,
+) -> RuleResult<serde_json::Result<CompetitionResult>> {
+    competition::finish(
+        player.state, package, now, &Act20SideScope::Activity(command.activity_id),
+        &command.data, &command.battle_data,
+    )
+}
+
+pub fn retro_competition_finish(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RetroCompetitionFinish,
+) -> RuleResult<serde_json::Result<CompetitionResult>> {
+    competition::finish(
+        player.state, package, now, &Act20SideScope::Retro(command.retro_id),
+        &command.data, &command.battle_data,
+    )
 }
 
 pub(crate) fn reward_id(package: &Package, now: i64) -> Option<&'static str> {
@@ -428,13 +508,23 @@ pub(crate) fn grant_item(
     Ok(true)
 }
 
-fn claim_packs(
-    state: &mut PlayerState,
+pub struct ClaimPacks {
+    pub activity_id: String,
+}
+
+pub struct CarRewards {
+    pub items: Vec<GrantedItem>,
+}
+
+pub fn claim_packs(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    rng: &mut StdRng,
-) -> RuleResult<Value> {
+    command: ClaimPacks,
+    seed: u64,
+) -> RuleResult<CarRewards> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
     require_workshop(state, package, now, id, true)?;
     let interval = content::car_constants(package)
         .and_then(|row| row.i64("MileStoneBaseInterval"))
@@ -449,7 +539,7 @@ fn claim_packs(
     let claimed = state.get_i64_or_zero(&claimed_path).max(0);
     let count = (point / interval - claimed).clamp(0, 1000);
     if count == 0 {
-        return Ok(json!({"items": []}));
+        return Ok(CarRewards { items: Vec::new() });
     }
     let pool: Vec<_> = content::equipment(package)
         .filter_map(|(id, row)| content::random_part(&row).then_some(id))
@@ -459,8 +549,9 @@ fn claim_packs(
         .or_bad_request("未取得本期自走车补充包的装备权重，领取次数未消耗")?;
     RuleError::internal_if(weights.len()!=pool.len() || weights.iter().any(|(_,key,qty)|
         *qty!=1 || !key.as_deref().is_some_and(|s| pool.contains(&s))), "自走车权重与本期原包候选不符")?;
+    let mut rng = StdRng::seed_from_u64(seed);
     let rewards = (0..count).map(|_| {
-        crate::battle::drop_patterns::draw_mode(weights,rng)
+        crate::battle::drop_patterns::draw_mode(weights, &mut rng)
             .map(|(item,n)| RewardBundle::new(item,n,PART)).or_internal("自走车补充包没有有效奖励")
     }).collect::<RuleResult<Vec<_>>>()?;
     let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
@@ -472,10 +563,21 @@ fn claim_packs(
         id,
         Act20sideEvent::SeekAccessories(count),
     )?;
-    Ok(items_response(&items))
+    Ok(CarRewards { items })
 }
 
-fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Value> {
+pub struct Recycle {
+    pub activity_id: String,
+}
+
+pub fn recycle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Recycle,
+) -> RuleResult<CarRewards> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
     require_workshop(state, package, now, id, true)?;
     let mut gold: i64 = 0;
     for (id, row) in content::equipment(package) {
@@ -493,7 +595,7 @@ fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> Ru
         now,
         &[RewardBundle::new("4001", gold, "GOLD")],
     )?;
-    Ok(items_response(&items))
+    Ok(CarRewards { items })
 }
 
 fn items_response(items: &[GrantedItem]) -> Value {

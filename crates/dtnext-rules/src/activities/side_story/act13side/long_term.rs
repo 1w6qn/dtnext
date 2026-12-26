@@ -98,14 +98,17 @@ pub(super) fn commit(
     activity: &Activity,
     now: i64,
     id: &str,
-) -> RuleResult<Value> {
+) -> RuleResult<super::LongReward> {
     let mission = activity
         .long_missions
         .get(id).or_bad_request("未知的长期事务")?;
     RuleError::reject_if(!claimable(state, activity, now, id, mission), "长期事务尚未完成或已提交")?;
     let (items, change) = claim(state, package, activity, now, id, mission)?;
     after_claim(state, activity, now)?;
-    Ok(json!({"items": items, "prestige": {"orgId": mission.org_id, "change": change}}))
+    Ok(super::LongReward {
+        items,
+        prestige: json!({"orgId": mission.org_id, "change": change}),
+    })
 }
 
 pub(super) fn commit_group(
@@ -114,7 +117,7 @@ pub(super) fn commit_group(
     activity: &Activity,
     now: i64,
     group_id: &str,
-) -> RuleResult<Value> {
+) -> RuleResult<super::GroupReward> {
     let ids = activity
         .long_groups
         .get(group_id).or_bad_request("未知的长期事务组")?;
@@ -138,7 +141,11 @@ pub(super) fn commit_group(
     }
     let change = group_change.or_bad_request("该组没有可提交的长期事务")?;
     after_claim(state, activity, now)?;
-    Ok(json!({"items": items, "prestige": {"orgId": org_id, "change": change}, "each": each}))
+    Ok(super::GroupReward {
+        items,
+        prestige: json!({"orgId": org_id, "change": change}),
+        each,
+    })
 }
 
 fn claim(

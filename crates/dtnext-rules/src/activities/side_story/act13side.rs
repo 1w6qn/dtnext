@@ -7,6 +7,7 @@ mod long_term;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
@@ -28,36 +29,6 @@ pub(crate) const FAVOR_CHARS: &[&str] = &[
     "char_496_wildmn",
     "char_4000_jnight",
 ];
-
-pub enum Action {
-    Search {
-        org_id: Option<String>,
-        reward_id: Option<String>,
-        reward_type: Option<String>,
-    },
-    Accept {
-        pool_idx: i64,
-    },
-    Cancel {
-        board_idx: i64,
-    },
-    Replace {
-        board_idxs: Vec<i64>,
-        pool_idx: i64,
-    },
-    CommitDaily {
-        board_idx: i64,
-    },
-    CommitLong {
-        mission_id: String,
-    },
-    CommitGroup {
-        group_id: String,
-    },
-    ClearFlag {
-        flag: String,
-    },
-}
 
 fn activity_id(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
@@ -185,79 +156,179 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub fn apply(
-    state: &mut PlayerState,
+fn update_desk<T>(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
     activity_id: &str,
-    action: Action,
-) -> RuleResult<Value> {
+    accepting: bool,
+    action: impl FnOnce(&mut PlayerState, &Activity) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let state = player.state;
     let (start, end, reward_end) = content::open_window(package, activity_id)
         .or_bad_request("未知的长夜临光活动")?;
     RuleError::reject_if(!(start..=reward_end).contains(&now), "长夜临光不在开放期")?;
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!stage_cleared(state, &activity.unlock_stage), "博士的办公桌尚未解锁")?;
-    if now > end
-        && matches!(
-            action,
-            Action::Search { .. } | Action::Accept { .. } | Action::Replace { .. }
-        )
-    {
-        return Err(RuleError::bad_request("每日事务已停止接取"));
-    }
+    RuleError::reject_if(accepting && now > end, "每日事务已停止接取")?;
     prepare(state, package, &activity, now)?;
-    let result = match action {
-        Action::Search {
-            org_id,
-            reward_id,
-            reward_type,
-        } => {
-            daily::search(
-                state,
-                package,
-                &activity,
-                now,
-                org_id,
-                reward_id,
-                reward_type,
-            )?;
-            json!({})
-        }
-        Action::Accept { pool_idx } => {
-            daily::accept(state, &activity, pool_idx, &[])?;
-            json!({})
-        }
-        Action::Replace {
-            board_idxs,
-            pool_idx,
-        } => {
-            daily::accept(state, &activity, pool_idx, &board_idxs)?;
-            json!({})
-        }
-        Action::Cancel { board_idx } => {
-            daily::cancel(state, &activity, board_idx)?;
-            json!({})
-        }
-        Action::CommitDaily { board_idx } => {
-            daily::commit(state, package, &activity, now, board_idx)?
-        }
-        Action::CommitLong { mission_id } => {
-            long_term::commit(state, package, &activity, now, &mission_id)?
-        }
-        Action::CommitGroup { group_id } => {
-            long_term::commit_group(state, package, &activity, now, &group_id)?
-        }
-        Action::ClearFlag { flag } => {
-            RuleError::reject_if(!matches!(flag.as_str(), "agenda" | "mission"), "未知的办公桌提示")?;
-            state.set_value(
-                &["activity", TYPE, activity_id, "flag", &flag],
-                json!(false),
-            )?;
-            json!({})
-        }
-    };
+    let result = action(state, &activity)?;
     settle_activity_medals(state, package, now, ActivityScope::Act13Side)?;
     Ok(result)
+}
+
+pub struct DailyMissionRandom {
+    pub activity_id: String,
+    pub org_id: Option<String>,
+    pub reward_id: Option<String>,
+    pub reward_type: Option<String>,
+}
+
+pub fn daily_mission_random(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyMissionRandom,
+) -> RuleResult {
+    update_desk(player, package, now, &command.activity_id, true, |state, activity| {
+        daily::search(
+            state, package, activity, now,
+            command.org_id, command.reward_id, command.reward_type,
+        )
+    })
+}
+
+pub struct DailyMissionAccept {
+    pub activity_id: String,
+    pub pool_idx: i64,
+}
+
+pub fn daily_mission_accept(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyMissionAccept,
+) -> RuleResult {
+    update_desk(player, package, now, &command.activity_id, true, |state, activity| {
+        daily::accept(state, activity, command.pool_idx, &[])
+    })
+}
+
+pub struct DailyMissionReplace {
+    pub activity_id: String,
+    pub board_idxs: Vec<i64>,
+    pub pool_idx: i64,
+}
+
+pub fn daily_mission_replace(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyMissionReplace,
+) -> RuleResult {
+    update_desk(player, package, now, &command.activity_id, true, |state, activity| {
+        daily::accept(state, activity, command.pool_idx, &command.board_idxs)
+    })
+}
+
+pub struct DailyMissionCancel {
+    pub activity_id: String,
+    pub board_idx: i64,
+}
+
+pub fn daily_mission_cancel(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyMissionCancel,
+) -> RuleResult {
+    update_desk(player, package, now, &command.activity_id, false, |state, activity| {
+        daily::cancel(state, activity, command.board_idx)
+    })
+}
+
+pub struct DailyMissionCommit {
+    pub activity_id: String,
+    pub board_idx: i64,
+}
+
+pub struct DailyReward {
+    pub items: Vec<Value>,
+    pub prestige: Value,
+    pub random: [i64; 2],
+}
+
+pub fn daily_mission_commit(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyMissionCommit,
+) -> RuleResult<DailyReward> {
+    update_desk(player, package, now, &command.activity_id, false, |state, activity| {
+        daily::commit(state, package, activity, now, command.board_idx)
+    })
+}
+
+pub struct LongMissionCommit {
+    pub activity_id: String,
+    pub mission_id: String,
+}
+
+pub struct LongReward {
+    pub items: Vec<Value>,
+    pub prestige: Value,
+}
+
+pub fn long_mission_commit(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: LongMissionCommit,
+) -> RuleResult<LongReward> {
+    update_desk(player, package, now, &command.activity_id, false, |state, activity| {
+        long_term::commit(state, package, activity, now, &command.mission_id)
+    })
+}
+
+pub struct LongMissionCommitBatch {
+    pub activity_id: String,
+    pub group_id: String,
+}
+
+pub struct GroupReward {
+    pub items: Vec<Value>,
+    pub prestige: Value,
+    pub each: Vec<Value>,
+}
+
+pub fn long_mission_commit_batch(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: LongMissionCommitBatch,
+) -> RuleResult<GroupReward> {
+    update_desk(player, package, now, &command.activity_id, false, |state, activity| {
+        long_term::commit_group(state, package, activity, now, &command.group_id)
+    })
+}
+
+pub struct ClearFlag {
+    pub activity_id: String,
+    pub flag: String,
+}
+
+pub fn clear_flag(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ClearFlag,
+) -> RuleResult {
+    update_desk(player, package, now, &command.activity_id, false, |state, activity| {
+        let flag = command.flag.as_str();
+        RuleError::reject_if(!matches!(flag, "agenda" | "mission"), "未知的办公桌提示")?;
+        state.set_value(&["activity", TYPE, &activity.id, "flag", flag], json!(false))?;
+        Ok(())
+    })
 }
 
 pub(crate) fn on_win(

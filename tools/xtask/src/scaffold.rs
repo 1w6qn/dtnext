@@ -113,6 +113,10 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let registered = ops
         .iter()
         .find(|op| op.domain.as_deref() == Some(domain.as_str()));
+    ensure!(
+        bare_id || !registered.is_some_and(|op| op.except.contains(&action)),
+        "{path} 使用专用处理流程，请用 cargo xtask locate {path} 查看现有入口"
+    );
     let prefix = format!("{domain}::");
     let has_handlers = contracts
         .routes()
@@ -151,7 +155,11 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             registration.push_str(&format!("pub const {op}: u16 = {number};\n"));
         }
     }
-    let rules = register_rules(&mut registration, &domain, group);
+    let rules = registered
+        .map(|op| op.rule_path(&action))
+        .transpose()?
+        .flatten()
+        .unwrap_or_else(|| register_rules(&mut registration, &domain, group));
     let mut rule = format!("// {rules}\nuse dtnext_rules_core::prelude::*;\n");
     if activity && (bare_id || !Path::new(&rules).is_file()) {
         let id = if side { domain.as_str() } else { stem };

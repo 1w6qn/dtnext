@@ -33,32 +33,4 @@ impl ShardWorker {
         let shop = serde_json::to_vec(&shop)?;
         Ok(ShardReply::plain(response::default_activity_shop_info_body(&shop)))
     }
-
-    pub(crate) fn default_activity_exchange_shop(
-        &mut self,
-        uid: &str,
-        now: i64,
-        activity_id: &str,
-        good_id: &str,
-        count: i64,
-    ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_DEFAULT_ACTIVITY, "活动内容包不可用", |player, package| {
-            let item = default_activity::buy(
-                &mut player.player,
-                package,
-                now,
-                activity_id,
-                good_id,
-                count,
-            )?;
-            let mut item = item.to_json();
-            item["charGet"] = serde_json::Value::Null;
-            let item = serde_json::to_vec(&item)?;
-            let delta = player.take_delta_part();
-            Ok(response::default_activity_exchange_shop_body(
-                &item,
-                delta.as_bytes(),
-            ))
-        })
-    }
 }

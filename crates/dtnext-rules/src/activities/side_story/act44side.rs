@@ -3,6 +3,7 @@ mod content;
 mod game;
 
 pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
+use crate::PlayerEdit;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
@@ -34,8 +35,29 @@ const FAVOR_CHARACTERS: [&str; 4] = [
 ];
 const ORIGINAL_MEDAL_TARGET: i64 = 175_000;
 
-#[derive(Clone, Copy, Debug)]
-pub enum Action {
+pub struct StartGame {
+    pub activity_id: String,
+}
+
+pub struct NextState {
+    pub activity_id: String,
+    pub state: i64,
+}
+
+pub struct SelectChoice {
+    pub activity_id: String,
+    pub index: i64,
+}
+
+pub struct UseInsight {
+    pub activity_id: String,
+}
+
+pub struct GameUpdate {
+    pub activity_id: String,
+}
+
+enum Action {
     Start,
     Next(i64),
     Select(i64),
@@ -110,13 +132,52 @@ fn initialize(
     Ok(entry)
 }
 
-pub fn apply(
-    state: &mut PlayerState,
+pub fn start_game(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    activity_id: &str,
+    command: StartGame,
+) -> RuleResult<GameUpdate> {
+    play(player, package, now, command.activity_id, Action::Start)
+}
+
+pub fn next_state(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: NextState,
+) -> RuleResult<GameUpdate> {
+    play(player, package, now, command.activity_id, Action::Next(command.state))
+}
+
+pub fn select_choice(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SelectChoice,
+) -> RuleResult<GameUpdate> {
+    play(player, package, now, command.activity_id, Action::Select(command.index))
+}
+
+pub fn use_insight(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: UseInsight,
+) -> RuleResult<GameUpdate> {
+    play(player, package, now, command.activity_id, Action::Insight)
+}
+
+fn play(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    activity_id: String,
     action: Action,
-) -> RuleResult {
+) -> RuleResult<GameUpdate> {
+    let state = player.state;
+    let update = GameUpdate { activity_id };
+    let activity_id = update.activity_id.as_str();
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!activity.window.allows(ActivityPeriod::Play, now), "相谈室当前未营业")?;
     RuleError::reject_if(!passed(state, MAIN_ENTRY), "请先通关主线 1-10")?;
@@ -127,7 +188,7 @@ pub fn apply(
     let game_path = ["activity", TYPE, activity_id, "game"];
     let saved = state.object_row(&game_path).filter(|value| !value.is_null());
     if matches!(action, Action::Start) && saved.is_some() {
-        return Ok(());
+        return Ok(update);
     }
     let saved = saved.map(|row| row.to_value());
     let day_path = ["activity", TYPE, activity_id, "businessDay"];
@@ -139,7 +200,7 @@ pub fn apply(
         .unwrap_or_else(|| seed(state, activity_id, day, now));
 
     let game = match (action, saved) {
-        (Action::Next(RESULT), None) => return Ok(()),
+        (Action::Next(RESULT), None) => return Ok(update),
         (Action::Start, None) => {
             let game = Game::start(&activity, day, &mut rng)?;
             if !training {
@@ -176,7 +237,7 @@ pub fn apply(
                     state.set_i64(&day_path, day.saturating_add(1))?;
                     state.set_value(&["activity", TYPE, activity_id, "isNew"], json!(false))?;
                     state.set_value(&game_path, Value::Null)?;
-                    return Ok(());
+                    return Ok(update);
                 }
                 Action::Next(requested) => {
                     let previous = game.state;
@@ -199,7 +260,7 @@ pub fn apply(
         serde_json::to_value(game).map_err(invalid_game)?,
     )?;
     ext_set(state, &rng_path, json!(rng))?;
-    Ok(())
+    Ok(update)
 }
 
 fn invalid_game(error: serde_json::Error) -> RuleError {

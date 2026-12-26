@@ -4,6 +4,7 @@ mod content;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
+use crate::PlayerEdit;
 use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use content::GoodReward;
@@ -114,13 +115,20 @@ fn open_box(state: &mut PlayerState, id: &str, pool: &str) -> RuleResult<bool> {
     Ok(state.set_value(&path, json!({"content": {}}))?)
 }
 
+pub struct SelectFaction {
+    pub activity_id: String,
+    pub faction: String,
+}
+
 pub fn select_faction(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    selection: &str,
+    command: SelectFaction,
 ) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let selection = command.faction.as_str();
     let detail = available(state, package, now, id)?;
     RuleError::reject_if(!content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == selection), "未知的火蓝之心阵营")?;
     let selected = faction(state, id);
@@ -146,13 +154,24 @@ pub fn gacha_info(state: &mut PlayerState, package: &Package, now: i64, id: &str
     Ok(json!(info))
 }
 
-pub fn claim_milestone(
-    state: &mut PlayerState,
+pub struct GetMilestoneReward {
+    pub activity_id: String,
+    pub reward_id: String,
+}
+
+pub struct MilestoneReward {
+    pub item: Value,
+}
+
+pub fn get_milestone_reward(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    reward_id: &str,
-) -> RuleResult<Value> {
+    command: GetMilestoneReward,
+) -> RuleResult<MilestoneReward> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let reward_id = command.reward_id.as_str();
     let detail = available(state, package, now, id)?;
     let milestone = content::milestones(detail)
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的火蓝之心里程碑")?;
@@ -171,7 +190,7 @@ pub fn claim_milestone(
         .reward_items
         .into_iter().next().or_internal("火蓝之心里程碑奖励未入账")?;
     state.set_i64(&mark, 1)?;
-    Ok(item)
+    Ok(MilestoneReward { item })
 }
 
 fn remaining(state: &mut PlayerState, id: &str, pool: &str, good: &str, stock: i64) -> i64 {
@@ -199,15 +218,23 @@ fn select_weighted(weights: &[u64], seed: &mut u64) -> Option<usize> {
     })
 }
 
-pub fn draw(
-    state: &mut PlayerState,
+pub struct Gacha {
+    pub activity_id: String,
+    pub pool_id: String,
+    pub count: i64,
+}
+
+pub fn gacha(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    pool_id: &str,
-    count: i64,
+    command: Gacha,
     mut seed: u64,
 ) -> RuleResult<DrawOutcome> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let pool_id = command.pool_id.as_str();
+    let count = command.count;
     RuleError::reject_if(!(1..=10).contains(&count), "火蓝之心单次最多抽取十次")?;
     let detail = available(state, package, now, id)?;
     let faction = faction(state, id);

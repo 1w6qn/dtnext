@@ -44,55 +44,69 @@ pub struct TechBranch {
     pub branch_id: String,
 }
 
-pub struct Command {
+pub struct DeepSeaPlace {
     pub group_id: String,
-    pub action: Action,
+    pub place_id: String,
 }
 
-pub enum Action {
-    Discover {
-        place: String,
-    },
-    Node {
-        place: String,
-        node: String,
-    },
-    Story {
-        place: String,
-        node: String,
-        story: String,
-    },
-    Treasure {
-        place: String,
-        node: String,
-        treasure: String,
-    },
-    UnlockTech {
-        place: String,
-        node: String,
-        tech: String,
-    },
-    ActivateTech {
-        tech: String,
-    },
-    Choice {
-        place: String,
-        node: String,
-        index: usize,
-    },
-    Event {
-        place: Option<String>,
-        node: Option<String>,
-        event: String,
-    },
-    Branches {
-        branches: Vec<TechBranch>,
-    },
+pub struct DeepSeaNode {
+    pub group_id: String,
+    pub place_id: String,
+    pub node_id: String,
 }
 
-pub enum Outcome {
-    Progress { landmark: Option<String> },
-    Treasure(Vec<Value>),
+pub struct DeepSeaStory {
+    pub group_id: String,
+    pub place_id: String,
+    pub node_id: String,
+    pub story_key: String,
+}
+
+pub struct DeepSeaTreasure {
+    pub group_id: String,
+    pub place_id: String,
+    pub node_id: String,
+    pub treasure_id: String,
+}
+
+pub struct DeepSeaTechTreeUnlock {
+    pub group_id: String,
+    pub place_id: String,
+    pub node_id: String,
+    pub tech_tree_id: String,
+}
+
+pub struct DeepSeaTechTreeActive {
+    pub group_id: String,
+    pub tech_tree_id: String,
+}
+
+pub struct DeepSeaChoice {
+    pub group_id: String,
+    pub place_id: String,
+    pub node_id: String,
+    pub choice_idx: usize,
+}
+
+pub struct DeepSeaEvent {
+    pub group_id: String,
+    pub place_id: Option<String>,
+    pub node_id: Option<String>,
+    pub event_id: String,
+}
+
+pub struct DeepSeaBranch {
+    pub group_id: String,
+    pub branches: Vec<TechBranch>,
+}
+
+#[derive(Default)]
+pub struct Progress {
+    pub push_message: Option<Vec<Value>>,
+}
+
+pub struct TreasureRewards {
+    pub items: Vec<Value>,
 }
 
 pub(crate) fn is_stage(stage: &str) -> bool {
@@ -852,21 +866,23 @@ fn open_treasure(
     Ok(granted.reward_items)
 }
 
-pub fn apply(
+enum Update {
+    Explore,
+    ActivateTech,
+    OpenTreasure,
+}
+
+fn update<T>(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    command: Command,
-) -> RuleResult<Outcome> {
+    group_id: &str,
+    kind: Update,
+    apply: impl FnOnce(&mut PlayerState, &Group<'_>) -> RuleResult<T>,
+) -> RuleResult<T> {
     let state = player.state;
-    let Command { group_id, action } = command;
-    let group = Group::load(package, &group_id)?.or_bad_request("愚人号入口不存在")?;
-    let claiming = matches!(action, Action::Treasure { .. });
-    let advances_medals = matches!(
-        action,
-        Action::Treasure { .. } | Action::ActivateTech { .. }
-    );
-    if !available(state, &group, now, claiming)
+    let group = Group::load(package, group_id)?.or_bad_request("愚人号入口不存在")?;
+    if !available(state, &group, now, matches!(kind, Update::OpenTreasure))
         || (matches!(group.source, Source::Retro { .. })
             && Group::load(package, REISSUE)?
                 .is_some_and(|rerun| available(state, &rerun, now, false)))
@@ -874,135 +890,202 @@ pub fn apply(
         return Err(RuleError::bad_request("愚人号入口未开放"));
     }
     refresh_group(state, package, &group, now)?;
-    let mut outcome = Outcome::Progress { landmark: None };
-    match action {
-        Action::Discover { place } => {
-            let zone = place_zone(&group, &place)?;
-            if !zone_ready(state, &group, package, now, zone)
-                || step(state, "places", &place) < AVAILABLE
-            {
-                return Err(RuleError::bad_request("愚人号地点尚不可探索"));
-            }
-            advance(state, "places", &place, DONE)?;
-        }
-        Action::Node { place, node } => {
-            require_node(state, &group, package, now, &place, &node)?;
-            let landmark = group.landmarks.get(node.as_str());
-            if step(state, "nodes", &node) < DONE {
-                outcome = Outcome::Progress {
-                    landmark: landmark.and_then(|row| row.str("LandmarkId")).map(str::to_owned),
-                };
-            }
-            if landmark.is_some()
-                || group.nodes[node.as_str()].i64("NodeType") == Some(ENDING)
-                || cleared_node(state, &group, &node)
-            {
-                complete_node(state, &node)?;
-            }
-        }
-        Action::Story { place, node, story } => {
-            require_node(state, &group, package, now, &place, &node)?;
-            if group
-                .stories
-                .get(node.as_str())
-                .and_then(|row| row.str("StoryKey"))
-                != Some(story.as_str())
-            {
-                return Err(RuleError::bad_request("愚人号剧情与节点不匹配"));
-            }
-            advance(state, "stories", &story, READ)?;
-            complete_node(state, &node)?;
-        }
-        Action::Treasure {
-            place,
-            node,
-            treasure,
-        } => {
-            outcome = Outcome::Treasure(open_treasure(
-                state, package, now, &group, &place, &node, &treasure,
-            )?);
-        }
-        Action::UnlockTech { place, node, tech } => {
-            require_node(state, &group, package, now, &place, &node)?;
-            let row = *group
-                .tech_nodes
-                .get(node.as_str())
-                .filter(|row| row.str("TechTreeId") == Some(tech.as_str()))
-                .or_bad_request("小帮手组件与节点不匹配")?;
-            if step(state, "events", group.tech_tree_unlock_event) < READ
-                || !missions_ready(state, package, &group, row)
-            {
-                return Err(RuleError::bad_request("小帮手组件尚未解锁"));
-            }
-            if state.get_i64_or_zero(&[SAVE, "techTrees", &tech, "state"])
-                == 0
-            {
-                state.set_value(
-                    &[SAVE, "techTrees", &tech],
-                    json!({"state": AVAILABLE, "branch": ""}),
-                )?;
-            }
-            complete_node(state, &node)?;
-        }
-        Action::ActivateTech { tech } => {
-            let row = group
-                .tech_trees
-                .get(tech.as_str()).or_bad_request("小帮手组件不存在")?;
-            let progress = state.get_i64_or_zero(&[SAVE, "techTrees", &tech, "state"]);
-            RuleError::reject_if(progress < AVAILABLE, "小帮手组件尚未解锁")?;
-            if progress == AVAILABLE {
-                let branch = row.str("DefaultBranchId").or_internal("小帮手缺少默认配置")?;
-                state.set_value(
-                    &[SAVE, "techTrees", &tech],
-                    json!({"state": DONE, "branch": branch}),
-                )?;
-            }
-        }
-        Action::Choice { place, node, index } => {
-            require_node(state, &group, package, now, &place, &node)?;
-            select_choice(state, &group, &node, index)?;
-        }
-        Action::Event { place, node, event } => {
-            read_event(
-                state,
-                package,
-                &group,
-                now,
-                place.as_deref().filter(|id| !id.is_empty()),
-                node.as_deref().filter(|id| !id.is_empty()),
-                &event,
-            )?;
-        }
-        Action::Branches { branches } => {
-            let mut seen = BTreeSet::new();
-            for branch in &branches {
-                if !group.tech_trees.contains_key(branch.tech_tree_id.as_str())
-                    || !seen.insert(branch.tech_tree_id.as_str())
-                    || state.get_i64(&[SAVE, "techTrees", &branch.tech_tree_id, "state"])
-                        != Some(DONE)
-                    || (!branch.branch_id.is_empty()
-                        && group
-                            .branches
-                            .get(branch.branch_id.as_str())
-                            .and_then(|row| row.str("TechTreeId"))
-                            != Some(branch.tech_tree_id.as_str()))
-                {
-                    return Err(RuleError::bad_request("小帮手组件配置无效"));
-                }
-            }
-            for branch in branches {
-                state.set_value(
-                    &[SAVE, "techTrees", &branch.tech_tree_id, "branch"],
-                    json!(branch.branch_id),
-                )?;
-            }
-        }
-    }
+    let result = apply(state, &group)?;
     refresh_group(state, package, &group, now)?;
-    if advances_medals && available(state, &group, now, false) && group.id != RETRO {
+    if matches!(kind, Update::OpenTreasure | Update::ActivateTech)
+        && available(state, &group, now, false)
+        && group.id != RETRO
+    {
         settle_activity_medals(state, package, now, ActivityScope::DeepSea)?;
     }
-    Ok(outcome)
+    Ok(result)
+}
+
+pub fn deep_sea_place(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaPlace,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        let place = &command.place_id;
+        let zone = place_zone(group, place)?;
+        if !zone_ready(state, group, package, now, zone) || step(state, "places", place) < AVAILABLE {
+            return Err(RuleError::bad_request("愚人号地点尚不可探索"));
+        }
+        advance(state, "places", place, DONE)?;
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_node(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaNode,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        let node = command.node_id.as_str();
+        require_node(state, group, package, now, &command.place_id, node)?;
+        let landmark = group.landmarks.get(node);
+        let push_message = landmark
+            .filter(|_| step(state, "nodes", node) < DONE)
+            .and_then(|row| row.str("LandmarkId"))
+            .map(|id| vec![json!({"path": "deepSeaLandmark", "payload": {"landmarkId": id}})]);
+        if landmark.is_some()
+            || group.nodes[node].i64("NodeType") == Some(ENDING)
+            || cleared_node(state, group, node)
+        {
+            complete_node(state, node)?;
+        }
+        Ok(Progress { push_message })
+    })
+}
+
+pub fn deep_sea_story(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaStory,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        let node = command.node_id.as_str();
+        require_node(state, group, package, now, &command.place_id, node)?;
+        if group.stories.get(node).and_then(|row| row.str("StoryKey")) != Some(command.story_key.as_str()) {
+            return Err(RuleError::bad_request("愚人号剧情与节点不匹配"));
+        }
+        advance(state, "stories", &command.story_key, READ)?;
+        complete_node(state, node)?;
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_treasure(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaTreasure,
+) -> RuleResult<TreasureRewards> {
+    update(player, package, now, &command.group_id, Update::OpenTreasure, |state, group| {
+        let items = open_treasure(
+            state, package, now, group, &command.place_id, &command.node_id, &command.treasure_id,
+        )?;
+        Ok(TreasureRewards { items })
+    })
+}
+
+pub fn deep_sea_tech_tree_unlock(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaTechTreeUnlock,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        let node = command.node_id.as_str();
+        let tech = command.tech_tree_id.as_str();
+        require_node(state, group, package, now, &command.place_id, node)?;
+        let row = *group.tech_nodes.get(node)
+            .filter(|row| row.str("TechTreeId") == Some(tech))
+            .or_bad_request("小帮手组件与节点不匹配")?;
+        if step(state, "events", group.tech_tree_unlock_event) < READ
+            || !missions_ready(state, package, group, row)
+        {
+            return Err(RuleError::bad_request("小帮手组件尚未解锁"));
+        }
+        if state.get_i64_or_zero(&[SAVE, "techTrees", tech, "state"]) == 0 {
+            state.set_value(
+                &[SAVE, "techTrees", tech],
+                json!({"state": AVAILABLE, "branch": ""}),
+            )?;
+        }
+        complete_node(state, node)?;
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_tech_tree_active(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaTechTreeActive,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::ActivateTech, |state, group| {
+        let tech = command.tech_tree_id.as_str();
+        let row = group.tech_trees.get(tech).or_bad_request("小帮手组件不存在")?;
+        let progress = state.get_i64_or_zero(&[SAVE, "techTrees", tech, "state"]);
+        RuleError::reject_if(progress < AVAILABLE, "小帮手组件尚未解锁")?;
+        if progress == AVAILABLE {
+            let branch = row.str("DefaultBranchId").or_internal("小帮手缺少默认配置")?;
+            state.set_value(
+                &[SAVE, "techTrees", tech],
+                json!({"state": DONE, "branch": branch}),
+            )?;
+        }
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_choice(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaChoice,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        require_node(state, group, package, now, &command.place_id, &command.node_id)?;
+        select_choice(state, group, &command.node_id, command.choice_idx)?;
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_event(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaEvent,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        read_event(
+            state,
+            package,
+            group,
+            now,
+            command.place_id.as_deref().filter(|id| !id.is_empty()),
+            command.node_id.as_deref().filter(|id| !id.is_empty()),
+            &command.event_id,
+        )?;
+        Ok(Progress::default())
+    })
+}
+
+pub fn deep_sea_branch(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DeepSeaBranch,
+) -> RuleResult<Progress> {
+    update(player, package, now, &command.group_id, Update::Explore, |state, group| {
+        let mut seen = BTreeSet::new();
+        for branch in &command.branches {
+            let tech = branch.tech_tree_id.as_str();
+            if !group.tech_trees.contains_key(tech)
+                || !seen.insert(tech)
+                || state.get_i64(&[SAVE, "techTrees", tech, "state"]) != Some(DONE)
+                || (!branch.branch_id.is_empty()
+                    && group.branches.get(branch.branch_id.as_str())
+                        .and_then(|row| row.str("TechTreeId")) != Some(tech))
+            {
+                return Err(RuleError::bad_request("小帮手组件配置无效"));
+            }
+        }
+        for branch in command.branches {
+            state.set_value(
+                &[SAVE, "techTrees", &branch.tech_tree_id, "branch"],
+                json!(branch.branch_id),
+            )?;
+        }
+        Ok(Progress::default())
+    })
 }
 
 pub(crate) use battle_rules::mission_rules;

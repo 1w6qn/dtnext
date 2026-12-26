@@ -3,7 +3,6 @@ mod binding;
 
 pub mod activity;
 pub mod arcade;
-pub mod arkodc;
 pub mod football;
 pub mod interlock;
 pub mod team_quest;

@@ -15,19 +15,26 @@ use super::{bad_request, json_status, query_shard, send_to_shard, service_unavai
 use crate::state::ServerState;
 
 macro_rules! social_handlers {
-    ($($name:ident($ctx:ident, $arg:tt: $input:ident) -> $status:ident { $($body:tt)* })+) => {$(
-        pub(crate) async fn $name($ctx: PostContext<'_>, $arg: request::$input) -> PlayerResponse {
-            let body: Result<Vec<u8>, PlayerResponse> = async move { $($body)* }.await;
-            match body {
-                Ok(bytes) => json_status(StatusCode::$status, bytes),
-                Err(response) => response,
-            }
+    ($($name:ident($ctx:ident, $arg:tt) $body:block)+) => {
+        macro_rules! social {
+            $(($name, $variant:ident, ($input:ident $fields:tt)) => {
+                pub(crate) async fn $name($ctx: PostContext<'_>, $arg: request::$input) -> PlayerResponse {
+                    let status = StatusCode::from_u16($ctx.endpoint.status).expect("contract status");
+                    let body: Result<Vec<u8>, PlayerResponse> = async move { $body }.await;
+                    match body {
+                        Ok(bytes) => json_status(status, bytes),
+                        Err(response) => response,
+                    }
+                }
+            };)+
+            ($other:ident, $variant:ident, $input:tt) => {};
         }
-    )+};
+        dtnext_contract::for_each_post_handler!(social, social);
+    };
 }
 
 social_handlers! {
-    send_clue(ctx, req: BuildingMeetingClueAutoSendClueRequest) -> ACCEPTED {
+    send_clue(ctx, req) {
         let PostContext { state, uid, now, .. } = ctx;
         let target = req.friend_id.unwrap_or_default();
         if target == uid || !state.social.read(|s| s.has_friend(&uid, &target)) {
@@ -46,7 +53,7 @@ social_handlers! {
         Ok(response::send_clue_body(&value.delta))
     }
 
-    send_clue_auto(ctx, _: BuildingMeetingClueSendClueAutoRequest) -> ACCEPTED {
+    send_clue_auto(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let Some(target) = social_friend_ids(state, &uid)
             .into_iter()
@@ -64,13 +71,13 @@ social_handlers! {
         Ok(response::send_clue_auto_body(&value.delta))
     }
 
-    start_info_share(ctx, _: BuildingMeetingClueStartInfoShareRequest) -> ACCEPTED {
+    start_info_share(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let value = social_command(state, &uid, now, "startShare", Value::Null, true).await?;
         Ok(response::start_info_share_body(&value.delta))
     }
 
-    get_clue_friend_list(ctx, _: BuildingGetClueFriendListRequest) -> OK {
+    get_clue_friend_list(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let ids = social_friend_ids(state, &uid);
         let profiles = social_profiles(
@@ -87,7 +94,7 @@ social_handlers! {
         ))
     }
 
-    get_info_share_reward(ctx, _: BuildingMeetingClueGetInfoShareRewardRequest) -> OK {
+    get_info_share_reward(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         // 名片读取在提交奖励前完成，读取故障不会吞掉一次性领奖的访客展示。
@@ -116,7 +123,7 @@ social_handlers! {
         ))
     }
 
-    get_info_share_visitors_num(ctx, _: BuildingGetInfoShareVisitorsNumRequest) -> OK {
+    get_info_share_visitors_num(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         let num = snapshot.sharing.len() as i64;
@@ -126,7 +133,7 @@ social_handlers! {
         ))
     }
 
-    get_recent_visitors(ctx, _: BuildingGetRecentVisitorsRequest) -> OK {
+    get_recent_visitors(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         let recent = recent_visitors(state, now, &snapshot.recent).await?;
@@ -136,7 +143,7 @@ social_handlers! {
         ))
     }
 
-    visit_building(ctx, req: BuildingVisitBuildingRequest) -> ACCEPTED {
+    visit_building(ctx, req) {
         let PostContext { state, uid, now, .. } = ctx;
         // 仅真实好友的访问计次。
         let credited_friend = !req.friend_id.is_empty()
@@ -189,7 +196,7 @@ social_handlers! {
         ))
     }
 
-    send_emoji(ctx, req: BuildingSendEmojiRequest) -> ACCEPTED {
+    send_emoji(ctx, req) {
         let PostContext { state, uid, now, .. } = ctx;
         if req.friend_id.is_empty()
             || req.friend_id == uid
@@ -232,7 +239,7 @@ async fn profile_list<'a>(
 }
 
 social_handlers! {
-    get_friend_list(ctx, req: GetFriendListRequest) -> OK {
+    get_friend_list(ctx, req) {
         let list = profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await?;
         // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
         // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
@@ -258,7 +265,7 @@ social_handlers! {
         ))
     }
 
-    get_friend_and_request_send_list(ctx, _: GetFriendAndRequestSendListRequest) -> OK {
+    get_friend_and_request_send_list(ctx, _) {
         let PostContext { state, uid, .. } = ctx;
 
         #[derive(serde::Serialize)]
@@ -285,7 +292,7 @@ social_handlers! {
         ))
     }
 
-    get_friend_request_list(ctx, req: GetFriendRequestListRequest) -> OK {
+    get_friend_request_list(ctx, req) {
         let list = profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await?;
         Ok(response::get_friend_request_list_body(
             &list.profiles,
@@ -294,13 +301,13 @@ social_handlers! {
         ))
     }
 
-    send_friend_request(ctx, req: SendFriendRequest) -> OK {
+    send_friend_request(ctx, req) {
         let edit = FriendEdit::Send(req.friend_id.unwrap_or_default());
         edit_friend(&ctx, edit).await?;
         Ok(response::send_friend_request_body(0, EMPTY_DELTA))
     }
 
-    process_friend_request(ctx, req: ProcessFriendRequest) -> OK {
+    process_friend_request(ctx, req) {
         if req.friend_id.is_empty() {
             return Err(social_bad_request(&SocialReject::MissingTarget.message()));
         }
@@ -314,13 +321,13 @@ social_handlers! {
         Ok(response::process_friend_request_body(0, delta))
     }
 
-    delete_friend(ctx, req: DeleteFriendRequest) -> OK {
+    delete_friend(ctx, req) {
         let edit = FriendEdit::Delete(req.friend_id.unwrap_or_default());
         edit_friend(&ctx, edit).await?;
         Ok(response::delete_friend_body(EMPTY_DELTA))
     }
 
-    set_friend_alias(ctx, req: SetFriendAliasRequest) -> OK {
+    set_friend_alias(ctx, req) {
         let edit = FriendEdit::Alias {
             target: req.friend_id.unwrap_or_default(),
             alias: req.alias.unwrap_or_default(),
@@ -329,7 +336,7 @@ social_handlers! {
         Ok(response::set_friend_alias_body(b"0", EMPTY_DELTA))
     }
 
-    set_star_friend_list(ctx, req: SetStarFriendListRequest) -> OK {
+    set_star_friend_list(ctx, req) {
         let edit = FriendEdit::Stars(req.id_list.unwrap_or_default());
         let outcome = edit_friend(&ctx, edit).await?;
         Ok(response::set_star_friend_list_body(
@@ -339,7 +346,7 @@ social_handlers! {
         ))
     }
 
-    search_player(ctx, req: SearchPlayerRequest) -> OK {
+    search_player(ctx, req) {
         let list = profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await?;
         let statuses = ctx.state.social.read(|social| {
             list.ids
@@ -355,7 +362,7 @@ social_handlers! {
         ))
     }
 
-    get_sort_list_info(ctx, req: GetSortListInfoRequest) -> OK {
+    get_sort_list_info(ctx, req) {
         let state = ctx.state;
         let uid = &ctx.uid;
         let now = ctx.now;
@@ -437,20 +444,24 @@ fn sort_list_body(state: &ServerState, uid: &str, result: &[u8]) -> Vec<u8> {
     )
 }
 
-crate::bindings::player_commands! {
-    receive_social_point(_: request::ReceiveSocialPointRequest) => player_ops::social::ReceiveSocialPoint {};
-    set_assist_char_list(req: request::SetAssistCharListRequest) prepare {
-        let Value::Array(entries) = req.assist_char_list else {
-            return social_bad_request("assistCharList 必须是数组");
+crate::bindings::forward_commands! {
+    social {
+        set_assist_char_list(req) prepare {
+            let Value::Array(entries) = req.assist_char_list else {
+                return social_bad_request("assistCharList 必须是数组");
+            };
+        } => player_ops::social::SetAssistCharList { assist_char_list: entries };
+        set_card_show_medal(req) prepare {
+            let Some(boards) = card_medal_boards(req) else {
+                return bad_request();
+            };
+        } => player_ops::social::SetCardShowMedal { boards };
+        business_card_edit_name_card(req) => player_ops::profile::EditNameCard {
+            flag: req.flag.unwrap_or(0),
+            content: req.content,
         };
-    } => player_ops::social::SetAssistCharList {
-        assist_char_list: entries,
     };
-    set_card_show_medal(req: request::SetCardShowMedalRequest) prepare {
-        let Some(boards) = card_medal_boards(req) else {
-            return bad_request();
-        };
-    } => player_ops::social::SetCardShowMedal { boards };
+    [player_ops::social] { receive_social_point, }
 }
 
 pub(crate) async fn quest_get_assist_list(
@@ -471,15 +482,8 @@ pub(crate) async fn quest_get_assist_list(
     .await
 }
 
-crate::bindings::player_commands! {
-    business_card_edit_name_card(req: request::EditNameCardRequest) => player_ops::profile::EditNameCard {
-        flag: req.flag.unwrap_or(0),
-        content: req.content,
-    };
-}
-
 social_handlers! {
-    get_name_card_with_status(ctx, req: GetNameCardWithStatusRequest) -> OK {
+    get_name_card_with_status(ctx, req) {
         let state = ctx.state;
         let uid = &ctx.uid;
         if req.uid.is_empty() {
@@ -507,7 +511,7 @@ social_handlers! {
         ))
     }
 
-    business_card_get_other_player_name_card(ctx, req: GetOtherPlayerNameCardRequest) -> OK {
+    business_card_get_other_player_name_card(ctx, req) {
         if req.uid.is_empty() {
             return Err(social_bad_request("uid 不能为空"));
         }

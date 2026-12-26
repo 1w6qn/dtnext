@@ -16,7 +16,7 @@ use dtnext_shard::{PlayerOperation, ShardError, ShardReply, ShardResult};
 use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
-mod activities;
+pub(crate) mod activities;
 pub(crate) mod assist;
 mod building;
 pub(crate) mod external_pay;

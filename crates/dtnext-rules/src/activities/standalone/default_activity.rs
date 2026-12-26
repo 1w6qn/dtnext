@@ -238,14 +238,26 @@ pub fn get_shop(
     })).collect()))
 }
 
-pub fn buy(
-    state: &mut PlayerState,
+pub struct ExchangeShop {
+    pub activity_id: String,
+    pub good_id: String,
+    pub count: i64,
+}
+
+pub struct Exchange {
+    pub item: Value,
+}
+
+pub fn exchange_shop(
+    player: crate::PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    activity_id: &str,
-    good_id: &str,
-    count: i64,
-) -> RuleResult<GrantedItem> {
+    command: ExchangeShop,
+) -> RuleResult<Exchange> {
+    let state = player.state;
+    let activity_id = command.activity_id.as_str();
+    let good_id = command.good_id.as_str();
+    let count = command.count;
     check_shop(state, package, now, activity_id)?;
     RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "兑换数量无效")?;
     let goods = configured_goods(package).or_bad_request("当前内容包没有骑兵与猎人首开货单")?;
@@ -274,7 +286,9 @@ pub fn buy(
         if good.limit >= 0 {
             draft.set_i64(&path, bought)?;
         }
-        Ok(item)
+        let mut item = item.to_json();
+        item["charGet"] = Value::Null;
+        Ok(Exchange { item })
     })
 }
 

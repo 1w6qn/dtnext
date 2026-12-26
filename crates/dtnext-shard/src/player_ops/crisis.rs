@@ -4,7 +4,7 @@ use dtnext_rules::crisis::{StageKind, V1BattleRequest, V1Claim, V2BattleRequest}
 use serde_json::to_vec;
 
 player_operation! { |worker, uid, now|
-    CrisisGetInfo {} [Skip] => {
+    GetInfo {} [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_GET_INFO, |player, package| {
             let out = dtnext_rules::crisis::v1_get_info(&mut player.player, package, &tables, now)?;
@@ -12,7 +12,7 @@ player_operation! { |worker, uid, now|
             Ok(player.delta_reply(|delta| response::crisis_get_info_body(out.ts, &data, delta)))
         })
     }
-    CrisisBattleStart {
+    BattleStart {
         stage_id: String,
         rune: Vec<String>,
         used_assist: bool,
@@ -33,7 +33,7 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisBattleFinish { data: String } [Skip] => {
+    BattleFinish { data: String } [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_BATTLE_FINISH, |player, package| {
             let out = dtnext_rules::crisis::v1_battle_finish_live(
@@ -49,7 +49,7 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisChallengeReward { season_id: String, stage_type: StageKind, claim: V1Claim } [Ordinary] => {
+    ChallengeReward { season_id: String, stage_type: StageKind, claim: V1Claim } [Ordinary] => {
         let tables = worker.crisis_tables();
         let op = match claim {
             V1Claim::All => OP_CRISIS_CHALLENGE_REWARD_ALL,
@@ -70,7 +70,7 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisGetAllItems {} [Skip] => {
+    GetAllItems {} [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
             let out = dtnext_rules::crisis::v1_get_all_items_live(
@@ -84,7 +84,7 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisUnlockMapRank { map_id: String, level: Option<i64> } [Ordinary] => {
+    UnlockMapRank { map_id: String, level: Option<i64> } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, package| {
             let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
@@ -93,7 +93,7 @@ player_operation! { |worker, uid, now|
             player.json_delta_reply(&items, response::crisis_unlock_map_rank_body)
         })
     }
-    CrisisUnlockRune { season_id: String, stage_id: Option<String>, rune_ids: Vec<String> } [Ordinary] => {
+    UnlockRune { season_id: String, stage_id: Option<String>, rune_ids: Vec<String> } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, package| {
             dtnext_rules::crisis::v1_unlock_rune_live(
@@ -105,14 +105,14 @@ player_operation! { |worker, uid, now|
 }
 
 player_operation! { |worker, uid, now|
-    CrisisV2GetInfo {} [Skip] => {
+    V2GetInfo {} [Skip] => {
         worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_GET_INFO, |player, _, tables| {
             let info = dtnext_rules::crisis::v2_get_info(&mut player.player, tables, now)?;
             let info = to_vec(&info)?;
             Ok(player.delta_reply(|delta| response::crisis_v2_get_info_body(now, &info, delta)))
         })
     }
-    CrisisV2BattleStart {
+    V2BattleStart {
         map_id: String,
         rune_slots: Vec<String>,
         squad: serde_json::Value,
@@ -129,7 +129,7 @@ player_operation! { |worker, uid, now|
             Ok(player.delta_reply(|delta| response::crisis_v2_battle_start_body(0, &id, delta)))
         })
     }
-    CrisisV2BattleFinish { encrypted: String, battle_data: serde_json::Value } [Ordinary] => {
+    V2BattleFinish { encrypted: String, battle_data: serde_json::Value } [Ordinary] => {
         worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package, tables| {
             let out = dtnext_rules::crisis::v2_battle_finish(
                 &mut player.player, package, tables, now, &encrypted, Some(&battle_data),
@@ -149,7 +149,7 @@ player_operation! { |worker, uid, now|
             )))
         })
     }
-    CrisisV2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
+    V2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_V2_CONFIRM_MISSIONS, |player, package| {
             let out = dtnext_rules::crisis::v2_confirm_missions(
@@ -161,7 +161,7 @@ player_operation! { |worker, uid, now|
 }
 
 player_operation! {
-    CrisisV2GetSnapshot {}
+    V2GetSnapshot {}
     [Skip] |worker, uid, _now| {
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
         let snapshot = dtnext_rules::crisis::v2_get_snapshot(&mut player.player);
@@ -174,11 +174,11 @@ player_operation! {
 }
 
 player_operation! { |uid, now|
-    CrisisGetGoodList {} [Ordinary] => crisis_good_list(ShopVersion::V1);
-    CrisisV2GetGoodList {} [Skip] => crisis_good_list(ShopVersion::V2);
-    CrisisBuyGoods { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
+    GetGoodList {} [Ordinary] => crisis_good_list(ShopVersion::V1);
+    V2GetGoodList {} [Skip] => crisis_good_list(ShopVersion::V2);
+    BuyGoods { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
         crisis_buy(ShopVersion::V1, Purchase { good_id, count, perm });
-    CrisisV2BuyGood { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
+    V2BuyGood { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
         crisis_buy(ShopVersion::V2, Purchase { good_id, count, perm });
 }
 

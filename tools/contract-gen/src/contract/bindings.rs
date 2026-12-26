@@ -172,7 +172,7 @@ mod render {
                 && (!row.auth || row.status != 200 || row.envelope != Envelope::Delta)
             {
                 if let Some(handler) = &row.handler {
-                    excluded.insert(handler.domain.as_str());
+                    excluded.insert(handler.name.as_str());
                 }
             }
         }
@@ -199,23 +199,22 @@ mod render {
                         .map(response_parameter)
                         .eq(layout.iter().map(response_parameter))
                     {
-                        excluded.insert(handler.domain.as_str());
+                        excluded.insert(handler.name.as_str());
                     }
                 }
             }
         }
 
         out.push_str("    #[macro_export]\n    macro_rules! for_each_delta_handler {\n");
-        'domain: for (&domain, group) in domains {
-            if excluded.contains(domain) {
-                continue;
-            }
+        for (&domain, group) in domains {
             let mut arm = String::new();
             for &(handler, input) in group {
-                let (PostInput::Request(request), Some((function, layout))) =
-                    (input, responses.get(handler.name.as_str()))
+                let name = handler.name.as_str();
+                let response = responses.get(name).filter(|_| !excluded.contains(name));
+                let (PostInput::Request(request), Some((function, layout))) = (input, response)
                 else {
-                    continue 'domain;
+                    writeln!(arm, "            $emit!({}, manual);", handler.action).unwrap();
+                    continue;
                 };
                 let args: Vec<_> = layout
                     .iter()

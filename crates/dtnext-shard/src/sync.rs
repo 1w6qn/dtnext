@@ -1,5 +1,4 @@
 use super::*;
-use crate::player_ops::side_story::act55side;
 use crate::player_ops::sync::AccountSync;
 use crate::resources::ShardResources;
 use serde_json::Value;
@@ -104,7 +103,7 @@ impl ShardWorker {
             if let Some(package) = package.filter(|p| dtnext_rules::act55side::rewarding(p, ts)) {
                 let unlocks = dtnext_rules::act55side::refresh(state, package, ts, None)?;
                 dtnext_rules::mission::refresh_act55side_missions(state, package, ts)?;
-                messages.extend(act55side::unlock_messages(&unlocks));
+                messages.extend(unlocks.messages());
             }
             if matches!(kind, AccountSync::Status) {
                 if let Some(package) = package.filter(|p| {

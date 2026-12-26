@@ -151,12 +151,22 @@ pub mod cross_app_share {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::reward::RewardDecodeError;
 
+    pub struct ConfirmShareMission {
+        pub share_mission_id: String,
+    }
+
+    pub struct ShareRewards {
+        pub items: Vec<Value>,
+    }
+
     pub fn confirm_share_mission(
-        state: &mut PlayerState,
+        player: crate::PlayerEdit<'_>,
         package: &Package,
         now: i64,
-        mission_id: &str,
-    ) -> RuleResult<Vec<Value>> {
+        command: ConfirmShareMission,
+    ) -> RuleResult<ShareRewards> {
+        let state = player.state;
+        let mission_id = command.share_mission_id.as_str();
         RuleError::reject_if(mission_id.is_empty(), "分享任务 ID 不能为空")?;
         let row = package
             .record("mission_table", "CrossAppShareMissions", mission_id)
@@ -189,13 +199,13 @@ pub mod cross_app_share {
                 .or_internal("分享任务次数无效")?,
         };
         if (limit > 0 && count >= limit) || count == i64::from(i32::MAX) {
-            return Ok(Vec::new());
+            return Ok(ShareRewards { items: Vec::new() });
         }
         let rewards = reward_bundles(package, row)?;
         state.try_update(|next| {
             let items = grant_rewards_with_chars(next, package, now, &rewards)?.reward_items;
             next.set_i64(&count_path, count + 1)?;
-            Ok(items)
+            Ok(ShareRewards { items })
         })
     }
 

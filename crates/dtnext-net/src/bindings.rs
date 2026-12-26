@@ -6,17 +6,16 @@ use dtnext_shard::{PlayerOperation, ShardReply};
 use crate::server::{send_to_shard, shard_reply};
 use crate::state::ServerState;
 
+pub(crate) mod april_fool;
 pub(crate) mod gacha;
 pub(crate) mod recruit;
 pub(crate) mod inventory;
 pub(crate) mod mail;
 mod ordinary;
-mod side_story;
 pub(crate) mod shop;
 pub(crate) mod template_shop;
 
 pub(crate) use ordinary::*;
-pub(crate) use side_story::*;
 
 pub(crate) type PlayerResponse = Response<Bytes>;
 
@@ -59,49 +58,64 @@ macro_rules! scoped_commands {
     (contract $domain:ident => $family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
         $($name:ident => $command:expr;)+
     }) => {
-        macro_rules! scoped_route {
-            $(($name, $variant:ident, ($input:ident $fields:tt)) => {
-                $crate::bindings::player_commands! {
-                    $name($req: dtnext_contract::request::$input) =>
-                        $family { $key: $value, $op: $command };
-                }
-            };)+
-            ($other:ident, $variant:ident, $input:tt) => {};
-        }
-        dtnext_contract::for_each_post_handler!($domain, scoped_route);
-    };
-    ($family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
-        $($name:ident: $input:ident => $command:expr;)+
-    }) => {
-        $crate::bindings::player_commands! {
-            $($name($req: request::$input) => $family { $key: $value, $op: $command };)+
+        $crate::bindings::forward_commands! {
+            $domain {
+                $($name($req) => $family { $key: $value, $op: $command };)+
+            };
         }
     };
 }
 pub(crate) use scoped_commands;
 
-// request 组的请求本身就是分片操作，其余按契约字段构造对应命令。
+// 先匹配参数转换和异名命令，再按域默认投递请求本身或同名命令。
 macro_rules! forward_commands {
-    ($domain:ident; $($scope:tt { $($name:ident $(as $rename:ident)?,)+ })+) => {
+    ($domain:ident $(=> $default:tt)?
+        $({ $($custom:ident($arg:tt $(, $method:ident($ctx:tt))?) $(prepare $pre:tt)? => $command:expr;)+ })?;
+        $($scope:tt { $($name:ident $(as $rename:ident)?,)+ })*
+    ) => {
         macro_rules! forward {
-            $($(($name, $variant:ident, ($input:ident $fields:tt)) => {
+            $($(($custom, $variant:ident, $input:tt) => {
+                $crate::bindings::player_commands! {
+                    $custom($arg: $crate::bindings::forward_commands!(@input $input) $(, $method($ctx))?)
+                        $(prepare $pre)? => $command;
+                }
+            };)+)?
+            $($(($name, $variant:ident, $input:tt) => {
                 $crate::bindings::forward_commands!(
-                    @select $name $input $fields $scope $variant $(as $rename)?
+                    @select $name $input $scope $variant $(as $rename)?
                 );
-            };)+)+
-            ($other:ident, $variant:ident, $input:tt) => {};
+            };)+)*
+            ($other:ident, $variant:ident, $input:tt) => {
+                $($crate::bindings::forward_commands!(@select $other $input $default $variant);)?
+            };
         }
         dtnext_contract::for_each_post_handler!($domain, forward);
     };
-    (@select $name:ident $input:ident $fields:tt request $variant:ident) => {
+    (@input ($input:ident $fields:tt)) => { dtnext_contract::request::$input };
+    (@input (ignored)) => { () };
+    (@select $name:ident $input:tt $scope:tt $variant:ident as $rename:ident) => {
+        $crate::bindings::forward_commands!(@select $name $input $scope $rename);
+    };
+    (@select $name:ident $input:tt manual $variant:ident) => {};
+    (@select $name:ident ($input:ident $fields:tt) request $variant:ident) => {
         $crate::bindings::player_commands! {
             $name(req: dtnext_contract::request::$input) => req;
         }
     };
-    (@select $name:ident $input:ident $fields:tt $scope:tt $variant:ident as $rename:ident) => {
-        $crate::bindings::forward_commands!(@select $name $input $fields $scope $rename);
+    (@select $name:ident (ignored) [$($scope:ident)::+] $variant:ident) => {
+        $crate::bindings::player_commands! {
+            $name(_: ()) => $($scope)::+::$variant;
+        }
     };
-    (@select $name:ident $input:ident { $($field:ident),* } [$($scope:ident)::+] $variant:ident) => {
+    (@select $name:ident ($input:ident { $($field:ident),* })
+        [$wrapper:ident { $slot:ident: $family:ident }] $variant:ident
+    ) => {
+        $crate::bindings::player_commands! {
+            $name(_req: dtnext_contract::request::$input) =>
+                $wrapper { $slot: $family::$variant { $($field: _req.$field,)* } };
+        }
+    };
+    (@select $name:ident ($input:ident { $($field:ident),* }) [$($scope:ident)::+] $variant:ident) => {
         $crate::bindings::player_commands! {
             $name(_req: dtnext_contract::request::$input) => $($scope)::+::$variant { $($field: _req.$field,)* };
         }
@@ -137,6 +151,9 @@ macro_rules! json_commands {
             let action = $crate::bindings::json_commands!(@action $action, $variant, ctx);
             $crate::bindings::json_commands!(@$kind ctx, $target, action, req.into_args())
         }
+    };
+    (@action owned_path, $variant:ident, $ctx:ident) => {
+        $crate::bindings::json_commands!(@action path, $variant, $ctx).to_owned()
     };
     (@action path, $variant:ident, $ctx:ident) => {
         $ctx.endpoint.path.rsplit('/').next().expect("contract path")

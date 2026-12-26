@@ -476,19 +476,65 @@ fn grant(
     )
 }
 
-pub enum Claim<'a> {
+pub struct Rewards {
+    pub reward: Vec<Value>,
+}
+
+pub struct RewardAll {
+    pub activity_id: String,
+    pub inf_milestone_cnt: i64,
+}
+
+pub fn reward_all(
+    player: crate::PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RewardAll,
+) -> RuleResult<Rewards> {
+    claim(player.state, package, now, &command.activity_id, Claim::All(command.inf_milestone_cnt))
+}
+
+pub struct RewardInf {
+    pub activity_id: String,
+    pub inf_milestone_cnt: i64,
+}
+
+pub fn reward_inf(
+    player: crate::PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RewardInf,
+) -> RuleResult<Rewards> {
+    claim(player.state, package, now, &command.activity_id, Claim::Infinite(command.inf_milestone_cnt))
+}
+
+pub struct RewardMilestone {
+    pub activity_id: String,
+    pub milestone_id: String,
+}
+
+pub fn reward_milestone(
+    player: crate::PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RewardMilestone,
+) -> RuleResult<Rewards> {
+    claim(player.state, package, now, &command.activity_id, Claim::Milestone(&command.milestone_id))
+}
+
+enum Claim<'a> {
     Milestone(&'a str),
     All(i64),
     Infinite(i64),
 }
 
-pub fn claim(
+fn claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
     claim: Claim<'_>,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Rewards> {
     RuleError::reject_if(activity_id != ID || !active(package, now), "战备支援未开放")?;
     let content = Content::load(package)?;
     let period = content.period(now).or_bad_request("战备支援未开放")?;
@@ -520,7 +566,7 @@ pub fn claim(
     }
     let items = grant(&mut prepared, package, now, &content, &rewards)?;
     *state = prepared;
-    Ok(items)
+    Ok(Rewards { reward: items.iter().map(GrantedItem::to_json).collect() })
 }
 
 fn collect_honor_rewards(

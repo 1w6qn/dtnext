@@ -9,6 +9,7 @@ pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
@@ -22,26 +23,49 @@ use shop::ShopCounters;
 const EXT: &str = "act35side";
 pub(crate) const MEDAL_TEMPLATE: &str = "Act35SideFinishCarving";
 
-pub enum Action<'a> {
-    Create(&'a str),
-    ToBuy,
-    RefreshShop,
-    BuyCard(i64),
-    BuySlot,
-    ToProcess,
-    Process(&'a [String]),
-    NextRound,
-    Settle,
+pub struct Create {
+    pub activity_id: String,
+    pub challenge_id: String,
 }
 
-pub enum Outcome {
-    Updated,
-    Processed {
-        score: i64,
-        task_finished: bool,
-        frames: Value,
-    },
-    Settled(Settlement),
+pub struct ToBuy {
+    pub activity_id: String,
+}
+
+pub struct RefreshShop {
+    pub activity_id: String,
+}
+
+pub struct BuyCard {
+    pub activity_id: String,
+    pub slot: i64,
+}
+
+pub struct BuySlot {
+    pub activity_id: String,
+}
+
+pub struct ToProcess {
+    pub activity_id: String,
+}
+
+pub struct Process {
+    pub activity_id: String,
+    pub cards: Vec<String>,
+}
+
+pub struct NextRound {
+    pub activity_id: String,
+}
+
+pub struct Settle {
+    pub activity_id: String,
+}
+
+pub struct Processed {
+    pub score: i64,
+    pub is_task_finished: bool,
+    pub frames: Value,
 }
 
 pub struct Settlement {
@@ -53,7 +77,7 @@ pub struct Settlement {
     pub point_round: i64,
     pub point_before: i64,
     pub point_after: i64,
-    pub unlocked: Vec<String>,
+    pub push_message: Option<Vec<Value>>,
 }
 
 pub use crate::activities::shared::milestone::Claim;
@@ -121,75 +145,88 @@ pub fn refresh(
     }
     if now > activity.end_ts {
         if let Some(course) = read_course(state, id)? {
-            settle(state, package, now, &activity, course)?;
+            settle_course(state, package, now, &activity, course)?;
         }
     }
     Ok(None)
 }
 
-pub fn apply(
+fn ready(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    uid: &str,
     activity_id: &str,
-    action: Action<'_>,
-) -> RuleResult<Outcome> {
+    settling: bool,
+) -> RuleResult<Activity> {
     let activity = content::load(package, activity_id)?;
-    let deadline = if matches!(action, Action::Settle) {
-        activity.reward_end_ts
-    } else {
-        activity.end_ts
-    };
+    let deadline = if settling { activity.reward_end_ts } else { activity.end_ts };
     if !(activity.start_ts..=deadline).contains(&now) || !entry_unlocked(state, &activity) {
         return Err(RuleError::bad_request("宝石铭刻尚未开放"));
     }
-    if matches!(action, Action::Settle) {
+    if settling {
         initialize(state, &activity)?;
     } else {
         refresh_courses(state, &activity, now, true)?;
     }
+    Ok(activity)
+}
 
+pub fn create(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Create,
+    uid: &str,
+) -> RuleResult {
+    let state = player.state;
+    let activity_id = command.activity_id.as_str();
+    let challenge_id = command.challenge_id.as_str();
+    let activity = ready(state, package, now, activity_id, false)?;
     let saved = read_course(state, activity_id)?;
-    let path = ["activity", ACTIVITY_TYPE, activity_id, "carving"];
-    let private = [EXT, activity_id];
-    if let Action::Create(challenge_id) = action {
-        if state.get_i64(&[
-            "activity",
-            ACTIVITY_TYPE,
-            activity_id,
-            "unlock",
-            challenge_id,
-        ]) != Some(1)
-        {
-            return Err(RuleError::bad_request("铭刻课程尚未解锁"));
-        }
-        if let Some(course) = saved {
-            return if course.id == challenge_id {
-                Ok(Outcome::Updated)
-            } else {
-                Err(RuleError::bad_request("请先结算正在进行的课程"))
-            };
-        }
-        let challenge = challenge(&activity, challenge_id)?;
-        // A replay of a fully completed course cannot improve the record. For
-        // new progress the package provides course-clear points and shop coins
-        // but no milestone experience for each newly passed round.
-        if record(state, activity_id, challenge_id) < challenge.round_ids.len() as i64 {
-            return Err(missing_round_experience(activity_id));
-        }
-        let mut run = RunState::new(uid, activity_id, challenge_id, now);
-        let course = Course::start(&activity, challenge_id, &mut run.rng)?;
-        state.set_value(&path, serde_json::to_value(&course)?)?;
-        ext_write(state, &private, &run)?;
-        return Ok(Outcome::Updated);
+    if state.get_i64(&["activity", ACTIVITY_TYPE, activity_id, "unlock", challenge_id]) != Some(1) {
+        return Err(RuleError::bad_request("铭刻课程尚未解锁"));
     }
+    if let Some(course) = saved {
+        return RuleError::reject_if(course.id != challenge_id, "请先结算正在进行的课程");
+    }
+    let challenge = challenge(&activity, challenge_id)?;
+    // 原包缺少逐轮里程碑经验，仅已完全通关的课程可直接重玩。
+    if record(state, activity_id, challenge_id) < challenge.round_ids.len() as i64 {
+        return Err(missing_round_experience(activity_id));
+    }
+    let mut run = RunState::new(uid, activity_id, challenge_id, now);
+    let course = Course::start(&activity, challenge_id, &mut run.rng)?;
+    state.set_value(&["activity", ACTIVITY_TYPE, activity_id, "carving"], serde_json::to_value(&course)?)?;
+    ext_write(state, &[EXT, activity_id], &run)?;
+    Ok(())
+}
 
-    let mut course = saved.or_bad_request("没有正在进行的铭刻课程")?;
+pub fn settle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Settle,
+    _uid: &str,
+) -> RuleResult<Settlement> {
+    let state = player.state;
+    let activity = ready(state, package, now, &command.activity_id, true)?;
+    let course = read_course(state, &command.activity_id)?.or_bad_request("没有正在进行的铭刻课程")?;
+    settle_course(state, package, now, &activity, course)
+}
+
+fn update_course<T>(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    uid: &str,
+    activity_id: &str,
+    edit: impl FnOnce(&mut PlayerState, &Activity, &Challenge, &mut Course, &mut RunState) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let state = player.state;
+    let activity = ready(state, package, now, activity_id, false)?;
+    let mut course = read_course(state, activity_id)?.or_bad_request("没有正在进行的铭刻课程")?;
     let challenge = challenge(&activity, &course.id)?;
-    if matches!(action, Action::Settle) {
-        return settle(state, package, now, &activity, course).map(Outcome::Settled);
-    }
+    let private = [EXT, activity_id];
     let mut run = ext_get(state, &private)
         .map(decode)
         .transpose()?
@@ -198,87 +235,137 @@ pub fn apply(
             run.shop = ShopCounters::resume(&course.shop, &course.id, course.round);
             run
         });
-    let mut outcome = Outcome::Updated;
-    match action {
-        Action::ToBuy => {
-            if !course.in_phase(Phase::Buy) {
-                course.require(Phase::Info)?;
-                course.state = Phase::Buy as i64;
-            }
-        }
-        Action::RefreshShop => {
-            course.require(Phase::Buy)?;
-            course.shop.refresh(
-                &activity,
-                &course.id,
-                course.round,
-                course.slot_cnt,
-                &course.card,
-                &mut run.rng,
-                &mut run.shop,
-            )?;
-        }
-        Action::BuyCard(slot) => {
-            course.require(Phase::Buy)?;
-            course.shop.buy_card(
-                &activity,
-                &course.id,
-                course.round,
-                &mut course.card,
-                slot,
-                &mut run.shop,
-            )?;
-        }
-        Action::BuySlot => {
-            course.require(Phase::Buy)?;
-            RuleError::reject_if(course.slot_cnt >= activity.max_slots, "操作台已达到槽位上限")?;
-            course.shop.buy_slot(&mut course.slot_cnt)?;
-        }
-        Action::ToProcess => {
-            if !course.in_phase(Phase::Process) {
-                course.require(Phase::Buy)?;
-                RuleError::reject_if(course.shop.free_card_cnt > 0, "请先用完免费工艺次数")?;
-                course.state = Phase::Process as i64;
-            }
-        }
-        Action::Process(cards) => {
-            let (output, task_finished) = course.process(&activity, challenge, cards)?;
-            for id in cards.iter().filter(|id| !course.card.contains_key(*id)) {
-                state.remove_value_with_delta(&[
-                    "activity",
-                    ACTIVITY_TYPE,
-                    activity_id,
-                    "carving",
-                    "card",
-                    id,
-                ])?;
-            }
-            outcome = Outcome::Processed {
-                score: output.score,
-                task_finished,
-                frames: serde_json::to_value(&output.frames)?,
-            };
-        }
-        Action::NextRound => {
-            let removed = course.next_round(&activity, challenge, &mut run.rng)?;
-            for id in &removed {
-                state.remove_value_with_delta(&[
-                    "activity",
-                    ACTIVITY_TYPE,
-                    activity_id,
-                    "carving",
-                    "material",
-                    id,
-                ])?;
-            }
-            run.shop = ShopCounters::default();
-        }
-        Action::Create(_) | Action::Settle => unreachable!(),
-    }
-
-    state.set_value(&path, serde_json::to_value(&course)?)?;
+    let result = edit(state, &activity, challenge, &mut course, &mut run)?;
+    state.set_value(&["activity", ACTIVITY_TYPE, activity_id, "carving"], serde_json::to_value(&course)?)?;
     ext_write(state, &private, &run)?;
-    Ok(outcome)
+    Ok(result)
+}
+
+pub fn to_buy(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ToBuy,
+    uid: &str,
+) -> RuleResult {
+    update_course(player, package, now, uid, &command.activity_id, |_, _, _, course, _| {
+        if !course.in_phase(Phase::Buy) {
+            course.require(Phase::Info)?;
+            course.state = Phase::Buy as i64;
+        }
+        Ok(())
+    })
+}
+
+pub fn refresh_shop(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: RefreshShop,
+    uid: &str,
+) -> RuleResult {
+    update_course(player, package, now, uid, &command.activity_id, |_, activity, _, course, run| {
+        course.require(Phase::Buy)?;
+        course.shop.refresh(
+            activity,
+            &course.id,
+            course.round,
+            course.slot_cnt,
+            &course.card,
+            &mut run.rng,
+            &mut run.shop,
+        )
+    })
+}
+
+pub fn buy_card(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BuyCard,
+    uid: &str,
+) -> RuleResult {
+    update_course(player, package, now, uid, &command.activity_id, |_, activity, _, course, run| {
+        course.require(Phase::Buy)?;
+        course.shop.buy_card(
+            activity,
+            &course.id,
+            course.round,
+            &mut course.card,
+            command.slot,
+            &mut run.shop,
+        )
+    })
+}
+
+pub fn buy_slot(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: BuySlot,
+    uid: &str,
+) -> RuleResult {
+    update_course(player, package, now, uid, &command.activity_id, |_, activity, _, course, _| {
+        course.require(Phase::Buy)?;
+        RuleError::reject_if(course.slot_cnt >= activity.max_slots, "操作台已达到槽位上限")?;
+        course.shop.buy_slot(&mut course.slot_cnt)
+    })
+}
+
+pub fn to_process(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ToProcess,
+    uid: &str,
+) -> RuleResult {
+    update_course(player, package, now, uid, &command.activity_id, |_, _, _, course, _| {
+        if !course.in_phase(Phase::Process) {
+            course.require(Phase::Buy)?;
+            RuleError::reject_if(course.shop.free_card_cnt > 0, "请先用完免费工艺次数")?;
+            course.state = Phase::Process as i64;
+        }
+        Ok(())
+    })
+}
+
+pub fn process(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Process,
+    uid: &str,
+) -> RuleResult<Processed> {
+    let activity_id = command.activity_id.as_str();
+    update_course(player, package, now, uid, activity_id, |state, activity, challenge, course, _| {
+        let (output, is_task_finished) = course.process(activity, challenge, &command.cards)?;
+        for id in command.cards.iter().filter(|id| !course.card.contains_key(*id)) {
+            state.remove_value_with_delta(&["activity", ACTIVITY_TYPE, activity_id, "carving", "card", id])?;
+        }
+        Ok(Processed {
+            score: output.score,
+            is_task_finished,
+            frames: serde_json::to_value(&output.frames)?,
+        })
+    })
+}
+
+pub fn next_round(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: NextRound,
+    uid: &str,
+) -> RuleResult {
+    let activity_id = command.activity_id.as_str();
+    update_course(player, package, now, uid, activity_id, |state, activity, challenge, course, run| {
+        let removed = course.next_round(activity, challenge, &mut run.rng)?;
+        for id in &removed {
+            state.remove_value_with_delta(&["activity", ACTIVITY_TYPE, activity_id, "carving", "material", id])?;
+        }
+        run.shop = ShopCounters::default();
+        Ok(())
+    })
 }
 
 fn initialize(state: &mut PlayerState, activity: &Activity) -> RuleResult {
@@ -370,7 +457,7 @@ fn read_course(state: &mut PlayerState, activity_id: &str) -> RuleResult<Option<
         .transpose()
 }
 
-fn settle(
+fn settle_course(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
@@ -422,7 +509,10 @@ fn settle(
         point_round,
         point_before,
         point_after,
-        unlocked,
+        push_message: (!unlocked.is_empty()).then(|| vec![json!({
+            "path": "act35sideUnlockChallenge",
+            "payload": {"actId": activity_id, "unlock": unlocked},
+        })]),
     })
 }
 
@@ -463,7 +553,7 @@ pub fn claim(
     initialize(state, &activity)?;
     if now > activity.end_ts {
         if let Some(course) = read_course(state, activity_id)? {
-            settle(state, package, now, &activity, course)?;
+            settle_course(state, package, now, &activity, course)?;
         }
     }
     let got_path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"];

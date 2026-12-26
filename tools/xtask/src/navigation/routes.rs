@@ -94,7 +94,7 @@ fn trace(route: &Route<'_>, report: &mut Report, with_state: bool) -> Result<()>
     let operations = source::operations()?;
     if let Some(op) = operations
         .iter()
-        .find(|op| op.domain.as_deref() == Some(domain))
+        .find(|op| op.domain.as_deref() == Some(domain) && !op.except.iter().any(|name| name == action))
     {
         let binding = "crates/dtnext-net/src/bindings/ordinary.rs";
         let line = fs::read_to_string(binding)?
@@ -198,6 +198,7 @@ fn trace(route: &Route<'_>, report: &mut Report, with_state: bool) -> Result<()>
 #[derive(Default)]
 struct Trace {
     commands: BTreeSet<String>,
+    command_modules: BTreeMap<String, String>,
     variants: BTreeMap<String, BTreeSet<String>>,
     requests: BTreeSet<String>,
     methods: BTreeSet<(String, Option<String>)>,
@@ -273,38 +274,81 @@ fn path(ts: &[Token], i: usize) -> String {
         .join("::")
 }
 
-fn rule_aliases(files: &[File]) -> Result<BTreeMap<String, String>> {
-    let mut aliases = BTreeMap::new();
-    let root = files
-        .iter()
-        .find(|f| f.path == "crates/dtnext-rules/src/lib.rs")
-        .context("找不到 dtnext-rules 的公开入口")?;
-    let ts = root.tokens()?;
+fn exports(file: &File) -> Result<BTreeMap<String, String>> {
+    let mut names = BTreeMap::new();
+    let ts = file.tokens()?;
     for (i, token) in ts.iter().enumerate() {
         if token.word != "pub" || word(&ts, i + 1) != "use" {
             continue;
         }
         let item = statement(&ts[i + 2..]);
-        let [module, _, _, first, ..] = item else {
-            continue;
+        let (prefix, entries) = match item {
+            [prefix @ .., group] if group.word == "{" => (prefix, group.inner.as_slice()),
+            _ => (&[][..], item),
         };
-        let names = if first.word == "{" {
-            &first.inner[..]
-        } else {
-            &item[3..]
-        };
-        for entry in names.split(|t| t.word == ",") {
-            if let [original, keyword, alias] = entry
-                && keyword.word == "as"
-            {
-                aliases.insert(
-                    alias.word.clone(),
-                    format!("{}::{}", module.word, original.word),
-                );
-            }
+        for entry in entries.split(|t| t.word == ",") {
+            let (target, name) = match entry {
+                [target @ .., keyword, alias] if keyword.word == "as" => (target, alias),
+                [.., name] if name.word != "*" => (entry, name),
+                _ => continue,
+            };
+            let path = prefix.iter().chain(target).map(|t| t.word.as_str()).collect();
+            names.insert(name.word.clone(), path);
         }
     }
-    Ok(aliases)
+    Ok(names)
+}
+
+const RULES: &str = "crates/dtnext-rules/src";
+
+fn rule_exports(files: &[File]) -> Result<BTreeMap<String, String>> {
+    let root = files.iter().find(|f| f.path == "crates/dtnext-rules/src/lib.rs")
+        .context("找不到 dtnext-rules 的公开入口")?;
+    exports(root)
+}
+
+fn rule_file<'a>(
+    files: &'a [File],
+    exports_by_name: &BTreeMap<String, String>,
+    domain: &str,
+    action: &str,
+) -> Result<Option<&'a File>> {
+    let rules = files.iter().filter(|f| f.path.starts_with(RULES));
+    let mut target = exports_by_name.get(domain).map_or(domain, String::as_str).to_owned();
+    let alias = format!(" as {domain}");
+    for file in rules.clone().filter(|f| f.text.contains(&alias)) {
+        if let Some(path) = exports(file)?.remove(domain) {
+            target = path;
+            break;
+        }
+    }
+    let find = |module: &str| {
+        let path = format!("/{}.rs", module.trim_start_matches("crate::").replace("::", "/"));
+        rules.clone().find(|f| f.path.ends_with(&path))
+    };
+    let module = find(&target).or_else(|| {
+        let (parent, nested) = target.rsplit_once("::")?;
+        find(parent).filter(|f| f.text.contains(&format!("pub mod {nested} {{")))
+    });
+    // 一个域可以从相邻模块重导出动作，新动作仍落到域本身。
+    if let Some(file) = module
+        && file.text.contains(action)
+        && !file.text.contains(&format!("pub fn {action}("))
+        && let Some(reexport) = exports(file)?.get(action)
+        && let Some((owner, _)) = reexport.rsplit_once("::")
+        && let Some(source) = find(owner)
+    {
+        return Ok(Some(source));
+    }
+    Ok(module)
+}
+
+impl source::Operation {
+    pub(crate) fn rule_path(&self, action: &str) -> Result<Option<String>> {
+        let Some(domain) = self.domain.as_deref() else { return Ok(None) };
+        let files = source::files(&[RULES], &[])?;
+        Ok(rule_file(&files, &rule_exports(&files)?, domain, action)?.map(|file| file.path.clone()))
+    }
 }
 
 impl Trace {
@@ -327,30 +371,64 @@ impl Trace {
                 }
                 break;
             }
+            if own && token.word == "macro_rules" && word(&tokens, i + 2) == "bind_purchase"
+                && let Some(body) = tokens.get(i + 3)
+                && word(&body.inner, 0) == "(" && word(&body.inner[0].inner, 0) == action
+            {
+                line = Some(token.line);
+                self.purchase(domain, token.line, file, report);
+                break;
+            }
             if word(&tokens, i + 1) != "!" || word(&tokens, i + 2) != "{" {
                 continue;
             }
             let args = &tokens[i + 2].inner;
             match token.word.as_str() {
                 "forward_commands" if word(args, 0) == domain => {
-                    for group in args.get(2..).unwrap_or_default().chunks_exact(2) {
+                    let header = statement(args);
+                    if let Some(block) = header.last().filter(|t| t.word == "{")
+                        && let Some(row) = block.inner.split(|t| t.word == ";")
+                            .find(|row| word(row, 0) == action)
+                    {
+                        line = Some(row[0].line);
+                        self.find_constructors(row, &tokens, file, report);
+                        continue;
+                    }
+                    let mut scope = header.get(3);
+                    let mut name = route.variant;
+                    for group in args[header.len() + 1..].chunks_exact(2) {
                         let list = &group[1].inner;
-                        let Some(index) = list.iter().position(|t| t.word == action) else {
-                            continue;
-                        };
-                        line = Some(list[index].line);
-                        if group[0].word == "request" {
-                            if let Some(input) = route.request {
-                                self.requests.insert(input.into());
+                        if let Some(index) = list.iter().position(|t| t.word == action) {
+                            scope = Some(&group[0]);
+                            line = Some(list[index].line);
+                            if word(list, index + 1) == "as" {
+                                name = Some(word(list, index + 2));
                             }
-                        } else {
-                            let name = if word(list, index + 1) == "as" {
-                                word(list, index + 2)
-                            } else {
-                                route.variant.context("转发缺少契约变体")?
-                            };
-                            self.constructor(word(&group[0].inner, 0), name);
+                            break;
                         }
+                    }
+                    let Some(scope) = scope.filter(|s| s.word != "manual") else { continue };
+                    line.get_or_insert(scope.line);
+                    if scope.word == "request" {
+                        if let Some(input) = route.request {
+                            self.requests.insert(input.into());
+                        }
+                    } else if word(&scope.inner, 1) == "{" {
+                        self.commands.insert(word(&scope.inner, 0).into());
+                    } else if let Some(parent) = scope.inner.last() {
+                        self.constructor(&parent.word, name.context("转发缺少契约变体")?);
+                    }
+                }
+                "social_handlers" if own => {
+                    if let Some(entry) = args.chunks_exact(3).find(|row| row[0].word == action) {
+                        line = Some(entry[0].line);
+                    }
+                }
+                "bind_purchases" if own => {
+                    if let Some(row) = args.split(|t| t.word == ";").find(|row| word(row, 0) == action) {
+                        line = Some(row[0].line);
+                        self.inspect(row, file);
+                        self.purchase("shop", row[0].line, file, report);
                     }
                 }
                 "player_commands" if own => {
@@ -390,6 +468,11 @@ impl Trace {
             report.add("handler", format!("{domain}::{action}"), &file.path, line);
         }
         Ok(())
+    }
+
+    fn purchase(&mut self, factory: &str, line: usize, file: &File, report: &mut Report) {
+        report.add("command", format!("PlayerUpdate::{factory}"), &file.path, line);
+        self.methods.insert((factory.into(), Some("crates/dtnext-shard/src/update/shop.rs".into())));
     }
 
     fn find_constructors(
@@ -473,6 +556,9 @@ impl Trace {
                 .insert(name.into());
         } else {
             self.commands.insert(name.into());
+            if !parent.is_empty() {
+                self.command_modules.insert(name.into(), parent.into());
+            }
         }
     }
 
@@ -481,7 +567,10 @@ impl Trace {
         let Some(variants) = self.variants.get(family).cloned() else {
             return;
         };
-        if i == 0 && word(ts, 1) == "[" {
+        if i > 0 && word(ts, i - 1) == "impl" && word(ts, i + 1) == "[" {
+            report.add("command", family, &file.path, ts[i].line);
+            self.inspect(&ts[i + 1..], file);
+        } else if i == 0 && word(ts, 1) == "[" {
             // player_commands! 的枚举分发。
             for body in ts.iter().filter(|t| t.word == "{") {
                 for row in body.inner.split(|t| t.word == ";") {
@@ -540,6 +629,7 @@ impl Trace {
             && self.commands.is_empty()
             && self.variants.is_empty()
             && self.updates.is_empty()
+            && self.methods.is_empty()
         {
             return Ok(());
         }
@@ -575,6 +665,25 @@ impl Trace {
             let tokens = file.tokens()?;
             walk(&tokens, "", &mut |ts, i, _| {
                 self.enum_command(file, ts, i, report);
+                if let Some(module) = self.command_modules.get(&ts[i].word)
+                    && !file.path.ends_with(&format!("/{module}.rs"))
+                    && !file.path.contains(&format!("/{module}/"))
+                {
+                    return;
+                }
+                if self.commands.contains(&ts[i].word) && word(ts, i + 1) == "{"
+                    && file.text.contains("tower_rules!")
+                {
+                    let row = statement(&ts[i..]);
+                    if let Some(run) = row.iter().position(|t| t.word == "run")
+                        && word(row, run + 2) == "="
+                    {
+                        report.add("command", &ts[i].word, &file.path, ts[i].line);
+                        self.rules.push(format!("tower::{}", word(row, run + 3)));
+                        self.methods.insert(("commit_tower_request".into(), Some(file.path.clone())));
+                        return;
+                    }
+                }
                 if !matches!(word(ts, i + 1), "(" | "{") || word(ts, i + 2) != "[" {
                     return;
                 }
@@ -663,6 +772,11 @@ impl Trace {
             if name.starts_with("OP_") {
                 self.operations.insert(name.clone());
             }
+            if name == "WithShardResources" && word(ts, i + 1) == "("
+                && let Some(method) = ts[i + 1].inner.last()
+            {
+                self.methods.insert((method.word.clone(), Some(file.path.clone())));
+            }
             if word(ts, i + 1) != "(" {
                 return;
             }
@@ -684,6 +798,7 @@ impl Trace {
                 let call = path(ts, i);
                 if (call.starts_with("rules::")
                     || call.starts_with("dtnext_rules::")
+                    || file.text.contains(&format!("use dtnext_rules::{};", word(ts, i - 3)))
                     || file.text.contains(&format!("{}::{{self", word(ts, i - 3)))
                     || file
                         .text
@@ -701,7 +816,7 @@ impl Trace {
             return Ok(());
         }
         let files = source::files(&["crates/dtnext-rules*"], &[])?;
-        let aliases = rule_aliases(&files)?;
+        let aliases = rule_exports(&files)?;
         let mut packages = BTreeSet::new();
         let mut matched_action = false;
         for rule in &self.rules {
@@ -709,7 +824,15 @@ impl Trace {
                 .strip_prefix("dtnext_rules::")
                 .or_else(|| rule.strip_prefix("rules::"))
                 .unwrap_or(rule);
-            let resolved = aliases.get(public);
+            let export = aliases.get(public);
+            let resolved = export.filter(|path| path.rsplit("::").next() != Some(public));
+            let source = if let Some((domain, action)) = export.map_or(public, String::as_str).rsplit_once("::")
+                && (export.is_some() || !self.updates.is_empty())
+            {
+                rule_file(&files, &aliases, domain, action)?
+            } else {
+                None
+            };
             let mut parts = resolved.unwrap_or(rule).rsplit("::");
             let name = parts.next().unwrap();
             let module = parts
@@ -719,7 +842,11 @@ impl Trace {
             for file in files.iter().filter(|f| {
                 f.path.starts_with("crates/dtnext-rules") && f.text.contains(&definition)
             }) {
-                if let Some(module) = module
+                if let Some(source) = source.filter(|f| f.text.contains(&definition)) {
+                    if source.path != file.path {
+                        continue;
+                    }
+                } else if let Some(module) = module
                     && !file.path.ends_with(&format!("/{module}.rs"))
                     && !file.path.contains(&format!("/{module}/"))
                     && !file.path.contains(&format!("-{module}/"))
@@ -749,7 +876,7 @@ impl Trace {
                         } else {
                             bodies.push(body);
                         }
-                        let label = resolved
+                        let label = export
                             .map_or_else(|| rule.clone(), |target| format!("{rule} → {target}"));
                         report.add("rule", label, &file.path, ts[i].line);
                         packages.insert(file.path.split('/').nth(1).unwrap());

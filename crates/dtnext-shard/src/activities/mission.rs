@@ -13,25 +13,6 @@ impl ShardWorker {
         )
     }
 
-    pub(crate) fn claim_collection_rewards(
-        &mut self,
-        uid: &str,
-        now: i64,
-        activity_id: &str,
-        index: i64,
-    ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_COLLECTION, "活动内容包不可用", |player, package| {
-            let items =
-                collection::claim_milestone(&mut player.player, package, now, activity_id, index)?;
-            let items = serde_json::to_vec(&items)?;
-            let delta = player.take_delta_part();
-            Ok(response::activity_get_collection_reward_body(
-                &items,
-                delta.as_bytes(),
-            ))
-        })
-    }
-
     pub(crate) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.refresh_activity_if_needed(
             uid, now, persist::OP_ACTIVITY_MISSION,

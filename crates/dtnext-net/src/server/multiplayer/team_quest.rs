@@ -1,4 +1,3 @@
-use dtnext_contract::request;
 use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
 
 use crate::bindings::PlayerResponse;
@@ -6,12 +5,12 @@ use crate::server::{send_to_shard, shard_reply, PostContext};
 use crate::state::ServerState;
 
 crate::bindings::scoped_commands! {
-    TeamQuest(req) { activity_id: req.activity_id, command } {
-        refresh_info: TeamQuestRefreshInfoRequest => TeamQuestCommand::Refresh;
-        confirm_mission_list: TeamQuestConfirmMissionListRequest =>
+    contract team_quest => TeamQuest(req) { activity_id: req.activity_id, command } {
+        refresh_info => TeamQuestCommand::Refresh;
+        confirm_mission_list =>
             TeamQuestCommand::Confirm { mission_ids: req.mission_ids };
-        join_team: TeamQuestJoinTeamRequest => TeamQuestCommand::Join { team_id: req.team_id };
-        leave_team: TeamQuestLeaveTeamRequest => TeamQuestCommand::Leave { operate: req.operate };
+        join_team => TeamQuestCommand::Join { team_id: req.team_id };
+        leave_team => TeamQuestCommand::Leave { operate: req.operate };
     }
 }
 

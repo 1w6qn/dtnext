@@ -7,20 +7,13 @@ use serde_json::{json, Value};
 
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{
-    Act20SideCommand, Act20SideExhibitionProfile, Act20SideScope,
+    Act20SideCommand, Act20SideExhibitionProfile,
 };
 
 use crate::state::{AuthMode, ServerState};
 
 const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
-
-crate::bindings::forward_commands! {
-    act20side;
-    [Act20SideCommand] {
-        battle_car, exhibition_car, claim_packs, recycle,
-    }
-}
 
 pub(crate) async fn judge(
     ctx: PostContext<'_>,
@@ -61,31 +54,6 @@ pub(crate) async fn pick(
         tracing::warn!(uid = %ctx.uid, "exhibition vote delivery deferred");
     }
     shard_reply(out, ctx.endpoint.status)
-}
-
-crate::bindings::player_commands! {
-    competition_start(req: request::CarCompetitionStartRequest) => Act20SideCommand::CompetitionStart {
-        scope: Act20SideScope::Activity(req.activity_id),
-        stage_id: req.stage_id,
-        car: req.car,
-    };
-    competition_finish(req: request::CarCompetitionFinishRequest) => Act20SideCommand::CompetitionFinish {
-        scope: Act20SideScope::Activity(req.activity_id),
-        data: req.data,
-        battle_data: req.battle_data,
-    };
-    retro_competition_start(req: request::RetroCarCompetitionStartRequest) =>
-        Act20SideCommand::CompetitionStart {
-            scope: Act20SideScope::Retro(req.retro_id),
-            stage_id: req.stage_id,
-            car: req.car,
-        };
-    retro_competition_finish(req: request::RetroCarCompetitionFinishRequest) =>
-        Act20SideCommand::CompetitionFinish {
-            scope: Act20SideScope::Retro(req.retro_id),
-            data: req.data,
-            battle_data: req.battle_data,
-        };
 }
 
 async fn exhibition_candidates(

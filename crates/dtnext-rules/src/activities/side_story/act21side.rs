@@ -4,6 +4,7 @@ pub(crate) mod economy;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
@@ -24,30 +25,6 @@ const ENTRY_STAGE: &str = "main_01-10";
 const DOING: i64 = 1;
 const DONE: i64 = 2;
 const CLAIMED: i64 = 3;
-
-pub enum Command {
-    CardSelect {
-        card_id: String,
-    },
-    AvgOptionSelect {
-        task_id: String,
-        option_id: String,
-    },
-    AvgTaskFinish {
-        task_id: String,
-    },
-    AvgItemCardGain {
-        task_id: String,
-        item_card_id: String,
-    },
-    OperaCommentLike {
-        opera_id: String,
-        comment_id: String,
-    },
-    TaskRingGainReward {
-        task_ring_id: String,
-    },
-}
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     crate::activities::shared::window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
@@ -318,176 +295,277 @@ fn script_reached(data: &Content<'_>, root: &str, script: &str, choices: &[Value
             .any(|id| data.options.get(id).is_some_and(follows_choice))
 }
 
-pub fn execute(
+fn prepare_map<'a>(
     state: &mut PlayerState,
+    package: &'a Package,
+    now: i64,
+    group_id: &str,
+    claiming: bool,
+) -> RuleResult<(Content<'a>, &'static str)> {
+    let mode = context(state, package, now)
+        .filter(|mode| *mode == group_id).or_bad_request("叙拉古人尚未开放")?;
+    if !claiming && mode != RETRO && edition_at(package, now, false).is_none() {
+        return Err(RuleError::bad_request("个人行动已结束"));
+    }
+    let data = content::load(package)?;
+    sync_map(state, package, &data, mode, now)?;
+    Ok((data, mode))
+}
+
+fn update_map(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
     group_id: &str,
-    command: Command,
-) -> RuleResult<Vec<Value>> {
-    let mode = context(state, package, now)
-        .filter(|mode| *mode == group_id).or_bad_request("叙拉古人尚未开放")?;
-    if mode != RETRO
-        && edition_at(package, now, false).is_none()
-        && !matches!(&command, Command::TaskRingGainReward { .. })
-    {
-        return Err(RuleError::bad_request("个人行动已结束"));
-    }
-
-    let data = content::load(package)?;
+    action: impl FnOnce(&mut PlayerState, &Content<'_>) -> RuleResult,
+) -> RuleResult {
+    let state = player.state;
+    let (data, mode) = prepare_map(state, package, now, group_id, false)?;
+    action(state, &data)?;
     sync_map(state, package, &data, mode, now)?;
-    let mut items = Vec::new();
-    match command {
-        Command::CardSelect { card_id } => {
-            if card_id.is_empty() {
-                state.set_value(&[MAP, "select"], Value::Null)?;
-            } else {
-                let path = [MAP, "card", &card_id, "state"];
-                let status = state.get_i64_or_zero(&path);
-                RuleError::reject_if(status == 0 || !data.cards.contains_key(card_id.as_str()), "该人物视角尚未解锁")?;
-                if status == 1 {
-                    state.set_i64(&path, 2)?;
-                    crate::system_push::enqueue(state, "siracusaMapCardState",
-                        json!({"cardId":card_id,"state":2}))?;
-                }
-                state.set_value(&[MAP, "select"], json!(card_id))?;
+    settle_activity_medals(state, package, now, ActivityScope::Siracusano)?;
+    Ok(())
+}
+
+pub struct SiracusaMapCardSelect {
+    pub group_id: String,
+    pub card_id: Option<String>,
+}
+
+pub fn siracusa_map_card_select(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapCardSelect,
+) -> RuleResult {
+    let SiracusaMapCardSelect { group_id, card_id } = command;
+    let card_id = card_id.unwrap_or_default();
+    update_map(player, package, now, &group_id, |state, data| {
+        if card_id.is_empty() {
+            state.set_value(&[MAP, "select"], Value::Null)?;
+        } else {
+            let path = [MAP, "card", &card_id, "state"];
+            let status = state.get_i64_or_zero(&path);
+            RuleError::reject_if(status == 0 || !data.cards.contains_key(card_id.as_str()), "该人物视角尚未解锁")?;
+            if status == 1 {
+                state.set_i64(&path, 2)?;
+                crate::system_push::enqueue(state, "siracusaMapCardState",
+                    json!({"cardId":card_id,"state":2}))?;
+            }
+            state.set_value(&[MAP, "select"], json!(card_id))?;
+        }
+        Ok(())
+    })
+}
+
+pub struct SiracusaMapAvgOptionSelect {
+    pub group_id: String,
+    pub task_id: String,
+    pub option_id: String,
+}
+
+pub fn siracusa_map_avg_option_select(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapAvgOptionSelect,
+) -> RuleResult {
+    let SiracusaMapAvgOptionSelect { group_id, task_id, option_id } = command;
+    update_map(player, package, now, &group_id, |state, data| {
+        let (task, ring, status) = actionable_task(state, data, &task_id)?;
+        let TaskKind::Avg { script } = task.kind else {
+            return Err(RuleError::bad_request("该事项不是对话"));
+        };
+        let option = data
+            .options
+            .get(option_id.as_str())
+            .filter(|option| is_task_script(script, option.script))
+            .or_bad_request("该事项没有这个选项")?;
+        let path = task_path(ring.card, task.ring, &task_id, "option");
+        let mut options = state
+            .get(&path)
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        if status != DONE && !script_reached(data, script, option.script, &options) {
+            return Err(RuleError::bad_request("尚未进入该对话分支"));
+        }
+        if status != DONE && !option.leave {
+            if option.need_comment_like && !state.contains(&[MAP, "opera", "like", ring.card]) {
+                return Err(RuleError::bad_request("需要先为该角色的评论点赞"));
+            }
+            if option.require_card.is_some_and(|card| {
+                state.get_i64_or_zero(&[MAP, "card", ring.card, "item", card])
+                    == 0
+            }) {
+                return Err(RuleError::bad_request("缺少对话所需道具卡"));
+            }
+            if !options.iter().any(|id| id == &option_id) {
+                options.push(json!(option_id));
+                state.set_value(&path, json!(options))?;
             }
         }
-        Command::AvgOptionSelect { task_id, option_id } => {
-            let (task, ring, status) = actionable_task(state, &data, &task_id)?;
-            let TaskKind::Avg { script } = task.kind else {
-                return Err(RuleError::bad_request("该事项不是对话"));
-            };
-            let option = data
-                .options
-                .get(option_id.as_str())
-                .filter(|option| is_task_script(script, option.script))
-                .or_bad_request("该事项没有这个选项")?;
-            let path = task_path(ring.card, task.ring, &task_id, "option");
-            let mut options = state
-                .get(&path)
-                .and_then(|value| value.as_array().cloned())
-                .unwrap_or_default();
-            if status != DONE && !script_reached(&data, script, option.script, &options) {
-                return Err(RuleError::bad_request("尚未进入该对话分支"));
-            }
-            if status != DONE && !option.leave {
-                if option.need_comment_like && !state.contains(&[MAP, "opera", "like", ring.card]) {
-                    return Err(RuleError::bad_request("需要先为该角色的评论点赞"));
-                }
-                if option.require_card.is_some_and(|card| {
-                    state.get_i64_or_zero(&[MAP, "card", ring.card, "item", card])
-                        == 0
-                }) {
-                    return Err(RuleError::bad_request("缺少对话所需道具卡"));
-                }
-                if !options.iter().any(|id| id == &option_id) {
-                    options.push(json!(option_id));
-                    state.set_value(&path, json!(options))?;
-                }
-            }
-        }
-        Command::AvgTaskFinish { task_id } => {
-            let (task, ring, status) = actionable_task(state, &data, &task_id)?;
-            let TaskKind::Avg { script } = task.kind else {
-                return Err(RuleError::bad_request("该事项不是对话"));
-            };
-            if status != DONE {
-                let options = state.get(&task_path(ring.card, task.ring, &task_id, "option"));
-                let choices = options
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .map_or(&[][..], Vec::as_slice);
-                for option in data.options.values().filter(|option| {
-                    !option.leave
-                        && option.need_comment_like
-                        && is_task_script(script, option.script)
-                        && script_reached(&data, script, option.script, choices)
-                }) {
-                    let chosen = choices.iter().filter_map(Value::as_str).any(|id| {
-                        data.options.get(id).is_some_and(|selected| {
-                            !selected.leave && selected.script == option.script
-                        })
-                    });
-                    RuleError::reject_if(!chosen, "对话尚未完成")?;
-                }
-                state.set_i64(&task_path(ring.card, task.ring, &task_id, "state"), DONE)?;
-            }
-        }
-        Command::AvgItemCardGain {
-            task_id,
-            item_card_id,
-        } => {
-            let (task, ring, _) = actionable_task(state, &data, &task_id)?;
-            let TaskKind::Avg { script } = task.kind else {
-                return Err(RuleError::bad_request("该事项不是对话"));
-            };
-            let item = data
-                .item_cards
-                .get(item_card_id.as_str())
-                .filter(|item| is_task_script(script, item.script)).or_bad_request("该事项没有这张道具卡")?;
+        Ok(())
+    })
+}
+
+pub struct SiracusaMapAvgTaskFinish {
+    pub group_id: String,
+    pub task_id: String,
+}
+
+pub fn siracusa_map_avg_task_finish(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapAvgTaskFinish,
+) -> RuleResult {
+    let SiracusaMapAvgTaskFinish { group_id, task_id } = command;
+    update_map(player, package, now, &group_id, |state, data| {
+        let (task, ring, status) = actionable_task(state, data, &task_id)?;
+        let TaskKind::Avg { script } = task.kind else {
+            return Err(RuleError::bad_request("该事项不是对话"));
+        };
+        if status != DONE {
             let options = state.get(&task_path(ring.card, task.ring, &task_id, "option"));
             let choices = options
                 .as_ref()
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
-            RuleError::reject_if(!script_reached(&data, script, item.script, choices), "尚未进入该对话分支")?;
-            let path = [MAP, "card", ring.card, "item", &item_card_id];
-            if state.get_i64_or_zero(&path) == 0 {
-                state.set_i64(&path, 1)?;
+            for option in data.options.values().filter(|option| {
+                !option.leave
+                    && option.need_comment_like
+                    && is_task_script(script, option.script)
+                    && script_reached(data, script, option.script, choices)
+            }) {
+                let chosen = choices.iter().filter_map(Value::as_str).any(|id| {
+                    data.options.get(id).is_some_and(|selected| {
+                        !selected.leave && selected.script == option.script
+                    })
+                });
+                RuleError::reject_if(!chosen, "对话尚未完成")?;
             }
+            state.set_i64(&task_path(ring.card, task.ring, &task_id, "state"), DONE)?;
         }
-        Command::OperaCommentLike {
-            opera_id,
-            comment_id,
-        } => {
-            let comment = data
-                .comments
-                .get(comment_id.as_str())
-                .filter(|row| row.opera == opera_id).or_bad_request("剧目没有这条评论")?;
-            RuleError::reject_if(state.get_i64(&[MAP, "opera", "release", &opera_id]) != Some(1), "该剧目尚未上映")?;
-            let path = [MAP, "opera", "like", comment.card];
-            if !state.contains(&path) {
-                let used = state
-                    .object_keys(&[MAP, "opera", "like"])
-                    .map_or(0, |keys| keys.len()) as i64;
-                let total = state.get_i64_or_zero(&[MAP, "opera", "total"]);
-                RuleError::reject_if(used >= total, "今日无可用点赞次数")?;
-                state.set_value(&path, json!(opera_id))?;
-            }
+        Ok(())
+    })
+}
+
+pub struct SiracusaMapAvgItemCardGain {
+    pub group_id: String,
+    pub task_id: String,
+    pub item_card_id: String,
+}
+
+pub fn siracusa_map_avg_item_card_gain(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapAvgItemCardGain,
+) -> RuleResult {
+    let SiracusaMapAvgItemCardGain { group_id, task_id, item_card_id } = command;
+    update_map(player, package, now, &group_id, |state, data| {
+        let (task, ring, _) = actionable_task(state, data, &task_id)?;
+        let TaskKind::Avg { script } = task.kind else {
+            return Err(RuleError::bad_request("该事项不是对话"));
+        };
+        let item = data
+            .item_cards
+            .get(item_card_id.as_str())
+            .filter(|item| is_task_script(script, item.script)).or_bad_request("该事项没有这张道具卡")?;
+        let options = state.get(&task_path(ring.card, task.ring, &task_id, "option"));
+        let choices = options
+            .as_ref()
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        RuleError::reject_if(!script_reached(data, script, item.script, choices), "尚未进入该对话分支")?;
+        let path = [MAP, "card", ring.card, "item", &item_card_id];
+        if state.get_i64_or_zero(&path) == 0 {
+            state.set_i64(&path, 1)?;
         }
-        Command::TaskRingGainReward { task_ring_id } => {
-            let ring = data
-                .rings
-                .get(task_ring_id.as_str()).or_bad_request("未知待办事项")?;
-            match ring_status(state, ring.card, &task_ring_id) {
-                CLAIMED => return Ok(items),
-                DONE => (),
-                _ => return Err(RuleError::bad_request("待办事项尚未完成")),
-            }
-            if mode != RETRO {
-                items = if ring.reward.item_type == "ACTIVITY_POTENTIAL" {
-                    vec![grant_activity_potential(state, package, now, &ring.reward)?]
-                } else {
-                    grant_rewards_with_chars(
-                        state,
-                        package,
-                        now,
-                        std::slice::from_ref(&ring.reward),
-                    )?
-                    .reward_items
-                };
-                RuleError::internal_if(items.is_empty(), "个人事项奖励未入账")?;
-            }
-            state.set_i64(
-                &[MAP, "card", ring.card, "taskRing", &task_ring_id, "state"],
-                CLAIMED,
-            )?;
+        Ok(())
+    })
+}
+
+pub struct SiracusaMapOperaCommentLike {
+    pub group_id: String,
+    pub opera_id: String,
+    pub comment_id: String,
+}
+
+pub fn siracusa_map_opera_comment_like(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapOperaCommentLike,
+) -> RuleResult {
+    let SiracusaMapOperaCommentLike { group_id, opera_id, comment_id } = command;
+    update_map(player, package, now, &group_id, |state, data| {
+        let comment = data
+            .comments
+            .get(comment_id.as_str())
+            .filter(|row| row.opera == opera_id).or_bad_request("剧目没有这条评论")?;
+        RuleError::reject_if(state.get_i64(&[MAP, "opera", "release", &opera_id]) != Some(1), "该剧目尚未上映")?;
+        let path = [MAP, "opera", "like", comment.card];
+        if !state.contains(&path) {
+            let used = state
+                .object_keys(&[MAP, "opera", "like"])
+                .map_or(0, |keys| keys.len()) as i64;
+            let total = state.get_i64_or_zero(&[MAP, "opera", "total"]);
+            RuleError::reject_if(used >= total, "今日无可用点赞次数")?;
+            state.set_value(&path, json!(opera_id))?;
         }
+        Ok(())
+    })
+}
+
+pub struct SiracusaMapTaskRingGainReward {
+    pub group_id: String,
+    pub task_ring_id: String,
+}
+
+pub struct TaskRingReward {
+    pub items: Vec<Value>,
+}
+
+pub fn siracusa_map_task_ring_gain_reward(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SiracusaMapTaskRingGainReward,
+) -> RuleResult<TaskRingReward> {
+    let SiracusaMapTaskRingGainReward { group_id, task_ring_id } = command;
+    let state = player.state;
+    let (data, mode) = prepare_map(state, package, now, &group_id, true)?;
+    let mut items = Vec::new();
+    let ring = data
+        .rings
+        .get(task_ring_id.as_str()).or_bad_request("未知待办事项")?;
+    match ring_status(state, ring.card, &task_ring_id) {
+        CLAIMED => return Ok(TaskRingReward { items }),
+        DONE => (),
+        _ => return Err(RuleError::bad_request("待办事项尚未完成")),
     }
+    if mode != RETRO {
+        items = if ring.reward.item_type == "ACTIVITY_POTENTIAL" {
+            vec![grant_activity_potential(state, package, now, &ring.reward)?]
+        } else {
+            grant_rewards_with_chars(
+                state,
+                package,
+                now,
+                std::slice::from_ref(&ring.reward),
+            )?
+            .reward_items
+        };
+        RuleError::internal_if(items.is_empty(), "个人事项奖励未入账")?;
+    }
+    state.set_i64(
+        &[MAP, "card", ring.card, "taskRing", &task_ring_id, "state"],
+        CLAIMED,
+    )?;
     sync_map(state, package, &data, mode, now)?;
     settle_activity_medals(state, package, now, ActivityScope::Siracusano)?;
-    Ok(items)
+    Ok(TaskRingReward { items })
 }
 
 pub(crate) mod mission_rules {

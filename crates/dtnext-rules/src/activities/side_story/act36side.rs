@@ -158,15 +158,25 @@ fn discovered(state: &mut PlayerState, field: &str, id: &str) -> bool {
 
 const REWARD_STATE: &[&str] = &["activity", TYPE, ID, "dexNav", "rewardState"];
 
-pub fn claim(
-    state: &mut PlayerState,
+pub struct ConfirmDexNavReward {
+    pub activity_id: String,
+}
+
+pub struct DexReward {
+    pub reward: Vec<Value>,
+}
+
+pub fn confirm_dex_nav_reward(
+    player: crate::PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    activity_id: &str,
-) -> RuleResult<Vec<Value>> {
+    command: ConfirmDexNavReward,
+) -> RuleResult<DexReward> {
+    let state = player.state;
+    let activity_id = command.activity_id.as_str();
     RuleError::reject_if(activity_id != ID || !rewarding(package, now) || !entered(state), "泰拉饭领奖未开放")?;
     if state.get_i64(REWARD_STATE) == Some(CLAIMED) {
-        return Ok(Vec::new());
+        return Ok(DexReward { reward: Vec::new() });
     }
     let handbook = Handbook::load(package)?;
     RuleError::reject_if(state.get_i64(REWARD_STATE) != Some(FINISHED) && !handbook.complete(state), "涂写本的记录数量不足")?;
@@ -177,7 +187,7 @@ pub fn claim(
         &[RewardBundle::new("4002", 1, "DIAMOND")],
     )?;
     state.set_i64(REWARD_STATE, CLAIMED)?;
-    Ok(reward.reward_items)
+    Ok(DexReward { reward: reward.reward_items })
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

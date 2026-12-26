@@ -14,6 +14,7 @@ use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::item::{current_ap, grant_ap};
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
+use crate::PlayerEdit;
 use content::{Activity, IDS, RERUN, TYPE};
 
 pub use battle::{check_battle_start, prepare_battle, BattleRewards};
@@ -152,13 +153,24 @@ fn unlocked_activity<'a>(
     Ok(activity)
 }
 
+pub struct Eat {
+    pub activity_id: String,
+    pub meal: String,
+}
+
+pub struct MealOutcome {
+    pub status: i64,
+}
+
 pub fn eat(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
-    id: &str,
     now: i64,
-    meal_id: &str,
-) -> RuleResult<i64> {
+    command: Eat,
+) -> RuleResult<MealOutcome> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let meal_id = command.meal.as_str();
     let activity = unlocked_activity(state, package, id, now, false)?;
     let meal = activity
         .meals
@@ -168,10 +180,10 @@ pub fn eat(
     RuleError::reject_if(chance <= 0 || !digested, "当前无法再次用餐")?;
     let gold = state.get_i64_or_zero(&["status", "gold"]);
     if gold < meal.cost {
-        return Ok(1);
+        return Ok(MealOutcome { status: 1 });
     }
     if current_ap(state, Some(package), now).saturating_add(meal.ap) > 999 {
-        return Ok(2);
+        return Ok(MealOutcome { status: 2 });
     }
     dtnext_rules_core::item::debit_gold(state, package, now, meal.cost)?;
     grant_ap(state, Some(package), now, meal.ap)?;
@@ -181,7 +193,7 @@ pub fn eat(
             "chance": chance - 1, "id": meal_id, "digested": false,
         }),
     )?;
-    Ok(0)
+    Ok(MealOutcome { status: 0 })
 }
 
 fn meal_digested(state: &mut PlayerState, id: &str) -> bool {
@@ -190,13 +202,20 @@ fn meal_digested(state: &mut PlayerState, id: &str) -> bool {
         .is_none_or(|value| value.as_bool().unwrap_or(value.as_i64() != Some(0)))
 }
 
-pub fn set_tools(
-    state: &mut PlayerState,
+pub struct SetTool {
+    pub activity_id: String,
+    pub tools: Vec<String>,
+}
+
+pub fn set_tool(
+    player: PlayerEdit<'_>,
     package: &Package,
-    id: &str,
     now: i64,
-    tools: &[String],
+    command: SetTool,
 ) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let tools = command.tools;
     let activity = unlocked_activity(state, package, id, now, false)?;
     let selected: BTreeSet<_> = tools.iter().map(String::as_str).collect();
     if selected.len() != tools.len()
@@ -218,16 +237,27 @@ pub fn set_tools(
     Ok(())
 }
 
+pub struct Alchemy {
+    pub activity_id: String,
+    pub gacha_box: String,
+    pub items: BTreeMap<String, i32>,
+}
+
+pub struct HuntRewards {
+    pub rewards: Vec<Value>,
+}
+
 pub fn alchemy(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
-    id: &str,
     now: i64,
-    gacha_box: &str,
-    items: &BTreeMap<String, i32>,
-    seed: &str,
-) -> RuleResult<Vec<Value>> {
-    state.try_update(|state| alchemy_checked(state,package,id,now,gacha_box,items,seed))
+    command: Alchemy,
+    nonce: String,
+) -> RuleResult<HuntRewards> {
+    let rewards = player.state.try_update(|state| {
+        alchemy_checked(state, package, &command.activity_id, now, &command.gacha_box, &command.items, &nonce)
+    })?;
+    Ok(HuntRewards { rewards })
 }
 
 fn alchemy_checked(
@@ -316,19 +346,25 @@ fn alchemy_checked(
     Ok(grant_rewards_with_chars(state, package, now, &rewards)?.reward_items)
 }
 
-pub fn collect_hunt_rewards(
-    state: &mut PlayerState,
+pub struct GetHuntCollectRewards {
+    pub activity_id: String,
+}
+
+pub fn get_hunt_collect_rewards(
+    player: PlayerEdit<'_>,
     package: &Package,
-    id: &str,
     now: i64,
-) -> RuleResult<Vec<Value>> {
+    command: GetHuntCollectRewards,
+) -> RuleResult<HuntRewards> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
     let activity = unlocked_activity(state, package, id, now, true)?;
     let (Some(reward), false) = (activity.hunt_reward, activity.hunt_entries.is_empty()) else {
-        return Ok(Vec::new());
+        return Ok(HuntRewards { rewards: Vec::new() });
     };
     let claimed = ["activity", TYPE, id, "hunt", "collectRewards"];
     if state.get_i64_or_zero(&claimed) != 0 {
-        return Ok(Vec::new());
+        return Ok(HuntRewards { rewards: Vec::new() });
     }
     if !activity.hunt_entries.keys().all(|key| {
         state.contains(&["activity", TYPE, id, "hunt", "infoBook", key])
@@ -337,7 +373,7 @@ pub fn collect_hunt_rewards(
     }
     let rewards = grant_rewards_with_chars(state, package, now, &[reward])?.reward_items;
     state.set_i64(&claimed, 1)?;
-    Ok(rewards)
+    Ok(HuntRewards { rewards })
 }
 
 pub(crate) fn grant_activity_item(

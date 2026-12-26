@@ -40,6 +40,8 @@ pub mod system_push;
 pub mod push_refresh;
 
 mod activities;
+pub use progression::mission::collection;
+pub use progression::story_collection::legacy as story_collection_legacy;
 pub use activities::{attendance::*, events::*, shared::template_trap, side_story::*, standalone::*};
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward,

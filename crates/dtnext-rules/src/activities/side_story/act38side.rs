@@ -320,12 +320,20 @@ fn submitted_board(
     Ok((board, submitted))
 }
 
+pub struct Hint {
+    pub solution: PlateSlot,
+}
+
+pub struct PuzzleRewards {
+    pub reward_items: Vec<Value>,
+}
+
 pub fn use_hint(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
     command: UseHint,
-) -> RuleResult<PlateSlot> {
+) -> RuleResult<Hint> {
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;
@@ -337,7 +345,7 @@ pub fn use_hint(
     RuleError::reject_if(complete || shown.slots.len() >= board.hints || covered == board.target.0, "此委托已完成或暂无可用提示")?;
     let slot = board.hint(&submitted, &shown.slots).or_bad_request("此设计暂无可用提示")?;
     progress.reveal(puzzle, shown, &slot)?;
-    Ok(slot)
+    Ok(Hint { solution: slot })
 }
 
 pub fn complete_puzzle(
@@ -345,14 +353,14 @@ pub fn complete_puzzle(
     package: &Package,
     now: i64,
     command: CompletePuzzle,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<PuzzleRewards> {
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;
     let (board, submitted) = submitted_board(&activity, &plates, now, puzzle, &command.solution)?;
     RuleError::reject_if(board.coverage(&submitted) != board.target.0, "烟花设计不符合委托要求")?;
     if FireworkProgress::new(state, &activity.id).is_complete(puzzle) {
-        return Ok(Vec::new());
+        return Ok(PuzzleRewards { reward_items: Vec::new() });
     }
     let granted = grant_activity_rewards(
         state,
@@ -364,7 +372,12 @@ pub fn complete_puzzle(
     )?;
     FireworkProgress::new(state, &activity.id).complete(puzzle)?;
     settle_activity_medals(state, package, now, ActivityScope::Firework)?;
-    Ok(granted)
+    let reward_items = granted.into_iter().map(|item| {
+        let mut reward = item.to_json();
+        reward["charGet"] = Value::Null;
+        reward
+    }).collect();
+    Ok(PuzzleRewards { reward_items })
 }
 
 pub(crate) fn medal_progress(

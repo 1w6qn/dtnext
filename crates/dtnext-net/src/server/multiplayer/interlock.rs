@@ -6,24 +6,24 @@ use crate::bindings::PlayerResponse;
 use crate::server::{bad_request, PostContext};
 
 crate::bindings::scoped_commands! {
-    Interlock(req) { activity_id: req.activity_id, command } {
-        milestone: Act1LockGetMilestoneRequest => InterlockCommand::Claim { milestone_id: Some(req.mid) };
-        milestone_batch: Act1LockGetMilestoneBatchRequest =>
+    contract interlock => Interlock(req) { activity_id: req.activity_id, command } {
+        milestone => InterlockCommand::Claim { milestone_id: Some(req.mid) };
+        milestone_batch =>
             InterlockCommand::Claim { milestone_id: None };
-        refresh_squad: Act1LockRefreshSquadRequest =>
+        refresh_squad =>
             InterlockCommand::RefreshSquad { stage_id: req.stage_id };
-        set_squad: Act1LockSetSquadRequest =>
+        set_squad =>
             InterlockCommand::SetSquad { stage_id: req.stage_id, squad: req.squad };
-        set_defend: Act1LockSetDefendRequest =>
+        set_defend =>
             InterlockCommand::SetDefend { stage_id: req.stage_id, is_defend: req.is_defend };
-        battle_start: Act1LockInterlockBattleStartRequest => InterlockCommand::Start {
+        battle_start => InterlockCommand::Start {
             stage_id: req.stage_id,
             use_special: req.use_special.unwrap_or_default(),
             practice: false,
             replay: false,
             final_trial: false,
         };
-        final_battle_start: Act1LockFinalBattleStartRequest => InterlockCommand::Start {
+        final_battle_start => InterlockCommand::Start {
             stage_id: req.stage_id,
             use_special: req.use_special.unwrap_or_default(),
             practice: req.use_practice_ticket.unwrap_or_default(),

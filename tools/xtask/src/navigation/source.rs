@@ -15,6 +15,7 @@ pub(crate) struct Operation {
     pub number: u16,
     pub line: usize,
     pub domain: Option<String>,
+    pub except: Vec<String>,
 }
 
 pub(crate) fn operations() -> Result<Vec<Operation>> {
@@ -23,7 +24,7 @@ pub(crate) fn operations() -> Result<Vec<Operation>> {
         text: fs::read_to_string(OPERATIONS)?,
     };
     let tokens = file.tokens()?;
-    let mut operations = Vec::new();
+    let mut operations = Vec::<Operation>::new();
     walk(&tokens, "", &mut |ts, i, _| {
         let op = &ts[i];
         if !op.word.starts_with("OP_") {
@@ -36,12 +37,22 @@ pub(crate) fn operations() -> Result<Vec<Operation>> {
             }
             _ => return,
         };
-        if let Ok(number) = word(ts, value).parse() {
+        let raw = word(ts, value);
+        let number = raw.parse().ok().or_else(|| {
+            operations.iter().find(|op| op.name == raw).map(|op| op.number)
+        });
+        if let Some(number) = number {
+            let except = if domain.is_some() && word(ts, i + 5) == "except" {
+                ts[i + 6].inner.iter().filter(|t| t.word != ",").map(|t| t.word.clone()).collect()
+            } else {
+                Vec::new()
+            };
             operations.push(Operation {
                 name: op.word.clone(),
                 number,
                 line: op.line,
                 domain,
+                except,
             });
         }
     });

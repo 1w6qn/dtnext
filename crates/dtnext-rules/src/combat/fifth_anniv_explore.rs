@@ -5,8 +5,8 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use serde::{Deserialize, Serialize};
 use crate::{
-    activity_checkin::year5, fifth_anniv::{ExploreCommand, Outcome}, grant::grant_rewards,
-    random::next_u64, GrantedItem, RuleError,
+    activity_checkin::year5, fifth_anniv::{check_open, Rewards}, grant::grant_rewards,
+    random::next_u64, GrantedItem, PlayerEdit, RuleError,
 };
 
 const PATH: &[&str] = &["mainline", "explore"];
@@ -648,12 +648,18 @@ fn advance_missions(outer: &mut Outer, content: &Content<'_>, update: Progress<'
     }
 }
 
+pub struct EventResult {
+    pub success: bool,
+    pub abilities_delta: AbilityValues,
+    pub choice_chose: String,
+}
+
 fn select_event(
     explore: &mut Explore,
     content: &Content<'_>,
     index: usize,
     rng: &mut u64,
-) -> RuleResult<Outcome> {
+) -> RuleResult<EventResult> {
     let game = explore
         .game
         .as_mut().or_bad_request("隐秘战线尚未开始")?;
@@ -709,10 +715,10 @@ fn select_event(
     } else {
         game.node = event_node(content, game, rng)?;
     }
-    Ok(Outcome::EventSelected {
+    Ok(EventResult {
         success,
         abilities_delta: delta,
-        choice_id,
+        choice_chose: choice_id,
     })
 }
 
@@ -869,71 +875,156 @@ fn claim(
     Ok(reward)
 }
 
-pub fn handle(
-    state: &mut PlayerState,
+fn update_explore<T>(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    command: &ExploreCommand,
-    chapter_ready: bool,
-    seed: u64,
-) -> RuleResult<Outcome> {
+    claiming: bool,
+    action: impl FnOnce(&mut Explore, &mut PlayerState, &Content<'_>) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let state = player.state;
+    let chapter_ready = check_open(state, package, now, claiming)?;
     let content = Content::read(package).or_internal("隐秘战线配置缺失")?;
     let mut draft = state.fork();
     let mut explore = load(&mut draft)?;
     refresh_explore(&mut explore, &mut draft, &content, chapter_ready)?;
     RuleError::reject_if(!explore.outer.is_open, "隐秘战线尚未开放")?;
-    let mut rng = seed;
-    let outcome = match command {
-        ExploreCommand::SelectGroup { group_id, heritage } => {
-            RuleError::reject_if(explore.game.is_some(), "请先结束当前隐秘战线行动")?;
-            explore.game = Some(start_game(
-                &explore.outer,
-                &content,
-                group_id,
-                *heritage,
-                now,
-                &mut rng,
-            )?);
-            Outcome::GroupSelected
-        }
-        ExploreCommand::SelectEvent { index } => {
-            select_event(&mut explore, &content, *index, &mut rng)?
-        }
-        ExploreCommand::SelectTarget { index } => {
-            select_target(&mut explore, &mut draft, &content, *index)?;
-            Outcome::TargetSelected
-        }
-        ExploreCommand::ConfirmPassTarget => {
-            let game = explore
-                .game
-                .as_mut().or_bad_request("隐秘战线尚未开始")?;
-            if game.state.state == Phase::WaitConfirm {
-                next_stage(game, &mut draft, &content, &mut rng)?;
-            }
-            Outcome::TargetPassed
-        }
-        ExploreCommand::Settle => {
-            settle(&mut explore, &content)?;
-            Outcome::Settled
-        }
-        ExploreCommand::GiveUp => {
-            explore.game = None;
-            Outcome::GaveUp
-        }
-        ExploreCommand::ClaimMission(id) => Outcome::MissionClaimed(claim(
-            &mut draft,
-            package,
-            now,
-            &mut explore.outer,
-            &content,
-            std::slice::from_ref(id),
-        )?),
-        ExploreCommand::ClaimMissions(ids) => {
-            RuleError::reject_if(ids.len() > content.missions.len(), "战线任务 ID 列表无效")?;
-            Outcome::MissionsClaimed(claim(&mut draft, package, now, &mut explore.outer, &content, ids)?)
-        }
-    };
+    let outcome = action(&mut explore, &mut draft, &content)?;
     store(&mut draft, explore)?;
     *state = draft;
+    super::fifth_anniv_archive::refresh(state, package, now)?;
     Ok(outcome)
+}
+
+pub struct ExploreInit {
+    pub group_id: String,
+    pub heritage: bool,
+}
+
+pub fn explore_init(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreInit,
+    mut seed: u64,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, content| {
+        RuleError::reject_if(explore.game.is_some(), "请先结束当前隐秘战线行动")?;
+        explore.game = Some(start_game(
+            &explore.outer,
+            content,
+            &command.group_id,
+            command.heritage,
+            now,
+            &mut seed,
+        )?);
+        Ok(())
+    })
+}
+
+pub struct ExploreEvent {
+    pub index: i64,
+}
+
+pub fn explore_event(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreEvent,
+    mut seed: u64,
+) -> RuleResult<EventResult> {
+    update_explore(player, package, now, false, |explore, _, content| {
+        select_event(explore, content, command.index as usize, &mut seed)
+    })
+}
+
+pub struct ExploreTarget {
+    pub index: i64,
+}
+
+pub fn explore_target(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreTarget,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, state, content| {
+        select_target(explore, state, content, command.index as usize)
+    })
+}
+
+pub struct ExplorePass {}
+
+pub fn explore_pass(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExplorePass,
+    mut seed: u64,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, state, content| {
+        let game = explore.game.as_mut().or_bad_request("隐秘战线尚未开始")?;
+        if game.state.state == Phase::WaitConfirm {
+            next_stage(game, state, content, &mut seed)?;
+        }
+        Ok(())
+    })
+}
+
+pub struct ExploreSettle {}
+
+pub fn explore_settle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExploreSettle,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, content| settle(explore, content))
+}
+
+pub struct ExploreGiveUp {}
+
+pub fn explore_give_up(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    _: ExploreGiveUp,
+) -> RuleResult {
+    update_explore(player, package, now, false, |explore, _, _| {
+        explore.game = None;
+        Ok(())
+    })
+}
+
+pub struct ExploreSingle {
+    pub id: String,
+}
+
+pub fn explore_single(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreSingle,
+) -> RuleResult<Rewards<GrantedItem>> {
+    update_explore(player, package, now, true, |explore, state, content| {
+        let reward = claim(state, package, now, &mut explore.outer, content, &[command.id])?;
+        Ok(Rewards { reward })
+    })
+}
+
+pub struct ExploreAll {
+    pub id_list: Vec<String>,
+}
+
+pub fn explore_all(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ExploreAll,
+) -> RuleResult<Rewards<GrantedItem>> {
+    update_explore(player, package, now, true, |explore, state, content| {
+        RuleError::reject_if(command.id_list.len() > content.missions.len(), "战线任务 ID 列表无效")?;
+        let reward = claim(state, package, now, &mut explore.outer, content, &command.id_list)?;
+        Ok(Rewards { reward })
+    })
 }

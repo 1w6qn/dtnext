@@ -7,6 +7,7 @@ use battle_rules::mission;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use crate::PlayerEdit;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
@@ -33,16 +34,25 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_486_takila",
 ];
 
+pub struct ActivityTryGetCharmFirstReward {
+    pub activity_id: String,
+}
+
+pub struct ActivityRecycleCharms {
+    pub activity_id: String,
+}
+
+pub struct CharmSetSquad {
+    pub squad: Vec<String>,
+}
+
+pub struct CharmSettlement {
+    pub settles: BTreeMap<String, i64>,
+    pub coin_got: Vec<GrantedItem>,
+    pub items: Vec<GrantedItem>,
+}
+
 pub enum Action {
-    FirstReward {
-        activity_id: String,
-    },
-    Recycle {
-        activity_id: String,
-    },
-    SetSquad {
-        squad: Vec<String>,
-    },
     ClaimMilestone {
         activity_id: String,
         milestone_id: Option<String>,
@@ -53,16 +63,6 @@ pub enum Action {
 }
 
 pub enum Outcome {
-    FirstReward {
-        settles: BTreeMap<String, i64>,
-        coin_got: Vec<GrantedItem>,
-    },
-    Recycle {
-        settles: BTreeMap<String, i64>,
-        coin_got: Vec<GrantedItem>,
-        items: Vec<GrantedItem>,
-    },
-    Squad,
     Milestone {
         items: Vec<Value>,
         claimed: Vec<String>,
@@ -252,7 +252,28 @@ fn grant_coins(
     }])
 }
 
-fn first_reward(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult<Outcome> {
+fn prepare_reward(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult {
+    if reward_id(package, now) != Some(id) || !stage_cleared(state, MAIN_ENTRY) {
+        return Err(RuleError::bad_request("多索雷斯假日领奖尚未开放"));
+    }
+    initialize(state, package, id)
+}
+
+fn prepare_charms(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult {
+    prepare_reward(state, package, now, id)?;
+    RuleError::reject_if(!repo_unlocked(state, package, id), "多索雷斯防卫精品尚未开放")?;
+    grant_tutorial_charm(state, package, now, id)
+}
+
+pub fn activity_try_get_charm_first_reward(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ActivityTryGetCharmFirstReward,
+) -> RuleResult<CharmSettlement> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    prepare_charms(state, package, now, id)?;
     let path = ["activity", TYPE, id, "charm", "firstGotReward"];
     let mut settles = BTreeMap::new();
     let mut coins = 0;
@@ -271,10 +292,18 @@ fn first_reward(state: &mut PlayerState, package: &Package, id: &str) -> RuleRes
     if !settles.is_empty() {
         state.set_value(&path, json!([]))?;
     }
-    Ok(Outcome::FirstReward { settles, coin_got })
+    Ok(CharmSettlement { settles, coin_got, items: Vec::new() })
 }
 
-fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Outcome> {
+pub fn activity_recycle_charms(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ActivityRecycleCharms,
+) -> RuleResult<CharmSettlement> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    prepare_charms(state, package, now, id)?;
     let threshold = content::constants(package, id)
         .and_then(|row| row.i64("RecycleRewardThreshold"))
         .filter(|&threshold| threshold > 0).or_internal("多索雷斯假日回收阈值无效")?;
@@ -340,7 +369,7 @@ fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> Ru
         .collect();
     let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
     settle_activity_medals(state, package, now, ActivityScope::Dossoles)?;
-    Ok(Outcome::Recycle {
+    Ok(CharmSettlement {
         settles,
         coin_got,
         items,
@@ -356,12 +385,14 @@ fn random_seed(first: &str, second: &str, salt: u64) -> u64 {
         })
 }
 
-fn set_squad(
-    state: &mut PlayerState,
+pub fn charm_set_squad(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    squad: Vec<String>,
-) -> RuleResult<Outcome> {
+    command: CharmSetSquad,
+) -> RuleResult {
+    let state = player.state;
+    let squad = command.squad;
     let active = reward_id(package, now).is_some_and(|id| repo_unlocked(state, package, id));
     RuleError::reject_if(!active && !archive_open(state, package, now), "多索雷斯防卫精品尚未开放")?;
     refresh(state, package, now)?;
@@ -380,7 +411,7 @@ fn set_squad(
         return Err(RuleError::bad_request("标志物不可用或未持有"));
     }
     state.set_value(&["charm", "squad"], json!(squad))?;
-    Ok(Outcome::Squad)
+    Ok(())
 }
 
 fn validate_squad(state: &mut PlayerState, package: &Package, squad: &[String]) -> RuleResult {
@@ -460,32 +491,12 @@ pub fn apply(
     now: i64,
     action: Action,
 ) -> RuleResult<Outcome> {
-    let action = match action {
-        Action::SetSquad { squad } => return set_squad(state, package, now, squad),
-        Action::UnlockFog { stage_id } => return unlock_fog(state, package, now, &stage_id),
-        action => action,
-    };
-    let id = match &action {
-        Action::FirstReward { activity_id }
-        | Action::Recycle { activity_id }
-        | Action::ClaimMilestone { activity_id, .. } => activity_id,
-        _ => unreachable!(),
-    };
-    if reward_id(package, now) != Some(id.as_str()) || !stage_cleared(state, MAIN_ENTRY) {
-        return Err(RuleError::bad_request("多索雷斯假日领奖尚未开放"));
-    }
-    initialize(state, package, id)?;
-    if matches!(action, Action::FirstReward { .. } | Action::Recycle { .. }) {
-        RuleError::reject_if(!repo_unlocked(state, package, id), "多索雷斯防卫精品尚未开放")?;
-        grant_tutorial_charm(state, package, now, id)?;
-    }
-    match &action {
-        Action::FirstReward { .. } => first_reward(state, package, id),
-        Action::Recycle { .. } => recycle(state, package, now, id),
-        Action::ClaimMilestone { milestone_id, .. } => {
-            claim_milestone(state, package, now, id, milestone_id.as_deref())
+    match action {
+        Action::UnlockFog { stage_id } => unlock_fog(state, package, now, &stage_id),
+        Action::ClaimMilestone { activity_id, milestone_id } => {
+            prepare_reward(state, package, now, &activity_id)?;
+            claim_milestone(state, package, now, &activity_id, milestone_id.as_deref())
         }
-        _ => unreachable!(),
     }
 }
 

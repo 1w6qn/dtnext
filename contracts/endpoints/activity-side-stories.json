@@ -701,7 +701,7 @@
         }
       ]
     },
-    "handler": "event_routes::act36side_confirm_dex_nav_reward",
+    "handler": "act36side::confirm_dex_nav_reward",
     "auth": true,
     "response_layout": {
       "encoder": "act36side_confirm_dex_nav_reward",
@@ -1902,7 +1902,15 @@
       ]
     },
     "handler": "act35side::buy_card",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/buySlot",
@@ -1929,7 +1937,15 @@
       ]
     },
     "handler": "act35side::buy_slot",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/create",
@@ -1964,7 +1980,15 @@
       ]
     },
     "handler": "act35side::create",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/nextRound",
@@ -1991,7 +2015,15 @@
       ]
     },
     "handler": "act35side::next_round",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/process",
@@ -2074,7 +2106,15 @@
       ]
     },
     "handler": "act35side::refresh_shop",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/settle",
@@ -2180,7 +2220,15 @@
       ]
     },
     "handler": "act35side::to_buy",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act35side/toProcess",
@@ -2207,7 +2255,15 @@
       ]
     },
     "handler": "act35side::to_process",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "activity/act38side/completePuzzle",
@@ -3173,7 +3229,7 @@
         }
       ]
     },
-    "handler": "event_routes::act55side_settle_game",
+    "handler": "act55side::settle_game",
     "auth": true,
     "response_layout": {
       "encoder": "act55side_settle_game",

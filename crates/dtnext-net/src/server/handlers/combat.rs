@@ -71,14 +71,6 @@ pub(crate) async fn act25side_battle_start(
     quest_battle_start(ctx, req).await
 }
 
-crate::bindings::player_commands! {
-    quest_battle_continue(req: request::QuestBattleContinueRequest) =>
-        player_ops::battle::QuestBattleContinue {
-            data: req.data,
-            battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-        };
-}
-
 pub(crate) async fn quest_battle_finish(
     ctx: PostContext<'_>,
     req: request::DefaultFinishBattleRequest,
@@ -109,39 +101,43 @@ async fn finish_quest(
     .await
 }
 
-crate::bindings::player_commands! {
-    char_build_addon_battle_start(request::AddonStageBattleStartRequest =>
-        player_ops::battle::CharBuildAddonBattleStart { char_id, stage_id, squad });
-    char_build_addon_battle_finish(request::AddonStageBattleFinishRequest =>
-        player_ops::battle::CharBuildAddonBattleFinish { data });
-    quest_get_battle_replay(request::LoadBattleReplayRequest =>
-        player_ops::battle::QuestGetBattleReplay { stage_id });
-    quest_save_battle_replay(request::SaveBattleReplayRequest =>
-        player_ops::battle::QuestSaveBattleReplay { battle_id, battle_replay });
-    campaign_v2_battle_start(req: request::CampaignStartBattleRequest, start_battle_with_assist(assist)) =>
-        player_ops::campaign::CampaignV2BattleStart {
-            start_ts: req.start_ts,
-            stage_id: req.stage_id,
-            use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
-            squad: req.squad,
-            assist_friend: assist.assist_friend,
-            provider_uid: assist.provider_uid,
-            provider_is_friend: assist.provider_is_friend,
-            is_replay: req.is_replay.unwrap_or(false),
+crate::bindings::forward_commands! {
+    combat => [player_ops::battle] {
+        quest_battle_continue(req) => player_ops::battle::QuestBattleContinue {
+            data: req.data,
+            battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
         };
-    campaign_v2_battle_finish(req: request::CampaignFinishBattleRequest, finish_battle("campaign")) =>
-        player_ops::campaign::CampaignV2BattleFinish { data: req.data };
-    training_ground_battle_start(request::TrainingCampStartBattleRequest =>
-        player_ops::battle::TrainingGroundBattleStart { stage_id });
-    training_ground_battle_finish(req: request::TrainingCampBattleFinishRequest) prepare {
-        // 结算上下文兼容两种形状：新版 battleData.isCheat、旧版扁平 isCheat。
-        let is_cheat = req.is_cheat.or_else(|| {
-            req.battle_data.get("isCheat").and_then(serde_json::Value::as_str).map(str::to_string)
-        });
-    } => player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat };
-    battle_sweep(req: request::CampaignSweepRequest) => player_ops::campaign::CampaignBattleSweep {
-        stage_id: req.stage_id,
-        item_id: req.item_id.unwrap_or_default(),
-        inst_id: req.inst_id,
+        char_build_addon_battle_start(req) => player_ops::battle::CharBuildAddonBattleStart {
+            char_id: req.char_id,
+            stage_id: req.stage_id,
+            squad: req.squad,
+        };
+        char_build_addon_battle_finish(req) =>
+            player_ops::battle::CharBuildAddonBattleFinish { data: req.data };
+        campaign_v2_battle_start(req, start_battle_with_assist(assist)) =>
+            player_ops::campaign::CampaignV2BattleStart {
+                start_ts: req.start_ts,
+                stage_id: req.stage_id,
+                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+                squad: req.squad,
+                assist_friend: assist.assist_friend,
+                provider_uid: assist.provider_uid,
+                provider_is_friend: assist.provider_is_friend,
+                is_replay: req.is_replay.unwrap_or(false),
+            };
+        campaign_v2_battle_finish(req, finish_battle("campaign")) =>
+            player_ops::campaign::CampaignV2BattleFinish { data: req.data };
+        training_ground_battle_finish(req) prepare {
+            // 新版结算在 battleData 中提供 isCheat。
+            let is_cheat = req.is_cheat.or_else(|| {
+                req.battle_data.get("isCheat").and_then(serde_json::Value::as_str).map(str::to_string)
+            });
+        } => player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat };
+        battle_sweep(req) => player_ops::campaign::CampaignBattleSweep {
+            stage_id: req.stage_id,
+            item_id: req.item_id.unwrap_or_default(),
+            inst_id: req.inst_id,
+        };
     };
+    manual { quest_battle_start, quest_battle_finish, act25side_battle_start, act25side_battle_finish, }
 }

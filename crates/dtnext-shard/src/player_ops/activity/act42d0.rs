@@ -103,16 +103,6 @@ activity_operation! {
                     )
                 }
             }
-            Act42D0Command::Claim { milestones } => {
-                let out = act42d0::claim(state, package, now, activity_id, &milestones)?;
-                let items = to_vec(&out.items)?;
-                let push = push::encode(push::medal_finish(&out.medals))?;
-                response::act42d0_recv_milestone_body(
-                    &items,
-                    push.as_deref(),
-                    player.take_delta_part().as_bytes(),
-                )
-            }
         };
         Ok(bytes)
     }

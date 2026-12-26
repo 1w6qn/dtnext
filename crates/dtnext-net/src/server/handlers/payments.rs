@@ -5,11 +5,11 @@ use dtnext_shard::player_ops::pay::{
     PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList, PayPollUnconfirmedOrders,
 };
 
-crate::bindings::player_commands! {
-    get_unconfirmed(_: request::PayGetUnconfirmedOrderIdListRequest) => PayGetUnconfirmedOrderIdList {};
-    poll_unconfirmed_orders(_: request::PayPollUnconfirmedOrdersRequest) => PayPollUnconfirmedOrders {};
-    confirm_order(req: request::PayConfirmOrderRequest) => PayConfirmOrder {
-        order_id: req.order_id,
+crate::bindings::forward_commands! {
+    payments {
+        get_unconfirmed(_) => PayGetUnconfirmedOrderIdList {};
+        poll_unconfirmed_orders(_) => PayPollUnconfirmedOrders {};
+        confirm_order(req) => PayConfirmOrder { order_id: req.order_id };
     };
 }
 

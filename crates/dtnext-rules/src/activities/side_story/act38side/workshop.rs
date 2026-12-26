@@ -128,12 +128,21 @@ fn open<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> RuleResu
     table(package)
 }
 
-pub fn save_slots(
+pub struct FireworkSavePlateSlots {
+    pub slots: Vec<PlateSlot>,
+}
+
+pub struct FireworkChangeAnimal {
+    pub animal: String,
+}
+
+pub fn firework_save_plate_slots(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    slots: Vec<PlateSlot>,
+    command: FireworkSavePlateSlots,
 ) -> RuleResult {
+    let slots = command.slots;
     let state = player.state;
     let config = open(state, package, now)?;
     let max_slots = config
@@ -163,12 +172,13 @@ pub fn save_slots(
     Ok(())
 }
 
-pub fn change_animal(
+pub fn firework_change_animal(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: String,
-) -> RuleResult<String> {
+    command: FireworkChangeAnimal,
+) -> RuleResult<FireworkChangeAnimal> {
+    let id = &command.animal;
     let state = player.state;
     let config = open(state, package, now)?;
     let animals = definitions(config, "AnimalData")?;
@@ -181,5 +191,5 @@ pub fn change_animal(
     RuleError::reject_if(!available, "兽主装药尚未解锁")?;
     refresh_pending(state, package)?;
     state.set_value(&["firework", "animal", "select"], json!(id))?;
-    Ok(id)
+    Ok(command)
 }

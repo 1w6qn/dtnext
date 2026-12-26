@@ -3685,7 +3685,7 @@
         }
       ]
     },
-    "handler": "event_routes::default_activity_exchange_shop",
+    "handler": "default_activity::exchange_shop",
     "auth": true,
     "response_layout": {
       "encoder": "default_activity_exchange_shop",
@@ -4178,7 +4178,7 @@
         }
       ]
     },
-    "handler": "activity_missions::get_collection_reward",
+    "handler": "collection::get_collection_reward",
     "auth": true,
     "response_layout": {
       "encoder": "activity_get_collection_reward",
@@ -6094,7 +6094,7 @@
         }
       ]
     },
-    "handler": "event_routes::act5d0_get_reward",
+    "handler": "act5d0::get_reward",
     "auth": true,
     "response_layout": {
       "encoder": "act5d0_get_reward",
@@ -6337,7 +6337,7 @@
         }
       ]
     },
-    "handler": "event_routes::type_act9d0_read_news",
+    "handler": "act9d0::read_news",
     "auth": true,
     "response_layout": {
       "encoder": "type_act9d0_read_news",
@@ -7264,7 +7264,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act3_battle_finish",
+    "handler": "april_fool::act3_battle_finish",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act3_battle_finish",
@@ -7402,7 +7402,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act3_battle_start",
+    "handler": "april_fool::act3_battle_start",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act3_battle_start",
@@ -7478,7 +7478,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act4_battle_finish",
+    "handler": "april_fool::act4_battle_finish",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act4_battle_finish",
@@ -7607,7 +7607,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act4_battle_start",
+    "handler": "april_fool::act4_battle_start",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act4_battle_start",
@@ -7683,7 +7683,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act4_live_settle",
+    "handler": "april_fool::act4_live_settle",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act4_live_settle",
@@ -7717,7 +7717,7 @@
       "mode": "strict-object",
       "fields": []
     },
-    "handler": "event_routes::april_fool_act4_recv_mission",
+    "handler": "april_fool::act4_recv_mission",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act4_recv_mission",
@@ -7768,7 +7768,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act5_battle_finish",
+    "handler": "april_fool::act5_battle_finish",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act5_battle_finish",
@@ -7911,7 +7911,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act5_battle_start",
+    "handler": "april_fool::act5_battle_start",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act5_battle_start",
@@ -7987,7 +7987,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act6_battle_finish",
+    "handler": "april_fool::act6_battle_finish",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act6_battle_finish",
@@ -8126,7 +8126,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act6_battle_start",
+    "handler": "april_fool::act6_battle_start",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act6_battle_start",
@@ -8174,7 +8174,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act6_recv_reward",
+    "handler": "april_fool::act6_recv_reward",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act6_recv_reward",
@@ -8225,7 +8225,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act7_battle_finish",
+    "handler": "april_fool::act7_battle_finish",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act7_battle_finish",
@@ -8355,7 +8355,7 @@
         }
       ]
     },
-    "handler": "event_routes::april_fool_act7_battle_start",
+    "handler": "april_fool::act7_battle_start",
     "auth": true,
     "response_layout": {
       "encoder": "april_fool_act7_battle_start",
@@ -8648,7 +8648,15 @@
       ]
     },
     "handler": "arkodc::ark_odc_restart",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "arkodc/savePosition",
@@ -8707,7 +8715,15 @@
       ]
     },
     "handler": "arkodc::ark_odc_save_position",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "arkodc/triggerInteraction",
@@ -8857,7 +8873,20 @@
       ]
     },
     "handler": "act17side::deep_sea_branch",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/choice",
@@ -8912,7 +8941,20 @@
       ]
     },
     "handler": "act17side::deep_sea_choice",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/event",
@@ -8963,7 +9005,20 @@
       ]
     },
     "handler": "act17side::deep_sea_event",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/node",
@@ -9006,7 +9061,20 @@
       ]
     },
     "handler": "act17side::deep_sea_node",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/place",
@@ -9041,7 +9109,20 @@
       ]
     },
     "handler": "act17side::deep_sea_place",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/story",
@@ -9092,7 +9173,20 @@
       ]
     },
     "handler": "act17side::deep_sea_story",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/techTreeActive",
@@ -9127,7 +9221,20 @@
       ]
     },
     "handler": "act17side::deep_sea_tech_tree_active",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/techTreeUnlock",
@@ -9178,7 +9285,20 @@
       ]
     },
     "handler": "act17side::deep_sea_tech_tree_unlock",
-    "auth": true
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
   },
   {
     "service": "deepSea/treasure",

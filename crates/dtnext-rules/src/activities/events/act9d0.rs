@@ -1,5 +1,6 @@
 //! 别传共用活动外壳。关卡进度跨期继承，活动任务、钱包和活动进度按期保存。
 
+use crate::PlayerEdit;
 use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -66,13 +67,20 @@ pub(crate) fn refresh_news(state: &mut PlayerState, id: &str, detail: Record<'_>
     Ok(())
 }
 
+pub struct ReadNews {
+    pub activity_id: String,
+    pub news_ids: Vec<String>,
+}
+
 pub fn read_news(
-    state: &mut PlayerState,
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    ids: &[String],
+    command: ReadNews,
 ) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let ids = command.news_ids.as_slice();
     RuleError::reject_if(!rewarding(package, id, now) || !entered(state, package, id), "活动尚未开放")?;
     let detail = detail(package, id).or_bad_request("未知活动")?;
     let news = news_config(detail);

@@ -12,20 +12,48 @@ pub(super) fn changed_partitions(
         .map_err(crate::anyhow_to_shard)
 }
 
-// 整个域的 POST 都是普通单玩家写入时，一行同时声明操作号、缺包错误和契约绑定。
+// 同域普通写入共用提交策略，except 保留需要专用分片流程的动作。
 #[macro_export]
 macro_rules! ordinary_update_domains {
     ($emit:ident) => {
         $emit! {
+            act3d0: OP_ACT3D0 = 320, "火蓝之心内容包不可用" except [get_gacha_info];
+            act5d0: OP_ACT5D0 = 344, "活动内容包不可用";
+            act9d0: OP_ACT9D0 = 351, "活动内容包不可用";
+            act12d6: OP_ACT12D6 = 376, "灰蕈迷境内容包不可用";
+            act42d0: OP_ACT42D0 = 348, "纷争演绎内容包不可用" except [battle_start, battle_finish, challenge_start, challenge_finish];
+            act12side: OP_ACT12SIDE = 321, "多索雷斯假日内容包不可用";
+            act13side: OP_ACT13SIDE = 324, "长夜临光内容包不可用";
+            act17side: OP_ACT17SIDE = 325, "愚人号内容包不可用";
+            act20side: OP_ACT20SIDE = 326, "理想城内容包不可用" except [judge, pick];
+            act21side: OP_ACT21SIDE = 327, "叙拉古人内容包不可用";
+            act24side: OP_ACT24SIDE = 323, "狩猎活动内容包不可用" except [battle_start, battle_finish];
+            act25side: OP_ACT25SIDE = 328, "孤星内容包不可用";
             act27side: OP_ACT27SIDE = 329, "火山旅梦内容包不可用";
             act29side: OP_ACT29SIDE = 316, "循心觅迹内容包不可用";
+            act35side: OP_ACT35SIDE = 310, "宝石铭刻内容包不可用";
+            act36side: OP_ACT36SIDE = 330, "泰拉饭内容包不可用";
+            act38side: OP_ACT38SIDE = 313, "烟花筹委会内容包不可用";
+            firework_workshop: OP_FIREWORK_WORKSHOP = OP_ACT38SIDE, "烟花装配工坊内容包不可用";
+            act42side: OP_ACT42SIDE = 331, "制铳师之夜内容包不可用";
+            act44side: OP_ACT44SIDE = 314, "相谈室·御影活动内容包不可用";
             act45side: OP_ACT45SIDE = 332, "无忧梦呓活动内容包不可用";
+            act46side: OP_ACT46SIDE = 308, "研发部活动内容包不可用";
+            act54side: OP_ACT54SIDE = 315, "今日答案内容包不可用";
+            act55side: OP_ACT55SIDE = 312, "战时新闻委员会内容包不可用";
+            arkodc: OP_ARKODC = 311, "旅行小记内容包不可用";
+            fifth_anniv: OP_FIFTH_ANNIV = 354, "慈悲灯塔内容包不可用";
+            story_collection_legacy: OP_STORY_COLLECTION = 336, "故事集内容包不可用";
+            collection: OP_COLLECTION = 346, "活动内容包不可用";
+            default_activity: OP_DEFAULT_ACTIVITY = 370, "活动内容包不可用";
+            share: OP_CONFIRM_SHARE_MISSION = 373, "分享任务数据未加载";
+            mainline_bp: OP_MAINLINE_BP = 338, "活动内容包不可用";
         }
     };
 }
 
 macro_rules! define_updates {
-    ($($domain:ident: $op:ident = $number:literal, $missing:literal;)+) => {
+    ($($domain:ident: $op:ident = $number:tt, $missing:literal $(except [$($skip:ident),*])?;)+) => {
         $(pub const $op: u16 = $number;)+
 
         pub mod update_policies {
@@ -373,56 +401,31 @@ pub const OP_SAVE_IMPORT: u16 = 304;
 pub const OP_ACTIVITY_CHECKIN: u16 = 305;
 pub const OP_ARKHUB: u16 = 306;
 pub const OP_AUTOCHESS: u16 = 307;
-pub const OP_ACT46SIDE: u16 = 308;
 pub const OP_ARCADE: u16 = 309;
-pub const OP_ACT35SIDE: u16 = 310;
-pub const OP_ARKODC: u16 = 311;
-pub const OP_ACT55SIDE: u16 = 312;
-pub const OP_ACT38SIDE: u16 = 313;
-pub const OP_ACT44SIDE: u16 = 314;
-pub const OP_ACT54SIDE: u16 = 315;
 pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
 pub const OP_ACTIVITY_MISSION: u16 = 319;
-pub const OP_ACT3D0: u16 = 320;
-pub const OP_ACT12SIDE: u16 = 321;
 pub const OP_ACT13D5: u16 = 322;
-pub const OP_ACT24SIDE: u16 = 323;
-pub const OP_ACT13SIDE: u16 = 324;
-pub const OP_ACT17SIDE: u16 = 325;
-pub const OP_ACT20SIDE: u16 = 326;
-pub const OP_ACT21SIDE: u16 = 327;
-pub const OP_ACT25SIDE: u16 = 328;
-pub const OP_ACT36SIDE: u16 = 330;
-pub const OP_ACT42SIDE: u16 = 331;
 pub const OP_ACT19SIDE: u16 = 333;
 pub const OP_ACT32SIDE: u16 = 334;
 
 pub const OP_VEC_BREAK: u16 = 335;
-pub const OP_STORY_COLLECTION: u16 = 336;
 pub const OP_BOSS_RUSH: u16 = 337;
-pub const OP_MAINLINE_BP: u16 = 338;
 pub const OP_RECRUIT_ONLY: u16 = 339;
 pub const OP_ENEMY_DUEL: u16 = 340;
 pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
-pub const OP_ACT5D0: u16 = 344;
 pub const OP_MAINSS: u16 = 345;
-pub const OP_COLLECTION: u16 = 346;
 pub const OP_ACT_FOOTBALL: u16 = 347;
-pub const OP_ACT42D0: u16 = 348;
 pub const OP_TEAM_QUEST: u16 = 349;
 pub const OP_HALFIDLE: u16 = 350;
-pub const OP_ACT9D0: u16 = 351;
 pub const OP_MULTIPLAY_V3: u16 = 352;
 pub const OP_INTERLOCK: u16 = 353;
-pub const OP_FIFTH_ANNIV: u16 = 354;
 pub const OP_MULTIPLAY: u16 = 355;
 pub const OP_MULTIPLAY_VERIFY2: u16 = 356;
 pub const OP_VEC_BREAK_ORIGINAL: u16 = 357;
 pub const OP_RLV2_COPPER: u16 = 367;
-pub const OP_DEFAULT_ACTIVITY: u16 = 370;
 pub const OP_AUTOCHESS_VERIFY1: u16 = 358;
 pub const OP_TOWER: u16 = 359;
 pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
@@ -430,11 +433,9 @@ pub const OP_RLV2_ROGUE_4: u16 = 362;
 
 pub const OP_SET_FRIEND_PRIVATE: u16 = 371;
 pub const OP_BIND_BIRTHDAY: u16 = 372;
-pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 
 pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
-pub const OP_ACT12D6: u16 = 376;
 pub const OP_RHODES_CHANNEL: u16 = 377;
 pub const OP_CRISIS_GET_GOOD_LIST: u16 = 378;
 pub const OP_LOCAL_BULLETIN: u16 = 379;

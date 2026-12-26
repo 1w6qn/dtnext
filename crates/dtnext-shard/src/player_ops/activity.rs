@@ -1,19 +1,11 @@
 mod act3d0;
 mod act42d0;
 mod act5d0;
-mod act9d0;
 mod act_dp;
-mod act12d6;
 
-pub use act12d6::Act12D6;
-pub use act3d0::Act3D0;
 pub use act42d0::Act42D0;
-pub use act5d0::Act5D0ClaimReward;
-pub use act9d0::Act9D0ReadNews;
 
 mod commands {
-    pub use dtnext_rules::act12d6::Command as Act12D6Command;
-
     pub enum ActivityMissionClaim {
         Single(String),
         List(Vec<String>),
@@ -40,24 +32,6 @@ mod commands {
         },
     }
 
-    pub enum MainlineBpClaim {
-        Milestone(String),
-        All(i64),
-        Infinite(i64),
-    }
-
-    pub enum Act3D0Command {
-        SelectFaction { faction: String },
-        ClaimMilestone { reward_id: String },
-        Draw { pool_id: String, count: i64 },
-    }
-
-    pub enum StoryCollectionLegacyCommand {
-        ClaimReward { reward_id: String },
-        UnlockStory { reward_id: String },
-        FinishStory { story_id: String },
-    }
-
     pub enum Act42D0Command {
         Start {
             stage_id: String,
@@ -70,9 +44,6 @@ mod commands {
             challenge: bool,
             data: String,
             battle_data: serde_json::Value,
-        },
-        Claim {
-            milestones: Vec<String>,
         },
     }
 
@@ -124,17 +95,6 @@ player_operation! { |uid, now|
     ConfirmActivityMission { activity_id: String, claim: ActivityMissionClaim } [Ordinary] =>
         confirm_activity_mission(&activity_id, claim);
     DefaultActivityShopInfo { activity_id: String } [Ordinary] => default_activity_shop_info(&activity_id);
-    DefaultActivityExchangeShop { activity_id: String, good_id: String, count: i64 } [Ordinary] =>
-        default_activity_exchange_shop(&activity_id, &good_id, count);
-    ClaimCollectionRewards { activity_id: String, index: i64 } [Ordinary] =>
-        claim_collection_rewards(&activity_id, index);
-    MainlineBp { activity_id: String, claim: MainlineBpClaim } [Ordinary] =>
-        claim_mainline_bp(&activity_id, claim);
-}
-
-player_operation! {
-    impl rules::fifth_anniv::Command [Ordinary]
-    |worker, uid, now, command| worker.fifth_anniv(uid, now, &command)
 }
 
 player_operation! { |uid, now|
@@ -146,8 +106,6 @@ player_operation! { |uid, now|
 
 player_operation! { |uid, now|
     Act3D0GachaInfo { activity_id: String } [Skip] => act3d0_gacha_info(&activity_id);
-    StoryCollectionLegacy { activity_id: String, command: StoryCollectionLegacyCommand } [Ordinary] =>
-        story_collection_legacy(&activity_id, command);
 }
 
 player_operation! {

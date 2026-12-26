@@ -5,23 +5,55 @@ use dtnext_shard::player_ops;
 use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
 crate::bindings::forward_commands! {
-    progression;
-    request {
-        quest_unlock_hide_stage, quest_edit_stage_six_star_tag, quest_confirm_six_star_reward,
-        quest_get_mainline_cache, medal_reward_medal, cg_add_collection, cg_remove_collection,
-        mainline_clue_rewards, storyreview_mark_acce_known, storyreview_read_story,
-        storyreview_unlock_story_by_coin, storyreview_reward_group, retro_pass_reward,
-    }
-    [player_ops::profile] {
-        confirm_share_mission,
-    }
+    progression => request {
+        quest_squad_formation(req) prepare {
+            let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
+                return bad_request();
+            };
+        } => player_ops::operators::SquadFormation { squad_id, slots: req.slots };
+        quest_change_squad_name(req) prepare {
+            let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
+                return bad_request();
+            };
+        } => player_ops::operators::ChangeSquadName { squad_id, name: req.name };
+        quest_get_mainline_record_rewards(req) =>
+            player_ops::mainline::GetMainlineRecordRewards {
+                stage_ids: req.stage_id,
+            };
+        mainline_clue_unlock(req) =>
+            player_ops::collection::MainlineClueUnlock { clue_id: req.id };
+        mainline_clue_read(req) =>
+            player_ops::collection::MainlineClueRead { clue_id: req.id };
+        storyreview_trail_reward(req) =>
+            player_ops::collection::StoryReviewTrailReward {
+                group_id: req.group_id,
+                reward_ids: req.reward_id_list,
+            };
+        get_break_reward(req) =>
+            player_ops::campaign::CampaignBreakReward {
+                stage_id: req.stage_id,
+                index_list: req.index_list.unwrap_or_default(),
+            };
+        get_ex_mission_reward(req) =>
+            player_ops::campaign::CampaignExMissionReward { mission_id: req.id };
+        confirm_mission_list(req) =>
+            player_ops::mission::ConfirmMissionList {
+                mission_ids: req.mission_ids.unwrap_or_default(),
+            };
+        confirm_multi_group_mission_list(req) =>
+            player_ops::mission::ConfirmMultiGroupMissionList {
+                mission_ids: req.mission_ids.unwrap_or_default(),
+                mission_group_ids: req.mission_group_ids.unwrap_or_default(),
+            };
+    };
+    manual { quest_unlock_stage_fog, }
     [player_ops::mainline] {
         quest_finish_story_stage as FinishStoryStage,
         quest_get_cow_level_reward as GetCowLevelReward,
     }
     [player_ops::collection] {
         medal_set_custom_data, story_finish_story as FinishStory,
-        retro_unlock_block, retro_trail_reward,
+        cg_get_collection, retro_unlock_block, retro_trail_reward,
     }
     [player_ops::mission] {
         confirm_mission, auto_confirm_missions, confirm_mission_group,
@@ -31,19 +63,6 @@ crate::bindings::forward_commands! {
 
 fn squad_id(raw: Option<&str>) -> Option<i64> {
     raw?.trim().parse().ok()
-}
-
-crate::bindings::player_commands! {
-    quest_squad_formation(req: request::SquadFormationRequest) prepare {
-        let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-            return bad_request();
-        };
-    } => player_ops::operators::SquadFormation { squad_id, slots: req.slots };
-    quest_change_squad_name(req: request::SquadRenameRequest) prepare {
-        let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-            return bad_request();
-        };
-    } => player_ops::operators::ChangeSquadName { squad_id, name: req.name };
 }
 
 pub(crate) async fn quest_unlock_stage_fog(
@@ -66,38 +85,4 @@ pub(crate) async fn quest_unlock_stage_fog(
             stage_id: req.stage_id,
         })
         .await
-}
-
-crate::bindings::player_commands! {
-    quest_get_mainline_record_rewards(req: request::ZoneRecordRewardRequest) =>
-        player_ops::mainline::GetMainlineRecordRewards {
-            stage_ids: req.stage_id,
-        };
-    cg_get_collection(_: request::CGGalleryGetFavouriteRequest) =>
-        player_ops::collection::CgGetCollection {};
-    mainline_clue_unlock(req: request::Anniv7thUnlockClueRequest) =>
-        player_ops::collection::MainlineClueUnlock { clue_id: req.id };
-    mainline_clue_read(req: request::Anniv7thReadClueRequest) =>
-        player_ops::collection::MainlineClueRead { clue_id: req.id };
-    storyreview_trail_reward(req: request::StoryReviewGetTrialRewardRequest) =>
-        player_ops::collection::StoryReviewTrailReward {
-            group_id: req.group_id,
-            reward_ids: req.reward_id_list,
-        };
-    get_break_reward(req: request::CampaignConfirmBreakRewardRequest) =>
-        player_ops::campaign::CampaignBreakReward {
-            stage_id: req.stage_id,
-            index_list: req.index_list.unwrap_or_default(),
-        };
-    get_ex_mission_reward(req: request::CampaignGetCommonMissionRewardRequest) =>
-        player_ops::campaign::CampaignExMissionReward { mission_id: req.id };
-    confirm_mission_list(req: request::ConfirmMissionListRequest) =>
-        player_ops::mission::ConfirmMissionList {
-            mission_ids: req.mission_ids.unwrap_or_default(),
-        };
-    confirm_multi_group_mission_list(req: request::TemplateActivityConfirmMissionRequest) =>
-        player_ops::mission::ConfirmMultiGroupMissionList {
-            mission_ids: req.mission_ids.unwrap_or_default(),
-            mission_group_ids: req.mission_group_ids.unwrap_or_default(),
-        };
 }

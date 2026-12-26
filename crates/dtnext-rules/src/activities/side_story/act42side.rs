@@ -4,6 +4,7 @@ pub(crate) mod content;
 pub(crate) mod economy;
 mod objectives;
 
+use crate::PlayerEdit;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
@@ -23,17 +24,36 @@ const ACCEPTED: i64 = 2;
 const CAN_SUBMIT: i64 = 3;
 const COMPLETE: i64 = 4;
 
-pub enum Action<'a> {
-    GetDailyRewards,
-    GetDailyTrustedItem,
-    AcceptTask(&'a str),
-    ConfirmTask(&'a str),
+pub struct GetDailyRewards {
+    pub activity_id: String,
+}
+
+pub struct DailyRewards {
+    pub rewards: Vec<Value>,
+}
+
+pub struct GetDailyTrustedItem {
+    pub activity_id: String,
+}
+
+pub struct TrustedItem {
+    pub activity_id: String,
+}
+
+pub struct AcceptTask {
+    pub activity_id: String,
+    pub task_id: String,
+}
+
+pub struct ConfirmTask {
+    pub activity_id: String,
+    pub task_id: String,
 }
 
 #[derive(Default)]
-pub struct Outcome {
+pub struct TaskRewards {
     pub rewards: Vec<Value>,
-    pub push: Vec<Value>,
+    pub push_message: Option<Vec<Value>>,
 }
 
 pub use economy::stage_belongs;
@@ -214,77 +234,110 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub fn apply(
+fn open_workshop(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     id: &str,
-    action: Action<'_>,
-) -> RuleResult<Outcome> {
+) -> RuleResult<Activity> {
     let activity = content::load(package, id)?;
     RuleError::reject_if(!(activity.schedule.start..=activity.schedule.reward_end).contains(&now), "制铳师之夜当前未开放")?;
     if !refresh_entry(state, id, &activity, now)?.open {
         return Err(RuleError::bad_request("请先通关 MT-1"));
     }
-    let mut outcome = Outcome::default();
-    match action {
-        Action::GetDailyTrustedItem => collect_coffee(state, id)?,
-        Action::GetDailyRewards => {
-            let path = ["activity", TYPE, id, "dailyRewardState"];
-            if state.get_i64(&path) == Some(1) {
-                let tier = ext_get_i64(state, &[EXT, id, "dailyRewardTier"]).unwrap_or(0);
-                let (_, reward) = usize::try_from(tier)
-                    .ok().and_then(|i| activity.daily_rewards.get(i)).or_internal("工坊赠品档位无效")?;
-                outcome.rewards =
-                    grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
-                        .reward_items;
-                state.set_i64(&path, 0)?;
-            }
-        }
-        Action::AcceptTask(task) => {
-            let definition = activity
-                .tasks
-                .get(task).or_bad_request("未知的工坊订单")?;
-            let status = task_state(state, id, task);
-            if status == LOCKED
-                || definition
-                    .previous
-                    .as_deref()
-                    .is_some_and(|previous| task_state(state, id, previous) != COMPLETE)
-            {
-                return Err(RuleError::bad_request("请先领取上一笔订单的报酬"));
-            }
-            if status == UNLOCKED {
-                collect_coffee(state, id)?;
-                let path = ["activity", TYPE, id, "trustedItem", "has"];
-                let has = state.get_i64_or_zero(&path);
-                RuleError::reject_if(has <= 0, "特浓咖啡不足")?;
-                state.set_i64(&path, has - 1)?;
-                set_task(state, id, task, ACCEPTED)?;
-            }
-        }
-        Action::ConfirmTask(task) => {
-            let definition = activity
-                .tasks
-                .get(task).or_bad_request("未知的工坊订单")?;
-            match task_state(state, id, task) {
-                COMPLETE => {}
-                CAN_SUBMIT => {
-                    outcome.rewards =
-                        grant_rewards_with_chars(state, package, now, &definition.rewards)?
-                            .reward_items;
-                    set_task(state, id, task, COMPLETE)?;
-                    let unlocked = update_unlocks(state, id, &activity)?;
-                    if !unlocked.is_empty() {
-                        outcome.push.push(json!({"path": "act42sideUnlock", "payload": {"actId": id, "unlockList": unlocked}}));
-                    }
-                    settle_activity_medals(state, package, now, ActivityScope::Gunsmith)?;
-                }
-                _ => return Err(RuleError::bad_request("工坊订单目标尚未完成")),
-            }
-        }
+    Ok(activity)
+}
+
+pub fn get_daily_trusted_item(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: GetDailyTrustedItem,
+) -> RuleResult<TrustedItem> {
+    open_workshop(player.state, package, now, &command.activity_id)?;
+    collect_coffee(player.state, &command.activity_id)?;
+    Ok(TrustedItem { activity_id: command.activity_id })
+}
+
+pub fn get_daily_rewards(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: GetDailyRewards,
+) -> RuleResult<DailyRewards> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let activity = open_workshop(state, package, now, id)?;
+    let path = ["activity", TYPE, id, "dailyRewardState"];
+    if state.get_i64(&path) != Some(1) {
+        return Ok(DailyRewards { rewards: Vec::new() });
     }
-    Ok(outcome)
+    let tier = ext_get_i64(state, &[EXT, id, "dailyRewardTier"]).unwrap_or(0);
+    let (_, reward) = usize::try_from(tier)
+        .ok().and_then(|i| activity.daily_rewards.get(i)).or_internal("工坊赠品档位无效")?;
+    let rewards = grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
+        .reward_items;
+    state.set_i64(&path, 0)?;
+    Ok(DailyRewards { rewards })
+}
+
+pub fn accept_task(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: AcceptTask,
+) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let task = command.task_id.as_str();
+    let activity = open_workshop(state, package, now, id)?;
+    let definition = activity
+        .tasks
+        .get(task).or_bad_request("未知的工坊订单")?;
+    let status = task_state(state, id, task);
+    if status == LOCKED
+        || definition
+            .previous
+            .as_deref()
+            .is_some_and(|previous| task_state(state, id, previous) != COMPLETE)
+    {
+        return Err(RuleError::bad_request("请先领取上一笔订单的报酬"));
+    }
+    if status == UNLOCKED {
+        collect_coffee(state, id)?;
+        let path = ["activity", TYPE, id, "trustedItem", "has"];
+        let has = state.get_i64_or_zero(&path);
+        RuleError::reject_if(has <= 0, "特浓咖啡不足")?;
+        state.set_i64(&path, has - 1)?;
+        set_task(state, id, task, ACCEPTED)?;
+    }
+    Ok(())
+}
+
+pub fn confirm_task(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: ConfirmTask,
+) -> RuleResult<TaskRewards> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let task = command.task_id.as_str();
+    let activity = open_workshop(state, package, now, id)?;
+    let definition = activity.tasks.get(task).or_bad_request("未知的工坊订单")?;
+    match task_state(state, id, task) {
+        COMPLETE => return Ok(TaskRewards::default()),
+        CAN_SUBMIT => {}
+        _ => return Err(RuleError::bad_request("工坊订单目标尚未完成")),
+    }
+    let rewards = grant_rewards_with_chars(state, package, now, &definition.rewards)?.reward_items;
+    set_task(state, id, task, COMPLETE)?;
+    let unlocked = update_unlocks(state, id, &activity)?;
+    let push_message = (!unlocked.is_empty()).then(|| {
+        vec![json!({"path": "act42sideUnlock", "payload": {"actId": id, "unlockList": unlocked}})]
+    });
+    settle_activity_medals(state, package, now, ActivityScope::Gunsmith)?;
+    Ok(TaskRewards { rewards, push_message })
 }
 
 pub(crate) fn freeze_orders(

@@ -216,23 +216,36 @@ struct ActiveMissions {
     missions: BTreeMap<String, String>,
 }
 
-pub struct Command {
-    pub edition: String,
-    pub action: Action,
+pub struct DailyRefresh {
+    pub act_id: String,
 }
 
-pub enum Action {
-    DailyRefresh,
-    Harvest,
-    Investigate(String),
-    FinishInvestigation(String),
+pub struct DailyTokens {
+    pub token_delta: i64,
+    pub reach_recv_max: bool,
 }
 
-pub enum Outcome {
-    DailyRefresh { token_delta: i64, reach_recv_max: bool },
-    Harvest { items: Vec<GrantedItem>, additional_items: Vec<GrantedItem> },
-    InvestigationStarted,
-    InvestigationFinished(Vec<GrantedItem>),
+pub struct Harvest {
+    pub act_id: String,
+}
+
+pub struct HarvestRewards {
+    pub items: Vec<GrantedItem>,
+    pub additional_items: Vec<GrantedItem>,
+}
+
+pub struct Investigate {
+    pub act_id: String,
+    pub area_id: String,
+}
+
+pub struct FinishInvestigation {
+    pub act_id: String,
+    pub area_id: String,
+}
+
+pub struct InvestigationRewards {
+    pub items: Vec<GrantedItem>,
 }
 
 fn load<T: for<'a> Deserialize<'a> + Default>(value: Option<Value>) -> RuleResult<T> {
@@ -351,123 +364,150 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     save(state, edition, data, progress, private)
 }
 
-pub fn execute(
-    player: PlayerEdit<'_>,
+fn update<T>(
+    state: &mut PlayerState,
     package: &Package,
     now: i64,
-    command: Command,
-) -> RuleResult<Outcome> {
-    let state = player.state;
-    let edition = command.edition.as_str();
+    edition: &str,
+    apply: impl FnOnce(&mut PlayerState, &Investigation, &mut Progress, &mut Private) -> RuleResult<T>,
+) -> RuleResult<T> {
     if content::edition_at(package, now, true) != Some(edition) || !cleared(state, ENTRY) {
         return Err(RuleError::bad_request("专项调查尚未开放"));
     }
     let tables = tables(package);
     let data = tables.0.get(edition).or_bad_request("当前内容包缺少孤星专项调查表")?;
     let (mut progress, mut private, _) = sync(state, edition, data, now)?;
-    let outcome = match command.action {
-        Action::DailyRefresh => {
-            let token_delta = if progress.daily_token_refresh {
-                let delta = data
-                    .daily
-                    .min(data.token_limit - progress.investigative_token)
-                    .min(data.total_limit - progress.token_recv_cnt)
-                    .max(0);
-                progress.investigative_token += delta;
-                progress.token_recv_cnt += delta;
-                private.token_day = Some(latest_game_day_start(now));
-                progress.daily_token_refresh = false;
-                delta
-            } else {
-                0
-            };
-            Outcome::DailyRefresh {
-                token_delta,
-                reach_recv_max: limit_reached(&progress, data),
-            }
-        }
-        Action::Harvest => {
-            let (count, additional) = harvest::collect(&mut progress.incremenal_game, now);
-            let items =
-                crate::grant_rewards(state, Some(package), now, &[data.harvest.bundle(count)])?;
-            let additional_items = crate::grant_rewards(
-                state,
-                Some(package),
-                now,
-                &[data.harvest.bundle(additional)],
-            )?;
-            Outcome::Harvest { items, additional_items }
-        }
-        Action::Investigate(id) => {
-            RuleError::reject_if(now > data.end || progress.investigative_token < data.cost, "授权调查许可不足或作战已结束")?;
-            let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
-            let mission = data
-                .areas
-                .get(&id)
-                .and_then(|area_data| {
-                    area_data.missions.iter().find(|mission| {
-                        area.missions
-                            .get(&mission.id)
-                            .is_none_or(|entry| entry.state != CLAIMED)
-                    })
-                })
-                .filter(|_| area.mission_id.as_deref().is_none_or(str::is_empty))
-                .or_bad_request("没有可接取的调查委托")?;
-            area.mission_id = Some(mission.id.clone());
-            area.missions.insert(
-                mission.id.clone(),
-                MissionProgress {
-                    state: DOING,
-                    progress: Counter {
-                        target: objectives::target(mission),
-                        value: 0,
-                    },
-                },
-            );
-            progress.investigative_token -= data.cost;
-            Outcome::InvestigationStarted
-        }
-        Action::FinishInvestigation(id) => {
-            let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
-            let mission = data
-                .areas
-                .get(&id)
-                .and_then(|area_data| {
-                    let active = area.mission_id.as_deref()?;
-                    area_data
-                        .missions
-                        .iter()
-                        .find(|mission| mission.id == active)
-                })
-                .filter(|mission| {
+    let outcome = apply(state, data, &mut progress, &mut private)?;
+    save(state, edition, data, progress, private)?;
+    Ok(outcome)
+}
+
+pub fn daily_refresh(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: DailyRefresh,
+) -> RuleResult<DailyTokens> {
+    update(player.state, package, now, &command.act_id, |_, data, progress, private| {
+        let token_delta = if progress.daily_token_refresh {
+            let delta = data
+                .daily
+                .min(data.token_limit - progress.investigative_token)
+                .min(data.total_limit - progress.token_recv_cnt)
+                .max(0);
+            progress.investigative_token += delta;
+            progress.token_recv_cnt += delta;
+            private.token_day = Some(latest_game_day_start(now));
+            progress.daily_token_refresh = false;
+            delta
+        } else {
+            0
+        };
+        Ok(DailyTokens { token_delta, reach_recv_max: limit_reached(progress, data) })
+    })
+}
+
+pub fn harvest(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Harvest,
+) -> RuleResult<HarvestRewards> {
+    update(player.state, package, now, &command.act_id, |state, data, progress, _| {
+        let (count, additional) = harvest::collect(&mut progress.incremenal_game, now);
+        let items =
+            crate::grant_rewards(state, Some(package), now, &[data.harvest.bundle(count)])?;
+        let additional_items = crate::grant_rewards(
+            state,
+            Some(package),
+            now,
+            &[data.harvest.bundle(additional)],
+        )?;
+        Ok(HarvestRewards { items, additional_items })
+    })
+}
+
+pub fn investigate(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Investigate,
+) -> RuleResult {
+    update(player.state, package, now, &command.act_id, |_, data, progress, _| {
+        RuleError::reject_if(now > data.end || progress.investigative_token < data.cost, "授权调查许可不足或作战已结束")?;
+        let area = progress.areas.get_mut(&command.area_id).or_bad_request("调查区域尚未开放")?;
+        let mission = data
+            .areas
+            .get(&command.area_id)
+            .and_then(|area_data| {
+                area_data.missions.iter().find(|mission| {
                     area.missions
                         .get(&mission.id)
-                        .is_some_and(|entry| entry.state == FINISHED)
-                }).or_bad_request("调查委托尚未完成或已领奖")?;
-            let rewards: Vec<_> = mission
-                .rewards
-                .iter()
-                .map(|reward| reward.bundle(1))
-                .collect();
-            let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
-            area.missions
-                .get_mut(&mission.id)
-                .expect("finished mission")
-                .state = CLAIMED;
-            area.last_fin_mission_id = area.mission_id.take();
-            for buff in &mission.buffs {
-                if !progress.buff.contains(buff) {
-                    progress.buff.push(buff.clone());
-                }
+                        .is_none_or(|entry| entry.state != CLAIMED)
+                })
+            })
+            .filter(|_| area.mission_id.as_deref().is_none_or(str::is_empty))
+            .or_bad_request("没有可接取的调查委托")?;
+        area.mission_id = Some(mission.id.clone());
+        area.missions.insert(
+            mission.id.clone(),
+            MissionProgress {
+                state: DOING,
+                progress: Counter {
+                    target: objectives::target(mission),
+                    value: 0,
+                },
+            },
+        );
+        progress.investigative_token -= data.cost;
+        Ok(())
+    })
+}
+
+pub fn finish_investigation(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: FinishInvestigation,
+) -> RuleResult<InvestigationRewards> {
+    let state = player.state;
+    let items = update(state, package, now, &command.act_id, |state, data, progress, _| {
+        let area = progress.areas.get_mut(&command.area_id).or_bad_request("调查区域尚未开放")?;
+        let mission = data
+            .areas
+            .get(&command.area_id)
+            .and_then(|area_data| {
+                let active = area.mission_id.as_deref()?;
+                area_data
+                    .missions
+                    .iter()
+                    .find(|mission| mission.id == active)
+            })
+            .filter(|mission| {
+                area.missions
+                    .get(&mission.id)
+                    .is_some_and(|entry| entry.state == FINISHED)
+            }).or_bad_request("调查委托尚未完成或已领奖")?;
+        let rewards: Vec<_> = mission
+            .rewards
+            .iter()
+            .map(|reward| reward.bundle(1))
+            .collect();
+        let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
+        area.missions
+            .get_mut(&mission.id)
+            .expect("finished mission")
+            .state = CLAIMED;
+        area.last_fin_mission_id = area.mission_id.take();
+        for buff in &mission.buffs {
+            if !progress.buff.contains(buff) {
+                progress.buff.push(buff.clone());
             }
-            Outcome::InvestigationFinished(items)
         }
-    };
-    save(state, edition, data, progress, private)?;
-    if matches!(outcome, Outcome::InvestigationFinished(_)) {
-        settle_activity_medals(state, package, now, ActivityScope::LoneTrail)?;
-    }
-    Ok(outcome)
+        Ok(items)
+    })?;
+    settle_activity_medals(state, package, now, ActivityScope::LoneTrail)?;
+    Ok(InvestigationRewards { items })
 }
 
 pub(crate) fn prepare_battle(

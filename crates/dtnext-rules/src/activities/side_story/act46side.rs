@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use crate::activities::missions::StageMissionActivity;
+use crate::PlayerEdit;
 use crate::activities::shared::sidestory::ActivityEntry;
 use crate::ext::{ext_get, ext_remove, ext_write};
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
@@ -29,35 +30,49 @@ const LOCKED: i64 = 0;
 const UNLOCKED: i64 = 1;
 const PASSED: i64 = 2;
 
-#[derive(Clone, Copy)]
-pub enum Action<'a> {
-    Start(&'a str),
+pub struct StartGame {
+    pub activity_id: String,
+    pub stage_id: String,
+}
+
+pub struct MoveTo {
+    pub activity_id: String,
+    pub index: i32,
+}
+
+pub struct Mining {
+    pub activity_id: String,
+    pub index: i32,
+}
+
+pub struct EndRound {
+    pub activity_id: String,
+}
+
+pub struct SettleGame {
+    pub activity_id: String,
+}
+
+enum Action {
     Move(i32),
     Mine(i32),
     EndRound,
-    Settle,
-}
-
-pub enum Outcome {
-    Started,
-    Turn(TurnOutcome),
-    Settled(Settlement),
 }
 
 pub struct TurnOutcome {
     pub task_progressed: bool,
     pub combo: bool,
-    pub before_task_ids: Vec<String>,
+    pub before_task_id_list: Vec<String>,
 }
 
 pub struct Settlement {
     pub stage_id: String,
-    pub resources: BTreeMap<String, i64>,
+    pub resource: BTreeMap<String, i64>,
     pub score: i64,
     pub target: i64,
     pub is_high_score: bool,
     pub rewards: Vec<Value>,
-    pub newly_unlocked: Option<String>,
+    pub push_message: Option<[Value; 1]>,
 }
 
 pub fn may_refresh(package: &Package, now: i64) -> bool {
@@ -152,62 +167,127 @@ fn unlock_stages(
     Ok(newly_unlocked)
 }
 
-pub fn apply(
+fn ready(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    uid: &str,
     activity_id: &str,
-    action: Action<'_>,
-) -> RuleResult<Outcome> {
+    settling: bool,
+) -> RuleResult<Activity> {
     let activity = content::load(package, activity_id)?;
-    let deadline = if matches!(action, Action::Settle) {
-        activity.reward_end_ts
-    } else {
-        activity.end_ts
-    };
+    let deadline = if settling { activity.reward_end_ts } else { activity.end_ts };
     RuleError::reject_if(now < activity.start_ts || now > deadline, "研发部当前未开放")?;
     if !refresh_activity(state, &activity, now, true)?.open {
         return Err(RuleError::bad_request("请先通关研发部的前置关卡"));
     }
+    Ok(activity)
+}
 
-    let game_path = ["activity", TYPE, activity_id, "game"];
-    let private_path = ["act46side", activity_id];
-    if let Action::Start(stage_id) = action {
-        let stage = activity.stage(stage_id).or_bad_request("未知的重建场地")?;
-        RuleError::reject_if(stage.start_ts > now || !stage_available(state, &activity, stage), "重建场地尚未解锁")?;
-        if let Some(game) = state.object_row(&game_path).filter(|row| !row.is_null()) {
-            if game.get_str("stageId").as_deref() == Some(stage_id) {
-                return Ok(Outcome::Started);
-            }
-            return Err(RuleError::bad_request("请先结算正在进行的重建"));
+pub fn start_game(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: StartGame,
+    uid: &str,
+) -> RuleResult {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let stage_id = command.stage_id.as_str();
+    let activity = ready(state, package, now, id, false)?;
+    let stage = activity.stage(stage_id).or_bad_request("未知的重建场地")?;
+    RuleError::reject_if(stage.start_ts > now || !stage_available(state, &activity, stage), "重建场地尚未解锁")?;
+    let game_path = ["activity", TYPE, id, "game"];
+    if let Some(game) = state.object_row(&game_path).filter(|row| !row.is_null()) {
+        if game.get_str("stageId").as_deref() == Some(stage_id) {
+            return Ok(());
         }
-        let (game, run) = Game::start(&activity, stage, uid, now)?;
-        state.set_value(&game_path, serde_json::to_value(&game)?)?;
-        ext_write(state, &private_path, &run)?;
-        return Ok(Outcome::Started);
+        return Err(RuleError::bad_request("请先结算正在进行的重建"));
     }
+    let (game, run) = Game::start(&activity, stage, uid, now)?;
+    state.set_value(&game_path, serde_json::to_value(&game)?)?;
+    ext_write(state, &["act46side", id], &run)?;
+    Ok(())
+}
 
-    let saved = state.get(&game_path).filter(|value| !value.is_null()).or_bad_request("没有正在进行的重建")?;
-    let mut game: Game = decode(saved)?;
+fn current_game<'a>(state: &mut PlayerState, activity: &'a Activity) -> RuleResult<(Game, &'a Stage)> {
+    let saved = state.get(&["activity", TYPE, &activity.id, "game"])
+        .filter(|value| !value.is_null()).or_bad_request("没有正在进行的重建")?;
+    let game: Game = decode(saved)?;
     let stage = activity.stage(&game.stage_id).or_internal("进行中的场地缺少配置")?;
-    if matches!(action, Action::Settle) {
-        let run = ext_get(state, &private_path).map(decode).transpose()?;
-        let mut settlement = settle(state, package, &activity, stage, &game, run, now)?;
-        state.set_value(&game_path, Value::Null)?;
-        ext_remove(state, &private_path)?;
-        settlement.newly_unlocked = unlock_stages(state, &activity, now, true)?;
-        return Ok(Outcome::Settled(settlement));
-    }
+    Ok((game, stage))
+}
 
+pub fn settle_game(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: SettleGame,
+) -> RuleResult<Settlement> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let activity = ready(state, package, now, id, true)?;
+    let (game, stage) = current_game(state, &activity)?;
+    let private_path = ["act46side", id];
+    let run = ext_get(state, &private_path).map(decode).transpose()?;
+    let mut settlement = settle(state, package, &activity, stage, &game, run, now)?;
+    state.set_value(&["activity", TYPE, id, "game"], Value::Null)?;
+    ext_remove(state, &private_path)?;
+    settlement.push_message = unlock_stages(state, &activity, now, true)?.map(|stage_id| [json!({
+        "path": "act46sideMonoStageUnlock",
+        "payload": {"actId": id, "stageId": stage_id},
+    })]);
+    Ok(settlement)
+}
+
+pub fn move_to(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: MoveTo,
+    uid: &str,
+) -> RuleResult<TurnOutcome> {
+    play(player.state, package, now, uid, &command.activity_id, Action::Move(command.index))
+}
+
+pub fn mining(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Mining,
+    uid: &str,
+) -> RuleResult<TurnOutcome> {
+    play(player.state, package, now, uid, &command.activity_id, Action::Mine(command.index))
+}
+
+pub fn end_round(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: EndRound,
+    uid: &str,
+) -> RuleResult<TurnOutcome> {
+    play(player.state, package, now, uid, &command.activity_id, Action::EndRound)
+}
+
+fn play(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    uid: &str,
+    id: &str,
+    action: Action,
+) -> RuleResult<TurnOutcome> {
+    let activity = ready(state, package, now, id, false)?;
+    let (mut game, stage) = current_game(state, &activity)?;
+    let private_path = ["act46side", id];
     let mut run = match ext_get(state, &private_path) {
         Some(value) => decode(value)?,
         None => RunState::resume(&activity, &game, uid),
     };
     let outcome = game.play(&activity, stage, &mut run, action)?;
-    state.set_value(&game_path, serde_json::to_value(&game)?)?;
+    state.set_value(&["activity", TYPE, id, "game"], serde_json::to_value(&game)?)?;
     ext_write(state, &private_path, &run)?;
-    Ok(Outcome::Turn(outcome))
+    Ok(outcome)
 }
 
 fn stage_available(state: &mut PlayerState, activity: &Activity, stage: &Stage) -> bool {
@@ -260,12 +340,12 @@ fn settle(
         .unwrap_or_else(|| game.visible_resources());
     Ok(Settlement {
         stage_id: stage.id.clone(),
-        resources,
+        resource: resources,
         score,
         target: stage.task_required_amount,
         is_high_score: score > old_high,
         rewards,
-        newly_unlocked: None,
+        push_message: None,
     })
 }
 

@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::tables::{first_detail, verified_basic};
 use dtnext_rules_core::activity::window::validated_times;
-use super::{ID, STABLE};
+use super::{ID, Items, STABLE, Upgraded};
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];
@@ -157,7 +157,7 @@ pub(super) fn settle(
     }))
 }
 
-pub(super) fn upgrade(state: &mut PlayerState, config: &Config<'_>, buff_id: &str) -> RuleResult<Value> {
+pub(super) fn upgrade(state: &mut PlayerState, config: &Config<'_>, buff_id: &str) -> RuleResult<Upgraded> {
     let buff = config.detail.dict_record("OutBuffInfos", buff_id)
         .filter(|buff| buff.str("BuffId") == Some(buff_id)).or_bad_request("灰蕈迷境强化项目不存在")?;
     let levels = buff.list("BuffUnlockInfos").or_internal("灰蕈迷境缺少强化配置")?;
@@ -176,7 +176,7 @@ pub(super) fn upgrade(state: &mut PlayerState, config: &Config<'_>, buff_id: &st
     state.set_i64(&level_path, next_level)?;
     state.set_i64(BUFF_TOKEN, balance - cost)?;
     // 客户端在成功回调中直接关闭强化详情，未读取 result 的字符串值。
-    Ok(json!({"result": "success"}))
+    Ok(Upgraded { result: "success", push_message: None })
 }
 
 pub(super) fn claim(
@@ -185,7 +185,7 @@ pub(super) fn claim(
     now: i64,
     config: &Config<'_>,
     mid: Option<&str>,
-) -> RuleResult<Value> {
+) -> RuleResult<Items<crate::GrantedItem>> {
     let rows = config.detail.list("Milestone").filter(|list| !list.is_empty())
         .or_internal("灰蕈迷境缺少里程碑配置")?;
     let token = state.get_i64_or_zero(MILESTONE_TOKEN);
@@ -221,5 +221,5 @@ pub(super) fn claim(
     }
     RuleError::reject_if(mid.is_some() && !matched, "灰蕈迷境奖励档位不存在")?;
     *state = draft;
-    Ok(json!({"items": items}))
+    Ok(Items::new(items))
 }

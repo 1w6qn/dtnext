@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::reward::replicate_furniture;
+use crate::PlayerEdit;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use crate::grant::grant_rewards_with_chars;
@@ -79,13 +80,24 @@ pub(crate) fn add_points(state: &mut PlayerState, id: &str, amount: i64) -> Rule
     Ok(())
 }
 
-pub fn claim_milestone(
-    state: &mut PlayerState,
+pub struct GetReward {
+    pub activity_id: String,
+    pub reward_id: String,
+}
+
+pub struct MilestoneReward {
+    pub reward: Vec<Value>,
+}
+
+pub fn get_reward(
+    player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    id: &str,
-    reward_id: &str,
-) -> RuleResult<Vec<Value>> {
+    command: GetReward,
+) -> RuleResult<MilestoneReward> {
+    let state = player.state;
+    let id = command.activity_id.as_str();
+    let reward_id = command.reward_id.as_str();
     RuleError::reject_if(edition_at(package, now, true) != Some(id) || !accessible(state), "喧闹法则尚未解锁或领奖已结束")?;
     let detail = detail(package, id).or_internal("缺少喧闹法则活动配置")?;
     let token = detail
@@ -96,7 +108,7 @@ pub fn claim_milestone(
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的喧闹法则里程碑")?;
     let mark = ["activity", KIND, id, MILESTONE, "got", reward_id];
     if state.contains(&mark) {
-        return Ok(Vec::new());
+        return Ok(MilestoneReward { reward: Vec::new() });
     }
     let target = milestone
         .i64("TokenNum").filter(|&count| count > 0).or_internal("缺少喧闹法则里程碑目标")?;
@@ -117,7 +129,7 @@ pub fn claim_milestone(
     state.try_update(|draft| {
         let outcome = grant_rewards_with_chars(draft, package, now, &rewards)?;
         draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
-        Ok(outcome.reward_items)
+        Ok(MilestoneReward { reward: outcome.reward_items })
     })
 }
 

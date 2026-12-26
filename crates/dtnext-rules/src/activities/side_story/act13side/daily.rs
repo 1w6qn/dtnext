@@ -319,7 +319,7 @@ pub(super) fn commit(
     activity: &Activity,
     now: i64,
     board_idx: i64,
-) -> RuleResult<Value> {
+) -> RuleResult<super::DailyReward> {
     let id = activity.id.as_str();
     let mut desk = Desk::read(state, id)?;
     let idx = index(board_idx, desk.board.len())?;
@@ -344,7 +344,11 @@ pub(super) fn commit(
     let (items, change) = give_rewards(state, package, now, activity, org_id, &rewards)?;
     let old_random = desk.random;
     desk.random = desk.random.saturating_add(1);
-    let result = json!({"items": items, "prestige": {"orgId": org_id, "change": change}, "random": [old_random, desk.random]});
+    let result = super::DailyReward {
+        items,
+        prestige: json!({"orgId": org_id, "change": change}),
+        random: [old_random, desk.random],
+    };
     desk.board.remove(idx);
     desk.write(state, id)?;
     let path = ["dnExt", EXT, id, "agendaSpent"];

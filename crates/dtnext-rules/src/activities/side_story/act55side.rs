@@ -57,12 +57,31 @@ pub struct Unlocks {
     pub papers: Vec<String>,
 }
 
+impl Unlocks {
+    pub fn messages(&self) -> impl Iterator<Item = Value> + '_ {
+        let id = &self.activity_id;
+        let open = self.outer.then(|| json!({"path": "act55sideOuterOpen", "payload": {"actId": id}}));
+        open.into_iter().chain(self.papers.iter().map(move |paper| {
+            json!({
+                "path": "act55sideUnlockNewspaper",
+                "payload": {"actId": id, "newspaperId": paper},
+            })
+        }))
+    }
+}
+
+pub struct SettleGame {
+    pub activity_id: String,
+    pub newspaper_id: String,
+    pub card_list: Vec<String>,
+}
+
 pub struct Settlement {
     pub rewards: Vec<Value>,
     pub score: i64,
     pub prev_state: i64,
     pub prev_score: i64,
-    pub unlocks: Unlocks,
+    pub push_message: Option<Vec<Value>>,
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
@@ -246,14 +265,16 @@ pub(crate) fn valid_trap_squad(
         && state.get(&[TRAPS[0], TRAPS[1], TRAPS[2], "squad"]) == Some(json!(squad))
 }
 
-pub fn settle(
-    state: &mut PlayerState,
+pub fn settle_game(
+    player: crate::PlayerEdit<'_>,
     package: &Package,
     now: i64,
-    activity_id: &str,
-    newspaper_id: &str,
-    card_list: &[String],
+    command: SettleGame,
 ) -> RuleResult<Settlement> {
+    let state = player.state;
+    let activity_id = command.activity_id.as_str();
+    let newspaper_id = command.newspaper_id.as_str();
+    let card_list = command.card_list.as_slice();
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!(activity.start..=activity.end).contains(&now) || !entered(state), "战时新闻委员会当前不可印刷")?;
     let paper = activity
@@ -301,12 +322,13 @@ pub fn settle(
     }
     papers.save_score(state, package, &activity)?;
     settle_activity_medals(state, package, now, ActivityScope::Newspaper(activity_id))?;
+    let messages: Vec<_> = papers.unlocks.messages().collect();
     Ok(Settlement {
         rewards,
         score,
         prev_state,
         prev_score,
-        unlocks: papers.unlocks,
+        push_message: (!messages.is_empty()).then_some(messages),
     })
 }
 

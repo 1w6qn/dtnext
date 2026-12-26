@@ -1,6 +1,7 @@
 //! 「月行水上」的塔罗牌盒、固定牌阵和日常占卜。
 
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use crate::PlayerEdit;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
@@ -394,26 +395,49 @@ pub(crate) fn battle_clear(
     save(state, previous, progress, events)
 }
 
-#[derive(Clone, Copy)]
-pub enum Action<'a> {
-    Reading(&'a str),
-    GetFinalReward,
+pub struct Reading {
+    pub activity_id: String,
+    pub spread_id: String,
+}
+
+pub struct GetFinalReward {
+    pub activity_id: String,
 }
 
 #[derive(Default)]
-pub struct Outcome {
+pub struct Rewards {
     pub rewards: Vec<Value>,
-    pub push: Vec<Value>,
+    pub push_message: Option<Vec<Value>>,
 }
 
-pub fn apply(
+pub fn reading(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: Reading,
+    seed: u64,
+) -> RuleResult<Rewards> {
+    claim(player.state, package, now, &command.activity_id, Some(&command.spread_id), seed)
+}
+
+pub fn get_final_reward(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: GetFinalReward,
+    seed: u64,
+) -> RuleResult<Rewards> {
+    claim(player.state, package, now, &command.activity_id, None, seed)
+}
+
+fn claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-    action: Action<'_>,
+    spread_id: Option<&str>,
     mut seed: u64,
-) -> RuleResult<Outcome> {
+) -> RuleResult<Rewards> {
     RuleError::reject_if(activity_id != ID, "未知的今日答案活动")?;
     let activity = compile(package).or_internal("今日答案内容不可用")?;
     RuleError::reject_if(!(activity.start..=activity.reward_end).contains(&now), "今日答案活动尚未开放或已结束")?;
@@ -422,54 +446,51 @@ pub fn apply(
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
     RuleError::reject_if(!progress.outer_open, "今日答案尚未解锁")?;
-    let rewards = match action {
-        Action::Reading(id) => {
-            let spread = activity
-                .spreads
-                .get(id).or_bad_request("未知的牌阵")?;
-            let saved = progress.spreads.get_mut(id).expect("configured spread");
-            if !spread.repeatable && saved.state == COMPLETE {
-                return Ok(Outcome::default());
-            }
-            RuleError::reject_if(saved.state < READY, "牌阵尚未满足揭示条件")?;
-            if spread.repeatable {
-                let mut pool: Vec<_> = activity
-                    .cards
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|id| {
-                        progress
-                            .card_map
-                            .get(*id)
-                            .is_some_and(|value| *value >= CARD_UNLOCKED)
-                    })
-                    .collect();
-                RuleError::reject_if(pool.len() < spread.slots, "可用于占卜的塔罗牌不足")?;
-                saved.cards = (0..spread.slots)
-                    .map(|_| {
-                        let (id, upright) = pick_card(&mut pool, &mut seed);
-                        json!({"id": id, "upright": i64::from(upright)})
-                    })
-                    .collect();
-            } else {
-                saved.state = COMPLETE;
-            }
-            &spread.rewards
+    let rewards = if let Some(id) = spread_id {
+        let spread = activity
+            .spreads
+            .get(id).or_bad_request("未知的牌阵")?;
+        let saved = progress.spreads.get_mut(id).expect("configured spread");
+        if !spread.repeatable && saved.state == COMPLETE {
+            return Ok(Rewards::default());
         }
-        Action::GetFinalReward => {
-            if progress.reward_state == REWARD_CLAIMED {
-                return Ok(Outcome::default());
-            }
-            RuleError::reject_if(progress.reward_state != REWARD_AVAILABLE, "完成全部固定牌阵后才可领奖")?;
-            progress.reward_state = REWARD_CLAIMED;
-            std::slice::from_ref(&activity.final_reward)
+        RuleError::reject_if(saved.state < READY, "牌阵尚未满足揭示条件")?;
+        if spread.repeatable {
+            let mut pool: Vec<_> = activity
+                .cards
+                .keys()
+                .map(String::as_str)
+                .filter(|id| {
+                    progress
+                        .card_map
+                        .get(*id)
+                        .is_some_and(|value| *value >= CARD_UNLOCKED)
+                })
+                .collect();
+            RuleError::reject_if(pool.len() < spread.slots, "可用于占卜的塔罗牌不足")?;
+            saved.cards = (0..spread.slots)
+                .map(|_| {
+                    let (id, upright) = pick_card(&mut pool, &mut seed);
+                    json!({"id": id, "upright": i64::from(upright)})
+                })
+                .collect();
+        } else {
+            saved.state = COMPLETE;
         }
+        &spread.rewards
+    } else {
+        if progress.reward_state == REWARD_CLAIMED {
+            return Ok(Rewards::default());
+        }
+        RuleError::reject_if(progress.reward_state != REWARD_AVAILABLE, "完成全部固定牌阵后才可领奖")?;
+        progress.reward_state = REWARD_CLAIMED;
+        std::slice::from_ref(&activity.final_reward)
     };
     let granted = grant_rewards_with_chars(state, package, now, rewards)?;
     refresh_spreads(&mut progress, state, &activity, now, &mut events);
     let update = save(state, previous, progress, events)?;
-    Ok(Outcome {
+    Ok(Rewards {
         rewards: granted.reward_items,
-        push: update.push,
+        push_message: (!update.push.is_empty()).then_some(update.push),
     })
 }
