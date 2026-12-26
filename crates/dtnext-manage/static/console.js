@@ -135,7 +135,9 @@ async function logout() {
 }
 
 function resetWorkspace() {
-  resetModules();
+  bridgePanel.reset();
+  catalogPage.reset();
+  systemPage.reset();
   state.page = null;
   playerPage.reset();
   capturePage.reset();
@@ -165,8 +167,8 @@ function showPage(focus = false) {
   document.title = active.textContent + " · DoctorateNext";
   playerPage.setActive(page === "players");
   capturePage.setActive(page === "capture");
-  if (page === "catalog") loadCatalog();
-  if (page === "system") loadSystem();
+  if (page === "catalog") catalogPage.load();
+  if (page === "system") systemPage.load();
   if (focus) {
     $(page + "Title").focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -364,7 +366,9 @@ async function boot() {
     showLogin(error.auth ? "" : error.message);
   }
 }
-bindModules();
+catalogPage.bind();
+systemPage.bind();
+bridgePanel.bind();
 playerPage.bind(() => Boolean(state.csrf));
 capturePage.bind();
 boot();

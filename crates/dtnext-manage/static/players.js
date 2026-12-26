@@ -17,11 +17,16 @@ const playerPage = (() => {
     return view.visit !== null && view.readonly === false && selection === view.selection;
   }
 
+  function invalidateSelection() {
+    // 即使 UID 不变，离开页面或权限变化也会让之前的写入确认失效。
+    view.selection = {uid: view.selection.uid};
+    clearLuaGrant();
+  }
+
   function setActive(active) {
     if (active === Boolean(view.visit)) return;
     view.visit = active ? Symbol("players") : null;
-    view.selection = {uid: view.selection.uid};
-    clearLuaGrant();
+    invalidateSelection();
     if (!active) {
       if ($("searchBtn").disabled) {
         $("searchBtn").disabled = false;
@@ -49,8 +54,7 @@ const playerPage = (() => {
     syncMailCompose();
     syncBackupControls();
     if (changed) {
-      view.selection = {uid: view.selection.uid};
-      clearLuaGrant();
+      invalidateSelection();
       if (view.visit && view.selection.uid) checkLuaGrant(view.selection.uid);
     }
   }
@@ -114,6 +118,32 @@ const playerPage = (() => {
     if (focus) (previous || $("qInput")).focus();
   }
 
+  function showPlayer(player, focus) {
+    view.pendingPartition = null;
+    view.refreshOnEnter = false;
+    view.selection = {uid: player.uid};
+    view.partitionRequest += 1;
+    $("saveImportUid").value = player.uid;
+    $("detailPanel").hidden = false;
+    clearLuaGrant();
+    checkLuaGrant(player.uid);
+    setText("detailUid", player.uid);
+    setText("detailShard", player.shard);
+    setText("detailVersion", player.version);
+    setText("partitionMeta", "");
+    setText("partitionView", "选择分区以查看内容");
+    const partitions = player.partitions || [];
+    renderPartitions(partitions);
+    view.hasBuilding = partitions.includes("building");
+    $("buildingFastForward").hidden = view.readonly !== false || !view.hasBuilding;
+    setText("buildingFastForwardStatus", "");
+    $("buildingFastForwardButton").disabled = false;
+    openBackups();
+    openOperatorMail();
+    selectRow("playerRows", "uid", player.uid);
+    if (focus) $("playerDetailTitle").focus();
+  }
+
   async function openPlayer(uid, focus = true) {
     const visit = view.visit;
     if (!visit) return;
@@ -123,29 +153,7 @@ const playerPage = (() => {
     try {
       const player = await request("/players/" + encodeURIComponent(uid));
       if (!current()) return;
-      view.pendingPartition = null;
-      view.refreshOnEnter = false;
-      view.selection = {uid: player.uid};
-      view.partitionRequest += 1;
-      $("saveImportUid").value = player.uid;
-      $("detailPanel").hidden = false;
-      clearLuaGrant();
-      checkLuaGrant(player.uid);
-      setText("detailUid", player.uid);
-      setText("detailShard", player.shard);
-      setText("detailVersion", player.version);
-      setText("partitionMeta", "");
-      setText("partitionView", "选择分区以查看内容");
-      const partitions = player.partitions || [];
-      renderPartitions(partitions);
-      view.hasBuilding = partitions.includes("building");
-      $("buildingFastForward").hidden = view.readonly !== false || !view.hasBuilding;
-      setText("buildingFastForwardStatus", "");
-      $("buildingFastForwardButton").disabled = false;
-      openBackups();
-      openOperatorMail();
-      selectRow("playerRows", "uid", player.uid);
-      if (focus) $("playerDetailTitle").focus();
+      showPlayer(player, focus);
     } catch (error) {
       if (current()) handle(error);
     }
@@ -232,24 +240,23 @@ const playerPage = (() => {
     const send = (body) => request(path, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
     });
+    function stillWritable() {
+      if (canWrite(selection)) return true;
+      if (isCurrent()) setText("buildingFastForwardStatus", "已取消");
+      return false;
+    }
     let submitted = false;
     try {
       setText("buildingFastForwardStatus", "正在读取快进序号…");
       const preview = await send({deltaTime});
-      if (!canWrite(selection)) {
-        if (isCurrent()) setText("buildingFastForwardStatus", "已取消");
-        return;
-      }
+      if (!stillWritable()) return;
       if (preview.uid !== uid || preview.applied !== false || !Number.isSafeInteger(preview.serial)) {
         throw new Error("未收到有效的快进预览");
       }
       const confirmed = await confirmAction("基建快进",
         "将 UID " + uid + " 的基建推进 " + numberFormat.format(deltaTime) + " 秒。此操作会保存进度，不修改其他玩法时钟。",
         "确认快进", false);
-      if (!canWrite(selection)) {
-        if (isCurrent()) setText("buildingFastForwardStatus", "已取消");
-        return;
-      }
+      if (!stillWritable()) return;
       if (!confirmed) {
         setText("buildingFastForwardStatus", "已取消");
         return;
@@ -288,6 +295,14 @@ const playerPage = (() => {
     status.hidden = false;
   }
 
+  function importConfirmation(preview, file) {
+    const action = preview.existed ? "覆盖存档" : "创建存档";
+    const source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
+      preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
+    const message = "目标私服 UID " + preview.uid + "\n来源 " + (source || file.name);
+    return {action, message};
+  }
+
   async function importSave(event, hasCsrf) {
     event.preventDefault();
     const uid = $("saveImportUid").value.trim();
@@ -307,10 +322,7 @@ const playerPage = (() => {
       const path = "/players/" + encodeURIComponent(uid) + "/import-save?mode=";
       const options = { method: "POST", headers: { "Content-Type": "application/json" }, body: file };
       const preview = await request(path + "preview", options);
-      const action = preview.existed ? "覆盖存档" : "创建存档";
-      const source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
-        preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
-      const message = "目标私服 UID " + preview.uid + "\n来源 " + (source || file.name);
+      const {action, message} = importConfirmation(preview, file);
       if (!valid() || !await confirmAction("确认" + action, message, action, preview.existed) || !valid()) {
         importStatus("已取消导入。");
         return;
