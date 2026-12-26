@@ -31,7 +31,7 @@ pub(in crate::rlv2) mod battle_start {
         player: &mut Value, fight: &Start<'_>, node: Option<&Value>, index: usize,
     ) -> RuleResult {
         let mut payload = player["pending"][index]["content"]["battle"].take();
-        battle::start(pkg, current, player, detail, fight.stage, fight.id, &mut payload, fight.now);
+        battle::start(state, pkg, current, player, detail, fight.stage, fight.id, &mut payload);
         if endings::stage_ending(current, fight.zone, fight.stage).is_none()
             && FailureProtection::at(pkg, detail, current, "rogue_1", fight.stage, node, false).is_some()
         {

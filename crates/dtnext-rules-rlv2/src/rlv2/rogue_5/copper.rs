@@ -1,3 +1,4 @@
+use crate::rlv2::runtime::pending::PendingQueue;
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -903,10 +904,9 @@ pub(in crate::rlv2) fn offer_coin(
         }
         return Ok(());
     };
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("copper-gain|{id}|{}", next_event_index(state)?),
+    let seq = next_event_index(state)?;
+    let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+        state, current, "copper-gain", &format!("{id}|{seq}"),
     ));
     let difficulty = difficulty_effects::current(pkg,current);
     let rate = match (difficulty.gild_grade(), local_copper(pkg)) {
@@ -949,9 +949,8 @@ pub(in crate::rlv2) fn offer_coin(
             }
         }
     }
-    let seq = next_event_index(state)?;
-    let pending = player["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
-    let after = pending
+    let mut pending = PendingQueue::take(player);
+    let after = pending.as_slice()
         .iter()
         .take_while(|event| event["type"].as_str() == Some("CHANGE_COPPER"))
         .count();
@@ -963,7 +962,7 @@ pub(in crate::rlv2) fn offer_coin(
             json!({"changeCopper": {"newCopper": proposed}}),
         ),
     );
-    player["state"] = json!("PENDING");
+    pending.resume(player);
     Ok(())
 }
 
@@ -1079,8 +1078,9 @@ fn prepare_redraw(
     current["module"]["copper"]["redrawCost"] = json!(next_cost);
     current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
     let event = draw_event(state, &result)?;
-    let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
-    pending.insert(0, event);
+    let mut pending = PendingQueue::take(&mut current["player"]);
+    pending.prepend(event);
+    pending.install(&mut current["player"]);
     Ok(result)
 }
 
@@ -1176,10 +1176,9 @@ pub fn copper_command(
                 // 取消选钱只返回原幕，真正离开节点时才处理层尾和最后一烛。
                 let origin = action["origin"].take();
                 RuleError::internal_if(origin["type"] != "SCENE", "筹谋原场景缺失")?;
-                current["player"]["pending"]
-                    .as_array_mut()
-                    .expect("validated pending")
-                    .insert(0, origin);
+                let mut pending = PendingQueue::take(&mut current["player"]);
+                pending.prepend(origin);
+                pending.resume(&mut current["player"]);
                 candidate.save_part("player", current["player"].take())?;
                 *state = candidate;
                 return Ok(result);
@@ -1235,21 +1234,13 @@ pub fn copper_command(
                 let continuation = super::super::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(),
                     &detail, &current, &current["player"], next_scene, seq,
                 )?;
-                current["player"]["pending"]
-                    .as_array_mut()
-                    .expect("validated pending")
-                    .insert(0, continuation);
+                let mut pending = PendingQueue::take(&mut current["player"]);
+                pending.prepend(continuation);
+                pending.resume(&mut current["player"]);
             }
         }
     }
-    current["player"]["state"] = json!(if current["player"]["pending"]
-        .as_array()
-        .is_some_and(Vec::is_empty)
-    {
-        "WAIT_MOVE"
-    } else {
-        "PENDING"
-    });
+    PendingQueue::take(&mut current["player"]).resume(&mut current["player"]);
     let owned = lucky_counts(pkg, &current, None, false);
     if let Some(bag) = current["module"]["copper"]["bag"].as_object_mut() {
         for item in bag.values_mut() {
@@ -1280,9 +1271,11 @@ pub fn copper_command(
 }
 
 fn remove_event(current: &mut Value, kind: &str) -> RuleResult<Value> {
-    let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
-    RuleError::reject_if(pending.first().and_then(|event| event["type"].as_str()) != Some(kind), "当前没有对应的通宝事件")?;
-    Ok(pending.remove(0))
+    let player = &mut current["player"];
+    let mut pending = PendingQueue::take(player);
+    let event = pending.pop_front(kind)?;
+    pending.install(player);
+    Ok(event)
 }
 
 fn coin_lost(
@@ -1614,7 +1607,7 @@ fn apply_reward_effects(
         };
         let Some(id) = id.filter(|_| count != 0) else { continue };
         if matches!(id.as_str(), "pool_relic_rdm" | "pool_battle_1") {
-            let random = seed(now, THEME, &format!("coin-relic|{id}|{}", next_event_index(state)?));
+            let random = crate::rlv2::random::draw(state, current, "coin-relic", &id)?;
             for relic in rogue_5_mechanics::pick_relics(state, &detail, current, false, random, count as usize)? {
                 grant.give(state, &mut player, current, &relic, 1)?;
             }
@@ -1765,13 +1758,12 @@ pub(in crate::rlv2) fn stock_coin(
     key: &str,
     normal_only: bool,
 ) -> Option<(String, i64)> {
-    stock_coin_options(detail, now, key, normal_only, 1).pop()
+    stock_coin_options(detail, seed(now, THEME, key), normal_only, 1).pop()
 }
 
 pub(in crate::rlv2) fn stock_coin_options(
     detail: &Record<'_>,
-    now: i64,
-    key: &str,
+    roll: u64,
     normal_only: bool,
     count: usize,
 ) -> Vec<(String, i64)> {
@@ -1795,7 +1787,7 @@ pub(in crate::rlv2) fn stock_coin_options(
             Some((id.to_owned(), cost))
         })
         .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, key));
+    let mut rng = SeededRng::new(roll);
     (0..count.min(eligible.len()))
         .map(|_| {
             let index = rng_below(&mut rng, eligible.len());

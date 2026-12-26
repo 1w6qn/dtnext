@@ -98,7 +98,9 @@ impl SceneChoice<'_> {
             )?;
             if !pool.is_empty() {
                 let mut rng =
-                    SeededRng::new(seed(self.now, self.theme, &format!("support|{}", self.id)));
+                    SeededRng::new(crate::rlv2::random::keyed(
+                        draft.state, &draft.current, "support", self.event_index,
+                    ));
                 let pick = rng_below(&mut rng, pool.len());
                 deterministic_items.push((pool[pick.min(pool.len() - 1)].clone(), 1));
             }
@@ -131,7 +133,7 @@ impl SceneChoice<'_> {
     ) -> RuleResult {
         if self.row.item_id == "rogue_5_feature_rest_levelcharlimit" {
             deterministic_items.clear();
-            add_inventory_relic(&mut draft.current, &self.row.item_id, self.now);
+            add_inventory_relic(draft.state, &mut draft.current, &self.row.item_id, self.now)?;
         }
         if let Some((item, count)) = coin::sky_entry_ap(self.detail, &self.row.item_id) {
             // 基础烛火同时出现在描述与一次性入口效果中，以内容包效果的数量为准。

@@ -14,7 +14,7 @@ mod rogue_2 {
         } else {
             let floor = player["cursor"].field_i64("zone").filter(|zone| (1..=6).contains(zone))
                 .or_bad_request("当前无法进入绀碧摇篮")?;
-            crate::rlv2::map::custom_floor_config(state, pkg, "rogue_2", floor, "绀碧摇篮地图")?;
+            crate::rlv2::map::floor_config(state, pkg, "rogue_2", floor, "绀碧摇篮地图")?;
         }
         Ok(())
     }
@@ -34,7 +34,10 @@ mod rogue_2 {
         require_rogue_2_layout(state, pkg, current, player)?;
         let existing = crate::rlv2::exploration::saved_floor_cursor(current, player, 7, false)?;
         if existing.is_none() {
-            let map = crate::rlv2::map::generate_rogue_2_hidden_zone(&crate::rlv2::catalog::loaded(pkg)?.columns, detail, seed).or_internal("绀碧摇篮关卡缺失")?;
+            let (map, truth) = crate::rlv2::map::generate_rogue_2_hidden_zone(
+                &crate::rlv2::catalog::loaded(pkg)?.columns, detail, seed,
+            ).or_internal("绀碧摇篮关卡缺失")?;
+            crate::ext::ext_set(state, &["rlv2", "truth", "7"], truth)?;
             crate::rlv2::rogue_2_progress::note_zone(state, current, 7)?;
             current["map"]["zones"]["7"] = map["zones"]["7"].clone();
         }
@@ -101,7 +104,7 @@ mod rogue_4 {
         } else {
             source_zone.clamp(1, 7)
         };
-        crate::rlv2::map::custom_floor_config(state, pkg, "rogue_4", source_floor, "萨卡兹隐藏地图")?;
+        crate::rlv2::map::floor_config(state, pkg, "rogue_4", source_floor, "萨卡兹隐藏地图")?;
         let mut relics = hidden_relic_candidates(detail)?;
         let zone_data = detail.dict_record("Zones", target).or_bad_request("隐藏区域不在内容包中")?;
         RuleError::reject_if(!zone_data.require_bool("IsHiddenZone")?, "目标区域不是隐藏区域")?;
@@ -212,10 +215,12 @@ pub(in crate::rlv2) fn leave(
     {
         return Ok(false);
     }
-    let origin = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()])
-        .or_bad_request("隐藏区域缺少来源位置")?;
-    player["cursor"] =
-        json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
+    let origin = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()]);
+    player["cursor"] = match origin {
+        Some(origin) => json!({"zone":origin["returnZone"],"position":origin["returnPosition"]}),
+        None => super::trace_origin(player, zone)
+            .or_bad_request("隐藏区域缺少来源位置")?,
+    };
     if let Some(rules) = rules {
         (rules.after_hidden)(state, pkg, current, player)?;
     }

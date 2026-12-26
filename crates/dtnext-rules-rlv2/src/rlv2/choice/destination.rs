@@ -119,16 +119,15 @@ impl SceneChoice<'_> {
         let source = draft.player["cursor"]
             .field_i64("zone")
             .or_bad_request("传送缺少来源层")?;
-        crate::rlv2::map::custom_floor_config(
+        crate::rlv2::map::floor_config(
             draft.state,
             self.pkg,
             self.theme,
             source,
             "萨米传送地图",
         )?;
-        let portal_seed = seed(
-            self.now,
-            self.theme,
+        let portal_seed = crate::rlv2::random::keyed(
+            draft.state, &draft.current, "map",
             &format!("portal|{}|{zone_id}", self.id),
         );
         let zone = crate::rlv2::map::generate_rogue_3_portal_zone(
@@ -252,9 +251,8 @@ impl SceneChoice<'_> {
     }
 
     fn enter_archive(&self, draft: &mut ChoiceDraft<'_>, next: &mut Continuation) -> RuleResult {
-        let map_seed = seed(
-            self.now,
-            self.theme,
+        let map_seed = crate::rlv2::random::keyed(
+            draft.state, &draft.current, "map",
             &format!("teleport|{}|{}", self.id, self.event_index),
         );
         crate::rlv2::portal::enter_rogue_2(
@@ -289,7 +287,7 @@ impl SceneChoice<'_> {
         let dice = dice_event_content(
             self.pkg,
             self.theme,
-            self.now,
+            draft.state,
             seq,
             &draft.current,
             self.detail,
@@ -300,6 +298,6 @@ impl SceneChoice<'_> {
             self.pool,
         )?;
         next.push(pending_event("DICE", seq, dice));
-        set_event_seq(draft.state, seq + 1)
+        Ok(())
     }
 }

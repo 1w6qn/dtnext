@@ -698,7 +698,7 @@ pub(in crate::rlv2) fn enter(
         (None, None) if current["map"]["zones"].get(&key).is_none() => {
             // zone_sky_3 is a native Zones row but is not a GameConst.PortalZones entry.
             detail.dict_record("Zones", zone_id).or_bad_request("原包没有该岁兽残识区域")?;
-            super::super::map::custom_floor_config(state, pkg, "rogue_5", return_zone, "岁兽残识地图")?;
+            super::super::map::floor_config(state, pkg, "rogue_5", return_zone, "岁兽残识地图")?;
             let columns = constants.and_then(|record| record.i64("SkyMaxColumns")).filter(|n| *n > 0)
                 .or_bad_request("原包缺少岁兽残识列数")?;
             let subtypes = sky_subtypes(pkg, &module);
@@ -963,10 +963,9 @@ pub(in crate::rlv2) fn battle_rewards(
     state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
-    now: i64,
     battle_id: &str,
 ) -> RuleResult<Vec<Value>> {
-    let random = seed(now, "rogue_5", &format!("sky-battle|{battle_id}"));
+    let random = random::keyed(state, current, "battle", &format!("sky-battle|{battle_id}"));
     let reward = |index: usize, id: &str, amount: i64| {
         json!({"index":index,"done":0,"items":[{"id":id,"count":amount,"sub":0}]})
     };

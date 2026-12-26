@@ -307,10 +307,6 @@ pub(super) fn pending_slice(player: &Value) -> &[Value] {
     super::runtime::pending::PendingQueue::view(player)
 }
 
-pub(super) fn pending_events(player: &Value) -> Vec<Value> {
-    pending_slice(player).to_vec()
-}
-
 pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Value {
     json!({
         "index": format!("e_{index}"),
@@ -347,12 +343,14 @@ pub(super) fn exchange_result(
     }})))
 }
 
+const EVENT_SEQ: &[&str] = &["rlv2", "run", "eventSeq"];
+
 pub(super) fn next_event_index(state: &mut PlayerState) -> RuleResult<i64> {
-    let current = match crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]) {
+    let current = match crate::ext::ext_get_i64(state, EVENT_SEQ) {
         Some(value) => value,
         None => event_seq_from_pending(state).unwrap_or(0),
     };
-    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], current + 1)?;
+    crate::ext::ext_set_i64(state, EVENT_SEQ, current + 1)?;
     Ok(current)
 }
 
@@ -368,8 +366,11 @@ fn event_seq_from_pending(state: &mut PlayerState) -> Option<i64> {
     Some(max + 1)
 }
 
-pub(super) fn set_event_seq(state: &mut PlayerState, value: i64) -> RuleResult {
-    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], value)?;
+pub(super) fn reserve_opening_events(state: &mut PlayerState, count: i64) -> RuleResult {
+    let allocated = crate::ext::ext_get_i64(state, EVENT_SEQ).unwrap_or_default();
+    if count > allocated {
+        crate::ext::ext_set_i64(state, EVENT_SEQ, count)?;
+    }
     Ok(())
 }
 

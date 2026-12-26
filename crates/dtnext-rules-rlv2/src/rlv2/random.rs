@@ -2,6 +2,41 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
+const ROOT: &[&str] = &["rlv2", "run", "seed"];
+
+fn derive(state: &mut PlayerState, game: &Value) -> u64 {
+    let uid = state.get(&["status", "uid"]).unwrap_or_default();
+    super::seed(
+        game["start"].i64_or_zero(),
+        game["theme"].str_or_empty(),
+        &format!("run|{uid}|{}|{}|{}", game["mode"], game["modeGrade"], game["predefined"]),
+    )
+}
+
+pub(super) fn begin(state: &mut PlayerState, game: &Value) -> RuleResult {
+    let seed = derive(state, game);
+    crate::ext::ext_set(state, ROOT, json!(format!("{seed:016x}")))?;
+    Ok(())
+}
+
+pub(super) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
+    crate::ext::ext_get_str(state, ROOT)
+        .and_then(|s| u64::from_str_radix(&s, 16).ok())
+        .unwrap_or_else(|| derive(state, &current["game"]))
+}
+
+pub(super) fn keyed(state: &mut PlayerState, current: &Value, domain: &str, key: &str) -> u64 {
+    super::seed(run_seed(state, current) as i64, domain, key)
+}
+
+/// Repeated draws advance only their own stream. A rejected action discards its cursor.
+pub(super) fn draw(state: &mut PlayerState, current: &Value, domain: &str, key: &str) -> RuleResult<u64> {
+    let path = &["rlv2", "run", "draws", domain];
+    let n = crate::ext::ext_get_i64(state, path).unwrap_or(0);
+    crate::ext::ext_set_i64(state, path, n + 1)?;
+    Ok(keyed(state, current, domain, &format!("{n}|{key}")))
+}
+
 pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
     if n <= 1 {
         0

@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use super::super::runtime::pending::PendingQueue;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_4";
@@ -495,7 +496,6 @@ pub(in crate::rlv2) fn resolve_exchange(
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
         let scene = format!("scene_ro4_sacrifice1_{}", tier);
         let seq = next_event_index(state)?;
-        let id = id.to_owned();
         state.remove_value_with_delta(&["rlv2","current","inventory","relic",instance])?;
         current["inventory"]["relic"]
             .as_object_mut()
@@ -506,7 +506,6 @@ pub(in crate::rlv2) fn resolve_exchange(
             state, pkg, &detail, &mut current, &mut player, false, now,
         )?;
         super::super::rogue_4_relics::project_layers(pkg, &detail, &mut current, &player);
-        super::super::settle::mark_traded_relic(state, pkg, &current, &id)?;
         current["player"] = player;
         refresh_fragment_weights(pkg, &mut current)?;
         update_troop_weights(state, pkg, &mut current)?;
@@ -520,7 +519,9 @@ pub(in crate::rlv2) fn resolve_exchange(
         context["origin"].clone()
     };
     crate::ext::ext_remove(state, EXCHANGE)?;
-    current["player"]["pending"][0] = next;
+    let mut pending = PendingQueue::take(&mut current["player"]);
+    pending.replace_at(0, next);
+    pending.install(&mut current["player"]);
     write_current(state, current)?;
     Ok(Vec::new())
 }
@@ -593,7 +594,6 @@ fn alchemy_items(
     current: &Value,
     slots: [&Value; 2],
     rng: &mut SeededRng,
-    stable_seed: u64,
 ) -> RuleResult<(Vec<Value>, bool, bool)> {
     let table = table(pkg).or_bad_request("缺少思绪数据")?;
     let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
@@ -657,11 +657,7 @@ fn alchemy_items(
         "原包解读三类概率无效；未扣除思绪",
     )?;
     use super::super::rogue_4_weights;
-    let has_relic_policy = pkg.allows_custom_rlv2_rules() || current["game"]["mode"] == "CHALLENGE";
-    if relic == total && !has_relic_policy {
-        return Err(RuleError::bad_request("当前原包没有本档解读的收藏品池；未扣除思绪"));
-    }
-    let relic_plan = if relic > 0.0 && has_relic_policy {
+    let relic_plan = if relic > 0.0 {
         let (pool, rarity) = alchemy_tier(pkg, &recipe)?;
         let wants_two = recipe.list("FragmentTypeList")
             .is_some_and(|kinds| kinds.i64(0) == Some(WISH) && kinds.i64(1) == Some(WISH));
@@ -681,11 +677,6 @@ fn alchemy_items(
     } else {
         None
     };
-    // The original package can still settle the known outcomes of a mixed
-    // recipe. An unavailable result is pinned to this run, event and unordered
-    // pair of fragment instances, so retrying cannot reroll an unknown result.
-    let mut stable_rng = SeededRng::new(stable_seed);
-    let rng = if relic > 0.0 && !has_relic_policy { &mut stable_rng } else { rng };
     let stabilized = super::super::rogue_4_upgrade::unlocked(current, "ALCHEMY", "node_update_13");
     let era_fail = super::super::rogue_4_era::philosophy(current).map_or(0, |phase| [5, 10, 15][phase]);
     let failure = if stabilized { 2 } else { 5 } + era_fail;
@@ -744,10 +735,9 @@ fn alchemy_inner(
         crate::ext::ext_remove(state, &["rlv2", "run", "sarkaz", "philosophyBlocked"])?;
         let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
         let mut player = current["player"].clone();
-        let event = player["pending"]
-            .as_array_mut()
-            .expect("validated pending")
-            .remove(0);
+        let mut pending = PendingQueue::take(&mut player);
+        let event = pending.remove_at(0);
+        pending.install(&mut player);
         let event_index = event["index"].str_or_empty();
         let advance = advance_after_node_leave(
             state,
@@ -760,10 +750,9 @@ fn alchemy_inner(
             event_index,
         )?;
         player["state"] = json!(advance.next_state);
-        player["pending"]
-            .as_array_mut()
-            .expect("validated pending")
-            .extend(advance.events);
+        let mut pending = PendingQueue::take(&mut player);
+        pending.extend(advance.events);
+        pending.install(&mut player);
         current["player"] = player;
         write_current(state, current)?;
         return Ok(advance.pushes);
@@ -779,20 +768,13 @@ fn alchemy_inner(
     RuleError::reject_if(first == second, "请选择两缕不同的思绪实例")?;
     let slots = [active(&current, first)?, active(&current, second)?];
     let event = next_event_index(state)?;
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("alchemy|{event}|{first}|{second}"),
-    ));
     let mut pair = [first.as_str(), second.as_str()];
     pair.sort_unstable();
     let source_event = current["player"]["pending"][0]["index"].str_or_empty();
-    let stable_seed = seed(
-        current["game"]["start"].i64_or_zero(),
-        THEME,
-        &format!("alchemy-partial|{source_event}|{}|{}", pair[0], pair[1]),
-    );
-    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng, stable_seed)?;
+    let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+        state, &current, "alchemy", &format!("{source_event}|{event}|{}|{}", pair[0], pair[1]),
+    ));
+    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng)?;
     consume(&mut current, [first.as_str(), second.as_str()]);
     let extra = pkg.rogue_detail(THEME)
         .and_then(|detail| super::super::economy::NativeResource::Gold.id(&detail))
@@ -805,15 +787,11 @@ fn alchemy_inner(
     add_property_i64(&mut current["player"], "gold", extra);
     run_counter_add(state, &["sarkaz", "alchemy"], 1);
     run_counter_add(state, &["sarkaz", "goldGained"], extra);
-    let pending = current["player"]["pending"]
-        .as_array_mut()
-        .expect("validated pending");
-    pending.insert(
-        0,
-        pending_event("ALCHEMY_REWARD", event, json!({
-            "alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}
-        })),
-    );
+    let mut pending = PendingQueue::take(&mut current["player"]);
+    pending.prepend(pending_event("ALCHEMY_REWARD", event, json!({
+        "alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}
+    })));
+    pending.publish(&mut current["player"]);
     write_current(state, current)?;
     if extra > 0 {
         super::super::rogue_4_challenge::update(state, pkg)?;
@@ -836,16 +814,15 @@ pub fn alchemy_reward(
         }).cloned().or_bad_request("解读奖励序号无效")?;
     let detail = pkg.rogue_detail(THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let mut player = current["player"].take();
-    let pending = player["pending"].as_array_mut().expect("validated pending");
-    pending.remove(0);
+    let mut pending = PendingQueue::take(&mut player);
+    pending.remove_at(0);
+    pending.install(&mut player);
     let pushes = RunRewards::new(pkg, THEME, &detail, now).item(state, &mut player, &mut current, &item)?;
-    if let Some(next) = player["pending"]
-        .as_array_mut()
-        .and_then(|pending| pending.first_mut())
-        .filter(|next| next["type"] == "ALCHEMY")
-    {
+    let mut pending = PendingQueue::take(&mut player);
+    if let Some(next) = pending.get_mut(0).filter(|next| next["type"] == "ALCHEMY") {
         next["content"]["alchemy"]["canAlchemy"] = json!(can_alchemy(&current));
     }
+    pending.install(&mut player);
     current["player"] = player;
     write_current(state, current)?;
     Ok(pushes)
@@ -876,9 +853,6 @@ pub(in crate::rlv2) fn finish_narrator(
 ) -> RuleResult {
     let path = ["rlv2", "run", "mappedCharacter"];
     let character = crate::ext::ext_get(state, &path).or_bad_request("没有待加入的讲述者")?;
-    current["player"]["pending"]
-        .as_array_mut().filter(|pending| !pending.is_empty()).or_bad_request("没有待确认的讲述者")?
-        .remove(0);
     current["troop"]["chars"]["1"] = character;
     update_troop_weights(state, pkg, &mut current)?;
     write_current(state, current)?;
@@ -1027,9 +1001,9 @@ pub(in crate::rlv2) fn battle_exp(stage: &str) -> i64 {
 }
 
 pub(in crate::rlv2) fn battle_rewards(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-    now: i64,
     battle_id: &str,
     node_type: i64,
     outcome: &super::super::battle::BattleOutcome,
@@ -1043,7 +1017,7 @@ pub(in crate::rlv2) fn battle_rewards(
             "index": rewards.len(), "done": 0, "items":[{"id":id,"count":count,"sub":0}]
         }))
     };
-    let mut rng = SeededRng::new(seed(now, THEME, battle_id));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("sarkaz-reward|{battle_id}")));
     let elite = node_type & 6 != 0;
     let duel = node_type == 262_144;
     if duel && !draw {
@@ -1081,7 +1055,7 @@ pub(in crate::rlv2) fn battle_rewards(
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
     if !draw {
-        rewards = super::super::rogue_4_relics::battle_drops(pkg, current, battle_id, node_type, outcome, perfect, rewards, now)?;
+        rewards = super::super::rogue_4_relics::battle_drops(state, pkg, current, battle_id, node_type, outcome, perfect, rewards)?;
         for _ in 0..extra_fragments {
             let Some(id) = super::super::rogue_4_weights::battle_fragment(pkg, current, &mut rng) else { break; };
             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));

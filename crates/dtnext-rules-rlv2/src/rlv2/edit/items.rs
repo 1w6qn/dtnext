@@ -33,7 +33,7 @@ pub(super) fn catalog(pkg: &Package, theme: &str) -> Value {
     result
 }
 
-fn add_relic(pkg: &Package, current: &mut Value, theme: &str, id: &str, now: i64) -> RuleResult {
+fn add_relic(state: &mut PlayerState, pkg: &Package, current: &mut Value, theme: &str, id: &str, now: i64) -> RuleResult {
     let id = content::effective_relic_id(pkg, current, id);
     let full = if theme == "rogue_6" {
         use rogue_6_relics::{base_id, instances, EXHAUSTED_POOL_RELIC};
@@ -45,7 +45,7 @@ fn add_relic(pkg: &Package, current: &mut Value, theme: &str, id: &str, now: i64
         content::has_relic_family(pkg, current, id)
     };
     RuleError::reject_if(full, "本局已经持有该藏品或同系列藏品")?;
-    inventory::add_inventory_relic(current, id, now);
+    inventory::add_inventory_relic(state, current, id, now)?;
     if theme == "rogue_6" {
         rogue_6_relics::triggers::init_layer(pkg, current, id);
     } else if matches!(theme, "rogue_4" | "rogue_5") {
@@ -94,7 +94,7 @@ fn add_ticket(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut Va
                 .any(|event| event.pointer("/content/initRecruit/tickets/0").is_some()),
         "请先在游戏中选择初始招募组合",
     )?;
-    let slot = recruit::add_recruit_ticket_entry(current, id, now, recruit::TicketSource::Battle)?;
+    let slot = recruit::add_recruit_ticket_entry(state, current, id, now, recruit::TicketSource::Battle)?;
     if current["player"]["state"] == "WAIT_MOVE" {
         current["player"]["state"] = json!("PENDING");
     }
@@ -154,15 +154,15 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
             .or_bad_request("数量应为正整数且不超过 2147483647")
     };
     match (key, op) {
-        ("relic", "add") => add_relic(pkg, &mut current, &theme, id, now)?,
+        ("relic", "add") => add_relic(state, pkg, &mut current, &theme, id, now)?,
         ("recruit", "add") => add_ticket(state, pkg, now, &mut current, id)?,
         ("recruit", "remove") => {
             RuleError::reject_if(!matches!(held[slot]["state"].as_i64(), Some(0 | 1)), "该招募券已处理")?;
-            return RuleError::reject_if(!recruit::close_recruit_ticket(state, slot)?, "当前不能放弃该招募券");
+            return RuleError::reject_if(!recruit::close_recruit_ticket(state, pkg, slot)?, "当前不能放弃该招募券");
         }
         ("trap", "add") => inventory::add_active_tool(&mut current, id, now),
         ("trap", "remove") => current["inventory"]["trap"] = Value::Null,
-        ("exploreTool", "add") => inventory::add_explore_tool(&mut current, id, quantity()?, now),
+        ("exploreTool", "add") => inventory::add_explore_tool(state, &mut current, id, quantity()?, now)?,
         ("exploreTool", "set") => current["inventory"][key][slot]["count"] = json!(quantity()?),
         ("consumable", "add" | "set") => current["inventory"][key][id] = json!(quantity()?),
         ("relic" | "exploreTool" | "consumable", "remove") => {

@@ -17,7 +17,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn moved_loadout(&self, p: &mut MovePhase<'_, '_>, loadout: &mut Loadout) -> RuleResult {
             let zone_key = p.fight.zone.to_string();
-            loadout.boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, p.current, p.fight.stage, p.fight.id)?;
+            loadout.boxes = chaos::battle_boxes(p.state, &crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, p.current, p.fight.stage, p.fight.id)?;
             if p.current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
                 monthly::visit_node(p.state, p.pkg, p.kind);
             }
@@ -48,7 +48,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn queued_after_defaults(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
             let current = p.state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
-            let boxes = chaos::battle_boxes(&crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, &current, p.fight.stage, p.fight.id)?;
+            let boxes = chaos::battle_boxes(p.state, &crate::rlv2::catalog::loaded(p.pkg)?.chests, p.detail, &current, p.fight.stage, p.fight.id)?;
             let node = p.map["zones"][p.fight.zone.to_string()]["nodes"].get(p.fight.node);
             let relic = FailureProtection::at(p.pkg, p.detail, &current, "rogue_3", p.fight.stage, node, true).is_some();
             if let Some(id) = modes::investigation(&current) {
@@ -78,7 +78,8 @@ pub(in crate::rlv2) mod battle_start {
         let mut chars = Vec::new();
         if let Some(node) = chaos::battle_node(state, map, &fight.zone.to_string(), fight.node) {
             runes.extend(totem::battle_runes(pkg, current, &node));
-            chars = totem::battle_temp_chars(pkg, current, &node, fight.now);
+            let roll = crate::rlv2::random::keyed(state, current, "battle", &format!("totem-char|{}", fight.id));
+            chars = totem::battle_temp_chars(pkg, current, &node, roll);
         }
         (runes, chars)
     }
@@ -138,7 +139,7 @@ pub(in crate::rlv2) mod battle_finish {
                         let detail = p.pkg.rogue_detail(b.theme).or_internal("缺少萨米主题内容")?;
                         let mut groups = Vec::new();
                         let battle_id = b.snapshot["battleId"].str_or_empty();
-                        modes::level_rewards(&detail, &current, battle_id, b.now, levels, &mut groups);
+                        modes::level_rewards(p.state, &detail, &current, battle_id, levels, &mut groups);
                         let rewards = RunRewards::new(p.pkg, b.theme, &detail, b.now);
                         for group in groups {
                             p.pushes.extend(rewards.item(p.state, p.player, &mut current, &group["items"][0])?);
@@ -221,7 +222,7 @@ pub(in crate::rlv2) mod battle_finish {
             }
             let battle_id = b.snapshot["battleId"].str_or_empty();
             let levels = p.player["property"]["level"].as_i64().unwrap_or(p.before_level) - p.before_level;
-            modes::level_rewards(p.detail, &p.current, battle_id, b.now, levels, &mut rewards);
+            modes::level_rewards(p.state, p.detail, &p.current, battle_id, levels, &mut rewards);
             for items in chaos::battle_rewards(
                 p.state, p.pkg, p.detail, &p.current, b.kind, b.zone, battle_id, b.now,
             )? {
@@ -244,13 +245,14 @@ pub(in crate::rlv2) mod battle_finish {
                     );
                     item["count"] = json!(count);
                 }
-                for item in totem::node_effect_rewards(p.pkg, &node, b.now) {
+                let roll = crate::rlv2::random::keyed(p.state, &p.current, "battle", &format!("totem-node|{battle_id}"));
+                for item in totem::node_effect_rewards(p.pkg, &node, roll) {
                     rewards.push(json!({"index":rewards.len(),"done":0,"items":[item]}));
                 }
             }
             let investigation = modes::investigation(&p.current);
             if investigation.is_some() && b.kind & 4 != 0 {
-                modes::boss_tools(p.pkg, p.detail, &p.current, battle_id, b.now, &mut rewards);
+                modes::boss_tools(p.state, p.pkg, p.detail, &p.current, battle_id, &mut rewards);
             }
             let ordinary_rewards = matches!(investigation, None | Some(2));
             if matches!(investigation, None | Some(3)) && b.outcome.totem_box_gold() > 0 {

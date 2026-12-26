@@ -174,11 +174,14 @@ impl Movement<'_> {
                 continue;
             };
             let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 32);
-            for _ in 0..count {
-                if kind(self.pkg, reward).is_some() {
+            if reward.starts_with("pool_scrap_") {
+                self.pushes.extend(reward_pools::grant_scrap(
+                    self.state, self.pkg, self.current, self.now, reward, count,
+                    &format!("vehicle-break|{inst}|{reward}"),
+                )?);
+            } else if kind(self.pkg, reward).is_some() {
+                for _ in 0..count {
                     self.grant_scrap(reward)?;
-                } else if reward.starts_with("pool_scrap_") {
-                    return Err(reward_pools::missing(reward));
                 }
             }
         }

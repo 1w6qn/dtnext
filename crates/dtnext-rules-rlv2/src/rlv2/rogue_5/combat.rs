@@ -277,14 +277,14 @@ pub(in crate::rlv2) fn record_hp_cost(pkg: &Package, current: &mut Value, paid: 
 }
 
 pub(in crate::rlv2) fn advance_winning_layers(
-    pkg: &Package, current: &mut Value, battle_id: &str, now: i64,
+    pkg: &Package, current: &mut Value, battle_seed: u64,
 ) -> bool {
     super::super::battle::layers::advance(pkg, current, THEME, "layer_after_battle_data", |slot, buff| {
         if buff.num("is_success") != Some(1.0) || buff.label_value("suffix").is_some() {
             return None;
         }
         let probability = buff.num("prob").unwrap_or(1.0);
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-victory-layer|{battle_id}|{slot}")));
+        let mut rng = SeededRng::new(seed(battle_seed as i64, THEME, slot));
         ((0.0..=1.0).contains(&probability) && rng_chance(&mut rng, probability))
             .then(|| buff.num("scale").unwrap_or(1.0) as i64)
     })
@@ -860,12 +860,12 @@ pub(in crate::rlv2) fn duel_rewards(
     let current = &p.current;
     let snapshot = p.battle.snapshot;
     let group = p.battle.outcome.duel.group;
-    let now = p.battle.now;
     let stage = snapshot["stage"].str_or_empty();
     let battle_id = snapshot["battleId"].str_or_empty();
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
-    let key = format!("duel|{battle_id}");
-    let roll = seed(now, THEME, &key);
+    let roll = |state: &mut PlayerState, source: &str| {
+        random::keyed(state, current, "battle", &format!("duel|{battle_id}|{source}"))
+    };
     let tickets = recruit::profession_tickets(detail, THEME);
     let mut rewards = Vec::new();
     let mut reward = |items: Vec<Value>| {
@@ -876,7 +876,7 @@ pub(in crate::rlv2) fn duel_rewards(
     let (coins, extra_tickets) = match (won, group, doubles) {
         (true, 1, _) => (2, 0),
         (true, 2, _) => (1, 0),
-        (true, 3, _) => (0, 1 + rng_below(&mut SeededRng::new(roll), 2)),
+        (true, 3, _) => (0, 1 + rng_below(&mut SeededRng::new(roll(state, "count")), 2)),
         (false, 1, _) => (1, 0),
         (false, 2, _) | (false, 3, false) => (2, 0),
         (false, 3, true) => (1, 1),
@@ -887,7 +887,7 @@ pub(in crate::rlv2) fn duel_rewards(
     for slot in 0..coins {
         reward(
             super::super::rogue_5_copper::stock_coin_options(
-                detail, now, &format!("{key}|coin|{slot}"), false, coin_choices,
+                detail, roll(state, &format!("coin|{slot}")), false, coin_choices,
             )
             .into_iter()
             .enumerate()
@@ -895,16 +895,17 @@ pub(in crate::rlv2) fn duel_rewards(
             .collect(),
         );
     }
-    for id in pick_n(roll ^ 1, &tickets, extra_tickets) {
+    for id in pick_n(roll(state, "extra-ticket"), &tickets, extra_tickets) {
         let id = super::super::battle_reward::recruit_ticket_variant(pkg, current, THEME, &id, "battle");
         reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
     }
     if won && matches!(group, 2 | 3) {
-        if let Some(id) = rogue_5_mechanics::pick_relics(state, detail, current, false, roll ^ 2, 1)?.first() {
+        let relic_seed = roll(state, "relic");
+        if let Some(id) = rogue_5_mechanics::pick_relics(state, detail, current, false, relic_seed, 1)?.first() {
             reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
         }
     }
-    let choices: Vec<_> = pick_n(roll ^ 3, &tickets, 2)
+    let choices: Vec<_> = pick_n(roll(state, "tickets"), &tickets, 2)
         .into_iter()
         .enumerate()
         .map(|(sub, id)| json!({"id": id, "count": 1, "sub": sub}))

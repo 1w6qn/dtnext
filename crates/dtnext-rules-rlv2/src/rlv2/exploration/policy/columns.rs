@@ -18,8 +18,6 @@ pub(in crate::rlv2) mod rogue_1 {
     };
 
     fn first_mission(f: &mut FirstFloor<'_, '_>) -> RuleResult {
-        crate::ext::ext_set_i64(f.state, &["rlv2", "run", "exploring"], 1)?;
-        crate::ext::ext_set_i64(f.state, &["rlv2", "run", "items"], 0)?;
         rogue_1_opening::refresh_mission(f.state, f.pkg, f.player);
         Ok(())
     }
@@ -112,7 +110,7 @@ pub(in crate::rlv2) mod rogue_1 {
         Ok(())
     }
     fn after_stock(v: &mut NodeVisit<'_, '_, '_>, shop: &mut Value) -> RuleResult {
-        trader::open_rogue_1_bank(v.state, v.pkg, v.current, v.detail, shop, v.now, v.index)?;
+        trader::open_rogue_1_bank(v.state, v.pkg, v.current, v.detail, shop, v.index)?;
         rogue_1_battle::enter_shop(v.state, v.pkg, v.current, v.detail, shop, v.now, v.index)
     }
 
@@ -209,7 +207,7 @@ pub(in crate::rlv2) mod rogue_2 {
             "content": dice_event_content(
                 pkg,
                 theme,
-                now,
+                state,
                 seq,
                 current,
                 detail,
@@ -220,7 +218,6 @@ pub(in crate::rlv2) mod rogue_2 {
                 pool,
             )?,
         }));
-        set_event_seq(state, seq + 1)?;
         Ok(FloorContinuation { events, pushes: floor_pushes })
     }
 
@@ -347,16 +344,17 @@ pub(in crate::rlv2) mod rogue_3 {
         }
         let before = f.current["module"]["chaos"]["value"].i64_or_zero();
         let zone = f.entry.next_zone;
-        rogue_3_chaos::enter_zone(f.current, f.pkg, zone)?;
+        crate::rlv2::runtime::with_player(f.current, f.player, |current| -> RuleResult {
+            rogue_3_chaos::enter_zone(current, f.pkg, zone)?;
+            rogue_3_progress::enter_zone(f.state, f.pkg, current, zone);
+            rogue_3_chaos::record_changes(f.state, f.pkg, current, f.now)?;
+            rogue_3_story::prepare_expedition_return(f.state, f.pkg, current, zone, f.now)
+        })?;
         rogue_3_chaos::growth_reward(f.state, f.pkg, f.current, f.player, before);
-        rogue_3_progress::enter_zone(f.state, f.pkg, f.current, zone);
-        rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
-        rogue_3_story::prepare_expedition_return(f.state, f.pkg, f.current, zone, f.now)?;
         f.state.save_part("module", &f.current["module"])?;
         run_counter_add(f.state, &["passedZones"], 1);
         let seq = next_event_index(f.state)?;
         let event = predict_event(seq);
-        set_event_seq(f.state, seq + 1)?;
         Ok(FloorContinuation { events: vec![event], pushes: Vec::new() })
     }
 

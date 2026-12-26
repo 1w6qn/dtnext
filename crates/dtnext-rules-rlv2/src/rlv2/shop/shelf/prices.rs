@@ -40,8 +40,11 @@ impl Shelf<'_, '_> {
         } else {
             item_id.to_owned()
         };
-        let base = if merchant.rarity_price
-            && (item_id.contains("_relic_") || item_id.contains("_totem_"))
+        let base = if merchant.grid_merchant && item_id == rogue_6_effects::SANDBOX_BETA {
+            cost
+        } else if merchant.rarity_price
+            && (item_id.contains("_relic_") || item_id.contains("_totem_")
+                || (merchant.grid_merchant && item_id.starts_with("rogue_6_scrap_")))
         {
             let rarity = detail
                 .dict_record("Items", &item_id)

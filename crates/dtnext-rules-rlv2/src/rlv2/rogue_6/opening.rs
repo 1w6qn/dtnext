@@ -1,6 +1,7 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::RunRewards;
+use crate::rlv2::{random::run_seed, runtime::pending::PendingQueue};
 use super::super::*;
 
 const THEME: &str = "rogue_6";
@@ -9,12 +10,10 @@ const OUTER_RECORD: &[&str] = &["rlv2", "outer", THEME, "record"];
 const LAST_SUPPORT: &[&str] = &["rlv2", "progress", THEME, "lastNormalSupport"];
 const STANDARD_GROUP: &[&str] = &["rlv2", "progress", THEME, "standardRecruitGroupUsed"];
 const PLAYED_NORMAL: &[&str] = &["rlv2", "progress", THEME, "playedNormal"];
-const RUN_SEED: &[&str] = &["rlv2", "run", "seed"];
 const RECRUIT_GROUP: &[&str] = &["rlv2", "run", "initialRecruitGroup"];
 const OPENING_LEGACY: &[&str] = &["rlv2", "run", "openingLegacy"];
 const PRACTITIONER: &[&str] = &["rlv2", "run", "practitioner"];
 const FAILURE_RECORDING: &str = "rogue_6_relic_fight_29";
-const FAILURE_RECORDING_REVISION: &[&str] = &["rlv2", "failureRecordingRevision"];
 
 fn failure_support(pkg: &Package, grade: i64) -> bool {
     super::super::difficulty_effects::at(pkg, THEME, "NORMAL", 0).enabled("failure.support")
@@ -36,20 +35,6 @@ fn can_recover_failure_support(pkg: &Package, record: &Value) -> bool {
         .is_some_and(|(_, run)| {
             run["result"].as_i64() == Some(0)
                 && run["modeGrade"].as_i64().is_some_and(|grade| failure_support(pkg, grade))
-        })
-}
-
-pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
-    crate::ext::ext_get_str(state, RUN_SEED)
-        .and_then(|value| u64::from_str_radix(&value, 16).ok())
-        .unwrap_or_else(|| {
-            let now = current["game"]["start"].i64_or_zero();
-            let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
-            seed(
-                now,
-                THEME,
-                &format!("run|{uid}|{}", current["game"]["modeGrade"]),
-            )
         })
 }
 
@@ -244,9 +229,7 @@ pub(in crate::rlv2) fn prepare(
         legacy = record["legacy"].array_items()
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect();
-        if crate::ext::ext_get_i64(state, FAILURE_RECORDING_REVISION) == Some(1)
-            && can_recover_failure_support(pkg, &record)
-        {
+        if can_recover_failure_support(pkg, &record) {
             legacy.push(rogue_6_progress::FAILURE_SUPPORT.to_owned());
         }
         if !legacy.is_empty() {
@@ -280,7 +263,6 @@ pub(in crate::rlv2) fn prepare(
     events.bands(bands);
     events.gifts(init_gift_items(pkg, THEME, &legacy));
     let run_seed = run_seed(state, &json!({"game":game}));
-    crate::ext::ext_set(state, RUN_SEED, json!(format!("{run_seed:016x}")))?;
     if support {
         let mut choices = startbuff_choices(pkg, THEME, detail, run_seed as i64, pool_config)?;
         let extra = scrap::apply_legacy_choices(pkg, &legacy, &mut choices, detail);
@@ -329,7 +311,8 @@ pub(in crate::rlv2) fn choose_support(
     _pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<SelectChoiceOutcome> {
     let mut player = current["player"].clone();
-    let event = player["pending"].get_mut(0).ok_or_else(out_of_order)?;
+    let mut pending = PendingQueue::take(&mut player);
+    let event = pending.get_mut(0).ok_or_else(out_of_order)?;
     let field = match event["type"].as_str() {
         Some("GAME_INIT_SUPPORT") => "initSupport",
         Some("GAME_INIT_SUPPORT_MULTI") => "initSupportMulti",
@@ -350,11 +333,9 @@ pub(in crate::rlv2) fn choose_support(
             .remove(choice);
         scene["chance"] = json!(remaining - 1);
     } else {
-        player["pending"]
-            .as_array_mut()
-            .expect("validated support pending")
-            .remove(0);
+        pending.remove_at(0);
     }
+    pending.install(&mut player);
 
     let mut pushes = Vec::new();
     match choice {
@@ -380,8 +361,18 @@ pub(in crate::rlv2) fn choose_support(
             Some((id.to_owned(), amount))
         }
         "choice_ro6_startbuff_1" | "choice_ro6_startbuff_4" | "choice_ro6_startbuff_5" | "choice_ro6_startbuff_6" => {
-            // The original description specifies a rarity/category, not pool membership.
-            return Err(super::reward_pools::missing(choice));
+            let mut rng = super::reward_pools::rng(state, &current, choice);
+            let id = if choice == "choice_ro6_startbuff_5" {
+                super::reward_pools::draw_scrap(pkg, detail, "pool_scrap_3", &mut rng)?
+            } else {
+                let tier = match choice {
+                    "choice_ro6_startbuff_1" => Some(2),
+                    "choice_ro6_startbuff_6" => Some(3),
+                    _ => None,
+                };
+                super::reward_pools::draw_relic(state, detail, &current, tier, &mut rng)?
+            };
+            Some((id, 1))
         }
         _ => detail.dict_record("Choices", choice).and_then(|row| {
             let id = row.table("DisplayData")?.str("ItemId")?;
@@ -421,7 +412,7 @@ pub(in crate::rlv2) fn choose_band(
         return Ok(Vec::new());
     };
     pending.install(&mut player);
-    add_inventory_relic(&mut current, &id, now);
+    add_inventory_relic(state, &mut current, &id, now)?;
     training_effects::apply_band(state, pkg, THEME, &id, &mut current["troop"])?;
     let effects = View::new(THEME).with_package(pkg).with_band(&id).selected(Phase::Opening);
     let mut pushes = scrap::apply_band(state, pkg, &mut current, &id, &effects, now)?;
@@ -461,8 +452,8 @@ pub(in crate::rlv2) fn finish_event(
     if player["state"].as_str() != Some("INIT") {
         return Err(out_of_order());
     }
-    let pending = player["pending"].as_array().ok_or_else(out_of_order)?;
-    let head = pending.first().ok_or_else(out_of_order)?;
+    let mut pending = PendingQueue::take(&mut player);
+    let head = pending.front().ok_or_else(out_of_order)?;
     let kind = head["type"].str_or_empty();
     let pushes = match kind {
         "GAME_INIT_TEAM" => {
@@ -470,10 +461,8 @@ pub(in crate::rlv2) fn finish_event(
                 crate::ext::ext_get(state, PRACTITIONER).ok_or_else(out_of_order)?;
             current["troop"]["chars"]["1"] = character;
             crate::ext::ext_remove(state, PRACTITIONER)?;
-            player["pending"]
-                .as_array_mut()
-                .expect("validated opening pending")
-                .remove(0);
+            pending.remove_at(0);
+            pending.install(&mut player);
             save(state, &mut current, player, false)?;
             Vec::new()
         }
@@ -493,10 +482,8 @@ pub(in crate::rlv2) fn finish_event(
                     .ok_or_else(out_of_order)?
             };
             let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-            player["pending"]
-                .as_array_mut()
-                .expect("validated opening pending")
-                .remove(0);
+            pending.remove_at(0);
+            pending.install(&mut player);
             let mut pushes = Vec::new();
             for item in &items {
                 let failure_recording = mode_relic
@@ -525,7 +512,7 @@ pub(in crate::rlv2) fn finish_event(
             save(state, &mut current, player, false)?;
             pushes
         }
-        "GAME_INIT_RECRUIT" | "RECRUIT" if crate::rlv2::recruit::initial_tickets_processed(pending, &current) => {
+        "GAME_INIT_RECRUIT" | "RECRUIT" if crate::rlv2::recruit::initial_tickets_processed(pending.as_slice(), &current) => {
             enter_first_floor(state, pkg, &mut current, player, now)?
         }
         _ => return Err(out_of_order()),
@@ -542,8 +529,8 @@ fn enter_first_floor(
 ) -> RuleResult<Vec<Value>> {
     if let Some(cursor) = super::super::exploration::saved_floor_cursor(current, &player, 1000, true)? {
         player["cursor"] = cursor;
-        player["pending"] = json!([]);
-        player["state"] = json!("WAIT_MOVE");
+        PendingQueue::default().resume(&mut player);
+        crate::rlv2::statistics::begin_exploration(state)?;
         state.save_part("player", player)?;
         return Ok(Vec::new());
     }
@@ -556,8 +543,7 @@ fn enter_first_floor(
         state, pkg, current, 1, now, map_seed, extra_ap, false, false, &mut pushes,
     )?;
     let zone = cursor["zone"].as_i64().ok_or_else(out_of_order)?;
-    player["state"] = json!("WAIT_MOVE");
-    player["pending"] = json!([]);
+    PendingQueue::default().resume(&mut player);
     player["trace"] = json!([cursor]);
     player["cursor"] = cursor;
     training_effects::first_floor(state, pkg, current)?;
@@ -566,7 +552,7 @@ fn enter_first_floor(
     );
     rogue_6_bands::on_enter_floor(state, pkg, current, &mut player, zone, false, now)?;
     crate::ext::ext_remove(state, OPENING_LEGACY)?;
-    crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
+    crate::rlv2::statistics::begin_exploration(state)?;
 
     let start = &player["cursor"]["position"];
     let mut adjacent: Vec<_> = current["map"]["zones"][zone.to_string()]["nodes"].object_entries()

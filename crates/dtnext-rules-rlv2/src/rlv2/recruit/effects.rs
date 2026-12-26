@@ -228,16 +228,6 @@ pub(in crate::rlv2) mod rules {
 
     const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
-    const HOPE_REVISION: &[&str] = &["rlv2", "hopePricingRevision"];
-
-    pub(in crate::rlv2) fn hope_pricing_revision(state: &mut PlayerState) -> i64 {
-        crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0)
-    }
-
-    pub fn enable_hope_pricing(state: &mut PlayerState) -> RuleResult {
-        crate::ext::ext_set_i64(state, HOPE_REVISION, 3).map(|_| ())
-    }
-
     /// 职业与分支必须来自同一形态，不能把不同形态的两个条件拼在一起。
     pub(in crate::rlv2) struct HopeProfession<'a> {
         pub template_id: &'a str,

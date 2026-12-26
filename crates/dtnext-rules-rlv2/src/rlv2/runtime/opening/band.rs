@@ -46,7 +46,7 @@ impl BandPlan {
         let choice_key = key.to_owned();
         let id = id.to_owned();
         let count = item.field_i64("count").unwrap_or(1);
-        pending.events_mut().remove(position);
+        pending.remove_at(position);
         Ok(Some(Self {
             pending,
             choice_key,
@@ -112,7 +112,7 @@ mod hooks {
             }
         } else if id == rogue_2_combat::SURVIVOR_CONTRACT {
             let mut current = json!({"inventory": grant.inventory.take()});
-            add_inventory_relic(&mut current, id, now);
+            add_inventory_relic(state, &mut current, id, now)?;
             rogue_2_combat::update_battle_layers(pkg, &mut current, None);
             grant.inventory = current["inventory"].take();
             if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -271,7 +271,7 @@ mod hooks {
                     // FEATURE is not a counted collectible; its retained buff does
                     // use the relic-slot protocol for sky node completion.
                     if !has_relic(&current, id) {
-                        add_inventory_relic(&mut current, id, now);
+                        add_inventory_relic(state, &mut current, id, now)?;
                     }
                 }
                 _ => {}
@@ -335,123 +335,121 @@ pub(in crate::rlv2) fn choose_band(
     now: i64,
     select: &str,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
-        let theme = common::require_playable_theme(state, pkg)?;
-        let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
-        let rules = topic.profile().opening.band;
-        if let Some(choose) = rules.choose {
-            return choose(state, pkg, now, select);
-        }
-        let pool = active_pool_config(state, &theme)?;
-        let player = common::require_player(state)?;
-        let Some(BandPlan {
-            pending,
-            choice_key,
-            item,
-            count,
-        }) = BandPlan::select(&player, topic, select)?
-        else {
-            return Ok(Vec::new());
-        };
-        let id = pick_band_grant(pkg, &theme, &item, now, &choice_key, pool.as_ref());
-        let mut inventory = state
-            .run_part("inventory")
-            .unwrap_or_else(|| json!({"relic": {}, "recruit": {}}));
-        let mut relics = inventory.field_object("relic").cloned().unwrap_or_default();
-        let index = next_slot_index(relics.keys(), "r_", 0);
-        relics.insert(
-            index.clone(),
-            json!({"index": index, "id": id, "count": count, "ts": now}),
-        );
-        if let Some(obj) = inventory.as_object_mut() {
-            obj.insert("relic".into(), Value::Object(relics));
-        }
-        let mut troop = state
-            .run_part("troop")
-            .unwrap_or_else(|| json!({"chars": {}}));
-        if rules.training {
-            training_effects::apply_band(state, pkg, &theme, &id, &mut troop)?;
-        }
-        let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let module = state.run_part("module").unwrap_or_else(|| json!({}));
-        let mut grant = BandGrant {
-            player,
-            inventory,
-            module,
-            troop,
-            property,
-            deferred_count: 0,
-        };
-        let effects = View::new(&theme)
-            .with_package(pkg)
-            .with_band(&id)
-            .selected(Phase::Opening);
-        let detail = pkg.rogue_detail(&theme).or_internal("当前主题开局数据缺失")?;
-        let hp_id = crate::rlv2::economy::NativeResource::Hp.id(&detail);
-        let vision_id = (theme == "rogue_3").then(|| detail.table("GameConst")
-            .and_then(|row| row.nonempty_str("KeyItemId"))).flatten();
-        for effect in effects.opening() {
-            match effect {
-                OpeningEffect::SetDice { id } => {
-                    let mut dice = grant
-                        .module
-                        .field_object("dice")
-                        .cloned()
-                        .unwrap_or_default();
-                    dice.insert("id".into(), json!(id));
-                    dice.entry("count".to_owned()).or_insert_with(|| json!(1));
-                    if let Some(obj) = grant.module.as_object_mut() {
-                        obj.insert("dice".into(), Value::Object(dice));
-                    }
+    let theme = common::require_playable_theme(state, pkg)?;
+    let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
+    let rules = topic.profile().opening.band;
+    if let Some(choose) = rules.choose {
+        return choose(state, pkg, now, select);
+    }
+    let pool = active_pool_config(state, &theme)?;
+    let player = common::require_player(state)?;
+    let Some(BandPlan {
+        pending,
+        choice_key,
+        item,
+        count,
+    }) = BandPlan::select(&player, topic, select)?
+    else {
+        return Ok(Vec::new());
+    };
+    let id = pick_band_grant(pkg, &theme, &item, now, &choice_key, pool.as_ref());
+    let mut inventory = state
+        .run_part("inventory")
+        .unwrap_or_else(|| json!({"relic": {}, "recruit": {}}));
+    let mut relics = inventory.field_object("relic").cloned().unwrap_or_default();
+    let index = crate::rlv2::inventory::inventory_index(state, &inventory, "r_")?;
+    relics.insert(
+        index.clone(),
+        json!({"index": index, "id": id, "count": count, "ts": now}),
+    );
+    if let Some(obj) = inventory.as_object_mut() {
+        obj.insert("relic".into(), Value::Object(relics));
+    }
+    let mut troop = state
+        .run_part("troop")
+        .unwrap_or_else(|| json!({"chars": {}}));
+    if rules.training {
+        training_effects::apply_band(state, pkg, &theme, &id, &mut troop)?;
+    }
+    let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
+    let module = state.run_part("module").unwrap_or_else(|| json!({}));
+    let mut grant = BandGrant {
+        player,
+        inventory,
+        module,
+        troop,
+        property,
+        deferred_count: 0,
+    };
+    let effects = View::new(&theme)
+        .with_package(pkg)
+        .with_band(&id)
+        .selected(Phase::Opening);
+    let detail = pkg.rogue_detail(&theme).or_internal("当前主题开局数据缺失")?;
+    let hp_id = crate::rlv2::economy::NativeResource::Hp.id(&detail);
+    let vision_id = (theme == "rogue_3").then(|| detail.table("GameConst")
+        .and_then(|row| row.nonempty_str("KeyItemId"))).flatten();
+    for effect in effects.opening() {
+        match effect {
+            OpeningEffect::SetDice { id } => {
+                let mut dice = grant
+                    .module
+                    .field_object("dice")
+                    .cloned()
+                    .unwrap_or_default();
+                dice.insert("id".into(), json!(id));
+                dice.entry("count".to_owned()).or_insert_with(|| json!(1));
+                if let Some(obj) = grant.module.as_object_mut() {
+                    obj.insert("dice".into(), Value::Object(dice));
                 }
-                OpeningEffect::LevelLimitUp { delta } => {
-                    let cur = grant.property.field_i64("maxLevel").unwrap_or(10);
-                    if let Some(obj) = grant.property.as_object_mut() {
-                        obj.insert("maxLevel".into(), json!(cur + delta));
-                    }
-                }
-                OpeningEffect::ItemCover { id, count } if Some(id) == hp_id => match rules.hp_cover {
-                    HpCover::Ignore => {}
-                    HpCover::Current => grant.property["hp"]["current"] = json!(count),
-                    HpCover::CurrentAndMax => {
-                        grant.property["hp"] = json!({"current":count,"max":count})
-                    }
-                },
-                OpeningEffect::ImmediateReward { id, count } if rules.immediate_rewards => {
-                    if let Some(reward) = rules.reward {
-                        if reward(state, pkg, &mut grant, id, count, now)? {
-                            continue;
-                        }
-                    }
-                    if Some(id) == vision_id {
-                        let cap = match rules.max_vision {
-                            Some(max) => Some(max(pkg, &grant.inventory)),
-                            None => vision_max(pkg, &theme),
-                        };
-                        let value = vision_value(&grant.module).saturating_add(count);
-                        set_vision_value(&mut grant.module, value, cap);
-                    } else {
-                        apply_resource_gain(&mut grant.property, &detail, id, count);
-                    }
-                }
-                _ => {}
             }
+            OpeningEffect::LevelLimitUp { delta } => {
+                let cur = grant.property.field_i64("maxLevel").unwrap_or(10);
+                if let Some(obj) = grant.property.as_object_mut() {
+                    obj.insert("maxLevel".into(), json!(cur + delta));
+                }
+            }
+            OpeningEffect::ItemCover { id, count } if Some(id) == hp_id => match rules.hp_cover {
+                HpCover::Ignore => {}
+                HpCover::Current => grant.property["hp"]["current"] = json!(count),
+                HpCover::CurrentAndMax => {
+                    grant.property["hp"] = json!({"current":count,"max":count})
+                }
+            },
+            OpeningEffect::ImmediateReward { id, count } if rules.immediate_rewards => {
+                if let Some(reward) = rules.reward {
+                    if reward(state, pkg, &mut grant, id, count, now)? {
+                        continue;
+                    }
+                }
+                if Some(id) == vision_id {
+                    let cap = match rules.max_vision {
+                        Some(max) => Some(max(pkg, &grant.inventory)),
+                        None => vision_max(pkg, &theme),
+                    };
+                    let value = vision_value(&grant.module).saturating_add(count);
+                    set_vision_value(&mut grant.module, value, cap);
+                } else {
+                    apply_resource_gain(&mut grant.property, &detail, id, count);
+                }
+            }
+            _ => {}
         }
-        if let Some(after) = rules.after_buffs {
-            after(state, pkg, &mut grant, &id, now)?;
-        }
-        if let Some(obj) = grant.player.as_object_mut() {
-            obj.insert("property".into(), grant.property.take());
-            pending.install(&mut grant.player);
-        }
-        if let Some(publish) = rules.publish {
-            return publish(state, pkg, grant, &id, now);
-        }
-        recruit_effects::freeze_tactical_upgrades(state, pkg, &id)?;
-        state.save_part("player", grant.player)?;
-        state.save_part("inventory", grant.inventory)?;
-        state.save_part("module", grant.module)?;
-        state.save_part("troop", grant.troop)?;
-        Ok(Vec::new())
-    })
+    }
+    if let Some(after) = rules.after_buffs {
+        after(state, pkg, &mut grant, &id, now)?;
+    }
+    if let Some(obj) = grant.player.as_object_mut() {
+        obj.insert("property".into(), grant.property.take());
+        pending.install(&mut grant.player);
+    }
+    if let Some(publish) = rules.publish {
+        return publish(state, pkg, grant, &id, now);
+    }
+    recruit_effects::freeze_tactical_upgrades(state, pkg, &id)?;
+    state.save_part("player", grant.player)?;
+    state.save_part("inventory", grant.inventory)?;
+    state.save_part("module", grant.module)?;
+    state.save_part("troop", grant.troop)?;
+    Ok(Vec::new())
 }

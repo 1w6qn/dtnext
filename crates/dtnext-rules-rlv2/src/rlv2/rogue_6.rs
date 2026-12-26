@@ -1,6 +1,7 @@
 mod effects_active;
 pub(super) use effects_active::{bands, difficulty};
 pub(super) mod battle;
+mod battle_loot;
 pub(super) mod effects;
 pub(super) mod mechanics;
 pub(crate) mod opening;
@@ -54,7 +55,7 @@ pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{
         add_hp, clamp_hp_current, battle::experience, map, mercenary, portal,
-        rogue_6::{bands, battle, difficulty, mechanics, relic_archive, relics::{self, triggers}, reward_pools, scrap, story},
+        rogue_6::{bands, battle, battle_loot, difficulty, mechanics, relic_archive, relics::{self, triggers}, scrap, story},
     };
 
     pub(in crate::rlv2) struct Rogue6;
@@ -126,7 +127,7 @@ pub(in crate::rlv2) mod battle_finish {
                 let wandering = portal::is_wandering_resident(p.state, b.zone, b.node_index);
                 p.pushes.extend(portal::settle_resident_victory(p.state, p.pkg, b.zone, b.node_index)?);
                 if !wandering {
-                    p.pushes.extend(mechanics::clear_weather(p.state, p.pkg, b.zone, b.node_index, battle_receipt(b)?, b.now)?);
+                    p.pushes.extend(mechanics::clear_weather(p.state, p.pkg, b.zone, b.node_index, battle_receipt(b)?, p.player, b.now)?);
                 }
             }
             Ok(())
@@ -152,10 +153,8 @@ pub(in crate::rlv2) mod battle_finish {
             }
             Ok((after - before).max(0))
         }
-        fn prepare_award(&self, _b: &FinishInput<'_>, r: &mut Resolution) -> RuleResult {
-            // This is an explicit no-grant until the authored base award is known.
-            // None would instead activate the generic legacy EXP amount.
-            if r.victory { r.verdict.base_award = Some((0, 0)); }
+        fn prepare_award(&self, p: &mut BattlePhase<'_, '_, '_>, current: &Value, r: &mut Resolution) -> RuleResult {
+            if r.victory { r.verdict.base_award = Some(battle_loot::base_award(p.state, current, p.battle)?); }
             Ok(())
         }
         fn before_player_save(&self, p: &mut BattlePhase<'_, '_, '_>, r: &Resolution) -> RuleResult {
@@ -174,7 +173,7 @@ pub(in crate::rlv2) mod battle_finish {
         if let Some(mut current) = r.vehicle_run.take() {
             let b = p.battle;
             if matches!(b.kind, EV_BATTLE_SHOP | EV_SHOP) && map::shop_stages(&crate::rlv2::catalog::loaded(p.pkg)?.columns, b.theme).is_some_and(|stages| stages.contains(&b.stage)) {
-                battle::settle_shop_loot(p.player, b.outcome)?;
+                battle::settle_shop_loot(p.state, &current, p.player, b.outcome, b.snapshot["battleId"].str_or_empty())?;
                 battle::close_shop(p.state, &current, &b.zone.to_string(), b.node_index, r.victory)?;
             }
             if b.outcome.played_out() {
@@ -227,77 +226,29 @@ pub(in crate::rlv2) mod battle_finish {
         }
         fn won(&self, p: &mut RewardPhase<'_, '_, '_>) -> RuleResult<Vec<Value>> {
             let b = p.battle;
-            let state = &mut *p.state;
-            let base = p.result.verdict.base_award.map_or(0, |(_, gold)| gold);
-            let gold = triggers::battle_gold(state, p.pkg, &p.current, base);
-            let stage = b.stage;
-            let snapshot = b.snapshot;
-            let receipt = battle_receipt(b)?;
-            let stage_source = format!("base-stage:{stage}");
-            reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_exp", None)?;
-            reward_pools::defer(state, "battle", receipt, &stage_source, "stage_base_gold", None)?;
+            let mut rewards = Vec::new();
             if b.hunt && !b.hunt_boss {
-                let mut rewards = mechanics::hunt_reward(p.detail, b.now, stage);
-                if gold > 0 {
-                    rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
-                }
+                battle_loot::tickets(p, &mut rewards)?;
                 return Ok(rewards);
             }
-            let scrap_source = match (stage.starts_with("ro6_n_"), b.hunt, b.zone, b.kind) {
-                (true, false, _, 1) => Some("node_battle_normal_scrap"),
-                (true, false, _, 2) => Some("node_battle_elite_scrap"),
-                (_, false, 1002, 4) => Some("node_battle_boss_scrap"),
-                _ => None,
+            let base = p.result.verdict.base_award.map_or(0, |(_, gold)| gold);
+            let gold = triggers::battle_gold(p.state, p.pkg, &p.current, base);
+            if gold > 0 {
+                rewards.push(json!({"index":0,"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
             }
-            .filter(|_| !stage.contains("_dlc"));
-            reward_pools::defer(
-                state, "battle", receipt, "base-scrap",
-                scrap_source.unwrap_or("battle_scrap_unclassified"), None,
-            )?;
-            let mut rewards = Vec::new();
-            let battle_id = snapshot["battleId"].str_or_empty();
-            bands::ordinary_battle_rewards(
-                p.detail,
-                stage,
-                gold,
-                b.now,
-                battle_id,
-                &mut rewards,
-            );
+            battle_loot::tickets(p, &mut rewards)?;
+            let snapshot = b.snapshot;
             let hunt_mark = relics::HUNT_MARK;
             if snapshot["huntMark"].as_bool() == Some(true) && !crate::rlv2::has_relic(&p.current, hunt_mark) {
                 rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
             }
-            triggers::battle_drops(
-                state,
-                p.pkg,
-                p.detail,
-                &p.current,
-                snapshot,
-                stage,
-                b.kind,
-                b.zone,
-                b.now,
-                receipt,
-                &mut rewards,
-            )?;
-            bands::note_geology_reward_modifier(state, p.pkg, &p.current, receipt)?;
-
             if !b.hunt {
                 story::extra_battle_reward(
-                    state,
-                    p.detail,
-                    stage,
-                    p.result.verdict.island,
-                    b.now,
-                    battle_id,
-                    &mut rewards,
+                    p.state, p.detail, b.stage, p.result.verdict.island,
+                    snapshot["battleId"].str_or_empty(), &mut rewards,
                 );
             }
-            if snapshot["fertileHope"].as_bool() == Some(true) {
-                // The weather describes a random scrap, not a uniform pool or an exact count.
-                reward_pools::defer(state, "battle", receipt, "fertile-hope", "fertile_hope_scrap", None)?;
-            }
+            battle_loot::append(p, &mut rewards)?;
             Ok(rewards)
         }
     }

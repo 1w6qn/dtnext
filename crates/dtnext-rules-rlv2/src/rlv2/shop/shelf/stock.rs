@@ -12,7 +12,6 @@ impl<'p> Shelf<'_, 'p> {
             current,
             merchant,
             detail,
-            event_index,
             theme,
             node,
             zone,
@@ -31,16 +30,10 @@ impl<'p> Shelf<'_, 'p> {
             Default::default()
         };
         // 低点只局部换货，先排除旧货架（含售罄商品），避免抽到原物或货位互换。
-        let previous =
-            if merchant.dice_refresh && matches!(round, ShopRound::Dice(DiceShelf::Partial(_))) {
-                let event = format!("e_{event_index}");
-                current["player"]["pending"]
-                    .array_items()
-                    .find(|entry| entry["index"].as_str() == Some(event.as_str()))
-                    .and_then(shop_content)
-            } else {
-                None
-            };
+        let previous = match round {
+            ShopRound::Dice { result: DiceShelf::Partial(_), previous, .. } => Some(previous),
+            _ => None,
+        };
         let available = |id: &str| self.available(previous.as_ref(), id);
         let live_family = |id: &str| {
             content::resolve_relic_family(pkg, current, id).is_none()

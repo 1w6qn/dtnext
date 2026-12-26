@@ -1,41 +1,13 @@
 //! 萨卡兹藏品的服务端触发。战斗属性本身由客户端按藏品和 layer 投影。
 use dtnext_rules_core::prelude::*;
-use crate::rlv2::buffs::{BuffSet, Phase, Stack};
+use crate::rlv2::buffs::{configured_item as configured, BuffSet, Phase, Stack};
+use crate::rlv2::economy::newest_relic_slot as newest_slot;
 use super::super::*;
 
 const THEME: &str = super::super::rogue_4_mechanics::THEME;
 const GOLD: &str = "rogue_4_gold";
 const EXP: &str = "rogue_4_exp";
 const BATTLE_MASK: i64 = 1 | 2 | 4 | 262_144 | 134_217_728;
-// 萨卡兹档案未列出成员。这里按黑流树海档案 2026-10-25 的观测名单，
-// 仅保留国服 2.7.91 物品表中名称和叙述均可唯一对应的藏品，等权抽取。
-const SMALL_GIFT_CANDIDATES: &[&str] = &[
-    "rogue_4_relic_legacy_30",
-    "rogue_4_relic_legacy_56",
-    "rogue_4_relic_legacy_62",
-    "rogue_4_relic_legacy_66",
-    "rogue_4_relic_legacy_68",
-    "rogue_4_relic_legacy_71",
-    "rogue_4_relic_legacy_74",
-    "rogue_4_relic_legacy_80",
-    "rogue_4_relic_legacy_83",
-    "rogue_4_relic_legacy_86",
-    "rogue_4_relic_legacy_89",
-    "rogue_4_relic_legacy_90",
-    "rogue_4_relic_legacy_91",
-    "rogue_4_relic_legacy_92",
-    "rogue_4_relic_legacy_102",
-    "rogue_4_relic_legacy_106",
-    "rogue_4_relic_legacy_109",
-    "rogue_4_relic_legacy_113",
-    "rogue_4_relic_legacy_117",
-    "rogue_4_relic_legacy_125",
-    "rogue_4_relic_legacy_131",
-    "rogue_4_relic_legacy_137",
-    "rogue_4_relic_legacy_143",
-    "rogue_4_relic_legacy_147",
-    "rogue_4_relic_legacy_179",
-];
 
 fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)> {
     super::super::content::slot_effects(pkg, current, THEME, &[key])
@@ -43,29 +15,6 @@ fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)
 
 fn count(buff: &RelicBuff, key: &str) -> i64 {
     buff.num(key).unwrap_or(0.0) as i64
-}
-
-fn configured(buff: &RelicBuff) -> RuleResult<(&str, i64)> {
-    let id = buff.label_value("id").filter(|id| !id.is_empty())
-        .or_internal("萨卡兹藏品效果缺少物品编号")?;
-    let amount = buff.num("count").filter(|value| value.fract() == 0.0)
-        .or_internal("萨卡兹藏品效果数量缺失或不是整数")?;
-    Ok((id, amount as i64))
-}
-
-fn newest_slot(current: &Value, id: &str) -> Option<String> {
-    current["inventory"]["relic"]
-        .as_object()?
-        .iter()
-        .filter(|(_, relic)| {
-            relic["id"].as_str() == Some(id) && relic["used"].as_bool() != Some(true)
-        })
-        .max_by_key(|(slot, _)| {
-            slot.strip_prefix("r_")
-                .and_then(|n| n.parse::<u64>().ok())
-                .unwrap_or(0)
-        })
-        .map(|(slot, _)| slot.clone())
 }
 
 fn bump_layer(current: &mut Value, slot: &str, buff: &RelicBuff, delta: i64) {
@@ -89,9 +38,17 @@ pub(in crate::rlv2) fn on_gain(
     id: &str,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let slot = some_or!(newest_slot(current, id), return Ok(Vec::new()));
-    let buffs = relic_buffs(pkg, THEME, id)
-        .ok_or_else(|| RuleError::internal(format!("萨卡兹藏品 {id} 效果配置缺失或无效")))?;
+    RunRewards::new(pkg, THEME, detail, now).activate_held(state, player, current, id)
+}
+
+pub(in crate::rlv2) fn prepare_gain(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    current: &mut Value,
+    id: &str,
+    slot: &str,
+    buffs: &[RelicBuff],
+) -> RuleResult {
     let base = content::base_relic_id(pkg, THEME, id);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
         run_counter_add(state, &["sarkaz", "relics", base], 1);
@@ -101,54 +58,23 @@ pub(in crate::rlv2) fn on_gain(
         .filter(|buff| buff.key.starts_with("layer_"))
         .find_map(|buff| buff.num("init"))
     {
-        current["inventory"]["relic"][&slot]["layer"] = json!(init as i64);
+        current["inventory"]["relic"][slot]["layer"] = json!(init as i64);
     }
-    super::super::training_effects::apply_granted_recruits(state, pkg, THEME, id, &mut current["troop"])?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-gain|{slot}|{base}")));
-    let mut pushes = Vec::new();
-    for buff in buffs {
-        if buff.key == "count_a_to_b" && buff.text("id_b").as_deref() == Some("rogue_4_shield") {
-            let (key, leave) = match buff.text("id_a").as_deref() {
-                Some("rogue_4_hp") => ("current", 1),
-                Some("rogue_4_hpmax") => ("max", 0),
-                _ => continue,
-            };
-            let value = player["property"]["hp"][key].i64_or_zero();
-            let transfer = value.saturating_sub(leave).max(0);
-            add_property_i64(player, "shield", transfer);
-            player["property"]["hp"][key] = json!(value.saturating_sub(transfer).max(1));
-            continue;
-        }
-        if !matches!(buff.key.as_str(), "immediate_reward" | "immediate_cost" | "item_cover_set") {
-            continue;
-        }
-        let (item, amount) = configured(&buff)?;
-        if amount == 0 {
-            continue;
-        }
-        match buff.key.as_str() {
-            "immediate_reward" => {
-                pushes.extend(grant_configured(
-                    state, pkg, detail, current, player, item, amount, now, &mut rng,
-                )?);
-            }
-            // 原分队从背包移除，组合变体本身已提供两个分队效果。
-            "immediate_cost" if item == id => {
-                if let Some(relics) = current["inventory"]["relic"].as_object_mut() {
-                    relics.remove(&slot);
-                }
-            }
-            "item_cover_set" if item == "rogue_4_hp" => {
-                player["property"]["hp"] = json!({"current":amount,"max":amount});
-            }
-            _ => {}
-        }
-    }
+    super::super::training_effects::apply_granted_recruits(state, pkg, THEME, id, &mut current["troop"])
+}
+
+pub(in crate::rlv2) fn refresh_gain(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &Value,
+) -> RuleResult {
     rogue_4_mechanics::refresh_fragment_weights(pkg, current)?;
     rogue_4_mechanics::update_troop_weights(state, pkg, current)?;
     project_layers(pkg, detail, current, player);
     super::super::rogue_4_refresh::refresh_projection(state, pkg, current);
-    Ok(pushes)
+    Ok(())
 }
 
 pub(in crate::rlv2) fn project_layers(
@@ -188,67 +114,6 @@ pub(in crate::rlv2) fn project_layers(
     }
 }
 
-fn grant_configured(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    detail: &Record<'_>,
-    current: &mut Value,
-    player: &mut Value,
-    id: &str,
-    count: i64,
-    now: i64,
-    rng: &mut SeededRng,
-) -> RuleResult<Vec<Value>> {
-    let items = match id {
-        "pool_sacrifice_n" | "pool_sacrifice_r" => {
-            let rarity = if id.ends_with("_r") { 3 } else { 2 };
-            super::super::rogue_4_mechanics::reward_candidates(pkg, current, rarity, count.max(0) as usize, rng)?
-        }
-        "pool_fragment_3" | "pool_fragment_4" | "pool_fragment_5" => {
-            let kind = match id {
-                "pool_fragment_3" => super::super::rogue_4_mechanics::INSPIRATION,
-                "pool_fragment_4" => super::super::rogue_4_mechanics::WISH,
-                _ => super::super::rogue_4_mechanics::IDEA_TYPE,
-            };
-            (0..count.max(0))
-                .map(|_| {
-                    let id = super::super::rogue_4_mechanics::random_fragment(pkg, Some(kind), rng)
-                        .or_internal("藏品奖励的思绪池为空")?;
-                    Ok(json!({"id":id,"count":1}))
-                })
-                .collect::<RuleResult<Vec<_>>>()?
-        }
-        "pool_remix_band" => {
-            let variants = detail.records("Relics").filter_map(|row| row.str("Key"))
-                .filter(|id| id.starts_with("rogue_4_band_22_"))
-                .collect::<Vec<_>>();
-            if let Some(id) = variants.get(rng_below(rng, variants.len())) {
-                add_inventory_relic(current, id, now);
-                return on_gain(state, pkg, detail, current, player, id, now);
-            }
-            return Ok(Vec::new());
-        }
-        "pool_small_gift" => {
-            let mut candidates = rogue_4_mechanics::relic_candidates(pkg, current, 2..=3)?;
-            candidates.retain(|id| SMALL_GIFT_CANDIDATES.contains(id));
-            (0..(count.max(0) as usize).min(candidates.len()))
-                .map(|_| {
-                    let index = rng_below(rng, candidates.len());
-                    json!({"id":candidates.swap_remove(index),"count":1})
-                })
-                .collect()
-        }
-        // 诡谲断章的魂灵之谜由隐区入口发放。
-        "pool_portal_relic" => return Ok(Vec::new()),
-        _ => vec![json!({"id":id,"count":count})],
-    };
-    let mut pushes = Vec::new();
-    for item in items {
-        pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, player, current, &item)?);
-    }
-    Ok(pushes)
-}
-
 fn grant_effects(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -259,12 +124,7 @@ fn grant_effects(
     now: i64,
     rng: &mut SeededRng,
 ) -> RuleResult {
-    for buff in buffs {
-        let (id, count) = configured(&buff)?;
-        if count != 0 {
-            grant_configured(state, pkg, detail, current, player, id, count, now, rng)?;
-        }
-    }
+    RunRewards::new(pkg, THEME, detail, now).triggered_rewards(state, player, current, buffs, rng)?;
     Ok(())
 }
 
@@ -608,7 +468,7 @@ pub(in crate::rlv2) fn battle_finished(
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
-    stage: &str,
+    battle_id: &str,
     node_type: i64,
     victory: bool,
     perfect: bool,
@@ -626,7 +486,7 @@ pub(in crate::rlv2) fn battle_finished(
             state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, stage));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("sarkaz-battle-effect|{battle_id}")));
     let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     for (slot, buff) in effects(pkg, current, "layer_after_battle_data") {
         if rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
@@ -718,6 +578,7 @@ fn extra_drop_rate(buff: &RelicBuff, perfect: bool, used: Option<&str>) -> RuleR
 }
 
 pub(in crate::rlv2) fn battle_drops(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
     battle_id: &str,
@@ -725,9 +586,8 @@ pub(in crate::rlv2) fn battle_drops(
     outcome: &super::super::battle::BattleOutcome,
     perfect: bool,
     mut rewards: Vec<Value>,
-    now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("relic-battle-drop|{battle_id}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("relic-battle-drop|{battle_id}")));
     let bonuses = resource_bonuses(pkg, current, GOLD);
     let inspiration = outcome.played_out().then(|| inspiration_reward_percent(pkg, current, node_type, GOLD)).flatten();
     let multiplier = bonuses.into_iter().chain(inspiration).fold(1.0, |total, percent| {

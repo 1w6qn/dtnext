@@ -29,7 +29,7 @@ impl Grant<'_, '_> {
             ("FEATURE", "rogue_5") if id == "rogue_5_relic_spband_1" && count > 0 => {
                 // 天途入口会一并消耗这个特性的两个一次性效果。
                 if !has_relic(self.current, id) {
-                    add_inventory_relic(self.current, id, now);
+                    add_inventory_relic(self.state, self.current, id, now)?;
                 }
             }
             ("SPECIAL_ZONE_AP", "rogue_5") => self.sky_ap(id, count)?,
@@ -56,8 +56,8 @@ impl Grant<'_, '_> {
                 rogue_3_modes::gain_tool(self.state, self.current, id, count, now)?;
             }
             ("EXPLORE_TOOL", "rogue_6") if count > 0 => {
-                add_explore_tool(self.current, id, count, now);
-                count_exploration_item(self.state, theme, count);
+                add_explore_tool(self.state, self.current, id, count, now)?;
+                count_exploration_item(self.state, count);
             }
             ("COPPER", "rogue_5") if count > 0 => {
                 for _ in 0..count {
@@ -109,11 +109,10 @@ impl Grant<'_, '_> {
 
     fn vision(&mut self, count: i64) -> RuleResult {
         let pkg = self.run.pkg;
-        self.current["player"] = self.player.clone();
-        rogue_3_chaos::change_vision(self.current, pkg, count);
-        rogue_3_modes::record_vision(self.state, self.current)?;
-        *self.player = self.current["player"].clone();
-        Ok(())
+        crate::rlv2::runtime::with_player(self.current, self.player, |current| {
+            rogue_3_chaos::change_vision(current, pkg, count);
+            rogue_3_modes::record_vision(self.state, current)
+        })
     }
 
     fn chaos(&mut self, kind: &str, count: i64) -> RuleResult {

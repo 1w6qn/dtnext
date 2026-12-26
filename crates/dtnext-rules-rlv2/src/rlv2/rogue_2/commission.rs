@@ -2,6 +2,7 @@ use crate::rlv2::development::effects::{self as native_growth, Effect as Growth}
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
+use super::super::runtime::pending::PendingQueue;
 
 pub(in crate::rlv2) const NODE: i64 = 16_384;
 pub(in crate::rlv2) const SCENE: &str = "scene_ro2_task_enter";
@@ -523,11 +524,10 @@ pub fn node_mission(
                 .str("RewardSceneId")
                 .and_then(|id| reward_scene(id, now, seq, false)).or_internal("地区委托缺少领奖场景")?;
             player["nodeMission"]["state"] = json!(2);
-            player["state"] = json!("PENDING");
-            player["pending"] =
-                json!([{"index":format!("e_{seq}"),"type":"SCENE","content":{"scene":reward}}]);
+            let mut pending = PendingQueue::take(&mut player);
+            pending.prepend(pending_event("SCENE", seq, json!({ "scene": reward })));
+            pending.resume(&mut player);
             state.save_part("player", player)?;
-            set_event_seq(state, seq + 1)?;
             run_counter_add(state, &["nodeMissions"], 1);
         }
         _ => return Ok(false),

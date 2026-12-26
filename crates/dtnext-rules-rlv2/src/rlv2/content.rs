@@ -82,7 +82,7 @@ impl<'de> serde::Deserialize<'de> for RelicBuff {
     }
 }
 impl RelicBuff {
-    fn from_record(buff: Record<'_>) -> Option<Self> {
+    pub(super) fn from_record(buff: Record<'_>) -> Option<Self> {
         let key = buff.nonempty_str("Key")?.to_owned();
         let board = buff.table_list_or_empty("Blackboard")?;
         let mut entries = Vec::with_capacity(board.len());
@@ -273,13 +273,17 @@ pub(in crate::rlv2) fn run_relic_buffs(pkg: &Package, current: &Value, theme: &s
     relic_buffs(pkg, theme, id)
 }
 
-/// Project native slots in save order. A used slot cannot re-enter a live
-/// phase unless that caller explicitly includes it (old saves use this for
-/// persistent passives). Virtual origins never enter the inventory.
+// 同一阶段按获得先后派发，不能让 r_10 排在 r_2 前。
+fn ordered_relics(current: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    let mut slots: Vec<_> = current["inventory"]["relic"].object_entries().collect();
+    slots.sort_by_key(|(index, _)| index.strip_prefix("r_").and_then(|n| n.parse::<u64>().ok()));
+    slots.into_iter()
+}
+
 pub(super) fn dispatch_held(pkg: &Package, current: &Value, theme: &str, phase: &str,
     include_used: bool, bands_only: bool) -> super::buffs::BuffSet {
     let mut result = super::buffs::BuffSet::default();
-    for (slot,item) in current["inventory"]["relic"].object_entries() {
+    for (slot,item) in ordered_relics(current) {
         let Some(id) = item["id"].as_str() else { continue };
         if !include_used && item["used"] == true || bands_only && !is_band(pkg,theme,id) { continue; }
         let effective = effective_relic_id(pkg, current, id);
@@ -306,9 +310,7 @@ pub(super) fn slot_effects(
 pub(super) fn active_relic_buffs<'a>(
     pkg: &'a Package, current: &'a Value, theme: &'a str,
 ) -> impl Iterator<Item = (&'a String, Vec<RelicBuff>)> {
-    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries().collect();
-    relics.sort_by(|left, right| left.0.cmp(right.0));
-    relics.into_iter()
+    ordered_relics(current)
         .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
         .filter_map(move |(slot, relic)| {
             let mut set = super::buffs::BuffSet::default();

@@ -17,9 +17,6 @@ pub(in crate::rlv2) mod battle_start {
     pub(in crate::rlv2) struct Rogue4;
 
     impl StartRules for Rogue4 {
-        fn landed_property(&self, current: &Value, player: &mut Value) {
-            player["property"] = current["player"]["property"].clone();
-        }
         fn node_entry(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
             relics::node_rewards(p.state, p.pkg, p.detail, p.current, p.player, p.kind, p.fight.now, p.event_index)?;
             challenge::after_node(p.state, p.pkg, p.current, p.player, p.kind, p.fight.now)
@@ -31,7 +28,7 @@ pub(in crate::rlv2) mod battle_start {
         }
         fn moved_ready(&self, p: &mut MovePhase<'_, '_>) -> RuleResult {
             let zone_key = p.fight.zone.to_string();
-            let boxes = boxes(p.pkg, p.detail, p.current, p.fight)?;
+            let boxes = boxes(p.state, p.pkg, p.detail, p.current, p.fight)?;
             let battle = &mut p.player["pending"][0]["content"]["battle"];
             if challenge::id(p.current) == Some(12) { battle["chestCnt"] = json!(chest_count(&boxes)); }
             battle["boxInfo"] = boxes;
@@ -54,7 +51,7 @@ pub(in crate::rlv2) mod battle_start {
             let mut runes = mechanics::development_runes(p.state, p.pkg);
             if let Some(current) = p.state.get(&["rlv2", "current"]) {
                 runes.extend(node_runes(p.pkg, &current, p.fight.zone));
-                let boxes = boxes(p.pkg, p.detail, &current, p.fight)?;
+                let boxes = boxes(p.state, p.pkg, p.detail, &current, p.fight)?;
                 if challenge::id(&current) == Some(12) { battle.insert("chestCnt".into(), json!(chest_count(&boxes))); }
                 battle.insert("boxInfo".into(), boxes);
                 let protect = rescue::protection(p.pkg, p.detail, &current, p.fight.zone, node, p.fight.stage).is_some();
@@ -72,8 +69,9 @@ pub(in crate::rlv2) mod battle_start {
         runes
     }
 
-    fn boxes(pkg: &Package, detail: &Record<'_>, current: &Value, fight: &Start<'_>) -> RuleResult<Value> {
-        relics::battle_boxes(pkg, detail, current, fight.stage, seed(fight.now, mechanics::THEME, fight.id))
+    fn boxes(state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value, fight: &Start<'_>) -> RuleResult<Value> {
+        let roll = crate::rlv2::random::keyed(state, current, "battle", &format!("sarkaz-boxes|{}", fight.id));
+        relics::battle_boxes(pkg, detail, current, fight.stage, roll)
     }
 }
 
@@ -174,9 +172,9 @@ pub(in crate::rlv2) mod battle_finish {
                     use crate::rlv2::development::effects::{self, Effect};
                     effects::run(p.state, p.pkg, b.theme, Effect::PerfectFragment)
                 } else { 0 };
-                mechanics::battle_rewards(p.pkg, &p.current, b.now, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
+                mechanics::battle_rewards(p.state, p.pkg, &p.current, battle_id, b.kind, b.outcome, draw, p.perfect, bonus)?
             } else { Vec::new() };
-            relics::battle_finished(p.state, p.pkg, p.detail, &mut p.current, p.player, b.stage, b.kind, p.result.victory, p.perfect, b.outcome, before, level, b.now)?;
+            relics::battle_finished(p.state, p.pkg, p.detail, &mut p.current, p.player, battle_id, b.kind, p.result.victory, p.perfect, b.outcome, before, level, b.now)?;
             mechanics::finish_battle(p.pkg, &mut p.current, before, level)?;
             // This is the continuing reward path, including a played-out rescued defeat.
             if b.outcome.played_out() {

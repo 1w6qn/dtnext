@@ -1,7 +1,7 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote, SpendKind, TradePlan};
-use super::runtime::{pending::PendingQueue, RunTxn};
+use super::runtime::pending::PendingQueue;
 use super::*;
 use super::runtime::profile::{choice as selection, Topic};
 
@@ -11,7 +11,7 @@ pub fn dice_choice(
     now: i64,
     choice: &str,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |candidate| apply_dice_choice(candidate, pkg, now, choice))
+    apply_dice_choice(state, pkg, now, choice)
 }
 
 fn merchant_refresh_target(
@@ -37,12 +37,8 @@ fn merchant_refresh_target(
             && matches!(event.field_str("type"), Some("SHOP" | "BATTLE_SHOP"))
             && shop_content(event).is_some_and(|shop| shop.is_object())
     };
-    // New marks name the exact paid dice. Legacy marks stored only the
-    // shop: its paid dice was prepended directly before that very event.
-    let paired = match marker.field_str("diceEvent") {
-        Some(id) => id == dice_index && pending.as_slice().iter().skip(1).any(is_shop),
-        None => pending.as_slice().get(1).is_some_and(is_shop),
-    };
+    let paired = marker.field_str("diceEvent") == Some(dice_index)
+        && pending.as_slice().iter().skip(1).any(is_shop);
     (paired && super::shop::saved_merchant_result(pkg, &dice["result"]))
         .then(|| (target.to_owned(), shop_seq))
 }
@@ -57,9 +53,8 @@ fn apply_dice_choice(
     let hooks = selection::for_theme(&theme).dice;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
-    let mut current = common::require_current(state)?;
-    let mut player = common::player_from_current(&current)?;
-    common::ensure_active(&player)?;
+    let super::runtime::ActionContext { state, mut current, mut player, .. } =
+        super::runtime::ActionContext::load(state)?;
     let mut pending = PendingQueue::from_player(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
     let mut event = pending.find_kind("DICE").filter(|(position, _)| *position == 0)
@@ -81,7 +76,7 @@ fn apply_dice_choice(
             let inventory_before = current.get("inventory").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
-            let mut virtue_rewards = Vec::new();
+            let mut gained_virtues = Vec::new();
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
             }
@@ -96,66 +91,51 @@ fn apply_dice_choice(
                 for virtue in virtues.iter().filter_map(Value::as_str) {
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
-                        virtue_rewards.extend(hooks.virtue_rewards(
-                            state, &detail, virtue, &event_index,
-                        )?);
+                        gained_virtues.push(virtue.to_owned());
                     }
                 }
                 buff["squadBuff"] = Value::Array(squad);
                 current["buff"] = buff;
             }
-            let mut rewards = old_result.field_array("reward").cloned().unwrap_or_default();
-            rewards.extend(virtue_rewards);
-            let pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
-                &RunRewards::new(pkg, &theme, &detail, now), state, &mut player, &mut current,
+            let rewards = old_result.field_array("reward").cloned().unwrap_or_default();
+            let run = RunRewards::new(pkg, &theme, &detail, now);
+            let mut pushes = TradePlan::new(ResourceQuote::default(), rewards).commit(
+                &run, state, &mut player, &mut current,
             )?;
+            if hooks.track_archive() {
+                pushes.extend(run.virtues(state, &mut player, &mut current, gained_virtues)?);
+            }
             hooks.after_grants(state, &mut player, &current, mission_before)?;
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
-            let mut pending = PendingQueue::from_player(&player);
+            let mut pending = PendingQueue::take(&mut player);
             let _ = pending.consume_kind(&event_index, "DICE");
-            hooks.continue_leave(state, &detail, pending.events_mut(), &event_index, &old_result)?;
+            hooks.continue_leave(state, &detail, pending.as_mut_slice(), &event_index, &old_result)?;
             if let Some((refresh_target, shop_event_index)) = refresh_target {
-                // A paid roll from an old save can be dismissed even when the
-                // selected package has no authorized replacement stock.
-                if pkg.allows_custom_rlv2_rules() {
-                    let result = super::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
-                    if let Some(mut rebuilt) = rebuild_shop_for_event(
-                        state,
-                        pkg,
-                        now,
-                        &theme,
-                        &detail,
-                        &current,
-                        shop_event_index,
-                        super::shop::ShopRound::Dice(result),
-                        pool_config.as_ref(),
-                    )? {
-                        super::shop::offer_rogue_2_refresh_relic(
-                            pkg, &detail, &current, &mut rebuilt, result, now, &refresh_target, pool_config.as_ref(),
-                        );
-                        if let Some(shop_event) = pending.event_mut(&refresh_target) {
-                            if let Some(shop) = shop_content(shop_event) {
-                                super::shop::apply_rogue_2_roll(
-                                    state, pkg, &current, &shop, &mut rebuilt, result, now, &refresh_target,
-                                );
-                                rebuilt["bank"] = shop["bank"].clone();
-                                replace_shop_content(shop_event, rebuilt);
-                            }
-                        }
-                    }
-                }
+                let result = super::shop::merchant_roll(pkg, old_result["diceRoll"].i64_or_zero())?;
+                let shop_event = pending.event_mut(&refresh_target).or_internal("刷新来源商店已失效")?;
+                let shop = shop_content(shop_event).or_internal("刷新来源货架缺失")?;
+                let generation = event_index.strip_prefix("e_").and_then(|n| n.parse::<i64>().ok())
+                    .or_internal("刷新骰子事件编号无效")?;
+                let round = super::shop::ShopRound::Dice { result, previous: shop.clone(), generation };
+                let mut rebuilt = rebuild_shop_for_event(
+                    state, pkg, now, &theme, &detail, &current, shop_event_index, round, pool_config.as_ref(),
+                )?.or_internal("刷新来源商店节点缺失")?;
+                super::shop::offer_rogue_2_refresh_relic(
+                    state, pkg, &detail, &current, &mut rebuilt, result, &event_index, pool_config.as_ref(),
+                );
+                super::shop::apply_rogue_2_roll(
+                    state, pkg, &current, &shop, &mut rebuilt, result, &event_index,
+                );
+                rebuilt["bank"] = shop["bank"].clone();
+                replace_shop_content(shop_event, rebuilt);
                 crate::ext::ext_remove(state, &["rlv2", "shopRefresh"])?;
             }
-            let next_state = if pending.is_empty() {
+            if pending.is_empty() {
                 troop_changed |= hooks.on_empty_queue(state, pkg, &mut current, &player, &dice);
-                "WAIT_MOVE"
-            } else {
-                "PENDING"
-            };
-            player["state"] = json!(next_state);
-            pending.install(&mut player);
+            }
+            pending.resume(&mut player);
             current["player"] = player;
-            let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+            let player = &current["player"];
             state.save_part("player", player)?;
             if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
                 state.save_present(&current, &["troop"])?;
@@ -183,7 +163,7 @@ fn apply_dice_choice(
             let mut new_result = dice_reroll_result(
                 pkg,
                 &theme,
-                now,
+                state,
                 &event_index,
                 history_len,
                 &current,
@@ -220,7 +200,7 @@ fn apply_dice_choice(
             pending.install(&mut player);
             hooks.after_reroll(pkg, &mut current, &mut player, mission_before);
             current["player"] = player;
-            let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+            let player = &current["player"];
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
             state.save_part("player", player)?;
             state.save_part("module", module)?;
@@ -373,12 +353,10 @@ pub(super) fn grant_immediate_mutation(
     pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
-    now: i64,
     source: &str,
 ) -> RuleResult {
-    let theme = Topic::Rogue2.id();
-    let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
-    let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &super::difficulty_effects::mutations(pkg,current,detail), 1);
+    let chars = pick_n(super::random::keyed(state, current, "mutation-target", source), &mutation_candidates(current), 1);
+    let ids = pick_n(super::random::keyed(state, current, "mutation", source), &super::difficulty_effects::mutations(pkg,current,detail), 1);
     if let Some(id) = ids.first() {
         apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
     }
@@ -386,18 +364,22 @@ pub(super) fn grant_immediate_mutation(
 }
 
 pub(super) fn grant_immediate_virtues(
-    detail: &Record<'_>, current: &mut Value, now: i64, source: &str, count: usize,
-) {
+    state: &mut PlayerState, detail: &Record<'_>, current: &mut Value, source: &str, count: usize,
+) -> Vec<String> {
     let theme = Topic::Rogue2.id();
     let mut pool = virtue_pool(detail, theme, current);
+    let roll = super::random::keyed(state, current, "virtue", source);
     let squad = &mut current["buff"]["squadBuff"];
     if !squad.is_array() {
         *squad = json!([]);
     }
     if let Some(owned) = squad.as_array_mut() {
         pool.retain(|id| !owned.iter().any(|entry| entry.as_str() == Some(id.as_str())));
-        owned.extend(pick_n(seed(now, theme, source), &pool, count).into_iter().map(Value::String));
+        let gained = pick_n(roll, &pool, count);
+        owned.extend(gained.iter().map(|id| json!(id)));
+        return gained;
     }
+    Vec::new()
 }
 fn dice_event_rule<'p>(dice: &Record<'p>, id: &str) -> Option<Record<'p>> {
     dice.dict_record("DiceEvents", id).filter(|rule| rule.str("DiceEventId") == Some(id))
@@ -447,7 +429,7 @@ pub(super) fn projected_reroll_count(
 pub(super) fn roll_dice_result(
     pkg: &Package,
     theme: &str,
-    now: i64,
+    state: &mut PlayerState,
     current: &Value,
     detail: &Record<'_>,
     group: &str,
@@ -455,7 +437,7 @@ pub(super) fn roll_dice_result(
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<(i64, Map<String, Value>)> {
     let face = dice_face_count(pkg, theme, current["module"]["dice"]["id"].str_or_empty())?;
-    let mut rng = SeededRng::new(seed(now, theme, seed_key));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "dice", seed_key));
     let roll = 1 + rng_below(&mut rng, face as usize) as i64;
     let rule = pkg.rogue_module(theme).and_then(|module| module.table("Dice"))
         .and_then(|dice| dice_point_rule(&dice, group, roll))
@@ -471,14 +453,13 @@ pub(super) fn roll_dice_result(
         let count = if class == "VERYBAD" { 2 } else { 1 };
         let candidates = mutation_candidates(current);
         let chars = pick_n(
-            seed(now, theme, &format!("dice-mutation|{seed_key}")),
+            super::random::keyed(state, current, "dice-mutation", seed_key),
             &candidates,
             count,
         );
         let pool = super::difficulty_effects::mutations(pkg,current,detail);
-        let started = current["game"]["start"].as_i64().unwrap_or(now);
         let mutation = pick_pool_n(
-            seed(started, theme, "run-mutation"),
+            super::random::keyed(state, current, "dice", "run-mutation"),
             &pool,
             1,
             pool_config,
@@ -493,7 +474,7 @@ pub(super) fn roll_dice_result(
     } else if show == "VIRTUE" {
         let pool = virtue_pool(detail, theme, current);
         let virtue = pick_pool_n(
-            seed(now, theme, &format!("dice-virtue|{seed_key}")),
+            super::random::keyed(state, current, "dice-virtue", seed_key),
             &pool,
             1,
             pool_config,
@@ -510,7 +491,7 @@ pub(super) fn roll_dice_result(
 fn dice_reroll_result(
     pkg: &Package,
     theme: &str,
-    now: i64,
+    state: &mut PlayerState,
     event_index: &str,
     history_len: i64,
     current: &Value,
@@ -528,7 +509,7 @@ fn dice_reroll_result(
     let (_, mut result) = roll_dice_result(
         pkg,
         theme,
-        now,
+        state,
         current,
         detail,
         group,
@@ -567,16 +548,6 @@ pub(in crate::rlv2) mod rolls {
                 engine::rogue_2_commission::rolled(pkg, player, highest);
             }
             Ok(engine::rogue_2_commission::resource(player, current))
-        }
-
-        pub(in crate::rlv2) fn virtue_rewards(
-            self, state: &mut PlayerState, detail: &Record<'_>, virtue: &str, index: &str,
-        ) -> RuleResult<Vec<Value>> {
-            if self.track_archive() {
-                engine::rogue_2_modes::virtue_relics(state, detail, virtue, index)
-            } else {
-                Ok(Vec::new())
-            }
         }
 
         pub(in crate::rlv2) fn after_grants(

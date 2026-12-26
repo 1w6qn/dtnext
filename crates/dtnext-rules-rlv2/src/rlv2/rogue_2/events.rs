@@ -445,7 +445,6 @@ pub(in crate::rlv2) fn begin_exchange(
         EXCHANGE,
         json!({"index": index, "cursor": player["cursor"], "origin": origin}),
     )?;
-    set_event_seq(state, seq + 1)?;
     Ok(json!({
         "index": index,
         "type": "SACRIFICE",
@@ -533,17 +532,12 @@ pub(in crate::rlv2) fn dispatch(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult {
-    let mut player = current["player"].clone();
+    let mut player = current["player"].take();
     let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
-    let pending = player["pending"]
-        .as_array_mut().filter(|rows| rows.len() >= 2).or_bad_request("没有待处理的紧急运输")?;
-    if pending[0]["type"] != "EXPEDITION"
-        || pending[0]["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
-        || pending[0]["content"]["expedition"]["_originEventIndex"] != pending[1]["index"]
-        || pending[1]["content"]["scene"]["id"] != "scene_ro2_expedition_enter"
-    {
-        return Err(RuleError::bad_request("没有待处理的紧急运输"));
-    }
+    let (mut pending, child) = crate::rlv2::runtime::pending::PendingQueue::dispatch(&mut player)?;
+    let source = pending.linked_scene(&child)?;
+    RuleError::reject_if(child["content"]["expedition"]["_choiceId"] != DISPATCH_CHOICE
+        || source["content"]["scene"]["id"] != "scene_ro2_expedition_enter", "没有待处理的紧急运输")?;
     if let Some(id) = choice.filter(|id| !leave && !id.is_empty()) {
         if current["troop"]["chars"].get(id).is_none()
             || current["troop"]["expedition"]
@@ -553,10 +547,10 @@ pub(in crate::rlv2) fn dispatch(
             return Err(RuleError::bad_request("该干员无法派遣或已有干员在外运输"));
         }
         let detail = pkg.rogue_detail(THEME).or_internal("水月主题配置缺失")?;
-        pending[1]["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
+        source["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
             &detail,
             &current,
-            &current["player"],
+            &player,
             "scene_ro2_expedition_1",
         )?;
         ext_set_i64(state, DISPATCH, zone)?;
@@ -565,7 +559,7 @@ pub(in crate::rlv2) fn dispatch(
         state.save_part("troop", current["troop"].take())?;
         run_counter_add(state, &["expeditions"], 1);
     }
-    pending.remove(0);
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     Ok(())
 }

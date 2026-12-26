@@ -338,23 +338,3 @@ pub(in crate::rlv2) fn opening_relics(
     };
     Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
 }
-
-pub(in crate::rlv2) fn finish_initial_holdings(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    mut current: Value,
-) -> RuleResult {
-    let queue = current["player"]["pending"]
-        .as_array_mut()
-        .filter(|queue| {
-            queue
-                .first()
-                .is_some_and(|event| event["type"].as_str() == Some("GAME_INIT_MODE_RELIC"))
-        }).or_bad_request("当前没有待确认的初始持有物")?;
-    let event = queue.remove(0);
-    let mut player = current["player"].take();
-    super::super::opening::grant_mode_relics(state, pkg, now, THEME, &mut current, &mut player, &event)?;
-    current["player"] = player;
-    super::super::rogue_4_mechanics::write_current(state, current)
-}

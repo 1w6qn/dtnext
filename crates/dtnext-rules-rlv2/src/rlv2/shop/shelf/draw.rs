@@ -15,7 +15,7 @@ impl Draw<'_, '_> {
         if kind == "relic" {
             return self.relic_pool.clone();
         }
-        if kind == "ticket" && merchant.copper_extensions {
+        if kind == "ticket" && (merchant.copper_extensions || merchant.grid_merchant) {
             return recruit::profession_tickets(detail, theme);
         }
         item_pool(detail, theme, kind)
@@ -42,6 +42,16 @@ impl Draw<'_, '_> {
         self.specs.push((pool[index].clone(), price));
     }
 
+    // 原包未列出零件进货权重。普通行商加一格，秘境行商将整架（含票位）用于零件。
+    pub(super) fn scraps(&mut self, count: usize) {
+        let mut pool = scrap::candidates(self.shelf.pkg, |_| true);
+        pool.sort_unstable();
+        for _ in 0..count.min(pool.len()) {
+            let index = rng_below(&mut self.rng, pool.len());
+            self.specs.push((pool.swap_remove(index), self.shelf.rules.relic_price));
+        }
+    }
+
     pub(super) fn ticket(&mut self) {
         let Shelf {
             merchant,
@@ -57,7 +67,7 @@ impl Draw<'_, '_> {
             ..
         } = *self.shelf;
         let preferred =
-            if (merchant.graded_collection || merchant.copper_extensions) && node.is_object() {
+            if (merchant.graded_collection || merchant.copper_extensions || merchant.grid_merchant) && node.is_object() {
                 let preferred = band_shop_tickets(
                     pkg,
                     current,
@@ -76,7 +86,7 @@ impl Draw<'_, '_> {
             } else {
                 Vec::new()
             };
-        let applies = if merchant.copper_extensions {
+        let applies = if merchant.copper_extensions || merchant.grid_merchant {
             !preferred.is_empty() && rng_chance(&mut self.rng, rules.preferred_ticket_chance)
         } else {
             preferred.len() == 1
@@ -194,7 +204,7 @@ impl Draw<'_, '_> {
             ..
         } = *self.shelf;
         let tiered = merchant.graded_collection;
-        let bonus_slots = if (merchant.individual_regions || tiered || merchant.copper_extensions)
+        let bonus_slots = if (merchant.individual_regions || tiered || merchant.copper_extensions || merchant.grid_merchant)
             && !investigation
         {
             let learned = crate::rlv2::development::run_nodes(state, theme);

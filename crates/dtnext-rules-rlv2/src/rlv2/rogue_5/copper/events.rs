@@ -151,11 +151,9 @@ pub(in crate::rlv2) mod agent {
         let Some(scene_id) = scene["id"].as_str() else {return Ok(());};
         let additions = entry_choices(pkg, current, scene_id);
         if additions.is_empty() {return Ok(());}
-        let profile = &crate::rlv2::catalog::loaded(pkg)?.agent_menus;
         for id in additions {
             if detail.dict_record("Choices", &id).is_none() {continue;}
-            let enabled = (!profile.menus.contains_key(&id) || pkg.allows_custom_rlv2_rules())
-                && scene_choice_available_id(current, player, detail, &id);
+            let enabled = scene_choice_available_id(current, player, detail, &id);
             add_option(scene, &id, enabled);
         }
         Ok(())
@@ -174,7 +172,6 @@ pub(in crate::rlv2) mod agent {
         now: i64,
     ) -> RuleResult<Option<BoxOutcome<'p>>> {
         let Some(rows) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.boxes.get(choice) else {return Ok(None);};
-        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义代理人宝盒的候选分组及权重")?;
         let is_random = detail.dict_record("Choices", choice).and_then(|r| r.i64("Type"))
             .and_then(|ty| pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType",ty)) == Some("NEXT_PROB");
         RuleError::reject_if(!is_random, "当前内容包没有这个代理人随机宝盒")?;
@@ -258,7 +255,6 @@ pub(in crate::rlv2) mod agent {
         let Some(menu) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.menus.get(choice) else {return Ok(false);};
         let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
         RuleError::reject_if(!entry_choices(pkg, current, origin).contains(choice), "当前没有代理人的额外选项")?;
-        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义代理人额外菜单的候选分组及权重")?;
         RuleError::reject_if(detail.dict_record("ChoiceScenes",&menu.scene).is_none(),
             "当前内容包缺少代理人额外菜单场景")?;
         if menu.fixed.iter().chain([&menu.once]).chain(menu.extra.iter().map(|e| &e.0))
@@ -441,7 +437,6 @@ pub(in crate::rlv2) mod relic_exchange {
             rogue_5_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
             player["pending"][0] = common::exchange_result(&mut candidate, &scene, &accept, ids)?;
             candidate.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
-            crate::rlv2::settle::mark_traded_relic(&mut candidate, pkg, &current, id)?;
         }
         ext_remove(&mut candidate, EXCHANGE)?;
         candidate.save_part("player", player)?;

@@ -195,8 +195,63 @@ impl HpCondition {
     }
 }
 
-/// An abstract unit that the opening transaction can apply in package order.
-/// Cover/set is deliberately different from a grant or a change of capacity.
+#[derive(Clone, Copy)]
+pub(super) enum RewardTarget<'a> {
+    Item(&'a str),
+    Pool(&'a str),
+}
+
+impl<'a> RewardTarget<'a> {
+    pub(super) fn parse(id: &'a str) -> Self {
+        if id.starts_with("pool_") || id == "drop_extra_pool" {
+            Self::Pool(id)
+        } else {
+            Self::Item(id)
+        }
+    }
+}
+
+pub(super) fn configured_item(buff: &super::RelicBuff) -> RuleResult<(&str, i64)> {
+    let id = buff.label_value("id").filter(|id| !id.is_empty())
+        .ok_or_else(|| RuleError::internal(format!("{} 缺少物品或奖励池编号", buff.key)))?;
+    let count = buff.num("count").filter(|n| n.fract() == 0.0)
+        .ok_or_else(|| RuleError::internal(format!("{} 的 {id} 缺少整数数量", buff.key)))?;
+    Ok((id, count as i64))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ImmediateEffect<'a> {
+    Reward(RewardTarget<'a>, i64),
+    Cost(&'a str, i64),
+    Cover(&'a str, i64),
+    Convert { from: &'a str, to: &'a str },
+}
+
+impl<'a> ImmediateEffect<'a> {
+    pub(super) fn read(buff: &'a super::RelicBuff) -> RuleResult<Option<Self>> {
+        let effect = match buff.key.as_str() {
+            "immediate_reward" => {
+                let (id, count) = configured_item(buff)?;
+                Self::Reward(RewardTarget::parse(id), count)
+            }
+            "immediate_cost" => {
+                let (id, count) = configured_item(buff)?;
+                Self::Cost(id, count)
+            }
+            "item_cover_set" => {
+                let (id, count) = configured_item(buff)?;
+                Self::Cover(id, count)
+            }
+            "count_a_to_b" => Self::Convert {
+                from: buff.label_value("id_a").or_internal("资源转换缺少原物品编号")?,
+                to: buff.label_value("id_b").or_internal("资源转换缺少目标物品编号")?,
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(effect))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OpeningEffect<'a> {
     SetDice { id: &'a str },
@@ -213,14 +268,14 @@ impl<'a> OpeningEffect<'a> {
             "level_limitation_up" => Self::LevelLimitUp {
                 delta: buff.num("up").unwrap_or_default() as i64,
             },
-            "item_cover_set" => Self::ItemCover {
-                id: buff.label_value("id")?,
-                count: buff.num("count").unwrap_or(1.0) as i64,
-            },
-            "immediate_reward" => Self::ImmediateReward {
-                id: buff.label_value("id")?,
-                count: buff.num("count")? as i64,
-            },
+            "item_cover_set" | "immediate_reward" => {
+                let (id, count) = configured_item(buff).ok()?;
+                if buff.key == "item_cover_set" {
+                    Self::ItemCover { id, count }
+                } else {
+                    Self::ImmediateReward { id, count }
+                }
+            }
             "immediate_recruit" => Self::ImmediateRecruit { chars: buff.label_value("char_list")? },
             _ => return None,
         })

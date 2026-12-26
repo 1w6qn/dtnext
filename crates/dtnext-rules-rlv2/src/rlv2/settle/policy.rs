@@ -1,4 +1,4 @@
-use super::{BaseScoring, advance_buff_score, invalid, progress_items, progress_recruits};
+use super::{BaseScoring, advance_buff_score, invalid};
 use crate::rlv2::runtime::profile::Topic;
 use dtnext_rules_core::prelude::*;
 
@@ -19,13 +19,6 @@ mod rogue_1 {
             opening::sync_modes(p.pkg, p.outer, p.now);
             Ok(())
         }
-        fn score_activity(&self, state: &mut PlayerState, _pkg: &Package, input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-            let collected = ["capsuleList", "activeToolList"].into_iter()
-                .filter_map(|field| input.record[field].as_array()).map(|items| items.len() as i64).sum::<i64>();
-            let relics = crate::ext::ext_get_i64(state, &["rlv2", "run", "items"])
-                .unwrap_or_else(|| progress_items(state, input.current));
-            (steps, relics.saturating_add(collected), progress_recruits(state, input.current))
-        }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, _current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             let percent = development::rogue_1_efficiency(pkg, outer.pointer("/buff/unlocked"));
             Ok(SampleMultiplier::percent(percent, matches!(mode, "NORMAL" | "EASY" | "HARD")))
@@ -39,7 +32,7 @@ mod rogue_2 {
 
     struct Rogue2;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, reports_applied_count: false, derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { track_monthly: true, derive_remainder: true, freeze_special_accumulation: true, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { from_last_visited_on_win: true, mission_addition: false, trace_recruit_record: false, ..SummaryStyle::DEFAULT },
         ..SettlementRules::new(&Rogue2)
     };
@@ -102,7 +95,7 @@ mod rogue_3 {
         }
         fn score_zones(&self, _state: &mut PlayerState, _pkg: &Package, input: &ScoreInput<'_>, passed: i64) -> i64 {
             if input.mode == "NORMAL" { passed } else {
-                super::super::record_i64(input.record, "cntZone") - i64::from(input.success != 1)
+                input.visited_zones - i64::from(input.success != 1)
             }
         }
         fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, _current: &Value, _outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
@@ -136,18 +129,12 @@ mod rogue_4 {
             derive_remainder: true, growth_cost_score_cap: true, ..SettlementModes::DEFAULT
         },
         summary: SummaryStyle { authored_end_zone: true, seed_and_failure: true, ..SummaryStyle::DEFAULT },
-        exchange_receipts: Some(&["rlv2", "run", "sarkaz", "exchangeScore"]),
         ..SettlementRules::new(&Rogue4)
     };
 
     impl SettlementHooks for Rogue4 {
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
             progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)
-        }
-        fn score_activity(&self, state: &mut PlayerState, pkg: &Package, input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-            if input.mode == "NORMAL" { traded_activity(state, pkg, input, steps) } else {
-                (steps, progress_items(state, input.current), progress_recruits(state, input.current))
-            }
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
@@ -162,8 +149,7 @@ mod rogue_5 {
 
     struct Rogue5;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { credit_only_normal: true, track_monthly: true, budget_from_content: true, ..SettlementModes::DEFAULT },
-        exchange_receipts: Some(&["rlv2", "run", "jiyuan", "exchangeScore"]),
+        modes: SettlementModes { credit_only_normal: true, track_monthly: true, budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
         ..SettlementRules::new(&Rogue5)
     };
 
@@ -179,11 +165,6 @@ mod rogue_5 {
         fn score_zones(&self, state: &mut PlayerState, pkg: &Package, input: &ScoreInput<'_>, passed: i64) -> i64 {
             if input.mode == "NORMAL" { passed_with_sky_return(state, pkg, input.current, input.brief, input.success).unwrap_or(passed) }
             else { passed }
-        }
-        fn score_activity(&self, state: &mut PlayerState, pkg: &Package, input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-            if input.mode == "NORMAL" { traded_activity(state, pkg, input, steps) } else {
-                (steps, progress_items(state, input.current), progress_recruits(state, input.current))
-            }
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(if mode == "NORMAL" {
@@ -290,7 +271,7 @@ mod rogue_6 {
 
     struct Rogue6;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
-        modes: SettlementModes { track_monthly: true, budget_from_content: true, ..SettlementModes::DEFAULT },
+        modes: SettlementModes { track_monthly: true, budget_from_content: true, reports_applied_count: true, ..SettlementModes::DEFAULT },
         summary: SummaryStyle { authored_end_zone: true, seed_and_failure: true, ..SummaryStyle::DEFAULT },
         floors: FloorScore::Grid,
         ..SettlementRules::new(&Rogue6)
@@ -315,10 +296,6 @@ mod rogue_6 {
         fn growth_bonus(&self, state: &mut PlayerState, pkg: &Package, outer: &mut Value, detail: &Record<'_>) -> RuleResult {
             let bonus = native_growth::run(state, pkg, "rogue_6", Growth::EndingInvestment);
             trader::credit_bank_bonus(outer, detail, bonus)
-        }
-        fn score_activity(&self, state: &mut PlayerState, _pkg: &Package, _input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-            let get = |state: &mut PlayerState, key| crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0);
-            (steps.saturating_add(get(state, "emptySteps")), get(state, "items"), get(state, "recruits"))
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
             Ok(SampleMultiplier::percent(development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
@@ -351,7 +328,6 @@ pub(in crate::rlv2) struct SettlementRules {
     modes: SettlementModes,
     pub(super) summary: SummaryStyle,
     pub(super) floors: FloorScore,
-    pub(super) exchange_receipts: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -376,7 +352,7 @@ struct SettlementModes {
 
 impl SettlementModes {
     const DEFAULT: Self = Self {
-        credit_only_normal: false, reports_applied_count: true, report: ReportScore::ExceptMonthly,
+        credit_only_normal: false, reports_applied_count: false, report: ReportScore::ExceptMonthly,
         track_monthly: false, budget_from_content: false, derive_remainder: false,
         save_remainder: true, growth_cost_score_cap: false, freeze_special_accumulation: false,
         candles: false, use_live_predefined_mode: false,
@@ -406,7 +382,7 @@ impl SettlementRules {
     const fn new(hooks: &'static dyn SettlementHooks) -> Self {
         Self {
             hooks, modes: SettlementModes::DEFAULT, summary: SummaryStyle::DEFAULT,
-            floors: FloorScore::Columns, exchange_receipts: None,
+            floors: FloorScore::Columns,
         }
     }
 }
@@ -426,7 +402,7 @@ pub(super) struct RecordPhase<'a, 'p, 'c> {
 
 pub(super) struct ScoreInput<'a> {
     pub mode: &'a str,
-    pub record: &'a Value,
+    pub visited_zones: i64,
     pub brief: &'a Value,
     pub success: i64,
     pub current: &'a Value,
@@ -440,9 +416,6 @@ pub(super) trait SettlementHooks: Sync {
     fn after_medals(&self, _state: &mut PlayerState, _brief: &Value, _ordinary_win: bool) -> RuleResult { Ok(()) }
     fn growth_bonus(&self, _state: &mut PlayerState, _pkg: &Package, _outer: &mut Value, _detail: &Record<'_>) -> RuleResult { Ok(()) }
     fn score_zones(&self, _state: &mut PlayerState, _pkg: &Package, _input: &ScoreInput<'_>, passed: i64) -> i64 { passed }
-    fn score_activity(&self, state: &mut PlayerState, _pkg: &Package, input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-        (steps, progress_items(state, input.current), progress_recruits(state, input.current))
-    }
     fn sample_multiplier(&self, state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier>;
     fn verified_ending(&self, _state: &mut PlayerState, _pkg: &Package, _current: &Value, _zone: i64) -> RuleResult<Option<String>> { Ok(None) }
     fn failure_ending(&self, _state: &mut PlayerState) -> &'static str { "" }
@@ -499,7 +472,10 @@ impl<'a> SettlementPolicy<'a> {
     }
 
     pub(super) fn accumulate(self, before: i64, score: i64, cap: Option<i64>) -> i64 {
-        if self.normal_score_budget() {
+        if self.rules().modes.candles {
+            // 古堡 2125 蜡烛已满仍累计本局 31 分，GpScoreRatio 为 0。
+            before.saturating_add(score)
+        } else if self.normal_score_budget() {
             before.saturating_add(if self.normal() { score } else { 0 })
         } else if self.rules().modes.freeze_special_accumulation && !self.normal() {
             before
@@ -507,19 +483,6 @@ impl<'a> SettlementPolicy<'a> {
             advance_buff_score(before, score, cap)
         }
     }
-}
-
-fn traded_activity(state: &mut PlayerState, pkg: &Package, input: &ScoreInput<'_>, steps: i64) -> (i64, i64, i64) {
-    // Equipment collections are not interchangeable with actual tool grants or spent relics.
-    let obtained = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]).unwrap_or_else(|| {
-        let held = input.record["relicList"].as_array().map_or_else(
-            || super::relic_and_band(&input.current["inventory"]).1.len(), Vec::len,
-        ) as i64;
-        let tools = super::run_counter(state, &["rlv2", "run", "activeTools"]);
-        let lost = super::lost_traded_relic_count(state, pkg, input.current);
-        held.saturating_add(tools).saturating_add(lost)
-    });
-    (steps, obtained, progress_recruits(state, input.current))
 }
 
 pub(in crate::rlv2) mod predefined {

@@ -43,6 +43,12 @@ impl Grant<'_, '_> {
         } else {
             add_hp(self.player, "current", count);
             add_hp(self.player, "max", count);
+            if self.run.theme == "rogue_3" && count < 0 {
+                for key in ["current", "max"] {
+                    let hp = &mut self.player["property"]["hp"][key];
+                    *hp = json!(hp.i64_or_zero().max(1));
+                }
+            }
         }
     }
 

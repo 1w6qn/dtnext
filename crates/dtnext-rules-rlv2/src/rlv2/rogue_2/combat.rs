@@ -143,20 +143,18 @@ pub(in crate::rlv2) fn enter_nonbattle(
 }
 
 pub(in crate::rlv2) fn start_values(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     player: &mut Value,
-    stage: &str,
-    zone: i64,
-    now: i64,
-    seq: i64,
+    fight: &crate::rlv2::battle::setup::Start<'_>,
 ) -> RuleResult<(Value, Value)> {
-    if variation(current, zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
+    if variation(current, fight.zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
     {
         add_hp(player, "current", -1);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("combat|{stage}|{seq}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("combat|{}", fight.id)));
     let face = super::super::dice::dice_face_count(
         pkg,
         THEME,
@@ -166,7 +164,7 @@ pub(in crate::rlv2) fn start_values(
     let rolls = (0..count)
         .map(|_| json!(1 + rng_below(&mut rng, face as usize)))
         .collect::<Vec<_>>();
-    let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, stage, &mut rng, 1.0, false)?;
+    let boxes = super::super::battle::roll_chests(&crate::rlv2::catalog::loaded(pkg)?.chests, detail, fight.stage, &mut rng, 1.0, false)?;
     Ok((json!(rolls), boxes))
 }
 
@@ -552,10 +550,9 @@ pub(in crate::rlv2) fn rewards(
     let snapshot = p.battle.snapshot;
     let node = p.battle.kind;
     let zone = p.battle.zone;
-    let now = p.battle.now;
     let outcome = p.battle.outcome;
     let battle_id = snapshot["battleId"].str_or_empty();
-    let mut rng = SeededRng::new(seed(now, THEME, battle_id));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("caerula-reward|{battle_id}")));
     let gold = if node & 4 != 0 {
         5 + rng_below(&mut rng, 2) as i64
     } else if node & 2 != 0 {
@@ -578,7 +575,7 @@ pub(in crate::rlv2) fn rewards(
         .filter(|n| (0..=100).contains(n));
     if variation(current, zone, 5) && provisions.is_some_and(|n| rng_chance(&mut rng, n as f64 / 100.0)) {
         super::super::battle_reward::append_independent_recruit_ticket_drop(
-            state, pkg, detail, current, THEME, now, battle_id, "provisions", &mut rewards,
+            state, pkg, detail, current, THEME, battle_id, "provisions", &mut rewards,
         )?;
     }
     let mut relics = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
@@ -592,14 +589,14 @@ pub(in crate::rlv2) fn rewards(
     };
     if (node & 6 != 0 || rng_chance(&mut rng, 0.30)) && !relics.is_empty() {
         let pick = pick_n(
-            seed(now, THEME, &format!("combat-relic|{battle_id}")),
+            random::keyed(state, current, "battle", &format!("combat-relic|{battle_id}")),
             &relics,
             if node & 6 != 0 { 2 } else { 1 },
         );
         let mut items: Vec<_> = pick.iter().enumerate()
             .map(|(sub,id)| json!({"id":id,"sub":sub,"count":1})).collect();
         relics.retain(|id| !pick.contains(id));
-        for id in pick_n(seed(now, THEME, &format!("extra-combat-relic|{battle_id}")),
+        for id in pick_n(random::keyed(state, current, "battle", &format!("extra-combat-relic|{battle_id}")),
             &relics, extra_rewards("battle_extra_relic") as usize)
         {
             items.push(json!({"id":id,"sub":items.len(),"count":1}));

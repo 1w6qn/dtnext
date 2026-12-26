@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::exploration::{LandingIntent, LandingPlan, RouteKeySpend, node_position_is, plan_landing};
 use super::*;
 use super::map::stage_pool;
-use super::runtime::{RunTxn, pending::PendingQueue};
+use super::runtime::pending::PendingQueue;
 
 pub(in crate::rlv2) use crate::rlv2::inventory::layers;
 pub(super) use setup::chests::{chest_traps, roll_chests, ChestRules, decode_chests};
@@ -51,13 +51,11 @@ pub fn move_and_battle_start(
     let hooks = BattleRules::for_theme(&theme).start;
     hooks.validate_move()?;
     hooks.validate_squad(state, squad)?;
-    RunTxn::apply(state, |candidate| {
-        let id = start_battle_at_node(candidate, pkg, now, to)?;
-        hooks.before_moved_squad(candidate, pkg, squad)?;
-        record_battle_squad(candidate, squad)?;
-        hooks.after_moved_squad(candidate, pkg, squad)?;
-        Ok(id)
-    })
+    let id = start_battle_at_node(state, pkg, now, to)?;
+    hooks.before_moved_squad(state, pkg, squad)?;
+    record_battle_squad(state, squad)?;
+    hooks.after_moved_squad(state, pkg, squad)?;
+    Ok(id)
 }
 
 pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
@@ -106,7 +104,6 @@ fn start_battle_for_landing(
 ) -> RuleResult<String> {
     let hooks = BattleRules::for_theme(theme).start;
     let pool_config = active_pool_config(state, theme)?;
-    let mut player = common::player_from_current(&current)?;
     let mut map = current.get("map").cloned().or_bad_request("当前没有地图")?;
     let (zone, x, y) = (landing.zone, landing.x, landing.y);
     let node_index = landing.index.as_str();
@@ -129,7 +126,7 @@ fn start_battle_for_landing(
                 x,
                 y,
                 ty,
-                now,
+                super::random::keyed(state, &current, "stage", node_index) as i64,
                 pool_config.as_ref(),
             )?
         }
@@ -138,7 +135,7 @@ fn start_battle_for_landing(
     let cost = landing.begin(state, pkg, theme, &detail, &mut current, now)?;
     let sky_zone = landing.sky;
     let key_edge = cost.key_edge;
-    hooks.landed_property(&current, &mut player);
+    let mut player = super::runtime::take_player(&mut current)?;
     if let Some(spend) = &cost.key_spend {
         match spend {
             RouteKeySpend::Vision => {
@@ -197,15 +194,13 @@ pub fn start_queued_battle(
     stage_id: &str,
     squad: &Value,
 ) -> RuleResult<String> {
-    RunTxn::apply(state, |candidate| {
-        let theme = current_theme(candidate).unwrap_or_default();
-        let hooks = BattleRules::for_theme(&theme).start;
-        hooks.validate_squad(candidate, squad)?;
-        let id = start_queued_battle_inner(candidate, pkg, now, stage_id, squad)?;
-        hooks.queued_squad(candidate, pkg, squad)?;
-        record_battle_squad(candidate, squad)?;
-        Ok(id)
-    })
+    let theme = current_theme(state).unwrap_or_default();
+    let hooks = BattleRules::for_theme(&theme).start;
+    hooks.validate_squad(state, squad)?;
+    let id = start_queued_battle_inner(state, pkg, now, stage_id, squad)?;
+    hooks.queued_squad(state, pkg, squad)?;
+    record_battle_squad(state, squad)?;
+    Ok(id)
 }
 
 fn start_queued_battle_inner(
@@ -293,7 +288,7 @@ fn start_queued_battle_inner(
 
     RuleError::internal_if(marker.story && stage_missing, "命运节点缺少已选关卡")?;
     let battle_id = battle_id_for(now, &theme, zone, x, y);
-    let battle = pending.events_mut()[event_index]
+    let battle = pending.as_mut_slice()[event_index]
         .get_mut("content")
         .and_then(|content| content.get_mut("battle"))
         .and_then(Value::as_object_mut).or_bad_request("战斗事件数据无效")?;
@@ -341,13 +336,11 @@ pub fn battle_finish(
     now: i64,
     outcome: &BattleOutcome,
 ) -> RuleResult<BattleFinishOutcome> {
-    RunTxn::apply(state, |candidate| {
-        let theme = common::require_theme(candidate)?;
-        let rules = BattleRules::for_theme(&theme);
-        let result = battle_finish_inner(candidate, pkg, now, outcome, &theme, rules)?;
-        rules.finish.after_action(candidate, pkg)?;
-        Ok(result)
-    })
+    let theme = common::require_theme(state)?;
+    let rules = BattleRules::for_theme(&theme);
+    let result = battle_finish_inner(state, pkg, now, outcome, &theme, rules)?;
+    rules.finish.after_action(state, pkg)?;
+    Ok(result)
 }
 
 fn battle_finish_inner(
@@ -409,12 +402,12 @@ fn battle_finish_inner(
     } else {
         build_terminal_event(&mut phase, &resolved, hooks, perfect, event_index)?
     };
-    let pending = phase.player["pending"].as_array_mut().or_internal("战斗结算时待办队列缺失")?;
-    let started = pending.iter_mut().find(|event| {
-        event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_event
-    }).or_internal("战斗结算时待办事件缺失")?;
-    *started = event;
-    phase.player["state"] = json!("PENDING");
+    let mut pending = PendingQueue::take(phase.player);
+    let id = battle_event.or_internal("战斗缺少事件编号")?;
+    let slot = pending.event_mut(id).filter(|e| e["type"] == "BATTLE")
+        .or_internal("战斗结算时待办事件缺失")?;
+    *slot = event;
+    pending.resume(phase.player);
     hooks.before_player_save(&mut phase, &resolved)?;
 
     state.save_part("player", player)?;
@@ -428,11 +421,11 @@ fn build_reward_event(
     p: &mut BattlePhase<'_, '_, '_>, r: &mut Resolution, rules: &BattleRules, perfect: bool, seq: i64,
 ) -> RuleResult<Value> {
     let b = p.battle;
-    rules.finish.prepare_award(b, r)?;
     let detail = common::theme_detail(p.pkg, b.theme)?;
     let hooks = rules.rewards;
     // 判定和救援可修改藏品、模块及地图。发奖从这些效果提交后的同一份对局开始。
     let current = common::require_current(p.state)?;
+    rules.finish.prepare_award(p, &current, r)?;
     let before_level = p.player["property"]["level"].as_i64().unwrap_or(1);
     let mut award = rewards::RewardPhase {
         state: p.state, pkg: p.pkg, battle: b, result: r, player: p.player, pushes: p.pushes,

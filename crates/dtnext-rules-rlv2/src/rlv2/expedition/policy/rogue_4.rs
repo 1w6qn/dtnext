@@ -22,16 +22,10 @@ pub(super) fn select(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
-    let mut pending = current["player"]["pending"].as_array().cloned()
-        .or_bad_request("没有待处理的先行一步")?;
-    let origin = pending.first()
-        .filter(|event| event["type"].as_str() == Some("EXPEDITION"))
-        .and_then(|event| event.pointer("/content/expedition"))
-        .filter(|event| event["_choiceId"].as_str() == Some("choice_ro4_scout_1"))
-        .and_then(|event| event["_originEventIndex"].as_str()).or_bad_request("没有待处理的先行一步")?;
-    let origin_position = pending.iter().position(|event| {
-        event["index"].as_str() == Some(origin) && event["content"]["scene"]["id"].as_str() == Some("scene_ro4_scout_enter")
-    }).or_internal("先行一步续幕缺失")?;
+    let (mut pending, child) = crate::rlv2::runtime::pending::PendingQueue::dispatch(&mut current["player"])?;
+    let source = pending.linked_scene(&child)?;
+    RuleError::reject_if(child["content"]["expedition"]["_choiceId"] != "choice_ro4_scout_1"
+        || source["content"]["scene"]["id"] != "scene_ro4_scout_enter", "先行一步续幕缺失")?;
     if let Some(inst) = choice.filter(|inst| !leave && !inst.is_empty()) {
         RuleError::reject_if(current["troop"]["chars"].get(inst).is_none(), "请选择本局已招募干员")?;
         let troop = &mut current["troop"];
@@ -40,13 +34,12 @@ pub(super) fn select(
         expedition.push(json!(inst));
         troop["expeditionDetails"][inst] = json!(NORMAL);
         let detail = pkg.rogue_detail(THEME).or_internal("萨卡兹内容包缺失")?;
-        pending[origin_position]["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
+        source["content"]["scene"] = choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(),
             &detail, &current, &current["player"], "scene_ro4_scout_2",
         )?;
         run_counter_add(state, &["expeditions"], 1);
     }
-    pending.remove(0);
-    current["player"]["pending"] = json!(pending);
+    pending.resume(&mut current["player"]);
     mechanics::write_current(state, current)?;
     Ok(Vec::new())
 }

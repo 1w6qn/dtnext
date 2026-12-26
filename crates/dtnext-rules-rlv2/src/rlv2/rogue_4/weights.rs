@@ -16,9 +16,6 @@ pub(in crate::rlv2) struct Observations {
 }
 
 fn data(pkg: &Package) -> RuleResult<&Observations> {
-    if !pkg.allows_custom_rlv2_rules() {
-        return Err(RuleError::bad_request("萨卡兹原包没有这个随机奖励池的成员权重；未结算本次操作"));
-    }
     Ok(&crate::rlv2::catalog::loaded(pkg)?.observations)
 }
 
@@ -109,8 +106,6 @@ pub(in crate::rlv2) fn require_alchemy_relics(
     pkg: &Package, current: &Value, candidates: &[&str], pool: &str, ssr: bool, count: usize,
 ) -> RuleResult {
     if current["game"]["mode"].as_str() != Some("CHALLENGE") {
-        // The same explicitly enabled local policy applies its existing
-        // positive eligible_prior to every eligible candidate.
         let _ = alchemy_observations(pkg, pool, ssr)?;
     }
     RuleError::reject_if(candidates.len() < count, "本档解读没有足够的合格收藏品；未扣除思绪")

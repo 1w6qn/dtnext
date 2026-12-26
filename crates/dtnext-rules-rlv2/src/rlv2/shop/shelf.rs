@@ -51,17 +51,15 @@ pub(in crate::rlv2) fn build_shop_content(
 ) -> RuleResult<Value> {
     let profile = policy::require(theme)?;
     let merchant = &profile.shop;
-    if !merchant.normal_shelf {
-        return Err(RuleError::bad_request("当前主题没有可生成的指定行商货架"));
-    }
     let rules = local_shelf(pkg)?;
     let gold_id = NativeResource::Gold.require(detail)?;
-    let (refresh_generation, high_roll) = match round {
-        ShopRound::Direct(n) => (n, false),
-        ShopRound::Dice(result) => (1, result == DiceShelf::Premium),
+    let (refresh_generation, high_roll) = match &round {
+        ShopRound::Direct(n) => (*n, false),
+        ShopRound::Dice { result, generation, .. } => (*generation, *result == DiceShelf::Premium),
     };
     let investigation = merchant.individual_regions && current["game"]["mode"] == "CHALLENGE";
-    let investment = !investigation
+    let scrap_shop = merchant.grid_merchant && node["type"] == ROGUE_6_SCRAP_SHOP;
+    let investment = !investigation && !scrap_shop
         && profile
             .bank
             .visible_investment(current["game"]["mode"].as_str());
@@ -75,10 +73,9 @@ pub(in crate::rlv2) fn build_shop_content(
         format!("zone_{zone}_shop")
     };
     let half = merchant.half_stock(rules, current, node, zone, &id);
-    let rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("shop|{zone}|{event_index}|{refresh_generation}"),
+    let rng = SeededRng::new(crate::rlv2::random::keyed(
+        state, current, "shop",
+        &format!("{zone}|{event_index}|{refresh_generation}"),
     ));
     let shelf = Shelf {
         pkg,
@@ -99,10 +96,17 @@ pub(in crate::rlv2) fn build_shop_content(
         high_roll,
     };
     let mut draw = shelf.stock(state, round, rng);
-    draw.ticket();
-    draw.slots();
+    if scrap_shop {
+        draw.scraps(rules.normal_slots.len() + 1);
+    } else {
+        draw.ticket();
+        draw.slots();
+        if merchant.grid_merchant {
+            draw.scraps(1);
+        }
+    }
     let bank_effects = crate::rlv2::trader::bank_effects(detail, &has);
-    let sale_refresh = draw.fill(state, bank_effects.stock_slots)?;
+    let sale_refresh = !scrap_shop && draw.fill(state, bank_effects.stock_slots)?;
     let goods = draw.present(state, sale_refresh, gold_id, &has)?;
     shelf.finish(state, goods, profile.bank, bank_effects, investment)
 }
@@ -252,9 +256,10 @@ impl Shelf<'_, '_> {
                     event_index,
                     refresh_generation,
                     refresh_count,
+                    node_type: self.node["type"].i64_or_zero(),
                 },
                 &mut shop,
-            );
+            )?;
         }
         Ok(shop)
     }

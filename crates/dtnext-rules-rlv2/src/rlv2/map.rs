@@ -102,26 +102,17 @@ pub(in crate::rlv2) fn registered_portal(detail: &Record<'_>, zone: &str) -> boo
             .is_some_and(|portals| (0..portals.len()).any(|index| portals.str(index) == Some(zone)))
 }
 
-fn missing_layout(theme: &str, floor: i64, kind: &str) -> RuleError {
-    RuleError::bad_request(format!("所选原包无法核对 {theme} 第 {floor} 层{kind}的完整节点、连边与抽取规则，不能生成新地图"))
-}
-
-pub(super) fn custom_floor_config(
+pub(super) fn floor_config(
     state: &mut PlayerState, pkg: &Package, theme: &str, floor: i64, kind: &str,
 ) -> RuleResult<RunMapConfig> {
-    if !pkg.allows_custom_rlv2_layouts() {
-        return Err(missing_layout(theme, floor, kind));
-    }
     if pkg.rogue_detail(theme).and_then(|detail| detail.dict_record("Zones", &format!("zone_{floor}"))).is_none() {
-        return Err(missing_layout(theme, floor, kind));
+        return Err(RuleError::bad_request(format!("原包缺少 {theme} 第 {floor} 层{kind}配置")));
     }
-    let snapshot = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
-        .ok_or_else(|| missing_layout(theme, floor, kind))?;
-    let config = RunMapConfig::from_snapshot(pkg, theme, &snapshot)?;
-    if config.floor(floor).is_none() {
-        return Err(missing_layout(theme, floor, kind));
+    // 主题生成器定义基础布局，单局快照仅覆盖显式配置的楼层。
+    match crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"]) {
+        Some(snapshot) => RunMapConfig::from_snapshot(pkg, theme, &snapshot),
+        None => Ok(RunMapConfig::default()),
     }
-    Ok(config)
 }
 
 pub(crate) use rogue_5::Rogue5FloorOptions;

@@ -18,7 +18,7 @@ pub(in crate::rlv2) fn hunt_waiting(state: &mut PlayerState) -> bool {
     crate::ext::ext_get(state, HUNT).is_some()
 }
 
-fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Option<(String, bool)> {
+fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, hunt_seed: u64) -> Option<(String, bool)> {
     let stages = detail.list("Stages")?;
     let ids = (0..stages.len())
         .filter_map(|index| stages.table(index)?.str("Key"))
@@ -59,7 +59,7 @@ fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Opti
         .copied()
         .filter(|id| ids.contains(id))
         .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt|{zone}")));
+    let mut rng = SeededRng::new(hunt_seed);
     candidates
         .get(rng_below(&mut rng, candidates.len()))
         .map(|id| (id.to_string(), false))
@@ -111,7 +111,8 @@ pub(in crate::rlv2) fn after_action(
         return Ok(returned || map_changed);
     }
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-    let (stage, boss) = hunt_stage(&detail, current, zone, now).or_internal("当前区域缺少追猎关卡")?;
+    let hunt_seed = crate::rlv2::random::keyed(state, current, "hunt", &zone.to_string());
+    let (stage, boss) = hunt_stage(&detail, current, zone, hunt_seed).or_internal("当前区域缺少追猎关卡")?;
     let position = &player["cursor"]["position"];
     let x = position.field_i64("x").or_internal("追猎缺少当前位置")?;
     let y = position.field_i64("y").or_internal("追猎缺少当前位置")?;
@@ -132,10 +133,10 @@ pub(in crate::rlv2) fn after_action(
     node["type"] = json!(if boss { 4 } else { 1 });
     node["visibility"] = json!(0);
     super::super::rogue_6_relics::triggers::start_hunt_layers(state, pkg, current)?;
-    player["pending"] = json!([{"index":event,"type":"BATTLE","content":{"battle":{"state":0}}}]);
-    player["state"] = json!("PENDING");
+    crate::rlv2::runtime::pending::PendingQueue::new(vec![
+        json!({"index":event,"type":"BATTLE","content":{"battle":{"state":0}}}),
+    ]).resume(player);
     current["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
-    set_event_seq(state, seq + 1)?;
     Ok(true)
 }
 
@@ -150,7 +151,8 @@ pub(in crate::rlv2) fn start_hunt(
         .unwrap_or_default();
     RuleError::reject_if(requested != stage || stage.is_empty(), "请求关卡与当前追猎不匹配")?;
     let mut player = state.run_part("player").or_internal("缺少玩家状态")?;
-    let event = player.pointer_mut("/pending/0").or_bad_request("追猎尚未就绪")?;
+    let mut pending = crate::rlv2::runtime::pending::PendingQueue::take(&mut player);
+    let event = pending.get_mut(0).or_bad_request("追猎尚未就绪")?;
     if event.get("index") != hunt.get("event")
         || event["content"]["battle"]["state"].as_i64()
             != Some(0)
@@ -181,6 +183,7 @@ pub(in crate::rlv2) fn start_hunt(
             "position":{"x":node_id / 100,"y":node_id % 100},"hunt":true,"huntBoss":hunt["boss"]
         }),
     )?;
+    pending.install(&mut player);
     state.save_part("player", player)?;
     state.set_value(
         &[
@@ -244,21 +247,6 @@ pub(in crate::rlv2) fn take_hunt_clear(state: &mut PlayerState, zone: i64) -> Ru
     }
     crate::ext::ext_remove(state, HUNT_CLEARED)?;
     Ok(true)
-}
-
-pub(in crate::rlv2) fn hunt_reward(detail: &Record<'_>, now: i64, stage: &str) -> Vec<Value> {
-    let tickets = [
-        "pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special",
-    ]
-    .into_iter()
-    .map(|class| format!("{THEME}_recruit_ticket_{class}"))
-    .filter(|id| detail.dict_record("Items", id).is_some())
-    .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt-ticket|{stage}")));
-    tickets
-        .get(rng_below(&mut rng, tickets.len()))
-        .map(|id| vec![json!({"index":0,"done":0,"items":[{"sub":0,"id":id,"count":1}]})])
-        .unwrap_or_default()
 }
 
 fn relics(current: &Value) -> impl Iterator<Item = &str> {
@@ -395,7 +383,7 @@ pub(in crate::rlv2) fn enter_floor(
 ) -> RuleResult<Value> {
     let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(pkg, current);
-    let config = super::super::map::custom_floor_config(state, pkg, THEME, floor, "常规地图")?;
+    let config = super::super::map::floor_config(state, pkg, THEME, floor, "常规地图")?;
     let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let mut layout = generate_rogue_6_floor(
         pkg,
@@ -455,7 +443,7 @@ pub(in crate::rlv2) fn enter_floor(
         nodes,
         floor,
         difficulty.weather_grade(),
-        seed(now, THEME, &format!("weather|{map_seed}")),
+        seed(map_seed as i64, THEME, &format!("weather|{floor}")),
         request.roll(),
     );
     if weather.is_some() {
@@ -709,6 +697,7 @@ pub(in crate::rlv2) fn clear_weather(
     zone: i64,
     node: &str,
     receipt: &str,
+    player: &mut Value,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(Vec::new()));
@@ -725,7 +714,7 @@ pub(in crate::rlv2) fn clear_weather(
             .filter(|(_, buff)| buff.key == "immediate_reward_on_weather_clear")
             .map(move |(row, buff)| (format!("{slot}:{id}:{row}"), buff)))
         .collect::<Vec<_>>();
-    let messages = vec![clear.push_message()];
+    let mut messages = vec![clear.push_message()];
     for (source, buff) in buffs {
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 8);
         match buff.text("id").as_deref() {
@@ -734,7 +723,11 @@ pub(in crate::rlv2) fn clear_weather(
                 current["module"]["gridZone"]["stepRemain"] = json!(ap.saturating_add(count));
             }
             Some(pool @ "pool_treasure") => {
-                super::reward_pools::defer(state, "weatherClear", receipt, &source, pool, Some(count))?;
+                let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+                messages.extend(super::relics::grant_effect(
+                    state, pkg, &detail, &mut current, player, pool, count, now,
+                    &format!("weather-clear|{receipt}|{source}"),
+                )?);
             }
             _ => {}
         }

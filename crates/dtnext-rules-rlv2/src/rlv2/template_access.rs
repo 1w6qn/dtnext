@@ -62,7 +62,6 @@ fn seed_mode_grade(
         let args = CreateGameArgs {
             theme: theme.into(), mode: mode.into(), mode_grade: grade,
             predefined_id: predefined.map(str::to_owned), activity_id: None,
-            rogue_6_pool_revision: Rogue6PoolRevision::Legacy,
         };
         let mut checked = state.fork();
         // A saved entry entitlement is part of the native schema.

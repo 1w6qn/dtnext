@@ -2,6 +2,7 @@ use crate::rlv2::development::effects::{self as native_growth, Effect as Growth}
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::rlv2::runtime::pending::PendingQueue;
 
 const THEME: &str = "rogue_6";
 const EXCHANGE: &[&str] = &["rlv2", "run", "relicExchange"];
@@ -83,9 +84,8 @@ pub(in crate::rlv2) fn resolve(
 ) -> RuleResult<Vec<Value>> {
     let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let mut player = current["player"].clone();
-    let pending = player["pending"]
-        .as_array_mut().filter(|_| pending_index == 0).or_bad_request("当前收藏品交换尚不可处理")?;
-    let event = &pending[pending_index];
+    let mut pending = PendingQueue::take(&mut player);
+    let event = pending.front().filter(|_| pending_index == 0).or_bad_request("当前收藏品交换尚不可处理")?;
     let event_id = event["index"].as_str().or_internal("收藏品交换事件缺少编号")?;
     let context = ext_get(state, EXCHANGE)
         .filter(|ctx| {
@@ -93,29 +93,39 @@ pub(in crate::rlv2) fn resolve(
                 && ctx["node"].as_str() == Some(node.as_str())
                 && ctx["cursor"] == current["player"]["cursor"]
         }).or_bad_request("收藏品交换事件不属于当前节点")?;
-    context["choice"].as_str().and_then(choice_number)
+    let (family, turn) = context["choice"].as_str().and_then(choice_number)
         .filter(|(_, number)| matches!(*number, 1 | 6)).or_bad_request("收藏品交换的来源选项无效")?;
-    if !leave {
+    let next = if leave {
+        context["origin"].clone()
+    } else {
         let instance = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的收藏品")?;
         let held = current.pointer("/inventory/relic").and_then(|r| r.get(instance))
             .and_then(|r| r["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        let pool = match common::sacrifice_rarity(&detail, held, 9) {
-            Some(2) => "node_sacrifice_normal_relic_output",
-            Some(3) => "node_sacrifice_rare_relic_output",
-            Some(4) => "node_sacrifice_super_rare_relic_output",
-            _ => return Err(RuleError::bad_request("该收藏品不可交换")),
-        };
-        return Err(super::reward_pools::missing(pool));
-    }
-    let next = context["origin"].clone();
+        let tier = common::sacrifice_rarity(&detail, held, 9).or_bad_request("该收藏品不可交换")?;
+        let mut rng = super::reward_pools::rng(state, current, &format!("exchange|{event_id}|{instance}"));
+        let reward = super::reward_pools::draw_relic(state, &detail, current, Some(tier), &mut rng)?;
+        let reward = rogue_6_difficulty::relic_variant(pkg, current, &reward).unwrap_or(&reward);
+        let scene = format!("scene_{family}_{}", if turn == 1 { tier } else { tier + 4 });
+        let option = format!("choice_{family}_{}", if turn == 1 { tier } else { tier + 5 });
+        detail.dict_record("ChoiceScenes", &scene).or_internal("缺少收藏品交换结果幕")?;
+        detail.dict_record("Choices", &option).or_internal("缺少领取交换收藏品的选项")?;
+        let seq = next_event_index(state)?;
+        state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
+        common::pending_event("SCENE", seq, json!({"scene":{
+            "id":scene, "choices":{(&option):1},
+            "choiceAdditional":{(&option):{"rewards":[{"id":reward,"type":"ITEM","count":1}]}},
+            "independent":false,
+        }}))
+    };
     ext_remove(state, EXCHANGE)?;
-    if pending.get(pending_index + 1).is_some_and(|scene| {
+    if pending.as_slice().get(1).is_some_and(|scene| {
         scene["type"].as_str() == Some("SCENE") && scene["index"] == context["origin"]["index"]
     }) {
-        pending.remove(pending_index + 1);
+        pending.remove_at(1);
     }
-    pending[pending_index] = next;
+    pending.replace_at(0, next);
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     Ok(Vec::new())
 }

@@ -1,8 +1,5 @@
 //! Common CreateGame flow. Recipes supply only the steps that differ from the underlying package.
-use super::{
-    profile::{Mode, Topic},
-    RunTxn,
-};
+use super::profile::{Mode, Topic};
 use crate::rlv2::*;
 use dtnext_rules_core::prelude::*;
 
@@ -82,10 +79,16 @@ mod recipes {
     };
     const NARRATOR: Continuation = Continuation {
         preset: Some(|state, pkg, now, opening| {
-            if opening.team {
-                rogue_4_mechanics::finish_narrator(state, pkg, opening.current)?;
+            let (mut current, mut player, event) = opening.take_front();
+            if event["type"] == "GAME_INIT_TEAM" {
+                current["player"] = player;
+                rogue_4_mechanics::finish_narrator(state, pkg, current)?;
             } else {
-                rogue_4_progress::finish_initial_holdings(state, pkg, now, opening.current)?;
+                crate::rlv2::opening::grant_mode_relics(
+                    state, pkg, now, Topic::Rogue4.id(), &mut current, &mut player, &event,
+                )?;
+                current["player"] = player;
+                rogue_4_mechanics::write_current(state, current)?;
             }
             Ok(Vec::new())
         }),
@@ -129,7 +132,7 @@ mod recipes {
             Ok(None)
         },
         queue: Queue::Themed(|state, e, game, _| {
-            rogue_1_opening::prepare(state, e.pkg, &e.detail, &e.init, game, e.now, e.pool)
+            rogue_1_opening::prepare(state, e.pkg, &e.detail, &e.init, game, e.pool)
         }),
         preset_grade: Some(2),
         player: Some(prepare_rogue_1_player),
@@ -343,7 +346,7 @@ mod recipes {
     ) -> RuleResult<StageResult> {
         let mut pushes = rogue_2_progress::opening(state, e.pkg, current, &e.init, unlocked, e.now)?;
         pushes.extend(rogue_2_modes::opening_virtues(
-            state, e.pkg, &e.detail, current, e.now, e.pool,
+            state, e.pkg, &e.detail, current, e.now,
         )?);
         Ok(StageResult {
             events: None,
@@ -447,12 +450,11 @@ struct PendingOpening {
     current: Value,
     player: Value,
     pending: super::pending::PendingQueue,
-    team: bool,
 }
 
 impl PendingOpening {
     fn take_front(mut self) -> (Value, Value, Value) {
-        let event = self.pending.events_mut().remove(0);
+        let event = self.pending.remove_at(0);
         self.pending.install(&mut self.player);
         (self.current, self.player, event)
     }
@@ -581,7 +583,7 @@ fn standard_queue(
     if support {
         events.support(
             theme,
-            startbuff_choices(e.pkg, theme, &e.detail, e.now, e.pool)?,
+            startbuff_choices(e.pkg, theme, &e.detail, crate::rlv2::random::run_seed(state, &json!({"game": game})) as i64, e.pool)?,
             0,
         );
     }
@@ -617,9 +619,6 @@ fn standard_queue(
 
 struct OpeningPlan {
     current: Value,
-    opening_event_count: i64,
-    map_snapshot: Option<Value>,
-    pool_snapshot: Option<Value>,
     pushes: Vec<Value>,
 }
 
@@ -634,13 +633,6 @@ impl OpeningPlan {
         if let Some(after) = recipe.after_publish {
             after(state, e)?;
         }
-        if let Some(snapshot) = self.map_snapshot {
-            crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
-        }
-        if let Some(snapshot) = self.pool_snapshot {
-            crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
-        }
-        set_event_seq(state, self.opening_event_count)?;
         if let Some(push) = recipe.opening_push {
             self.pushes.push(push());
         }
@@ -656,153 +648,158 @@ pub(in crate::rlv2) fn create(
     map_config: Option<&map::RunMapConfig>,
     pool: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
-        RuleError::reject_if(
-            dtnext_rules_core::gamedata::feature_flag(pkg, "IsRoguelikeTopicFuncEnabled") == Some(false),
-            "集成战略当前未开放新探索",
-        )?;
-        let theme = args.theme.as_str();
-        let detail = pkg
-            .rogue_detail(theme)
-            .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
-        RuleError::reject_if(
-            !common::topic_open(state, pkg, theme, now),
-            "集成战略尚未解锁或该主题尚未开放",
-        )?;
-        let topic = Topic::parse(theme).ok_or_else(|| {
-            RuleError::bad_request(format!("主题 {theme} 没有可用的集成战略运行配方"))
-        })?;
-        let profile = topic.profile();
-        let recipe = profile.opening;
-        let map_snapshot = map_config
-            .map(|config| {
-                config.validate(pkg, theme)?;
-                serde_json::to_value(config).map_err(RuleError::from)
-            })
-            .transpose()?;
-        let pool_snapshot = pool
-            .filter(|config| !config.is_empty())
-            .map(|config| {
-                config.validate(theme)?;
-                serde_json::to_value(config).map_err(RuleError::from)
-            })
-            .transpose()?;
-        let mode = Mode::parse(&args.mode)
-            .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
-        activity::require_playable(pkg, &detail, args.activity_id.as_deref(), mode, now)?;
-        let init = find_init_row(
-            &detail,
-            mode.id(),
-            args.mode_grade,
-            args.predefined_id.as_deref(),
-        )
-        .ok_or_else(|| {
-            RuleError::bad_request(format!(
-                "未知集成战略难度：{}/{}",
-                args.mode, args.mode_grade
-            ))
-        })?;
-        let e = Entry {
+    RuleError::reject_if(
+        dtnext_rules_core::gamedata::feature_flag(pkg, "IsRoguelikeTopicFuncEnabled") == Some(false),
+        "集成战略当前未开放新探索",
+    )?;
+    RuleError::reject_if(current_theme(state).is_some(), "请先完成当前探索的结算")?;
+    let theme = args.theme.as_str();
+    let detail = pkg
+        .rogue_detail(theme)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
+    RuleError::reject_if(
+        !common::topic_open(state, pkg, theme, now),
+        "集成战略尚未解锁或该主题尚未开放",
+    )?;
+    let topic = Topic::parse(theme).ok_or_else(|| {
+        RuleError::bad_request(format!("主题 {theme} 没有可用的集成战略运行配方"))
+    })?;
+    let profile = topic.profile();
+    let recipe = profile.opening;
+    let map_snapshot = map_config
+        .map(|config| {
+            config.validate(pkg, theme)?;
+            serde_json::to_value(config).map_err(RuleError::from)
+        })
+        .transpose()?;
+    let pool_snapshot = pool
+        .filter(|config| !config.is_empty())
+        .map(|config| {
+            config.validate(theme)?;
+            serde_json::to_value(config).map_err(RuleError::from)
+        })
+        .transpose()?;
+    let mode = Mode::parse(&args.mode)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
+    activity::require_playable(pkg, &detail, args.activity_id.as_deref(), mode, now)?;
+    let init = find_init_row(
+        &detail,
+        mode.id(),
+        args.mode_grade,
+        args.predefined_id.as_deref(),
+    )
+    .ok_or_else(|| {
+        RuleError::bad_request(format!(
+            "未知集成战略难度：{}/{}",
+            args.mode, args.mode_grade
+        ))
+    })?;
+    let e = Entry {
+        pkg,
+        now,
+        args,
+        topic,
+        mode,
+        detail,
+        init,
+        pool,
+    };
+    recipe.require_policy(pkg, Some(mode.id()))?;
+    let mut mapped = (recipe.check)(state, pkg, &e.detail, args, e.mode(), now)?;
+    let previous = recipe
+        .carry_property
+        .then(|| state.get(&["rlv2", "current", "player", "property"]))
+        .flatten();
+    ensure_outer_theme(state, pkg, theme, &e.detail, &e.init)?;
+    if let Some(check) = recipe.after_outer_check {
+        check(state, pkg, &e.detail, args, e.mode(), now)?;
+    }
+    if let Some(outer) = recipe.outer {
+        outer(state, &e)?;
+    }
+    growth_bands::sync_theme(state, pkg, theme, &e.detail, now)?;
+    state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
+    let equivalent = match recipe.preset_grade.filter(|_| mode.preset()) {
+        Some(grade) => grade,
+        None => equivalent_grade(&e.detail, e.mode(), args.mode_grade)?,
+    };
+    let mut game = json!({
+        "mode": e.mode(),
+        "predefined": args.predefined_id.as_deref().filter(|id| !id.is_empty()),
+        "theme": theme, "start": now, "modeGrade": args.mode_grade, "equivalentGrade": equivalent,
+    });
+    exploration::clear_run_context(state)?;
+    crate::rlv2::random::begin(state, &game)?;
+    let pending = match recipe.queue {
+        Queue::Standard(policy) => {
+            standard_queue(state, &e, &mut game, mapped.as_ref(), policy)?
+        }
+        Queue::Themed(prepare) => prepare(state, &e, &mut game, &mut mapped)?,
+    };
+    if let Some(character) = mapped {
+        crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
+    }
+    reserve_opening_events(state, pending.len() as i64)?;
+    if let Some(snapshot) = map_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
+    }
+    if let Some(snapshot) = pool_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
+    }
+    let mut player = json!({
+        "state":"INIT", "property":init_property(&e.detail, &e.init, previous.as_ref())?,
+        "cursor":{"zone":0,"position":null}, "trace":[], "pending":pending,
+        "status":{"bankPut":0}, "toEnding":default_ending(theme), "chgEnding":false,
+    });
+    if recipe.hp_state_in_property {
+        player["property"]["hpShowState"] = json!("NORMAL");
+    } else {
+        player["hpShowState"] = json!("NORMAL");
+    }
+    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    let unlocked = unlocked.as_ref();
+    if let Some(player_step) = recipe.player {
+        player_step(state, &e, &game, unlocked, &mut player)?;
+    }
+    let mut current = json!({
+        "player":player, "map":{"zones":{}},
+        "troop":{"chars":{},"expedition":[],"expeditionDetails":{},"expeditionReturn":null,"hasExpeditionReturn":false},
+        "inventory":{"relic":{},"recruit":{},"trap":null,"consumable":{},"exploreTool":{}},
+        "game":game, "buff":{"tmpHP":0,"capsule":null,"squadBuff":[]}, "record":{"brief":null},
+        "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module)?,
+    });
+    if let Some(before) = recipe.before_counters {
+        before(state, &e, unlocked, &mut current)?;
+    }
+    if profile.stash_recruit {
+        current["inventory"]["stashRecruit"] = json!([]);
+        let extra = development::effects::amount(
             pkg,
-            now,
-            args,
-            topic,
-            mode,
-            detail,
-            init,
-            pool,
-        };
-        recipe.require_policy(pkg, Some(mode.id()))?;
-        let mut mapped = (recipe.check)(state, pkg, &e.detail, args, e.mode(), now)?;
-        let previous = recipe
-            .carry_property
-            .then(|| state.get(&["rlv2", "current", "player", "property"]))
-            .flatten();
-        ensure_outer_theme(state, pkg, theme, &e.detail, &e.init)?;
-        if let Some(check) = recipe.after_outer_check {
-            check(state, pkg, &e.detail, args, e.mode(), now)?;
-        }
-        if let Some(outer) = recipe.outer {
-            outer(state, &e)?;
-        }
-        growth_bands::sync_theme(state, pkg, theme, &e.detail, now)?;
-        state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
-        let equivalent = match recipe.preset_grade.filter(|_| mode.preset()) {
-            Some(grade) => grade,
-            None => equivalent_grade(&e.detail, e.mode(), args.mode_grade)?,
-        };
-        let mut game = json!({
-            "mode": e.mode(),
-            "predefined": args.predefined_id.as_deref().filter(|id| !id.is_empty()),
-            "theme": theme, "start": now, "modeGrade": args.mode_grade, "equivalentGrade": equivalent,
-        });
-        exploration::clear_run_context(state)?;
-        let pending = match recipe.queue {
-            Queue::Standard(policy) => {
-                standard_queue(state, &e, &mut game, mapped.as_ref(), policy)?
-            }
-            Queue::Themed(prepare) => prepare(state, &e, &mut game, &mut mapped)?,
-        };
-        if let Some(character) = mapped {
-            crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
-        }
-        let opening_event_count = pending.len() as i64;
-        let mut player = json!({
-            "state":"INIT", "property":init_property(&e.detail, &e.init, previous.as_ref())?,
-            "cursor":{"zone":0,"position":null}, "trace":[], "pending":pending,
-            "status":{"bankPut":0}, "toEnding":default_ending(theme), "chgEnding":false,
-        });
-        if recipe.hp_state_in_property {
-            player["property"]["hpShowState"] = json!("NORMAL");
-        } else {
-            player["hpShowState"] = json!("NORMAL");
-        }
-        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-        let unlocked = unlocked.as_ref();
-        if let Some(player_step) = recipe.player {
-            player_step(state, &e, &game, unlocked, &mut player)?;
-        }
-        let mut current = json!({
-            "player":player, "map":{"zones":{}},
-            "troop":{"chars":{},"expedition":[],"expeditionDetails":{},"expeditionReturn":null,"hasExpeditionReturn":false},
-            "inventory":{"relic":{},"recruit":{},"trap":null,"consumable":{},"exploreTool":{}},
-            "game":game, "buff":{"tmpHP":0,"capsule":null,"squadBuff":[]}, "record":{"brief":null},
-            "module":module_state(pkg, theme, e.mode(), args.mode_grade, args.predefined_id.as_deref(), unlocked, recipe.module)?,
-        });
-        if let Some(before) = recipe.before_counters {
-            before(state, &e, unlocked, &mut current)?;
-        }
-        settle::start_exchange_score(state, pkg, &current)?;
-        if profile.stash_recruit {
-            current["inventory"]["stashRecruit"] = json!([]);
-            let extra = development::effects::amount(
-                pkg,
-                theme,
-                unlocked,
-                development::effects::Effect::StashLimit,
-                None,
-            );
-            current["inventory"]["stashRecruitLimit"] = json!(training_effects::initialise_stash(
-                pkg, &e.detail, &current, extra
-            )?);
-        }
-        if let Some(before) = recipe.before_snapshot {
-            before(state, &e, unlocked, &mut current)?;
-        }
-        training_effects::snapshot(state, pkg, theme)?;
-        let after = match recipe.after_snapshot {
-            Some(after) => after(state, &e, unlocked, &mut current)?,
-            None => StageResult::default(),
-        };
-        OpeningPlan {
-            current,
-            map_snapshot,
-            pool_snapshot,
-            pushes: after.pushes,
-            opening_event_count: after.events.unwrap_or(opening_event_count),
-        }
-        .publish(state, &e, recipe)
-    })
+            theme,
+            unlocked,
+            development::effects::Effect::StashLimit,
+            None,
+        );
+        current["inventory"]["stashRecruitLimit"] = json!(training_effects::initialise_stash(
+            pkg, &e.detail, &current, extra
+        )?);
+    }
+    if let Some(before) = recipe.before_snapshot {
+        before(state, &e, unlocked, &mut current)?;
+    }
+    training_effects::snapshot(state, pkg, theme)?;
+    let after = match recipe.after_snapshot {
+        Some(after) => after(state, &e, unlocked, &mut current)?,
+        None => StageResult::default(),
+    };
+    if let Some(count) = after.events {
+        reserve_opening_events(state, count)?;
+    }
+    OpeningPlan {
+        current,
+        pushes: after.pushes,
+    }
+    .publish(state, &e, recipe)
 }
 
 pub(in crate::rlv2) fn finish(
@@ -810,64 +807,59 @@ pub(in crate::rlv2) fn finish(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    RunTxn::apply(state, |state| {
-        let theme = common::require_playable_theme(state, pkg)?;
-        let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
-        let continuation = topic.profile().opening.continuation;
-        if let Some(initial) = continuation.initial {
-            if let Some(pushes) = initial(state, pkg, now)? {
-                return Ok(pushes);
-            }
+    let theme = common::require_playable_theme(state, pkg)?;
+    let topic = Topic::parse(&theme).or_bad_request("当前主题没有可用的开局配方")?;
+    let continuation = topic.profile().opening.continuation;
+    if let Some(initial) = continuation.initial {
+        if let Some(pushes) = initial(state, pkg, now)? {
+            return Ok(pushes);
         }
-        let current = common::require_current(state)?;
-        let mut player = common::player_from_current(&current)?;
-        RuleError::reject_if(player["state"] != "INIT", "集成战略对局已进入地图")?;
-        player["pending"]
-            .as_array()
-            .or_internal("开局事件队列缺失")?;
-        let mut pending = super::pending::PendingQueue::from_player(&player);
-        let kind = pending.front().and_then(|event| event.field_str("type"));
-        if matches!(kind, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
-            let eligible = !continuation.preset_mode_only
-                || matches!(
-                    current["game"]["mode"].as_str(),
-                    Some("CHALLENGE" | "MONTH_TEAM")
-                );
-            if let Some(preset) = continuation.preset.filter(|_| eligible) {
-                let team = kind == Some("GAME_INIT_TEAM");
-                return preset(
-                    state,
-                    pkg,
-                    now,
-                    PendingOpening {
-                        current,
-                        player,
-                        pending,
-                        team,
-                    },
-                );
-            }
+    }
+    let mut current = common::require_current(state)?;
+    let mut player = super::take_player(&mut current)?;
+    RuleError::reject_if(player["state"] != "INIT", "集成战略对局已进入地图")?;
+    player["pending"]
+        .as_array()
+        .or_internal("开局事件队列缺失")?;
+    let mut pending = super::pending::PendingQueue::take(&mut player);
+    let kind = pending.front().and_then(|event| event.field_str("type"));
+    if matches!(kind, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
+        let eligible = !continuation.preset_mode_only
+            || matches!(
+                current["game"]["mode"].as_str(),
+                Some("CHALLENGE" | "MONTH_TEAM")
+            );
+        if let Some(preset) = continuation.preset.filter(|_| eligible) {
+            return preset(
+                state,
+                pkg,
+                now,
+                PendingOpening {
+                    current,
+                    player,
+                    pending,
+                },
+            );
         }
-        if let Some(tickets) = continuation.tickets {
-            tickets(pending.as_slice(), &current)?;
-        }
+    }
+    if let Some(tickets) = continuation.tickets {
+        tickets(pending.as_slice(), &current)?;
+    }
 
-        if kind == Some("GAME_INIT_MODE_RELIC") {
-            pending.events_mut().remove(0);
-            pending.install(&mut player);
-            state.save_part("player", player)?;
-            return Ok(Vec::new());
-        }
-        exploration::enter_first_main_floor(
-            state,
-            pkg,
-            now,
-            &theme,
-            current,
-            player,
-            pending.as_slice().len() as i64,
-        )
-    })
+    if kind == Some("GAME_INIT_MODE_RELIC") {
+        pending.remove_at(0);
+        pending.install(&mut player);
+        state.save_part("player", player)?;
+        return Ok(Vec::new());
+    }
+    exploration::enter_first_main_floor(
+        state,
+        pkg,
+        now,
+        &theme,
+        current,
+        player,
+    )
 }
 
 pub(in crate::rlv2) mod actions {
@@ -935,15 +927,18 @@ pub(in crate::rlv2) mod actions {
         else {
             return Ok(false);
         };
-        pending.events_mut().remove(position);
-        pending.install(&mut player);
+        pending.remove_at(position);
         let tools = current["game"]["theme"]
             .as_str()
             .and_then(Topic::parse)
             .map(|topic| topic.profile().opening.tool)
             .unwrap_or_default();
-        if !tools.keep_initial_state_on_ground || player["cursor"]["zone"].i64_or_zero() > 0 {
-            player["state"] = json!("WAIT_MOVE");
+        if player["cursor"]["zone"].i64_or_zero() > 0
+            || (pending.is_empty() && !tools.keep_initial_state_on_ground)
+        {
+            pending.resume(&mut player);
+        } else {
+            pending.publish(&mut player);
         }
         current["player"] = player.clone();
         if let Some(grant) = tools
@@ -952,7 +947,7 @@ pub(in crate::rlv2) mod actions {
         {
             grant(state, &mut current, &item_id, count, now)?;
         } else {
-            add_explore_tool(&mut current, &item_id, count, now);
+            add_explore_tool(state, &mut current, &item_id, count, now)?;
         }
         state.save_part("player", player)?;
         state.save_present(&current, &["inventory"])?;

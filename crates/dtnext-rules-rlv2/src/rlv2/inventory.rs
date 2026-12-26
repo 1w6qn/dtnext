@@ -2,7 +2,7 @@ use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{
-    rogue_2_archive, rogue_2_combat, rogue_2_progress, collection, run_counter_add,
+    rogue_2_archive, rogue_2_combat, rogue_2_progress, collection, run_counter_add, statistics,
 };
 
 pub(super) fn has_relic(current: &Value, id: &str) -> bool {
@@ -39,7 +39,19 @@ pub(super) fn apply_resource_gain(property: &mut Value, detail: &Record<'_>, ite
     }
 }
 
-/// 下一个槽位号：r_0/r_1（藏品，官方抓包首件是 r_0）、t_1/t_2（招募券，官方首张是 t_1）。
+// 162、484、1645 的 r_、t_、e_ 共用库存序号。消耗实例不回拨序号。
+pub(super) fn inventory_index(state: &mut PlayerState, inventory: &Value, prefix: &str) -> RuleResult<String> {
+    let path = &["rlv2", "run", "inventorySeq"];
+    let next = crate::ext::ext_get_i64(state, path).unwrap_or_else(|| {
+        ["relic", "recruit", "exploreTool"].into_iter()
+            .flat_map(|field| inventory[field].object_entries())
+            .filter_map(|(key, _)| key.split_once('_')?.1.parse::<i64>().ok())
+            .max().map_or(0, |last| last + 1)
+    });
+    crate::ext::ext_set_i64(state, path, next + 1)?;
+    Ok(format!("{prefix}{next}"))
+}
+
 pub(super) fn next_slot_index<'a>(keys: impl Iterator<Item = &'a String>, prefix: &str, start: i64) -> String {
     let max = keys.filter_map(|key| key.strip_prefix(prefix)?.parse::<i64>().ok()).max();
     format!("{prefix}{}", max.map_or(start, |cur| cur + 1))
@@ -87,26 +99,20 @@ fn inventory_map<'a>(current: &'a mut Value, key: &str) -> &'a mut Map<String, V
     field.as_object_mut().expect("inventory map")
 }
 
-fn insert_item(current: &mut Value, key: &str, prefix: &str, id: &str, count: i64, now: i64) {
+fn insert_item(
+    state: &mut PlayerState, current: &mut Value, key: &str, prefix: &str, id: &str, count: i64, now: i64,
+) -> RuleResult {
     if id.is_empty() {
-        return;
+        return Ok(());
     }
-    let items = inventory_map(current, key);
-    let index = next_slot_index(items.keys(), prefix, 0);
+    let index = inventory_index(state, &current["inventory"], prefix)?;
     let item = json!({"index":index, "id":id, "count":count, "ts":now});
-    items.insert(index, item);
+    inventory_map(current, key).insert(index, item);
+    Ok(())
 }
 
-pub(super) fn add_inventory_relic(current: &mut Value, id: &str, now: i64) {
-    insert_item(current, "relic", "r_", id, 1, now);
-}
-
-pub(super) fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
-    if matches!(theme, "rogue_1" | "rogue_6")
-        && crate::ext::ext_get_i64(state, &["rlv2", "run", "exploring"]) == Some(1)
-    {
-        run_counter_add(state, &["items"], count);
-    }
+pub(super) fn add_inventory_relic(state: &mut PlayerState, current: &mut Value, id: &str, now: i64) -> RuleResult {
+    insert_item(state, current, "relic", "r_", id, 1, now)
 }
 
 pub(super) fn gain_exploration_relic(
@@ -132,7 +138,7 @@ pub(super) fn gain_exploration_relic(
         } else {
             (id, id)
         };
-        add_inventory_relic(current, slot_id, now);
+        add_inventory_relic(state, current, slot_id, now)?;
         if theme == "rogue_3" {
             super::rogue_3_chaos::sync_vision_cap(current, pkg);
         }
@@ -143,6 +149,7 @@ pub(super) fn gain_exploration_relic(
             roguelike_item_type(&detail, id) == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
+            statistics::count_exploration_item(state, 1);
             if super::growth_bands::uses_authored_bands(theme) {
                 run_counter_add(state, &["bandProgress", "relics"], 1);
             }
@@ -155,7 +162,6 @@ pub(super) fn gain_exploration_relic(
                 rogue_2_archive::gain_relic(state);
             }
         }
-        count_exploration_item(state, theme, 1);
         if matches!(theme, "rogue_5" | "rogue_6") {
             run_counter_add(state, &["gainedRelics"], 1);
         }
@@ -185,8 +191,8 @@ pub(super) fn add_active_tool(current: &mut Value, item_id: &str, now: i64) {
     });
 }
 
-pub(super) fn add_explore_tool(current: &mut Value, id: &str, count: i64, now: i64) {
-    insert_item(current, "exploreTool", "e_", id, count, now);
+pub(super) fn add_explore_tool(state: &mut PlayerState, current: &mut Value, id: &str, count: i64, now: i64) -> RuleResult {
+    insert_item(state, current, "exploreTool", "e_", id, count, now)
 }
 
 pub(in crate::rlv2) mod layers {

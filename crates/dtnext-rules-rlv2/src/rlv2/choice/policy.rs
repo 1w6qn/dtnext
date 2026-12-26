@@ -77,7 +77,6 @@ pub(in crate::rlv2) mod flow {
         let event = engine::pending_event("SACRIFICE", seq, json!({
             "sacrifice":{"type":3,"priceId":"","cost":0,"_choiceId":q.row.id},
         }));
-        engine::set_event_seq(q.state, seq + 1)?;
         Ok(event)
     }
 
@@ -87,7 +86,6 @@ pub(in crate::rlv2) mod flow {
     #[derive(Clone, Copy)]
     pub(in crate::rlv2) struct FinishRules {
         pub implicit_exit: bool,
-        pub tail_holds_move: bool,
         compare_map: bool,
         before_player: Option<BeforePlayer>,
         before_module: Option<BeforeModule>,
@@ -96,25 +94,22 @@ pub(in crate::rlv2) mod flow {
 
     impl FinishRules {
         pub(in crate::rlv2) const DEFAULT: Self = Self {
-            implicit_exit: false, tail_holds_move: false, compare_map: false,
+            implicit_exit: false, compare_map: false,
             before_player: None, before_module: None, late_troop: false,
         };
         pub(in crate::rlv2) const ROGUE_1: Self = Self {
-            tail_holds_move: true, before_player: Some(engine::rogue_1_opening::refresh_mission),
+            before_player: Some(engine::rogue_1_opening::refresh_mission),
             ..Self::DEFAULT
         };
         pub(in crate::rlv2) const ARCHIVE: Self = Self {
-            tail_holds_move: true, late_troop: true, ..Self::DEFAULT
+            late_troop: true, ..Self::DEFAULT
         };
         pub(in crate::rlv2) const COLLAPSE: Self = Self {
-            tail_holds_move: true, before_module: Some(engine::rogue_3_chaos::record_changes),
+            before_module: Some(engine::rogue_3_chaos::record_changes),
             ..Self::DEFAULT
         };
         pub(in crate::rlv2) const BADGE: Self = Self {
             implicit_exit: true, compare_map: true, ..Self::DEFAULT
-        };
-        pub(in crate::rlv2) const COPPER: Self = Self {
-            tail_holds_move: true, ..Self::DEFAULT
         };
 
         pub(in crate::rlv2) fn old_troop_for_tail(self, current: &Value) -> Option<Value> {
@@ -160,30 +155,24 @@ pub(in crate::rlv2) mod rewards {
     }
 
     #[derive(Clone, Copy)]
-    pub(in crate::rlv2) enum PoolPhase<'a> {
+    pub(in crate::rlv2) enum PoolPhase {
         Preview,
-        Resolve(&'a str),
+        Resolve,
         Support,
     }
 
     impl RelicSelection {
         pub(in crate::rlv2) fn pool(
             self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
-            theme: &str, kind: &str, now: i64, phase: PoolPhase<'_>,
+            theme: &str, kind: &str, now: i64, phase: PoolPhase,
         ) -> RuleResult<Vec<String>> {
             let pool = match (self, kind, phase) {
                 (Self::Archive, _, _) => engine::rogue_2_archive::pool(state, pkg, detail, current, kind),
-                (Self::Collapse, "relic", PoolPhase::Resolve(_)) =>
+                (Self::Collapse, "relic", PoolPhase::Resolve) =>
                     engine::rogue_3_chaos::relic_pool(state, detail, current, now),
-                (Self::Copper, "relic", PoolPhase::Preview | PoolPhase::Resolve(_)) =>
+                (Self::Copper, "relic", PoolPhase::Preview | PoolPhase::Resolve) =>
                     engine::rogue_5_mechanics::relic_pool(state, detail, current, false),
-                (Self::Grid, "relic", PoolPhase::Preview) => Vec::new(),
-                (Self::Grid, "relic", PoolPhase::Resolve(choice)) => {
-                    let source = if choice.starts_with("choice_ro6_startbuff_") { choice }
-                        else { engine::rogue_6_relics::encounter_pool("", choice) };
-                    return Err(engine::rogue_6::reward_pools::missing(source));
-                }
-                (Self::Grid, "relic", PoolPhase::Support) => engine::rogue_6_relics::random_pool(state, detail, current),
+                (Self::Grid, "relic", _) => engine::rogue_6_relics::random_pool(state, detail, current),
                 _ => engine::scene::item_pool(detail, theme, kind),
             };
             Ok(pool)
@@ -388,7 +377,7 @@ pub(in crate::rlv2) const ROGUE_5: ChoiceRules = ChoiceRules {
     scene: SceneStyle::CoinRest, coin: Some(coin::CoinChoices), relics: rewards::RelicSelection::Copper,
     barriers: SceneBarriers { stash: true, expedition: true, exchange: Some(ExchangeBarrier::Copper) },
     story: routes::StorySelection::COIN, exchange: flow::ExchangeRules::Copper,
-    finish: flow::FinishRules::COPPER, ..DEFAULT
+    ..DEFAULT
 };
 pub(in crate::rlv2) const ROGUE_6: ChoiceRules = ChoiceRules {
     scene: SceneStyle::Grid, grid: Some(grid::GridChoices), relics: rewards::RelicSelection::Grid,

@@ -6,7 +6,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::common::{self, default_ending};
-use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
+use super::statistics::{self, RunStatistics};
+use super::runtime::{pending::PendingQueue, profile::Topic};
 pub(super) mod policy;
 use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPolicy};
 
@@ -26,8 +27,9 @@ impl BaseScoring {
     const FEISHI_RETURN_BONUS: i64 = 1;
     const ROGUE_5_SPECIAL_DISPLAY_EFFICIENCY: f64 = 1.2000000000000002;
 
-    fn breakdown(floors: FloorScore, zones: i64, counts: [i64; 6]) -> [[i64; 2]; 7] {
+    fn breakdown(floors: FloorScore, zones: i64, statistics: &RunStatistics) -> [[i64; 2]; 7] {
         let grid = matches!(floors, FloorScore::Grid);
+        let counts = statistics.score_counts(grid);
         let floors = if grid { &Self::ROGUE_6_FLOOR } else { &Self::FLOOR };
         let tier = zones.clamp(0, floors.len() as i64 - 1);
         let mut detail = [[0, 0]; 7];
@@ -89,7 +91,7 @@ pub fn game_settle(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<GameSettleOutcome> {
-    RunTxn::apply(state, |state| game_settle_inner(state, pkg, now))
+    game_settle_inner(state, pkg, now)
 }
 
 fn game_settle_inner(
@@ -101,7 +103,7 @@ fn game_settle_inner(
     }
     let player = current.get("player").ok_or_else(common::no_run)?;
     let pending = PendingQueue::from_player(player);
-    let (_, settle) = pending.find_kind("GAME_SETTLE").or_bad_request("当前没有待结算的集成战略对局")?;
+    let settle = pending.require_front("GAME_SETTLE")?;
     let content = settle.get("content").ok_or_else(invalid)?;
     let success = content.field_i64("success").unwrap_or(0);
     let result = content.get("result").ok_or_else(invalid)?;
@@ -115,16 +117,11 @@ fn game_settle_inner(
         .filter(|value| value.is_object())
         .cloned()
         .ok_or_else(invalid)?;
-    let theme = current_theme(&current)
-        .or_else(|| {
-            brief.field_str("theme")
-                .map(str::to_string)
-        })
-        .ok_or_else(invalid)?;
-    let mode = brief.field_str("mode")
-        .unwrap_or("NORMAL")
-        .to_string();
-    let mode_grade = brief.field_i64("modeGrade").unwrap_or(0);
+    let theme = brief.field_str("theme").ok_or_else(invalid)?.to_string();
+    let mode = brief.field_str("mode").ok_or_else(invalid)?.to_string();
+    let mode_grade = brief.field_i64("modeGrade").ok_or_else(invalid)?;
+    let plan: ScorePlan = crate::ext::ext_read(state, PENDING_SCORE)?
+        .or_internal("缺少待兑现的集成战略计分结果")?;
     let policy = SettlementPolicy::new(&theme, &mode)?;
 
     let outer_before = state
@@ -149,36 +146,22 @@ fn game_settle_inner(
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
 
     let growth_score_cap = buff_score_cap(pkg, &theme);
-    let mut score = build_score(
-        state, pkg, &theme, &mode, mode_grade, &record, &brief, success, &current, &outer,
-        growth_score_cap,
-    )?;
-    let score_i64 = score.field_i64("score").unwrap_or(0);
-    let bp_gain = if policy.credits_regular_samples() {
-        score["bp"]["cnt"].i64_or_zero()
-    } else {
-        0
-    };
     let cap = crate::rlv2::sample_cap(pkg, &theme, now).or_internal("里程碑上限配置无效")?;
-    let bp_to = bp_from.saturating_add(bp_gain).min(cap).max(bp_from);
-    if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
-        bp.insert("to".into(), json!(bp_to));
-        if policy.reports_applied_sample_count() {
-            bp.insert("cnt".into(), json!(bp_to - bp_from));
-        }
-    }
+    let samples = SampleGrant::new(policy, plan.samples, bp_from, cap);
+    let score_i64 = plan.score;
+    let mut score = plan.report(policy, &samples, point_owned_before);
     let buff_score_after = apply_growth(
         state, pkg, policy, &mut outer, &mut score, score_i64,
-        bp_from, bp_to, buff_score_before, point_owned_before, growth_score_cap, success, now,
+        &samples, buff_score_before, point_owned_before, growth_score_cap, success, now,
     )?;
-    let mut final_points = bp_to;
+    let mut final_points = samples.to;
     let mut mission_samples = 0;
     if policy.tracks_monthly_objectives(pkg, &current["game"]) {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
         mission_samples = super::monthly::settle_missions(
-            state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(bp_to).max(0),
+            state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(final_points).max(0),
         )?;
-        final_points = bp_to.saturating_add(mission_samples);
+        final_points = final_points.saturating_add(mission_samples);
     }
     let relic_samples = rules.hooks.collection_samples(RecordPhase {
         state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
@@ -272,22 +255,22 @@ pub fn growth_balance_cap(pkg: &Package, theme: &str, outer: &Value, now: i64) -
 #[allow(clippy::too_many_arguments)]
 fn apply_growth(
     state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>,
-    outer: &mut Value, score: &mut Value, score_i64: i64, bp_from: i64, bp_to: i64,
+    outer: &mut Value, score: &mut Value, score_i64: i64, samples: &SampleGrant,
     buff_score_before: i64, point_owned_before: i64, growth_score_cap: Option<i64>, success: i64, now: i64,
 ) -> RuleResult<i64> {
     let theme = policy.topic.id();
     let mut buff_score_after = policy.accumulate(buff_score_before, score_i64, growth_score_cap);
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
-    if policy.growth_currency() == GrowthCurrency::Candles && bp_to > bp_from {
+    if policy.growth_currency() == GrowthCurrency::Candles && samples.credited() > 0 {
         let ratio = pkg.rogue_root()
             .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
             .map(|ratio| ratio as i64)
             .filter(|ratio| *ratio > 0)
             .or_internal("蜡烛兑换比例无效")?;
         let path = ["rlv2", "progress", theme, "candleRemainder"];
-        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
-        let candles = remainder.saturating_add(bp_to - bp_from);
+        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(samples.from % ratio);
+        let candles = remainder.saturating_add(samples.credited());
         let available = crate::rlv2::development::remaining_growth_cost(
             pkg, theme, outer.pointer("/buff/unlocked"), now,
         )
@@ -343,66 +326,69 @@ fn apply_growth(
     Ok(buff_score_after)
 }
 
-fn local_score_breakdown(
-    state: &mut PlayerState, pkg: &Package, theme: &str, mode: &str,
-    record: &Value, brief: &Value, success: i64, current: &Value,
-) -> RuleResult<[[i64; 2]; 7]> {
-    let rules = SettlementPolicy::new(theme, mode)?.rules();
-    let input = ScoreInput { mode, record, brief, success, current };
-    // 换层后到首个节点前，trace 尚未包含已进入的新层。
-    let passed = crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
-        .unwrap_or(0).saturating_add(i64::from(success == 1));
-    let zones = rules.hooks.score_zones(state, pkg, &input, passed).max(0);
-    let steps = if record.field_i64("cntArrivedNode")
-        .is_some()
-    {
-        record_i64(record, "cntArrivedNode")
-    } else {
-        current["player"]["trace"].as_array()
-            .map(|trace| trace.len() as i64)
-            .unwrap_or(0)
-    };
-    let normal = record_i64(record, "cntBattleNormal");
-    let elite = record_i64(record, "cntBattleElite");
-    let boss = record_i64(record, "cntBattleBoss");
-    let (steps, items, recruits) = rules.hooks.score_activity(state, pkg, &input, steps);
-    Ok(BaseScoring::breakdown(rules.floors, zones, [steps, normal, elite, boss, items, recruits]))
+const PENDING_SCORE: &[&str] = &["rlv2", "run", "pendingScore"];
+
+/// GAME_SETTLE 生成时固定本局得分与应得样本。实际入账仍取兑现时的余额和上限。
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ScorePlan {
+    detail: [[i64; 2]; 7],
+    factor: f64,
+    score: i64,
+    efficiency: f64,
+    samples: i64,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_score(
-    state: &mut PlayerState,
-    pkg: &Package,
-    theme: &str,
-    mode: &str,
-    mode_grade: i64,
-    record: &Value,
-    brief: &Value,
-    success: i64,
-    current: &Value,
-    outer: &Value,
-    growth_score_cap: Option<i64>,
-) -> RuleResult<Value> {
-    let detail = local_score_breakdown(state, pkg, theme, mode, record, brief, success, current)?;
-    let factor = score_factor(pkg, theme, mode, mode_grade)?;
-    let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
-    let score = factor.apply(raw);
-    let bp_from = outer_get_i64(outer, "bp", "point");
-    let buff_score_before = outer_get_i64(outer, "buff", "score");
-    let point_owned = outer_get_i64(outer, "buff", "pointOwned");
-    let (efficiency, bp_cnt) = SettlementPolicy::new(theme, mode)?.rules().hooks
-        .sample_multiplier(state, pkg, current, outer, mode)?.apply(score);
-    let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
-    Ok(json!({
-        "detail": detail,
-        "scoreFactor": factor_json(factor.display),
-        "score": score,
-        "buff": efficiency,
-        "bp": { "cnt": bp_cnt, "from": bp_from, "to": bp_from },
-        "gp": 0,
-        "gpChange": [point_owned, point_owned],
-        "accumulation": [buff_score_before, accumulation_after],
-    }))
+struct SampleGrant {
+    calculated: i64,
+    from: i64,
+    to: i64,
+}
+
+impl SampleGrant {
+    fn new(policy: SettlementPolicy<'_>, calculated: i64, from: i64, cap: i64) -> Self {
+        let gain = if policy.credits_regular_samples() { calculated } else { 0 };
+        Self { calculated, from, to: from.saturating_add(gain).min(cap).max(from) }
+    }
+
+    fn credited(&self) -> i64 {
+        self.to - self.from
+    }
+
+    fn report(&self, policy: SettlementPolicy<'_>) -> Value {
+        // 2047、2125 与萨卡兹四局在上限处 from == to，仍显示完整的理论收益。
+        let count = if policy.reports_applied_sample_count() { self.credited() } else { self.calculated };
+        json!({ "cnt": count, "from": self.from, "to": self.to })
+    }
+}
+
+impl ScorePlan {
+    fn capture(
+        state: &mut PlayerState, pkg: &Package, policy: SettlementPolicy<'_>, grade: i64,
+        input: ScoreInput<'_>, statistics: &RunStatistics,
+    ) -> RuleResult<Self> {
+        let theme = policy.topic.id();
+        let rules = policy.rules();
+        // 换层后到首个节点前，trace 尚未包含已进入的新层。
+        let passed = statistics.passed_zones.saturating_add(i64::from(input.success == 1));
+        let zones = rules.hooks.score_zones(state, pkg, &input, passed);
+        let detail = BaseScoring::breakdown(rules.floors, zones, statistics);
+        let factor = score_factor(pkg, theme, policy.mode, grade)?;
+        let raw = detail.iter().fold(0i64, |sum, row| sum.saturating_add(row[1]));
+        let score = factor.apply(raw);
+        let outer = state.get(&["rlv2", "outer", theme]).unwrap_or_default();
+        let (efficiency, samples) = rules.hooks
+            .sample_multiplier(state, pkg, input.current, &outer, policy.mode)?.apply(score);
+        Ok(Self { detail, factor: factor.display, score, efficiency, samples })
+    }
+
+    fn report(self, policy: SettlementPolicy<'_>, samples: &SampleGrant, points: i64) -> Value {
+        json!({
+            "detail": self.detail, "scoreFactor": factor_json(self.factor),
+            "score": self.score, "buff": self.efficiency,
+            "bp": samples.report(policy),
+            "gp": 0, "gpChange": [points, points],
+        })
+    }
 }
 
 struct ScoreFactor {
@@ -450,94 +436,6 @@ fn factor_json(factor: f64) -> Value {
     }
 }
 
-// 仅记录本局已完成的失与得交换。保留萨卡兹已有的收据路径和包版本校验；
-// 不从图鉴、历史背包或旧局的展示字段倒推失去的收藏品。
-fn exchange_score_path(current: &Value) -> Option<&'static [&'static str]> {
-    if current["game"]["mode"] != "NORMAL" {
-        return None;
-    }
-    Topic::parse(current["game"]["theme"].as_str()?)?.profile().settlement.exchange_receipts
-}
-
-pub(super) fn start_exchange_score(
-    state: &mut PlayerState, pkg: &Package, current: &Value,
-) -> RuleResult {
-    if let Some(path) = exchange_score_path(current) {
-        crate::ext::ext_set(state, path, json!({
-            "package": pkg.content_hash, "lost": {},
-        }))?;
-    }
-    Ok(())
-}
-
-fn exchange_score(state: &mut PlayerState, pkg: &Package, path: &[&str]) -> Option<Value> {
-    crate::ext::ext_get(state, path).filter(|score| {
-        score["package"].as_str() == Some(pkg.content_hash.as_str())
-            && score["lost"].is_object()
-    })
-}
-
-pub(super) fn mark_traded_relic(
-    state: &mut PlayerState, pkg: &Package, current: &Value, id: &str,
-) -> RuleResult {
-    let Some(path) = exchange_score_path(current) else { return Ok(()); };
-    let Some(mut score) = exchange_score(state, pkg, path) else { return Ok(()); };
-    if score["lost"].get(id).is_none() {
-        score["lost"][id] = Value::Bool(true);
-        crate::ext::ext_set(state, path, score)?;
-    }
-    Ok(())
-}
-
-fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
-    let Some(path) = exchange_score_path(current) else { return 0; };
-    let Some(score) = exchange_score(state, pkg, path) else { return 0; };
-    let held = current["inventory"]["relic"].as_object();
-    score["lost"].object_entries()
-        .filter(|(id, flag)| flag.as_bool() == Some(true) && !held.is_some_and(|entries| {
-            entries.values().any(|item| item["id"].as_str() == Some(id.as_str()))
-        }))
-        .count() as i64
-}
-
-fn progress_items(state: &mut PlayerState, current: &Value) -> i64 {
-    if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]) {
-        return value;
-    }
-    let relic = current["inventory"]["relic"].as_object()
-        .map(Map::len)
-        .unwrap_or(0);
-    let tool = current["inventory"]["exploreTool"].as_object()
-        .map(Map::len)
-        .unwrap_or(0);
-    (relic + tool) as i64
-}
-
-fn progress_recruits(state: &mut PlayerState, current: &Value) -> i64 {
-    if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "recruits"]) {
-        return value;
-    }
-    current["inventory"]["recruit"].as_object()
-        .map(|recruit| {
-            recruit
-                .values()
-                .filter(|entry| truthy(entry.get("result")))
-                .count()
-        })
-        .unwrap_or(0) as i64
-}
-
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_i64().map(|n| n != 0).unwrap_or(true),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Object(map)) => !map.is_empty(),
-        Some(Value::Array(items)) => !items.is_empty(),
-        _ => false,
-    }
-}
-
 pub(super) fn record_opening(state: &mut PlayerState, inventory: &Value, group: &str) -> RuleResult {
     let (_, relics) = relic_and_band(inventory);
     crate::ext::ext_set(state, &["rlv2", "run", "initialRecruitGroup"], json!(group))?;
@@ -552,18 +450,20 @@ pub(super) fn record_recruit(
     result: &Value,
     cost: i64,
 ) -> RuleResult {
+    let upgrade = result["isUpgrade"] == true;
+    let initial = statistics::record_recruit(state, ticket, upgrade);
     if current["game"]["theme"].as_str().and_then(Topic::parse)
         .is_some_and(|topic| !topic.profile().settlement.summary.trace_recruit_record)
     {
         return Ok(());
     }
-    let (key, entry) = if result["isUpgrade"] == true {
+    let (key, entry) = if upgrade {
         ("upgrades", json!({"charId":result["charId"], "cost":cost}))
     } else {
         ("recruits", json!({"charId":result["charId"], "type":result["type"], "cost":cost}))
     };
     let index;
-    let path: &[&str] = if ticket["from"] == "initial" || current["player"]["state"] == "INIT" {
+    let path: &[&str] = if initial {
         &["rlv2", "run", "initial", key]
     } else {
         let Some(step) = current["player"]["trace"].as_array().and_then(|trace| trace.len().checked_sub(1)) else {
@@ -739,10 +639,6 @@ fn outer_get_i64(outer: &Value, section: &str, key: &str) -> i64 {
         .unwrap_or(0)
 }
 
-fn record_i64(record: &Value, key: &str) -> i64 {
-    record.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-
 fn current_theme(current: &Value) -> Option<String> {
     current
         .get("game")
@@ -762,6 +658,7 @@ pub struct SettleSummary {
     pub theme: String,
     pub brief: Value,
     pub record: Value,
+    score: ScorePlan,
 }
 
 impl SettleSummary {
@@ -782,6 +679,7 @@ impl SettleSummary {
 
     /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。
     pub(crate) fn save_brief(self, state: &mut PlayerState) -> RuleResult {
+        crate::ext::ext_write(state, PENDING_SCORE, &self.score)?;
         state.save_part("record", json!({"brief": self.brief}))?;
         Ok(())
     }
@@ -797,8 +695,10 @@ pub fn build_summary(
     common::require_current_settlement_policy(state, pkg)?;
     let current = state.get(&["rlv2", "current"]).ok_or_else(common::no_run)?;
     let theme = current_theme(&current).ok_or_else(invalid)?;
-    let rules = Topic::parse(&theme).ok_or_else(invalid)?.profile().settlement;
-    let game = current.get("game").cloned().unwrap_or_else(|| json!({}));
+    let game = &current["game"];
+    let mode = game.field_str("mode").or_bad_request("集成战略对局缺少模式")?;
+    let policy = SettlementPolicy::new(&theme, mode)?;
+    let rules = policy.rules();
     let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
     let cursor = player.get("cursor").cloned().unwrap_or_else(|| json!({}));
@@ -813,27 +713,13 @@ pub fn build_summary(
     let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
 
     let battle_zone = crate::ext::ext_get_i64(state, &["rlv2", "battle", "zone"]);
-    let cnt_battle_normal = run_counter(state, &["rlv2", "run", "battles", "normal"]);
-    let cnt_battle_elite = run_counter(state, &["rlv2", "run", "battles", "elite"]);
-    let cnt_battle_boss = run_counter(state, &["rlv2", "run", "battles", "boss"]);
-    let cnt_kill_enemy = run_counter(state, &["rlv2", "run", "killEnemy"]);
-    let cnt_shop_buy = run_counter(state, &["rlv2", "run", "shopBuy"])
-        .max(crate::rlv2::ending_details::purchase_count(state)?);
-    let cnt_upgrade_char = run_counter(state, &["rlv2", "run", "upgradeChar"]);
-    let cnt_protect_box = run_counter(state, &["rlv2", "run", "protectBox"]);
+    let statistics = RunStatistics::read(state, &trace)?;
 
     let level = property.field_i64("level").unwrap_or(0);
     let hp = property["hp"]["current"].i64_or_zero();
     let gold = property.field_i64("gold").unwrap_or(0);
     let population_cost = property["population"]["cost"].i64_or_zero();
     let population_max = property["population"]["max"].i64_or_zero();
-    // 六组抓包中有五组完美战数与 conPerfectBattle 不符，旧档缺失局内计数时只能近似。
-    let perfect_battle = crate::ext::ext_get_i64(state, &["rlv2", "run", "perfectBattle"])
-        .unwrap_or_else(|| {
-            property.field_i64("conPerfectBattle")
-                .unwrap_or(0)
-        });
-
     let (band, relic_list) = relic_and_band(&inventory);
     let explore_tools = slot_id_list(inventory.get("exploreTool"));
 
@@ -861,8 +747,7 @@ pub fn build_summary(
     }
 
     let troop_chars = collect_troop_chars(&troop);
-    let cnt_recruit_char = troop_chars.len() as i64
-        + run_counter(state, &["rlv2", "run", "retiredMercenaries"]);
+    let cnt_recruit_char = (troop_chars.len() as i64).saturating_add(statistics.retired);
     let mut cnt_recruit_free = 0i64;
     let mut cnt_recruit_assist = 0i64;
     let mut cnt_recruit_npc = 0i64;
@@ -886,9 +771,6 @@ pub fn build_summary(
     } else {
         String::new()
     };
-    let mode = game.field_str("mode")
-        .unwrap_or("NORMAL")
-        .to_string();
     let mode_grade = game.field_i64("modeGrade").unwrap_or(0);
     let start_ts = game.field_i64("start")
         .filter(|start| *start > 0)
@@ -950,16 +832,16 @@ pub fn build_summary(
 
     let mut record = Map::new();
     record.insert("cntZone".into(), json!(cnt_zone));
-    record.insert("cntBattleNormal".into(), json!(cnt_battle_normal));
-    record.insert("cntBattleElite".into(), json!(cnt_battle_elite));
-    record.insert("cntBattleBoss".into(), json!(cnt_battle_boss));
-    record.insert("cntArrivedNode".into(), json!(trace.len() as i64));
+    record.insert("cntBattleNormal".into(), json!(statistics.normal));
+    record.insert("cntBattleElite".into(), json!(statistics.elite));
+    record.insert("cntBattleBoss".into(), json!(statistics.boss));
+    record.insert("cntArrivedNode".into(), json!(statistics.arrivals));
     record.insert("cntRecruitChar".into(), json!(cnt_recruit_char));
-    record.insert("cntUpgradeChar".into(), json!(cnt_upgrade_char));
-    record.insert("cntKillEnemy".into(), json!(cnt_kill_enemy));
-    record.insert("cntShopBuy".into(), json!(cnt_shop_buy));
-    record.insert("cntPerfectBattle".into(), json!(perfect_battle));
-    record.insert("cntProtectBox".into(), json!(cnt_protect_box));
+    record.insert("cntUpgradeChar".into(), json!(statistics.promotions));
+    record.insert("cntKillEnemy".into(), json!(statistics.kills));
+    record.insert("cntShopBuy".into(), json!(statistics.purchases));
+    record.insert("cntPerfectBattle".into(), json!(statistics.perfect));
+    record.insert("cntProtectBox".into(), json!(statistics.protected));
     record.insert("cntRecruitFree".into(), json!(cnt_recruit_free));
     record.insert("cntRecruitAssist".into(), json!(cnt_recruit_assist));
     record.insert("cntRecruitNpc".into(), json!(cnt_recruit_npc));
@@ -990,11 +872,10 @@ pub fn build_summary(
     rules.hooks.record_fields(state, &current, &mut record);
 
     let record = Value::Object(record);
-    let settlement_mode = game["mode"].as_str().or_bad_request("集成战略对局缺少模式")?;
     let brief = Value::Object(brief);
-    local_score_breakdown(state, pkg, &theme, settlement_mode, &record, &brief, success, &current)?;
-    score_factor(pkg, &theme, settlement_mode, game["modeGrade"].i64_or_zero())?;
-    Ok(SettleSummary { theme, brief, record })
+    let input = ScoreInput { mode, visited_zones: cnt_zone, brief: &brief, success, current: &current };
+    let score = ScorePlan::capture(state, pkg, policy, mode_grade, input, &statistics)?;
+    Ok(SettleSummary { theme, brief, record, score })
 }
 
 /// missionBp 只含委托新增收益，常规探索和实践者报酬分别列在 score 与 monthTeam。
@@ -1059,10 +940,6 @@ fn outer_mission_list(outer: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn run_counter(state: &mut PlayerState, path: &[&str]) -> i64 {
-    crate::ext::ext_get_i64(state, path).unwrap_or(0)
 }
 
 fn slot_number(key: &str) -> i64 {

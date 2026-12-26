@@ -101,18 +101,38 @@ pub(in crate::rlv2) fn generate_rogue_2_run_zone(
     grid.into_zone()
 }
 
-pub(in crate::rlv2) fn generate_rogue_2_hidden_zone(cols: &ColumnMaps, detail: &Record<'_>, seed: u64) -> Option<Value> {
+pub(in crate::rlv2) fn generate_rogue_2_hidden_zone(
+    cols: &ColumnMaps, detail: &Record<'_>, seed: u64,
+) -> Option<(Value, Value)> {
     if !registered_portal(detail, "zone_7") {
         return None;
     }
-    let mut grid = Grid::new(seed, 7, vec![2, 2, 2, 1]);
+    // 抓包 610、700 同一局为 2/2/1/1，首列有一条斜边。列高分布未见原包权重。
+    let final_battles = 1 + Rng::new(seed, "map|hidden_width|rogue_2|7").below(2);
+    let mut grid = Grid::new(seed, 7, vec![2, 2, final_battles, 1]);
     for y in 0..2 {
         grid.set_type(0, y, WISH);
-        for x in 1..=2 {
-            grid.set_type(x, y, BATTLE_NORMAL);
+    }
+    let rules = FloorConfig::default();
+    let battles: Vec<_> = column_weights(cols, "rogue_2", 7).iter().copied()
+        .filter(|(kind, _)| matches!(*kind, BATTLE_NORMAL | BATTLE_ELITE)).collect();
+    for x in 1..=2 {
+        for y in 0..grid.columns[x].len() {
+            let kind = if final_battles == 1 {
+                if (x, y) == (1, 0) { BATTLE_NORMAL } else { BATTLE_ELITE }
+            } else {
+                let mut rng = Rng::new(seed, &format!("map|hidden_kind|{x}|{y}"));
+                pick_weighted(&mut rng, &battles, &rules)
+            };
+            let prefix = match kind {
+                BATTLE_NORMAL => "n",
+                BATTLE_ELITE => "e",
+                _ => return None,
+            };
             let mut rng = Rng::new(seed, &format!("map|hidden_battle|{x}|{y}"));
             let floor = 5 + rng.below(2);
-            let stages = stage_pool(detail, &format!("ro2_n_{floor}_"));
+            let stages = stage_pool(detail, &format!("ro2_{prefix}_{floor}_"));
+            grid.set_type(x, y, kind);
             grid.set_stage(x, y, pick_stage(&mut rng, &stages)?);
         }
     }
@@ -123,8 +143,16 @@ pub(in crate::rlv2) fn generate_rogue_2_hidden_zone(cols: &ColumnMaps, detail: &
     grid.set_type(3, 0, BATTLE_BOSS);
     grid.set_stage(3, 0, pick_stage(&mut rng, &bosses)?);
     grid.set_zone_end(3, 0);
-    grid.build_edges(cols, true, Vertical::None, &FloorConfig::default());
-    Some(grid.into_zone())
+    grid.build_edges(cols, false, Vertical::None, &rules);
+    // 610、614 已公开节点类型与首领关卡，两列战斗关卡分别在 620、638 才公开。
+    let mut truth = grid.truth();
+    truth["stagesOnExit"] = json!(true);
+    for node in grid.columns.iter_mut().flatten() {
+        if matches!(node.kind, BATTLE_NORMAL | BATTLE_ELITE) {
+            node.stage = None;
+        }
+    }
+    Some((grid.into_zone(), truth))
 }
 
 pub(super) fn draw(cols: &ColumnMaps, detail: &Record<'_>, zone: i64, seed: u64, floor: &FloorConfig) -> RuleResult<Grid> {

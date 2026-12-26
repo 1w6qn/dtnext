@@ -74,7 +74,7 @@ pub(in crate::rlv2) mod battle_start {
 
 pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
-    use crate::rlv2::{PoolKind, SeededRng, active_pool_config, pool_index, rng_chance, seed, rogue_5::copper};
+    use crate::rlv2::{PoolKind, SeededRng, active_pool_config, pool_index, random::keyed, rng_chance, rogue_5::copper};
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{content::RogueTables, portal::sky_battle, rogue_5::{combat, mechanics, progress}, training};
 
@@ -121,8 +121,9 @@ pub(in crate::rlv2) mod battle_finish {
                 let mut current = relic_context(p.state);
                 let mut changed = combat::record_hp_cost(p.pkg, &mut current, r.damage.hp);
                 if r.victory {
-                    changed |= combat::advance_winning_layers(p.pkg, &mut current,
-                        b.snapshot["battleId"].str_or_empty(), b.now);
+                    let battle_id = b.snapshot["battleId"].str_or_empty();
+                    let roll = keyed(p.state, &current, "battle", &format!("relic-victory-layer|{battle_id}"));
+                    changed |= combat::advance_winning_layers(p.pkg, &mut current, roll);
                 } else if !r.protected && !r.verdict.final_battle && !r.verdict.special.reward_on_defeat() {
                     if let Some((slot, hp)) = combat::failure_protection(p.pkg, &current, b.stage, b.kind, b.zone_end) {
                         let before = p.player["property"]["hp"]["current"].i64_or_zero();
@@ -205,7 +206,7 @@ pub(in crate::rlv2) mod battle_finish {
             let battle_id = b.snapshot["battleId"].str_or_empty();
             let sky = kind == Encounter::Sky;
             let mut rewards = if sky {
-                crate::rlv2::portal::sky_battle_rewards(p.state, p.detail, &p.current, b.now, battle_id)?
+                crate::rlv2::portal::sky_battle_rewards(p.state, p.detail, &p.current, battle_id)?
             } else { Vec::new() };
             combat::append_gold(p.pkg, &p.current, gold, &mut rewards);
             let group_duel = kind == Encounter::GroupDuel;
@@ -213,7 +214,8 @@ pub(in crate::rlv2) mod battle_finish {
                 rewards.extend(combat::duel_rewards(p, true)?);
             }
             if !sky {
-                rewards = mechanics::battle_rewards(p.detail, b.stage, b.now, battle_id, rewards);
+                let roll = keyed(p.state, &p.current, "battle", &format!("battle-reward|{battle_id}"));
+                rewards = mechanics::battle_rewards(p.detail, b.stage, roll, rewards);
             }
             let ordinary = !matches!(kind, Encounter::Sky | Encounter::GroupDuel | Encounter::CandleTrial | Encounter::Recall)
                 && b.stage != "ro5_dv_5";
@@ -221,13 +223,11 @@ pub(in crate::rlv2) mod battle_finish {
                 crate::rlv2::battle_reward::append_recruit_ticket_rewards(
                     p.state, p.pkg, p.detail, &p.current, b, &mut rewards,
                 )?;
-                let key = format!("battle-copper|{}", b.snapshot["battleId"]);
-                let mut rng = SeededRng::new(seed(b.now, b.theme, &key));
+                let mut rng = SeededRng::new(keyed(p.state, &p.current, "battle", &format!("battle-copper|{battle_id}")));
                 let elite = b.kind & 2 != 0;
                 if elite || (b.kind & 1 != 0 && rng_chance(&mut rng, 0.3)) {
-                    if let Some((id, _)) =
-                        copper::stock_coin(p.detail, b.now, &key, !elite && b.zone <= 2)
-                    {
+                    let roll = keyed(p.state, &p.current, "battle", &format!("battle-copper-choice|{battle_id}"));
+                    if let Some((id, _)) = copper::stock_coin_options(p.detail, roll, !elite && b.zone <= 2, 1).pop() {
                         rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": 1, "sub": 0}]}));
                     }
                 }
@@ -238,7 +238,7 @@ pub(in crate::rlv2) mod battle_finish {
                         pool_index(&mut rng, &pool, config.as_ref(), PoolKind::ItemRelic)
                     {
                         let mut items = vec![json!({"id":pool[index],"count":1,"sub":0})];
-                        let mut extras = SeededRng::new(seed(b.now, b.theme, &format!("clover|{}", b.snapshot["battleId"])));
+                        let mut extras = SeededRng::new(keyed(p.state, &p.current, "battle", &format!("clover|{battle_id}")));
                         crate::rlv2::battle::extend_collectible_choices(
                             p.pkg, &p.current, &mut items, pool.iter().map(String::as_str), config.as_ref(), &mut extras,
                         );

@@ -1,3 +1,4 @@
+use crate::rlv2::runtime::pending::PendingQueue;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::record::key_values;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -140,16 +141,16 @@ pub(in crate::rlv2) fn prepare_run(
             "state",
         ]);
         if random != Some(1) {
-            if let Some(pending) = current["player"]["pending"].as_array_mut() {
-                for event in pending {
-                    if let Some(options) = event
-                        .pointer_mut("/content/initRecruitSet/option")
-                        .and_then(Value::as_array_mut)
-                    {
-                        options.retain(|option| option.as_str() != Some("recruit_group_random"));
-                    }
+            let mut pending = PendingQueue::take(&mut current["player"]);
+            for event in pending.as_mut_slice() {
+                if let Some(options) = event
+                    .pointer_mut("/content/initRecruitSet/option")
+                    .and_then(Value::as_array_mut)
+                {
+                    options.retain(|option| option.as_str() != Some("recruit_group_random"));
                 }
             }
+            pending.install(&mut current["player"]);
         }
         return Ok(());
     }
@@ -188,9 +189,9 @@ pub(in crate::rlv2) fn prepare_run(
         }})));
         ext_set(state, INTERVIEW_CHAR, character)?;
     }
-    let pending = current["player"]["pending"].as_array_mut().or_internal("缺少萨米开局事件")?;
+    let mut pending = PendingQueue::take(&mut current["player"]);
     let bands = vec_strings(init, "InitialBandRelic");
-    for mut event in std::mem::take(pending) {
+    for event in pending.as_mut_slice() {
         match event["type"].as_str() {
             Some("GAME_INIT_GIFT" | "GAME_INIT_SUPPORT") => continue,
             Some("GAME_INIT_RELIC") => {
@@ -198,16 +199,16 @@ pub(in crate::rlv2) fn prepare_run(
             }
             _ => {}
         }
-        events.push(event);
+        events.push(event.take());
     }
     super::super::opening::number_steps(&mut events, false);
-    *pending = events;
+    PendingQueue::new(events).install(&mut current["player"]);
     current["game"]["outer"] = json!({"support":false});
     if mode == INVESTIGATION {
         let max = level_table(detail, current)?.iter().map(|entry| entry.level)
             .filter(|&level| level > 0).max().or_internal("缺少调查等级上限")?;
         current["player"]["property"]["maxLevel"] = json!(max);
-        add_inventory_relic(current, "rogue_3_feature_explore", now);
+        add_inventory_relic(state, current, "rogue_3_feature_explore", now)?;
         current["player"]["innerMission"] = json!(challenge_tasks(state, pkg, current, detail));
     }
     Ok(())
@@ -341,16 +342,11 @@ pub(in crate::rlv2) fn retreat(
         .saturating_sub(cost)
         .max(1);
     player["property"]["hp"] = json!({"max":hp,"current":hp});
-    if let Some(pending) = player["pending"].as_array_mut() {
-        pending.retain(|event| {
-            !(event["type"].as_str() == Some("BATTLE") && event["index"].as_str() == battle_index)
-        });
-        player["state"] = json!(if pending.is_empty() {
-            "WAIT_MOVE"
-        } else {
-            "PENDING"
-        });
+    let mut pending = PendingQueue::take(player);
+    if let Some(index) = battle_index {
+        pending.consume_kind(index, "BATTLE").or_internal("缺少本次撤退的战斗事件")?;
     }
+    pending.resume(player);
     let cursor = player["cursor"].clone();
     if let Some(trace) = player["trace"].as_array_mut() {
         if node_type & 3 != 0 && trace.last() == Some(&cursor) {
@@ -396,7 +392,8 @@ pub(in crate::rlv2) fn level_table(
 }
 
 pub(in crate::rlv2) fn boss_tools(
-    pkg: &Package, detail: &Record<'_>, current: &Value, battle_id: &str, now: i64, rewards: &mut Vec<Value>,
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    battle_id: &str, rewards: &mut Vec<Value>,
 ) {
     if !relic_buffs(pkg, THEME, "rogue_3_feature_explore").into_iter().flatten().any(|buff| {
         buff.key == "boss_extra_3_in_1" && buff.text("pool_id").as_deref() == Some("pool_explore_tools")
@@ -407,7 +404,7 @@ pub(in crate::rlv2) fn boss_tools(
     let pool: Vec<_> = key_values(detail.list("ExploreTools"))
         .filter(|(id, _)| !tools.is_some_and(|slots| slots.values().any(|tool| tool["id"] == *id)))
         .map(|(id, _)| id.to_owned()).collect();
-    let items: Vec<_> = pick_n(seed(now, THEME, &format!("boss-tools|{battle_id}")), &pool, 3)
+    let items: Vec<_> = pick_n(random::keyed(state, current, "battle", &format!("boss-tools|{battle_id}")), &pool, 3)
         .into_iter().enumerate().map(|(sub, id)| json!({"id":id,"count":1,"sub":sub})).collect();
     if !items.is_empty() {
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
@@ -417,17 +414,18 @@ pub(in crate::rlv2) fn boss_tools(
 pub(in crate::rlv2) fn gain_tool(
     state: &mut PlayerState, current: &mut Value, id: &str, count: i64, now: i64,
 ) -> RuleResult {
-    add_explore_tool(current, id, count, now);
+    add_explore_tool(state, current, id, count, now)?;
+    count_exploration_item(state, count);
     state.set_value(&["rlv2", "outer", THEME, "challenge", "collect", "exploreTool", id],
         json!({"state":2,"progress":null}))?;
     Ok(())
 }
 
 pub(in crate::rlv2) fn level_rewards(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
     battle_id: &str,
-    now: i64,
     levels: i64,
     rewards: &mut Vec<Value>,
 ) {
@@ -439,10 +437,8 @@ pub(in crate::rlv2) fn level_rewards(
     pool.retain(|id| {
         !owned.is_some_and(|items| items.values().any(|relic| relic["id"].as_str() == Some(id)))
     });
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("investigation-prize|{battle_id}"),
+    let mut rng = SeededRng::new(random::keyed(
+        state, current, "battle", &format!("investigation-prize|{battle_id}"),
     ));
     for _ in 0..levels.min(pool.len() as i64) {
         let index = rng_below(&mut rng, pool.len());

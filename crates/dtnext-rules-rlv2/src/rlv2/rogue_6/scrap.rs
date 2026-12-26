@@ -2,6 +2,7 @@ mod movement;
 
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use crate::rlv2::event_kind::SECRET_SHOP;
+use crate::rlv2::runtime::pending::PendingQueue;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
@@ -246,7 +247,7 @@ pub(in crate::rlv2) fn gain(
             slot.checked_add(1).or_internal("零件实例编号已耗尽")?,
         )?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
-        count_exploration_item(state, THEME, 1);
+        count_exploration_item(state, 1);
         pushes.push(push::message("rlv2GotRandScrap", json!({"idList":[next]})));
     }
     super::super::training::scraps_gained(state, current, pushes.len() as i64)?;
@@ -511,28 +512,28 @@ pub fn scrap_discard(
     };
     if let Some((zone, node, _)) = shop {
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        if let Some(pending) = player.get_mut("pending").and_then(Value::as_array_mut) {
-            if let Some(index) = super::super::shop::find_shop_event(pending) {
-                let seq = pending[index].field_str("index")
-                    .and_then(|s| s.strip_prefix("e_"))
-                    .and_then(|s| s.parse().ok());
-                if let Some(shop) = pending[index].pointer_mut("/content/battleShop") {
-                    if refresh {
-                        let seq = seq.or_internal("商店事件缺少 index")?;
-                        if super::super::shop::refresh_rogue_6_shelf(
-                            state, pkg, &current, &detail, shop, now, seq,
-                        )? {
-                            super::super::shop::project_rogue_6_shelf(&mut current, &zone, &node, shop);
-                            state.set_value(
-                                &["rlv2", "current", "module", "gridZone"],
-                                &current["module"]["gridZone"],
-                            )?;
-                        }
+        let mut pending = PendingQueue::take(&mut player);
+        if let Some(index) = super::super::shop::find_shop_event(pending.as_slice()) {
+            let seq = pending.as_slice()[index].field_str("index")
+                .and_then(|s| s.strip_prefix("e_"))
+                .and_then(|s| s.parse().ok());
+            if let Some(shop) = pending.get_mut(index).and_then(|event| event.pointer_mut("/content/battleShop")) {
+                if refresh {
+                    let seq = seq.or_internal("商店事件缺少 index")?;
+                    if super::super::shop::refresh_rogue_6_shelf(
+                        state, pkg, &current, &detail, shop, now, seq,
+                    )? {
+                        super::super::shop::project_rogue_6_shelf(&mut current, &zone, &node, shop);
+                        state.set_value(
+                            &["rlv2", "current", "module", "gridZone"],
+                            &current["module"]["gridZone"],
+                        )?;
                     }
-                    super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
                 }
+                super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
             }
         }
+        pending.install(&mut player);
     }
     if overloaded(&current) {
         pushes.push(push::scrap_limit());
@@ -608,7 +609,7 @@ pub fn scrap_identify(
         let (id, is_legacy) = &pool[rng_below(&mut rng, pool.len())];
         if *is_legacy {
             if !relic_ids(&current).any(|owned| owned == id) {
-                add_inventory_relic(&mut current, id, now);
+                add_inventory_relic(state, &mut current, id, now)?;
             }
             if gold > 0 {
                 add_property_i64(&mut player, "gold", gold);
@@ -629,9 +630,11 @@ pub fn scrap_identify(
             &current["inventory"]["relic"],
         )?;
     }
-    if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
+    let mut pending = PendingQueue::take(&mut player);
+    if let Some(shop) = pending.get_mut(0).and_then(|event| event.pointer_mut("/content/battleShop")) {
         super::super::shop::sync_rogue_6_scrap_recycle(pkg, shop, &current, &detail);
     }
+    pending.install(&mut player);
     if player != current["player"] {
         state.save_part("player", player)?;
     }
@@ -824,7 +827,9 @@ pub(in crate::rlv2) fn apply_band(
         if reward == "rogue_6_max_weight" {
             pushes.extend(adjust_limit(current, count)?);
         } else if reward.starts_with("pool_scrap_") {
-            super::reward_pools::defer(state, "band", band, &effect.to_string(), &reward, Some(count))?;
+            pushes.extend(super::reward_pools::grant_scrap(
+                state, pkg, current, now, &reward, count, &format!("band|{band}|{effect}"),
+            )?);
         } else if kind(pkg, &reward).is_some() {
             for _ in 0..count {
                 pushes.extend(gain(state, pkg, current, &reward, now)?);
@@ -886,8 +891,6 @@ pub(in crate::rlv2) fn legacy_mode_gifts(
         .collect()
 }
 
-/// Winning yields a scrap draw. Neither the source-specific pool nor a
-/// fallback distribution is in the package; don't finish the battle for zero items.
 pub fn scrap_sacrifice_choice(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -918,20 +921,15 @@ pub fn scrap_sacrifice_choice(
             state, pkg, &current, index, choice, leave,
         );
     }
-    let mut pending = pending.clone();
-    let event_id = pending[index].field_str("index").or_internal("零件交换事件缺少编号")?
+    let mut pending = PendingQueue::take(&mut player);
+    let event_id = pending.as_slice()[index].field_str("index").or_internal("零件交换事件缺少编号")?
         .to_string();
     let exchanges = ["rlv2", "run", "scrapExchangeRemaining", event_id.as_str()];
     if leave {
         let mut pushes = Vec::new();
         crate::ext::ext_remove(state, &exchanges)?;
-        pending.remove(index);
-        player["state"] = json!(if pending.is_empty() {
-            "WAIT_MOVE"
-        } else {
-            "PENDING"
-        });
-        player["pending"] = Value::Array(pending);
+        pending.remove_at(index);
+        pending.resume(&mut player);
         if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
             state.save_part("module", current["module"].take())?;
             state.save_part("map", current["map"].take())?;
@@ -978,13 +976,8 @@ pub fn scrap_sacrifice_choice(
     }
     save(state, &current)?;
     if remaining == 1 {
-        pending.remove(index);
-        player["state"] = json!(if pending.is_empty() {
-            "WAIT_MOVE"
-        } else {
-            "PENDING"
-        });
-        player["pending"] = Value::Array(pending);
+        pending.remove_at(index);
+        pending.resume(&mut player);
         if super::super::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
             state.save_part("module", current["module"].take())?;
             state.save_part("map", current["map"].take())?;

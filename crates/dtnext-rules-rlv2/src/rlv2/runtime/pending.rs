@@ -7,6 +7,65 @@ use super::profile::choice as selection;
 pub(in crate::rlv2) struct PendingQueue(Vec<Value>);
 
 impl PendingQueue {
+    pub(in crate::rlv2) fn new(events: Vec<Value>) -> Self {
+        Self(events)
+    }
+
+    pub(in crate::rlv2) fn take(player: &mut Value) -> Self {
+        match player["pending"].take() {
+            Value::Array(events) => Self(events),
+            _ => Self::default(),
+        }
+    }
+
+    pub(in crate::rlv2) fn remove_at(&mut self, position: usize) -> Value {
+        self.0.remove(position)
+    }
+
+    pub(in crate::rlv2) fn get_mut(&mut self, position: usize) -> Option<&mut Value> {
+        self.0.get_mut(position)
+    }
+
+    pub(in crate::rlv2) fn dispatch(player: &mut Value) -> RuleResult<(Self, Value)> {
+        let mut queue = Self::take(player);
+        let child = queue.pop_front("EXPEDITION")?;
+        queue.linked_scene(&child)?;
+        Ok((queue, child))
+    }
+
+    pub(in crate::rlv2) fn require_front(&self, kind: &str) -> RuleResult<&Value> {
+        self.front().filter(|event| event["type"] == kind)
+            .ok_or_else(|| RuleError::bad_request(format!("队首没有待处理的 {kind} 事件")))
+    }
+
+    pub(in crate::rlv2) fn pop_front(&mut self, kind: &str) -> RuleResult<Value> {
+        self.require_front(kind)?;
+        Ok(self.remove_at(0))
+    }
+
+    pub(in crate::rlv2) fn retain(&mut self, keep: impl FnMut(&Value) -> bool) {
+        self.0.retain(keep);
+    }
+
+    pub(in crate::rlv2) fn resume(self, player: &mut Value) {
+        player["state"] = json!(if self.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+        self.install(player);
+    }
+
+    pub(in crate::rlv2) fn publish(self, player: &mut Value) {
+        if player["state"] == "INIT" {
+            self.install(player);
+        } else {
+            self.resume(player);
+        }
+    }
+
+    pub(in crate::rlv2) fn linked_scene(&mut self, child: &Value) -> RuleResult<&mut Value> {
+        let origin = child.pointer("/content/expedition/_originEventIndex").and_then(Value::as_str)
+            .or_internal("派遣缺少来源事件编号")?;
+        self.event_mut(origin).filter(|e| e["type"] == "SCENE").or_internal("派遣来源场景已失效")
+    }
+
     pub(in crate::rlv2) fn from_player(player: &Value) -> Self {
         Self(Self::view(player).to_vec())
     }
@@ -89,8 +148,7 @@ impl PendingQueue {
         self.0.extend(events);
     }
 
-    /// For a legacy theme hook that edits the continuation by event index.
-    pub(in crate::rlv2) fn events_mut(&mut self) -> &mut Vec<Value> {
+    pub(in crate::rlv2) fn as_mut_slice(&mut self) -> &mut [Value] {
         &mut self.0
     }
 
@@ -139,6 +197,7 @@ impl BarrierPolicy {
             matches!(event.field_str("type"), Some("SCENE" | "GAME_INIT_SUPPORT"))
         }).or_bad_request("当前没有待处理的场景选项")?;
         self.check_prefix(current, &pending[..position])?;
+        RuleError::reject_if(position != 0, "请先完成场景前的交互")?;
         Ok(PendingScene { position, event })
     }
 

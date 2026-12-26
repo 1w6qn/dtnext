@@ -5,7 +5,6 @@ use dtnext_rules_core::character::{character_rarity, record_profession};
 struct TicketOperator<'a> {
     source: Value,
     rarity: i64,
-    new_pricing: bool,
     best_profession_only: bool,
     alternative_professions: Vec<recruit_effects::HopeProfession<'a>>,
 }
@@ -19,9 +18,8 @@ impl<'a> RecruitTicket<'a> {
         options: &mut TicketOptions,
     ) -> RuleResult {
         let sources = self.operator_sources(state);
-        let revision = recruit_effects::hope_pricing_revision(state);
         for source in sources {
-            if let Some(operator) = self.match_operator(state, revision, temporary, source) {
+            if let Some(operator) = self.match_operator(state, temporary, source) {
                 self.add_operator(state, modifiers, options, operator)?;
             }
         }
@@ -74,7 +72,6 @@ impl<'a> RecruitTicket<'a> {
     fn match_operator(
         &self,
         state: &mut PlayerState,
-        revision: i64,
         temporary: &[TemporaryRecruit],
         source: Value,
     ) -> Option<TicketOperator<'a>> {
@@ -87,13 +84,8 @@ impl<'a> RecruitTicket<'a> {
         if !list_contains_i64(&self.rarities, rarity) {
             return None;
         }
-        let new_pricing = revision >= 2;
-        let best_profession_only = revision >= 3 && char_id == AMIYA;
-        let alternative_professions = if new_pricing {
-            recruit_effects::alternative_hope_professions(self.pkg, char_id, &source, Some(state))
-        } else {
-            Vec::new()
-        };
+        let best_profession_only = char_id == AMIYA;
+        let alternative_professions = recruit_effects::alternative_hope_professions(self.pkg, char_id, &source, Some(state));
         let base_matches =
             record_profession(self.pkg, &data).is_some_and(|role| self.professions.contains(&role));
         let source = if best_profession_only {
@@ -116,7 +108,6 @@ impl<'a> RecruitTicket<'a> {
         Some(TicketOperator {
             source,
             rarity,
-            new_pricing,
             best_profession_only,
             alternative_professions,
         })
@@ -187,7 +178,7 @@ impl<'a> RecruitTicket<'a> {
             build_recruit_candidate(source, index, operator.rarity, cost, &self.max_levels)
                 .or_internal("干员精一等级上限缺失")?;
         if let Some((inst, member)) = existing {
-            self.apply_upgrade(source, inst, member, &mut result);
+            Self::apply_upgrade(source, inst, member, &mut result);
         }
         training_effects::project_char(state, self.theme, char_id, &mut result);
         if !upgrading {
@@ -227,7 +218,7 @@ impl<'a> RecruitTicket<'a> {
         } else {
             base_hope(self.theme, operator.rarity, upgrading)
         };
-        if !upgrading && operator.new_pricing {
+        if !upgrading {
             base += self
                 .rules
                 .operator_discount
@@ -253,7 +244,7 @@ impl<'a> RecruitTicket<'a> {
             .max(0)
     }
 
-    fn apply_upgrade(&self, source: &Value, inst: &str, member: &Value, result: &mut Value) {
+    fn apply_upgrade(source: &Value, inst: &str, member: &Value, result: &mut Value) {
         for field in ["evolvePhase", "level", "exp"] {
             result[field] = source[field].clone();
         }
@@ -266,10 +257,6 @@ impl<'a> RecruitTicket<'a> {
         result["upgradePhase"] = json!(1);
         result["isUpgrade"] = json!(true);
         result["troopInstId"] = json!(inst);
-        result["type"] = if self.rules.monthly_troop && member["type"].as_str() == Some("MONTHLY") {
-            json!("MONTHLY")
-        } else {
-            json!("UPGRADE")
-        };
+        result["type"] = member["type"].clone();
     }
 }

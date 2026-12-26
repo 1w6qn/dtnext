@@ -108,10 +108,6 @@ fn treasure_reward(pkg: &Package, marker: &str) -> Option<(String, i64)> {
     rows.next().is_none().then_some((id, count))
 }
 
-fn exact_scrap(pkg: &Package, detail: &Record<'_>, reward: &str) -> bool {
-    detail.dict_record("Items", reward).is_some() && scrap::kind(pkg, reward).is_some()
-}
-
 pub(in crate::rlv2) fn prepare_nodes(
     pkg: &Package,
     current: &Value,
@@ -136,11 +132,7 @@ pub(in crate::rlv2) fn prepare_nodes(
         let Some(marker) = effect.text("id").filter(|marker| treasure_marker(&detail, marker)) else {
             continue;
         };
-        // A named pool is not a member table. Do not place a reward node
-        // unless this package gives an item we can actually award.
-        if !treasure_reward(pkg, &marker).is_some_and(|(id, _)| exact_scrap(pkg, &detail, &id)) {
-            continue;
-        }
+        if treasure_reward(pkg, &marker).is_none() { continue; }
         let types = some_or!(effect.text("node"), continue);
         let candidates: Vec<_> = nodes
             .iter()
@@ -216,20 +208,13 @@ pub(in crate::rlv2) fn enter_floor(
         let reward = effect.text("id").unwrap_or_default();
         let selector = effect.text("zone");
         let count = positive(&effect, "count");
-        match reward.as_str() {
-            "rogue_6_ap" if selector.as_deref() == Some(zone_id) => {
-                pushes.extend(grant_effect(
-                    state, pkg, &detail, current, player, &reward, count, now,
-                    &format!("entry|{zone_id}|{id}|{slot}"),
-                )?);
-            }
-            "pool_treasure" if selector.as_deref() == Some(zone_id) => {
-                super::reward_pools::defer(state, "area", zone_id, &format!("{slot}:{id}:{ordinal}"), &reward, Some(count))?;
-            }
-            "pool_scrap_6" if selector.as_deref().is_none_or(|zone| zone == zone_id) => {
-                super::reward_pools::defer(state, "area", zone_id, &format!("{slot}:{id}:{ordinal}"), &reward, Some(count))?;
-            }
-            _ => {}
+        if matches!(reward.as_str(), "rogue_6_ap" | "pool_treasure" | "pool_scrap_6")
+            && selector.as_deref().is_none_or(|zone| zone == zone_id)
+        {
+            pushes.extend(grant_effect(
+                state, pkg, &detail, current, player, &reward, count, now,
+                &format!("entry|{zone_id}|{id}|{slot}|{ordinal}"),
+            )?);
         }
     }
     if has_relic(current, HYDRA) {
@@ -350,30 +335,23 @@ pub(in crate::rlv2) fn finish_cache(
         return Ok(false);
     }
     let map_node = &current["map"]["zones"][&zone]["nodes"][&id];
-    let Some(visit) = map_node["fts"].as_i64().filter(|n| *n > 0) else { return Ok(false) };
+    if map_node["fts"].i64_or_zero() <= 0 { return Ok(false); }
     let Some(marker) = map_node["attach"].array_items().filter_map(Value::as_str)
         .find(|marker| treasure_marker(&detail, marker)).map(str::to_owned)
     else {
         return Ok(false);
     };
-    let deferred = ["rlv2", "run", "deferredRelicCache", &zone, &id];
-    let reward = treasure_reward(pkg, &marker);
-    let Some((item, count)) = reward.as_ref().filter(|(id, _)| exact_scrap(pkg, &detail, id)) else {
-        // Old maps may already contain an unresolved marker. Keep it and its
-        // entitlement, but never block walking, action completion or floor exit.
-        if crate::ext::ext_get(state, &deferred).is_none() {
-            crate::ext::ext_set(state, &deferred, json!({
-                "marker":marker,"firstVisited":visit,
-                "reward":reward.map(|(id, count)| json!({"id":id,"count":count})),
-            }))?;
+    let (item, count) = treasure_reward(pkg, &marker).or_internal("藏果地缺少零件奖励")?;
+    if item.starts_with("pool_scrap_") {
+        pushes.extend(reward_pools::grant_scrap(
+            state, pkg, current, now, &item, count, &format!("cache|{zone}|{id}|{marker}"),
+        )?);
+    } else {
+        for _ in 0..count {
+            pushes.extend(scrap::gain(state, pkg, current, &item, now)?);
         }
-        return Ok(false);
-    };
-    for _ in 0..*count {
-        pushes.extend(scrap::gain(state, pkg, current, item, now)?);
     }
     crate::ext::ext_set_i64(state, &claimed, 1)?;
-    crate::ext::ext_remove(state, &deferred)?;
     Ok(true)
 }
 
@@ -537,63 +515,4 @@ pub(in crate::rlv2) fn level_rewards(
 
 pub(in crate::rlv2) fn artifact_kills(report: &Value) -> i64 {
     crate::rlv2::battle::logged_counter(report, "rogue6Relic60KillCnt")
-}
-
-pub(in crate::rlv2) fn battle_drops(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    current: &Value,
-    snapshot: &Value,
-    stage: &str,
-    kind: i64,
-    zone: i64,
-    now: i64,
-    receipt: &str,
-    rewards: &mut Vec<Value>,
-) -> RuleResult {
-    let battle_id = snapshot["battleId"].str_or_empty();
-    if !stage.starts_with("ro6_duel_") {
-        let extra = buffs(pkg, current, "battle_extra_recruit_ticket")
-            .iter()
-            .map(|effect| positive(effect, "count") as usize)
-            .sum::<usize>();
-        if let Some(group) = rewards.iter_mut().find(|group| {
-            group["items"][0]["id"]
-                .as_str()
-                .is_some_and(|id| recruit::profession_ticket(THEME, id))
-        }) {
-            if let Some(items) = group["items"].as_array_mut() {
-                let available: Vec<_> = item_pool(detail, THEME, "ticket")
-                    .into_iter()
-                    .filter(|id| {
-                        recruit::profession_ticket(THEME, id)
-                            && !items.iter().any(|item| item["id"].as_str() == Some(id))
-                    })
-                    .collect();
-                for id in pick_n(
-                    seed(now, THEME, &format!("relic-ticket|{battle_id}")),
-                    &available,
-                    extra,
-                ) {
-                    items.push(json!({"id":id,"count":1,"sub":items.len()}));
-                }
-            }
-        }
-    }
-    let pool = match stage {
-        "ro6_t_5" => Some("node_incident_lake_fairy"),
-        "ro6_e_t_5" => Some("node_incident_lake_fairy_emergency"),
-        "ro6_t_8" | "ro6_t_8_b" | "ro6_t_8_c" | "ro6_t_9" | "ro6_t_9_b" | "ro6_t_9_c" => Some("node_wandering_resident_relic"),
-        "ro6_t_10" | "ro6_t_11" => Some("node_battle_savage"),
-        _ if stage.starts_with("ro6_duel_") => Some("node_duel_right"),
-        _ if zone == 1002 && kind == 4 => Some("pool_boss"),
-        _ if kind == 2 => Some("node_battle_elite"),
-        _ if kind == 1 => Some("node_battle_normal"),
-        _ => None,
-    };
-    if let Some(code) = pool {
-        super::super::reward_pools::defer(state, "battle", receipt, "base-collectible", code, None)?;
-    }
-    Ok(())
 }

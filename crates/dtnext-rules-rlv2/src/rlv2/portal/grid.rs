@@ -201,7 +201,7 @@ pub(in crate::rlv2) fn require_new_portal_layout(
 ) -> RuleResult {
     let floor = source_zone.checked_sub(999).filter(|floor| *floor > 0)
         .or_bad_request("黑潭入口缺少来源层")?;
-    super::super::map::custom_floor_config(state, pkg, "rogue_6", floor, "树洞地图").map(|_| ())
+    super::super::map::floor_config(state, pkg, "rogue_6", floor, "树洞地图").map(|_| ())
 }
 
 fn pick_template<'a>(pkg: &'a Package, family: usize, rng: &mut SeededRng) -> RuleResult<&'a Rogue6Construction> {
@@ -1418,62 +1418,60 @@ fn execute_route(
     let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
 
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
-        if matches!(terminal, Terminal::Move) {
-            use crate::rlv2::rogue_6_relics::surprise;
-            if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
-                current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
-                    == Some("rogue_6_scrap_M_07")
-                    && surprise::roll(pkg, now, plan.zone, &plan.origin, &vehicle.inst_id)
-            }) {
-                let pushes = surprise::enter(candidate, pkg, current, &vehicle.inst_id, now)?;
-                return Ok(pushes);
-            }
+    if matches!(terminal, Terminal::Move) {
+        use crate::rlv2::rogue_6_relics::surprise;
+        if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
+            current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
+                == Some("rogue_6_scrap_M_07")
+                && surprise::roll(pkg, now, plan.zone, &plan.origin, &vehicle.inst_id)
+        }) {
+            let pushes = surprise::enter(state, pkg, current, &vehicle.inst_id, now)?;
+            return Ok(pushes);
         }
-        let cost = current["module"]["gridZone"]["stepRemain"].i64_or_zero() - plan.remaining_ap;
-        crate::rlv2::training::spent(candidate, &current, "moveAp", cost)?;
-        if plan.wandering_resident {
-            crate::rlv2::training::spent(candidate, &current, "bandits", 1)?;
-        } else if plan.opens_event() {
-            crate::rlv2::training::nonbattle_node(
-                candidate, &current, plan.zone, plan.destination_id(), plan.kind,
-            )?;
-        }
-        candidate.set_i64(
-            &["rlv2", "current", "module", "gridZone", "stepRemain"],
-            plan.remaining_ap,
+    }
+    let cost = current["module"]["gridZone"]["stepRemain"].i64_or_zero() - plan.remaining_ap;
+    crate::rlv2::training::spent(state, &current, "moveAp", cost)?;
+    if plan.wandering_resident {
+        crate::rlv2::training::spent(state, &current, "bandits", 1)?;
+    } else if plan.opens_event() {
+        crate::rlv2::training::nonbattle_node(
+            state, &current, plan.zone, plan.destination_id(), plan.kind,
         )?;
-        if plan.opens_event() {
-            let destination = GridLanding { plan: &plan };
-            match terminal {
-                Terminal::Move => {
-                    super::super::exploration::open_grid_landing(candidate, pkg, now, destination)?;
-                }
-                Terminal::Battle { battle_id, squad, .. } => {
-                    use super::super::exploration::{plan_grid_landing, LandingIntent};
-                    let landing_current = super::super::common::require_current(candidate)?;
-                    let landing = plan_grid_landing(candidate, &landing_current, destination, LandingIntent::Battle)?;
-                    super::super::battle::start_battle_at_grid_landing(candidate, pkg, now, landing)?;
-                    let mut battle = crate::ext::ext_get(candidate, &["rlv2", "battle"])
-                        .or_internal("网格战斗启动后缺少战斗状态")?;
-                    battle["battleId"] = json!(battle_id);
-                    crate::ext::ext_set(candidate, &["rlv2", "battle"], battle)?;
-                    super::super::mercenary::record_squad(candidate, squad)?;
-                }
+    }
+    state.set_i64(
+        &["rlv2", "current", "module", "gridZone", "stepRemain"],
+        plan.remaining_ap,
+    )?;
+    if plan.opens_event() {
+        let destination = GridLanding { plan: &plan };
+        match terminal {
+            Terminal::Move => {
+                super::super::exploration::open_grid_landing(state, pkg, now, destination)?;
             }
-        } else {
-            candidate.set_value(
-                &["rlv2", "current", "player", "cursor", "position"],
-                &plan.destination,
-            )?;
+            Terminal::Battle { battle_id, squad, .. } => {
+                use super::super::exploration::{plan_grid_landing, LandingIntent};
+                let landing_current = super::super::common::require_current(state)?;
+                let landing = plan_grid_landing(state, &landing_current, destination, LandingIntent::Battle)?;
+                super::super::battle::start_battle_at_grid_landing(state, pkg, now, landing)?;
+                let mut battle = crate::ext::ext_get(state, &["rlv2", "battle"])
+                    .or_internal("网格战斗启动后缺少战斗状态")?;
+                battle["battleId"] = json!(battle_id);
+                crate::ext::ext_set(state, &["rlv2", "battle"], battle)?;
+                super::super::mercenary::record_squad(state, squad)?;
+            }
         }
-        let pushes = finish_grid_route(candidate, pkg, &plan, now)?;
-        if let Terminal::Battle { squad, .. } = terminal {
-            crate::rlv2::rogue_6_battle::prepare(candidate, pkg, squad)?;
-            super::super::battle::record_battle_squad(candidate, squad)?;
-        }
-        Ok(pushes)
-    })
+    } else {
+        state.set_value(
+            &["rlv2", "current", "player", "cursor", "position"],
+            &plan.destination,
+        )?;
+    }
+    let pushes = finish_grid_route(state, pkg, &plan, now)?;
+    if let Terminal::Battle { squad, .. } = terminal {
+        crate::rlv2::rogue_6_battle::prepare(state, pkg, squad)?;
+        super::super::battle::record_battle_squad(state, squad)?;
+    }
+    Ok(pushes)
 }
 
 pub fn move_to(
@@ -1526,38 +1524,36 @@ fn reopen_current_merchant(
         .as_i64().filter(|&remain| remain > 0).or_bad_request("网格行动力不足")?;
     let detail = pkg.rogue_detail("rogue_6").or_internal("黑流树海主题缺失")?;
 
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
-        let event = super::super::next_event_index(candidate)?;
-        training::spent(candidate, &current, "moveAp", 1)?;
-        monthly::visit_node(candidate, pkg, kind);
-        current["module"]["gridZone"]["stepRemain"] = json!(remaining - 1);
-        // 原地进店需消耗行动力，并触发到店效果。零距离不计移动或载具使用。
-        let mut pushes = scrap::movement_effects(
-            candidate, pkg, &mut current, &mut player, now, kind, 0, 0, None,
-        )?;
-        pushes.extend(triggers::shop_visit(
-            candidate, pkg, &mut current, &mut player, &zone, &node, kind, now,
-        )?);
-        triggers::dynamic_layers(candidate, pkg, &mut current);
-        shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, &mut shelf);
-        shop::sync_rogue_6_scrap_recycle(pkg, &mut shelf, &current, &detail);
-        shop::project_rogue_6_shelf(&mut current, &zone, &node, &shelf);
-        let mut pending = crate::rlv2::runtime::pending::PendingQueue::from_player(&player);
-        pending.extend([json!({
-            "index": format!("e_{event}"),
-            "type": "BATTLE_SHOP",
-            "content": {"battleShop": shelf},
-        })]);
-        pending.install(&mut player);
-        player["state"] = json!("PENDING");
-        candidate.save_part("module", current["module"].take())?;
-        candidate.save_part("player", player)?;
-        if let Some(inventory) = current.get_mut("inventory") {
-            candidate.save_part("inventory", inventory.take())?;
-        }
-        pushes.push(push::node_arrive(kind));
-        Ok(Some(pushes))
-    })
+    let event = super::super::next_event_index(state)?;
+    training::spent(state, &current, "moveAp", 1)?;
+    monthly::visit_node(state, pkg, kind);
+    current["module"]["gridZone"]["stepRemain"] = json!(remaining - 1);
+    // 原地进店需消耗行动力，并触发到店效果。零距离不计移动或载具使用。
+    let mut pushes = scrap::movement_effects(
+        state, pkg, &mut current, &mut player, now, kind, 0, 0, None,
+    )?;
+    pushes.extend(triggers::shop_visit(
+        state, pkg, &mut current, &mut player, &zone, &node, kind, now,
+    )?);
+    triggers::dynamic_layers(state, pkg, &mut current);
+    shop::sync_rogue_6_merchant_shelf(pkg, &detail, &current, &mut shelf);
+    shop::sync_rogue_6_scrap_recycle(pkg, &mut shelf, &current, &detail);
+    shop::project_rogue_6_shelf(&mut current, &zone, &node, &shelf);
+    let mut pending = crate::rlv2::runtime::pending::PendingQueue::from_player(&player);
+    pending.extend([json!({
+        "index": format!("e_{event}"),
+        "type": "BATTLE_SHOP",
+        "content": {"battleShop": shelf},
+    })]);
+    pending.install(&mut player);
+    player["state"] = json!("PENDING");
+    state.save_part("module", current["module"].take())?;
+    state.save_part("player", player)?;
+    if let Some(inventory) = current.get_mut("inventory") {
+        state.save_part("inventory", inventory.take())?;
+    }
+    pushes.push(push::node_arrive(kind));
+    Ok(Some(pushes))
 }
 
 pub(crate) fn move_and_battle_start(
@@ -1591,18 +1587,16 @@ pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
     RuleError::reject_if(remain <= 0, "网格行动力不足")?;
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
-        super::super::run_counter_add(candidate, &["emptySteps"], 1);
-        crate::rlv2::training::spent(candidate, &current, "moveAp", 1)?;
-        let mut pushes = Vec::new();
-        if crate::rlv2::rogue_6_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
-        {
-            candidate.save_part("map", current["map"].take())?;
-            candidate.save_part("player", player)?;
-        }
-        candidate.save_part("module", current["module"].take())?;
-        Ok(pushes)
-    })
+    super::super::run_counter_add(state, &["emptySteps"], 1);
+    crate::rlv2::training::spent(state, &current, "moveAp", 1)?;
+    let mut pushes = Vec::new();
+    if crate::rlv2::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?
+    {
+        state.save_part("map", current["map"].take())?;
+        state.save_part("player", player)?;
+    }
+    state.save_part("module", current["module"].take())?;
+    Ok(pushes)
 }
 
 pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<Value>> {
@@ -1615,20 +1609,18 @@ pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         return Ok(Vec::new());
     }
     let mut player = player;
-    crate::rlv2::runtime::RunTxn::apply(state, |candidate| {
-        current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
-        player["state"] = json!(if has_pending(&player) {
-            "PENDING"
-        } else {
-            "WAIT_MOVE"
-        });
-        let mut pushes = Vec::new();
-        if crate::rlv2::rogue_6_mechanics::after_action(candidate, pkg, now, &mut current, &mut player, &mut pushes)?
-        {
-            candidate.save_part("map", current["map"].take())?;
-        }
-        candidate.save_part("module", current["module"].take())?;
-        candidate.save_part("player", player)?;
-        Ok(pushes)
-    })
+    current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
+    player["state"] = json!(if has_pending(&player) {
+        "PENDING"
+    } else {
+        "WAIT_MOVE"
+    });
+    let mut pushes = Vec::new();
+    if crate::rlv2::rogue_6_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?
+    {
+        state.save_part("map", current["map"].take())?;
+    }
+    state.save_part("module", current["module"].take())?;
+    state.save_part("player", player)?;
+    Ok(pushes)
 }

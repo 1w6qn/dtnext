@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::RunRewards;
 use super::super::opening::sync_months;
+use super::super::runtime::pending::PendingQueue;
 use super::super::*;
 
 const THEME: &str = "rogue_1";
@@ -136,8 +137,7 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
     }
 }
 
-fn random_curse(pkg: &Package, detail: &Record<'_>, kind: &str, rng: &mut SeededRng) -> RuleResult<String> {
-    RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义古堡负面收藏品的抽取权重")?;
+fn random_curse(detail: &Record<'_>, kind: &str, rng: &mut SeededRng) -> RuleResult<String> {
     let mut ids: Vec<_> = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id, row)| {
         let name = row.str("Name")?;
         (row.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType") == Some("CURSE")
@@ -153,7 +153,6 @@ fn random_curse(pkg: &Package, detail: &Record<'_>, kind: &str, rng: &mut Seeded
 }
 
 fn positive_relic(pkg:&Package, detail:&Record<'_>, rng:&mut SeededRng) -> RuleResult<String> {
-    RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),"当前原包未定义古堡正面收藏品的抽取范围或权重")?;
     let policy = &crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["positiveRarities"];
     let ids = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id,row)| {
         let rarity = row.i64("Rarity")?;
@@ -172,8 +171,6 @@ fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng
     let effects=super::super::difficulty_effects::at(pkg,THEME,mode,grade);
     let mut items=Vec::new();
     if mode=="MONTH_TEAM" {
-        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
-            "月度小队原包没有该队的初始收藏品绑定")?;
         let monthly=&crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["monthly"];
         let relic=monthly.get(id).and_then(Value::as_str).or_bad_request("没有该月度小队的开局藏品配置")?;
         if detail.dict_record("Relics",relic).is_none() {return Err(RuleError::bad_request("月度小队的开局藏品不在当前包中"));}
@@ -184,14 +181,14 @@ fn mode_relics(pkg:&Package, detail:&Record<'_>, game:&Value, rng:&mut SeededRng
         let holdings = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?;
         items.extend(holdings.items);
         if holdings.random_negative {
-            items.push(random_curse(pkg, detail, "normal", rng)?);
+            items.push(random_curse(detail, "normal", rng)?);
         }
     } else if mode=="NORMAL" {
         let category=if effects.enabled("start.reforged") { Some("reforged") }
             else if effects.enabled("start.negative") { Some("normal") }
             else if effects.enabled("start.manuscript") { Some("manuscript") } else { None };
         if let Some(category)=category {
-            items.push(random_curse(pkg,detail,category,rng)?);
+            items.push(random_curse(detail,category,rng)?);
             items.push(positive_relic(pkg,detail,rng)?);
         }
     }
@@ -209,8 +206,6 @@ fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResu
             .flat_map(|row| dtnext_data::record::strings(row.list("ChallengeConditionDes")))
             .find_map(|line| super::super::difficulty_effects::number_after(line,"以","名精英干员开始探索"));
         let Some(count) = requested else { return Ok(Vec::new()); };
-        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
-            "原包只指定初始精英干员人数，没有该调查的名单")?;
         let team=crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["predefinedTeams"].get(id)
             .and_then(Value::as_array).or_bad_request("古堡调查缺少初始精英干员名单")?;
         let unique=team.iter().filter_map(Value::as_str).collect::<std::collections::BTreeSet<_>>();
@@ -239,7 +234,6 @@ pub(in crate::rlv2) fn prepare(
     detail: &Record<'_>,
     init: &Record<'_>,
     game: &mut Value,
-    now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
     let outer = state.get(OUTER).unwrap_or_default();
@@ -248,7 +242,8 @@ pub(in crate::rlv2) fn prepare(
         && crate::ext::ext_get_i64(state, LAST_SUPPORT)
             .map_or_else(|| has_reached_zone3(&outer["record"]), |flag| flag > 0);
     game["outer"] = json!({"support":support});
-    let mut rng = SeededRng::new(seed(now, THEME, &game.to_string()));
+    let root = crate::rlv2::random::run_seed(state, &json!({"game": game}));
+    let mut rng = SeededRng::new(seed(root as i64, THEME, "opening"));
     let mut events = OpeningEvents::default();
     events.mode_relics(&mode_relics(pkg, detail, game, &mut rng)?);
     let team = predefined_team(pkg, detail, game)?;
@@ -269,7 +264,7 @@ pub(in crate::rlv2) fn prepare(
     RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "古堡没有可用分队")?;
     events.bands(bands);
     if support {
-        let choices = startbuff_choices(pkg, THEME, detail, now, pool_config)?;
+        let choices = startbuff_choices(pkg, THEME, detail, root as i64, pool_config)?;
         if choices.as_object().is_some_and(|choices| !choices.is_empty()) {
             events.support(THEME, choices, 0);
         }
@@ -291,17 +286,18 @@ pub(in crate::rlv2) fn finish_initial_event(
 ) -> RuleResult<bool> {
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
-    if player["state"] != "INIT" {
+    if player["state"] != "INIT" || !player["pending"].is_array() {
         return Err(out_of_order());
     }
-    let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
-    let event = some_or!(pending.first(), return Ok(false));
+    let mut pending = PendingQueue::take(&mut player);
+    let event = some_or!(pending.front(), return Ok(false));
     if event["type"] == "GAME_INIT_RECRUIT" {
         return recruit::initial_tickets_processed(std::slice::from_ref(event), &current)
             .then_some(false)
             .ok_or_else(out_of_order);
     }
-    let event = pending.remove(0);
+    let event = pending.remove_at(0);
+    pending.install(&mut player);
     match event["type"].as_str() {
         Some("GAME_INIT_MODE_RELIC") => {
             super::super::opening::grant_mode_relics(
@@ -334,15 +330,16 @@ pub(in crate::rlv2) fn choose_support(
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<SelectChoiceOutcome> {
     let mut player = current["player"].clone();
-    let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
-    let offered = pending.first().is_some_and(|head| {
+    let mut pending = PendingQueue::take(&mut player);
+    let offered = pending.front().is_some_and(|head| {
         head["type"] == "GAME_INIT_SUPPORT"
             && head["content"]["initSupport"]["scene"]["choices"][choice].as_i64() == Some(1)
     });
     if !offered {
         return Err(out_of_order());
     }
-    pending.remove(0);
+    pending.remove_at(0);
+    pending.install(&mut player);
     let start = current["game"]["start"].as_i64().unwrap_or(now);
     let draw = || {
         let pool = item_pool(detail, THEME, "relic");

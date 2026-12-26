@@ -599,20 +599,9 @@ pub(in crate::rlv2) fn expedition_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult {
-    let mut player = current["player"].clone();
-    let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
-    if pending
-        .first()
-        .and_then(|event| event.pointer("/content/expedition/_choiceId"))
-        .and_then(Value::as_str)
-        != Some("choice_ro3_scout_1")
-    {
-        return Err(RuleError::bad_request("没有待处理的萨米派遣"));
-    }
-    let origin = pending[0]["content"]["expedition"]["_originEventIndex"]
-        .as_str()
-        .map(str::to_owned);
-    pending.remove(0);
+    let mut player = current["player"].take();
+    let (mut pending, child) = crate::rlv2::runtime::pending::PendingQueue::dispatch(&mut player)?;
+    RuleError::reject_if(child["content"]["expedition"]["_choiceId"] != "choice_ro3_scout_1", "没有待处理的萨米派遣")?;
     if !leave {
         let inst = choice
             .filter(|id| current["troop"]["chars"].get(*id).is_some())
@@ -623,28 +612,20 @@ pub(in crate::rlv2) fn expedition_choice(
         {
             return Err(RuleError::bad_request("已有干员在外探索"));
         }
-        let scene = pending
-            .first_mut()
-            .filter(|event| {
-                event["index"].as_str() == origin.as_deref()
-                    && event["content"]["scene"]["id"].as_str() == Some("scene_ro3_scout_enter")
-            }).or_bad_request("缺少先行一步场景")?;
+        let scene = pending.linked_scene(&child)?;
+        RuleError::reject_if(scene["content"]["scene"]["id"] != "scene_ro3_scout_enter", "缺少先行一步场景")?;
         scene["content"]["scene"] = super::super::choice::pinned_scene_content_native(
             pkg,
             detail,
             &current,
-            &current["player"],
+            &player,
             "scene_ro3_scout_3",
         )?;
         current["troop"]["expedition"] = json!([inst]);
         state.set_value(&["rlv2", "current", "troop", "expedition"], json!([inst]))?;
         run_counter_add(state, &["expeditions"], 1);
     }
-    player["state"] = json!(if pending.is_empty() {
-        "WAIT_MOVE"
-    } else {
-        "PENDING"
-    });
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     Ok(())
 }
@@ -810,7 +791,7 @@ pub(in crate::rlv2) mod exchange {
     ) -> RuleResult<Vec<Value>> {
         let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
         let mut player = current["player"].take();
-        let pending = player["pending"].as_array_mut().or_bad_request("当前不在失与得")?;
+        let pending = player["pending"].as_array().or_bad_request("当前不在失与得")?;
         let mut exchange = crate::ext::ext_get(state, EXCHANGE)
             .filter(|exchange| {
                 pending.first().is_some_and(|event| {
@@ -853,7 +834,9 @@ pub(in crate::rlv2) mod exchange {
                 crate::rlv2::rogue_3_chaos::record_changes(state, pkg, &current, now)?;
             }
         }
-        player["pending"][0] = scene;
+        let mut pending = crate::rlv2::runtime::pending::PendingQueue::take(&mut player);
+        pending.replace_at(0, scene);
+        pending.install(&mut player);
         crate::ext::ext_remove(state, EXCHANGE)?;
         state.save_part("player", player)?;
         Ok(Vec::new())

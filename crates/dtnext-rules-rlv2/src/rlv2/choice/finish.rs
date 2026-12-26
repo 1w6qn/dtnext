@@ -64,8 +64,8 @@ impl SceneChoice<'_> {
             }
             next.next_state = "INIT";
         }
-        let mut pending = self.remaining_events(&draft, next.relic_exchange.take())?;
         self.project(&mut draft, before.mission, &mut next.events, agent_box)?;
+        let mut pending = self.remaining_events(&mut draft, next.relic_exchange.take())?;
         if self.rules.finish.implicit_exit
             && pending.is_empty()
             && next.events.is_empty()
@@ -108,24 +108,21 @@ impl SceneChoice<'_> {
                 draft.outcome.push_messages.extend(advance.pushes);
             }
         }
-        if self.rules.finish.tail_holds_move
-            && next.next_state == "WAIT_MOVE"
-            && !pending.is_empty()
-        {
-            next.next_state = "PENDING";
+        if next.next_state == "INIT" {
+            pending.install(&mut draft.player);
+        } else {
+            pending.resume(&mut draft.player);
         }
-        draft.player["state"] = json!(next.next_state);
-        pending.install(&mut draft.player);
         self.save(draft, before, next.map_changed)
     }
 
     fn remaining_events(
         &self,
-        draft: &ChoiceDraft<'_>,
+        draft: &mut ChoiceDraft<'_>,
         relic_exchange: Option<Value>,
     ) -> RuleResult<PendingQueue> {
         // 发奖可能在 pending 头部插入 RECRUIT（gain_recruit_ticket），按事件 index 精确移除旧场景。
-        let mut pending = PendingQueue::from_player(&draft.player);
+        let mut pending = PendingQueue::take(&mut draft.player);
         if let Some(exchange) = relic_exchange {
             if pending.front().and_then(|event| event.field_str("index")) != Some(self.event_index)
             {

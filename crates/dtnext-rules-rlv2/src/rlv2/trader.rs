@@ -113,9 +113,6 @@ pub(in crate::rlv2) const BANK_6:BankRules=BankRules {
 };
 
 fn local_terms(pkg: &Package) -> RuleResult<&BankTerms> {
-    if !pkg.allows_custom_rlv2_rules() {
-        return Err(RuleError::bad_request("原包没有本项银行费率或发生率；未扣除资产"));
-    }
     Ok(&crate::rlv2::catalog::loaded(pkg)?.bank)
 }
 
@@ -188,14 +185,13 @@ pub(super) fn open_rogue_1_bank(
     current: &Value,
     detail: &Record<'_>,
     shop: &mut Value,
-    now: i64,
     event_index: i64,
 ) -> RuleResult {
     if !matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "HARD" | "EASY")) {
         return Ok(());
     }
     let mut bank = load_bank(state, "rogue_1");
-    let mut rng = SeededRng::new(seed(now, "rogue_1", &format!("bank-open|{event_index}")));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "bank-open", &event_index.to_string()));
     let already_open = bank["show"].as_bool() == Some(true);
     if !already_open && !rng_chance(&mut rng, local_terms(pkg)?.rogue_1_open_chance) {
         return Ok(());
@@ -318,7 +314,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
                 (!tail.contains(l)).then(|| item_id_by_name(&detail, name)).flatten()
             });
             let id = named.or_else(|| {
-                if !rules.deferred_open || !pkg.allows_custom_rlv2_rules() { return None; }
+                if !rules.deferred_open { return None; }
                 local_terms(pkg).ok()?.rogue_1_reward_items.get(reward_id).map(String::as_str)
                     .filter(|id| detail.dict_record("Items", id).is_some())
             }).or_bad_request("银行奖励未指定唯一可解锁的原包物品；未消耗投资")?;
@@ -337,7 +333,7 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     let mut broken = false;
     if rules.deferred_open {
         let event_index = player["pending"][0]["index"].str_or_empty();
-        let mut rng = SeededRng::new(seed(now, &theme, &format!("bank-put|{event_index}|{total_put}")));
+        let mut rng = SeededRng::new(super::random::keyed(state, &current, "bank-put", &format!("{event_index}|{total_put}")));
         broken = rng_chance(&mut rng, local_terms(pkg)?.rogue_1_stop_chance);
         if broken {
             crate::ext::ext_set_i64(state, ROGUE_1_BANK_BROKEN, 1)?;

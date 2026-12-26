@@ -64,6 +64,8 @@ use rogue_6::{
 mod content;
 pub(crate) mod economy;
 mod runtime;
+mod statistics;
+use statistics::count_exploration_item;
 pub mod catalog;
 mod buffs;
 mod difficulty_effects;
@@ -93,7 +95,6 @@ use inventory::{
     apply_resource_gain,
     clamp_hp_current,
     consumable_add,
-    count_exploration_item,
     gain_exploration_relic,
     has_relic,
     next_slot_index,
@@ -171,7 +172,6 @@ pub use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
 pub use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 use recruit::effects::rules as recruit_effects;
-pub use recruit_effects::enable_hope_pricing;
 
 use runtime::opening::actions as run;
 pub use rogue_3_totem::{use_totem, UseTotemOutcome};
@@ -186,7 +186,7 @@ use battle::battle_id_for;
 use economy::RunRewards;
 use common::{
     current_theme, default_ending, mode_id, next_event_index, pending_event, run_counter_add, seed,
-    set_event_seq, RunState,
+    reserve_opening_events, RunState,
 };
 use dice::{
     challenge_group, free_reroll_available, group_for_choice, roll_dice_result, sancheck_group,
@@ -253,21 +253,12 @@ fn authored_reopen_cooldown_active(
             .is_some_and(|seconds| seconds > 0 && now < last.saturating_add(seconds))
 }
 
-/// 黑流奖励算法在建局时固定，同一局沿用相同版本。
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Rogue6PoolRevision {
-    Legacy,
-    RarityV1,
-}
-
 pub struct CreateGameArgs {
     pub theme: String,
     pub mode: String,
     pub mode_grade: i64,
     pub predefined_id: Option<String>,
     pub activity_id: Option<String>,
-    pub rogue_6_pool_revision: Rogue6PoolRevision,
 }
 
 pub enum GiveUpOutcome {

@@ -31,16 +31,13 @@ pub(in crate::rlv2) fn route_scene(id: &str) -> bool {
 }
 
 
-/// Resolve the package-declared stage if available. Explicit local bindings
-/// never replace a native stage; sampling an unweighted local list is custom only.
+/// 原包直接指定关卡时优先采用该关卡，绑定表中的多个候选等权抽取。
 pub(in crate::rlv2) fn event_battle<'a>(pkg:&Package,detail:&Record<'a>,choice:&str,now:i64,event_index:&str)
     -> RuleResult<Option<String>> {
     if let Some(id)=detail.dict_record("Choices",choice).and_then(|c|c.table("DisplayData")?.nonempty_str("InstId"))
         .filter(|id|detail.dict_record("Stages",id).is_some()) { return Ok(Some(id.to_owned())); }
     let Some(pool)=crate::rlv2::catalog::loaded(pkg)?.table("sceneSelection")["eventBattles"].get(choice) else {return Ok(None);};
     let rows=pool.as_array().filter(|v| !v.is_empty()).or_internal("事件作战候选不能为空")?;
-    RuleError::reject_if(rows.len()>1 && !pkg.allows_custom_rlv2_rules(),
-        "该事件有多个候选作战，但原包没有给出抽取概率")?;
     let i=if rows.len()==1 {0} else {
         let (theme,salt)=if choice.starts_with("choice_ro6_") {("rogue_6",format!("{choice}|{event_index}"))}
             else {(THEME,format!("sleeping-statue|{event_index}"))};
@@ -98,7 +95,6 @@ pub(in crate::rlv2) fn scene(
             && pool_config.and_then(|config| config.weight(PoolKind::Scene, id)) != Some(0)
             && crate::ext::ext_get_i64(state, &["rlv2", "run", "phantomScenes", id]).is_none()
         {
-            RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未给出古堡结局事件在此节点的抽取权重")?;
             let weight = if difficulty.enabled("ending.enhanced") {
                 profile["enhancedWeights"][id].as_u64().or_internal("缺少古堡结局事件权重")?
             } else { 1 };

@@ -434,7 +434,7 @@ pub(in crate::rlv2) fn battle_temp_chars(
     pkg: &Package,
     current: &Value,
     node: &Value,
-    now: i64,
+    battle_seed: u64,
 ) -> Vec<Value> {
     if !effect_buffs(pkg, node).any(|buff| buff.key == "battle_temp_char") {
         return Vec::new();
@@ -459,7 +459,7 @@ pub(in crate::rlv2) fn battle_temp_chars(
     .filter(|id| !super::super::mercenary::in_troop(current, id, false))
     .filter_map(|id| super::super::mercenary::character(pkg, id, next_id))
     .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, node["index"].str_or_empty()));
+    let mut rng = SeededRng::new(battle_seed);
     let index = rng_below(&mut rng, candidates.len());
     candidates
         .into_iter()
@@ -505,8 +505,8 @@ pub(in crate::rlv2) fn scale_node_reward(pkg: &Package, node: &Value, item: &str
         })
 }
 
-pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, now: i64) -> Vec<Value> {
-    let mut rng = SeededRng::new(seed(now, THEME, node["index"].str_or_empty()));
+pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, reward_seed: u64) -> Vec<Value> {
+    let mut rng = SeededRng::new(reward_seed);
     effect_buffs(pkg, node)
         .filter(|buff| buff.key == "totem_effect_reward")
         .filter_map(|buff| {
@@ -544,7 +544,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     node: &Value,
     now: i64,
 ) -> RuleResult<bool> {
-    let rewards = node_effect_rewards(pkg, node, now);
+    let rewards = node_effect_rewards(pkg, node, seed(now, THEME, node["index"].str_or_empty()));
     if rewards.is_empty() {
         return Ok(false);
     }

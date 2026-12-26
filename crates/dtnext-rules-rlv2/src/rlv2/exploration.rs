@@ -16,17 +16,15 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
 
 pub(super) fn enter_first_main_floor(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, theme: &str,
-    mut current: Value, mut player: Value, consumed: i64,
+    mut current: Value, mut player: Value,
 ) -> RuleResult<Vec<Value>> {
     let rules = policy::require(theme)?;
-    let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
-    let mode_grade = current["game"]["modeGrade"].i64_or_zero();
-    let map_seed = seed(now, &theme, &mode_grade.to_string());
+    let map_seed = super::random::keyed(state, &current, "floor", "1");
     let retained = saved_floor_cursor(&current, &player, 1, false)?;
+    statistics::begin_exploration(state)?;
     if let Some(cursor) = retained.as_ref().filter(|cursor| cursor["position"].is_object()) {
         player["cursor"] = cursor.clone();
-        player["pending"] = json!([]);
-        player["state"] = json!("WAIT_MOVE");
+        PendingQueue::default().resume(&mut player);
         state.save_part("player", player)?;
         return Ok(Vec::new());
     }
@@ -55,22 +53,19 @@ pub(super) fn enter_first_main_floor(
     }
     let mut pending = PendingQueue::default();
     if rules.first.predict {
-        pending.extend([policy::predict_event(event_seq)]);
+        pending.extend([policy::predict_event(next_event_index(floor.state)?)]);
     }
-    let next_seq = event_seq + i64::from(rules.first.predict);
-    floor.player["state"] = json!(if rules.first.predict { "PENDING" } else { "WAIT_MOVE" });
     floor.player["cursor"] = json!({"zone":1,"position":null});
     (rules.first.on_cursor)(&mut floor)?;
     if !retained {
         floor.player["trace"] = json!([]);
     }
-    pending.install(floor.player);
+    pending.resume(floor.player);
     (rules.first.before_player)(&mut floor)?;
     floor.state.save_part("player", &*floor.player)?;
     (rules.first.after_player)(&mut floor)?;
     floor.state.save_part("map", &*floor.map)?;
     floor.state.save_part("module", &*floor.module)?;
-    set_event_seq(floor.state, next_seq)?;
     (rules.first.after_install)(&mut floor)?;
     if !floor.retained {
         let entry = common::require_current(floor.state)?;
@@ -83,11 +78,9 @@ pub(super) fn enter_first_main_floor(
 pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
-    let mut pending = common::pending_events(&player);
-    RuleError::reject_if(pending.first().and_then(|event| event["type"].as_str()) != Some("PREDICT"), "当前没有待确认的预测")?;
-    pending.remove(0);
-    player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
-    player["pending"] = Value::Array(pending);
+    let mut pending = PendingQueue::take(&mut player);
+    pending.pop_front("PREDICT")?;
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     Ok(())
 }
@@ -137,13 +130,11 @@ pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: 
         theme.as_deref().and_then(map::topology) == Some(map::MapTopology::WalkableGrid),
         "黑流树海必须使用网格移动",
     )?;
-    RunTxn::apply(state, |candidate| {
-        move_to_event(candidate, pkg, now, to)?;
-        if let Some(rules) = theme.as_deref().and_then(policy::for_theme) {
-            (rules.movement.after_column_move)(candidate, pkg)?;
-        }
-        Ok(())
-    })
+    move_to_event(state, pkg, now, to)?;
+    if let Some(rules) = theme.as_deref().and_then(policy::for_theme) {
+        (rules.movement.after_column_move)(state, pkg)?;
+    }
+    Ok(())
 }
 
 pub(super) fn shop_closed(cols: &crate::rlv2::map::ColumnMaps, state: &mut PlayerState, theme: &str, node_type: i64) -> bool {
@@ -270,7 +261,6 @@ fn open_node_shop(
             "withdrawMethod":rules.withdraw,"refreshMethod":rules.refresh,
         })
     } else {
-        (rules.before_stock)(visit)?;
         let mut shop = build_shop_content(
             visit.state, visit.detail, visit.pkg, visit.current, theme, zone, &visit.landing.node,
             reward_keys, visit.now, visit.index, super::shop::ShopRound::Direct(0), visit.pool,
@@ -403,7 +393,7 @@ pub(super) fn generate_run_zone(
 fn generate_run_zone_inner(
     state: &mut PlayerState, pkg: &Package, theme: &str, zone: i64, seed: u64, replacing: bool,
 ) -> RuleResult<(Value, Option<Value>)> {
-    let config = map::custom_floor_config(state, pkg, theme, zone, "区域地图")?;
+    let config = map::floor_config(state, pkg, theme, zone, "区域地图")?;
     let pool = active_pool_config(state, theme)?;
     let rules = policy::require(theme)?;
     let mut draft = policy::MapDraft {
@@ -542,6 +532,7 @@ pub(super) fn recompute_fog(
     map: &mut Value,
     visible_columns: &[i64],
     cursor: Option<&Value>,
+    ready_to_move: bool,
 ) -> RuleResult<bool> {
     let is_portal_zone = map
         .get("zones")
@@ -550,6 +541,10 @@ pub(super) fn recompute_fog(
         .and_then(Value::as_str)
         .is_some_and(|id| id.starts_with("zone_s_"));
     let truth = some_or!(truth_zone(state, zone_key), return Ok(false));
+    let stages_only = truth["stagesOnExit"] == true;
+    if stages_only && !ready_to_move {
+        return Ok(false);
+    }
     let movement = current_theme(state).as_deref().and_then(policy::for_theme).map(|rules| &rules.movement);
     if let Some(paint) = movement.and_then(|rules| rules.paint_fog) {
         let zone = some_or!(map.get_mut("zones").and_then(|zones| zones.get_mut(zone_key)), return Ok(false));
@@ -580,7 +575,7 @@ pub(super) fn recompute_fog(
             .and_then(|value| value.get("type"))
             .and_then(Value::as_i64)
             .unwrap_or_else(|| node.field_i64("type").unwrap_or(0));
-        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x)
+        let visible = stages_only || visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x)
             || truth_node.and_then(|node| node["totemVisible"].as_bool()).unwrap_or(false);
         if visible {
             node["type"] = json!(real_ty);
@@ -640,7 +635,7 @@ fn reveal_entry_layer(
     };
     let entry_x = nodes.values().filter_map(node_pos_x).min().unwrap_or(0);
     let visible = sight_columns(map, zone_key, entry_x, vision.saturating_sub(1));
-    recompute_fog(state, zone_key, map, &visible, None)
+    recompute_fog(state, zone_key, map, &visible, None, false)
 }
 
 pub(super) fn refresh_cursor_fog(state: &mut PlayerState, pkg: &Package, current: &mut Value) -> RuleResult {
@@ -682,6 +677,7 @@ pub(super) fn refresh_cursor_fog(state: &mut PlayerState, pkg: &Package, current
     let visible = sight_columns(&map, &zone_key, cx, distance);
     recompute_fog(
         state, &zone_key, &mut map, &visible, current.pointer("/player/cursor/position"),
+        current["player"]["state"] == "WAIT_MOVE",
     )?;
     current["map"] = map;
     Ok(())

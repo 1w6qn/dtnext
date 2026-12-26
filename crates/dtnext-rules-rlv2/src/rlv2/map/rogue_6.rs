@@ -11,7 +11,7 @@ use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::prelude::*;
 
 mod data {
-    //! Explicit custom-layout geometry, never a substitute for the selected release.
+    //! 区域模板定义几何结构，节点和关卡取自当前主题。
     //! The JSON stores only the topology; node indices and edges are expanded once.
     use super::{Rogue6Construction, SunsetConstruction, VISIBLE_END};
     use serde::Deserialize;
@@ -370,9 +370,8 @@ pub fn generate_rogue_6_floor(
         return Err(RuleError::bad_request("黑流树海当前线路没有第 VI 层"));
     }
     let detail = pkg.rogue_detail("rogue_6").or_bad_request("黑流树海主题缺失")?;
-    let rules = config.filter(|_| pkg.allows_custom_rlv2_layouts())
-        .and_then(|config| config.floor(floor))
-        .ok_or_else(|| super::missing_layout("rogue_6", floor, "常规地图"))?;
+    let default = FloorConfig::default();
+    let rules = config.and_then(|config| config.floor(floor)).unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|zone|rogue_6|{floor}"));
     let zone_id = if floor == 6 && options.route == Rogue6Route::Replicate {
         7

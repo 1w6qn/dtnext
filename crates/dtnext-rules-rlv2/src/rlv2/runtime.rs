@@ -206,6 +206,22 @@ pub(in crate::rlv2) mod profile {
     }
 }
 pub(in crate::rlv2) mod pending;
+mod action;
+pub(in crate::rlv2) use action::{ActionContext, take_player};
+
+/// A module acting on the full run takes ownership of the live player until it returns.
+/// The preceding projection is used only for reads about the originating node.
+pub(in crate::rlv2) fn with_player<T>(
+    current: &mut Value,
+    player: &mut Value,
+    apply: impl FnOnce(&mut Value) -> T,
+) -> T {
+    std::mem::swap(&mut current["player"], player);
+    let result = apply(current);
+    std::mem::swap(&mut current["player"], player);
+    result
+}
+
 
 pub(in crate::rlv2) enum Decision<T> {
     Commit(T),
@@ -215,13 +231,8 @@ pub(in crate::rlv2) enum Decision<T> {
 pub(in crate::rlv2) struct RunTxn;
 
 impl RunTxn {
-    pub(in crate::rlv2) fn apply<T>(
-        state: &mut PlayerState,
-        apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
-    ) -> RuleResult<T> {
-        Self::decide(state, |candidate| apply(candidate).map(Decision::Commit))
-    }
-
+    // Some commands reject a choice with Ok(unchanged). A savepoint is necessary
+    // only there: errors already abort the enclosing shard request.
     pub(in crate::rlv2) fn decide<T>(
         state: &mut PlayerState,
         apply: impl FnOnce(&mut PlayerState) -> RuleResult<Decision<T>>,
@@ -241,11 +252,9 @@ impl RunTxn {
         pkg: &Package,
         apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
     ) -> RuleResult<T> {
-        Self::apply(state, |candidate| {
-            super::common::require_current_settlement_policy(candidate, pkg)?;
-            let result = apply(candidate)?;
-            super::common::refresh_missions(candidate, pkg)?;
-            Ok(result)
-        })
+        super::common::require_current_settlement_policy(state, pkg)?;
+        let result = apply(state)?;
+        super::common::refresh_missions(state, pkg)?;
+        Ok(result)
     }
 }

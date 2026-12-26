@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 
-use super::{Grant, RunRewards};
+use super::{Grant, GrantOrigin, RunRewards};
 use crate::rlv2::{
     add_active_tool, collection, consumable_add, count_exploration_item,
     economy::locked_chest_quote,
@@ -50,21 +50,42 @@ impl Grant<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn custom_ticket(&mut self, id: &str, count: i64) -> RuleResult {
+    pub(super) fn custom_ticket(
+        &mut self,
+        id: &str,
+        count: i64,
+        origin: GrantOrigin,
+    ) -> RuleResult {
         match recruit::custom_ticket_effect(self.run.detail, id) {
             Some(TicketEffect::Cure) => {
                 if count > 0 && !rogue_2_combat::purify_candidates(self.current).is_empty() {
-                    self.recruit_tickets(id, 1)?;
+                    self.recruit_tickets(id, 1, origin)?;
                 }
                 Ok(())
             }
-            Some(TicketEffect::Candle) => self.recruit_tickets(id, count),
+            Some(TicketEffect::Candle) => self.recruit_tickets(id, count, origin),
             None => Err(RuleError::bad_request("当前原包缺少该特殊招募券的可用类型")),
         }
     }
 
-    pub(super) fn recruit_tickets(&mut self, id: &str, count: i64) -> RuleResult {
+    pub(super) fn recruit_tickets(
+        &mut self,
+        id: &str,
+        count: i64,
+        origin: GrantOrigin,
+    ) -> RuleResult {
         let RunRewards { pkg, now, .. } = self.run;
+        if matches!(origin, GrantOrigin::Effect) {
+            return recruit::gain_buff_tickets(
+                self.state,
+                pkg,
+                self.player,
+                self.current,
+                id,
+                count,
+                now,
+            );
+        }
         for _ in 0..count {
             gain_recruit_ticket(self.state, pkg, self.player, self.current, id, now)?;
         }
@@ -113,11 +134,11 @@ impl Grant<'_, '_> {
             "rogue_6" => {
                 add_active_tool(self.current, id, now);
                 rogue_6_relic_archive::mark_attained(self.state, pkg, self.current, id, now)?;
-                count_exploration_item(self.state, theme, 1);
                 run_counter_add(self.state, &["activeTools"], 1);
             }
             _ => consumable_add(self.current, id, count),
         }
+        count_exploration_item(self.state, 1);
         Ok(())
     }
 
@@ -153,6 +174,7 @@ impl Grant<'_, '_> {
         if theme == "rogue_1" && count > 0 {
             let id = actual.unwrap_or(id);
             let number = rogue_1_battle::record_collection(self.state, "capsule", "capsules", id)?;
+            count_exploration_item(self.state, 1);
             capsule["id"] = json!(id);
             capsule["ei"] = json!(number);
         }

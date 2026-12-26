@@ -1,5 +1,6 @@
 use dtnext_rules_core::some_or;
 use super::*;
+use crate::rlv2::runtime::pending::PendingQueue;
 
 const PROFESSIONS: [(&str, &str); 8] = [
     ("先锋", "pioneer"),
@@ -322,7 +323,7 @@ fn rogue_6_initial_tickets(
         }
         return Ok(tickets);
     }
-    let run_seed = crate::rlv2::rogue_6_opening::run_seed(state, current);
+    let run_seed = crate::rlv2::random::run_seed(state, current);
     let mut tickets = Vec::with_capacity(if monthly { 2 } else { 3 });
     if !monthly {
         if recruit_ticket_info(detail, ROGUE_6_RANDOM_TICKET).is_none() {
@@ -404,10 +405,10 @@ fn choose_initial_recruit_set_inner(
         .get(&["rlv2", "current", "game", "mode"])
         .and_then(|v| v.as_str().map(str::to_string)).or_bad_request("当前没有进行中的集成战略对局")?;
     let mut player = common::require_player(state)?;
-    let pending = common::pending_slice(&player);
+    let mut pending = PendingQueue::take(&mut player);
     let is_rogue_6 = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
-    let first = some_or!(pending.first(), return Ok(false));
+    let first = some_or!(pending.front(), return Ok(false));
     if player["state"].as_str() != Some("INIT")
         || first["type"].as_str() != Some("GAME_INIT_RECRUIT_SET")
         || !first["content"]["initRecruitSet"]["option"].as_array()
@@ -421,13 +422,10 @@ fn choose_initial_recruit_set_inner(
     {
         return Ok(false);
     }
-    let Some(recruit_index) = pending
-        .iter()
-        .position(|e| e.field_str("type") == Some("GAME_INIT_RECRUIT"))
-    else {
+    let Some((recruit_index, recruit_event)) = pending.find_kind("GAME_INIT_RECRUIT") else {
         return Ok(false);
     };
-    let tickets_empty = pending[recruit_index]
+    let tickets_empty = recruit_event
         .get("content")
         .and_then(|c| c.get("initRecruit"))
         .and_then(|c| c.get("tickets"))
@@ -437,8 +435,9 @@ fn choose_initial_recruit_set_inner(
     }
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
+    let group_seed = crate::rlv2::random::keyed(state, &current, "opening-recruit", select) as i64;
     let mut picked = if theme == "rogue_5" && is_monthly {
-        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
+        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, group_seed, pool_config.as_ref())
     } else if is_rogue_6 {
         rogue_6_initial_tickets(
             state,
@@ -449,14 +448,14 @@ fn choose_initial_recruit_set_inner(
             pool_config.as_ref(),
         )?
     } else if theme == "rogue_2" && is_monthly {
-        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
+        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, group_seed, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
             &theme,
             &detail,
             select,
             &game_mode,
-            now,
+            group_seed,
             pool_config.as_ref(),
         )
     };
@@ -471,8 +470,7 @@ fn choose_initial_recruit_set_inner(
                 let roles = ticket_professions(pkg, &info);
                 (!temporary_pool(pkg, &current, &roles, Some(rarity)).is_empty()).then_some(slot)
             }).collect();
-            let start = current["game"]["start"].as_i64().unwrap_or(now);
-            let mut rng = SeededRng::new(seed(start, &theme, "initial-group-guarantee"));
+            let mut rng = SeededRng::new(seed(group_seed, &theme, "initial-group-guarantee"));
             eligible.get(rng_below(&mut rng, eligible.len())).copied()
         } else { None }
     } else { None };
@@ -481,7 +479,7 @@ fn choose_initial_recruit_set_inner(
         &theme,
         &detail,
         &current,
-        now,
+        group_seed,
         select,
         pool_config.as_ref(),
     ));
@@ -494,7 +492,7 @@ fn choose_initial_recruit_set_inner(
         .unwrap_or_default();
     let mut tickets = Vec::new();
     for (order, ticket) in picked.iter().enumerate() {
-        let index = next_slot_index(recruit_map.keys(), "t_", 1);
+        let index = crate::rlv2::inventory::inventory_index(state, &inventory, "t_")?;
         recruit_map.insert(
             index.clone(),
             json!({
@@ -516,18 +514,16 @@ fn choose_initial_recruit_set_inner(
         obj.insert("recruit".into(), Value::Object(recruit_map));
     }
 
-    if let Some(events) = player["pending"].as_array_mut() {
-        if let Some(init) = events[recruit_index]
-            .pointer_mut("/content/initRecruit")
-            .and_then(Value::as_object_mut)
-        {
-            init.insert("tickets".into(), Value::Array(tickets));
-            if (is_rogue_6 || theme == "rogue_5") && is_monthly {
-                show_rogue_6_practitioner(&current, &detail, init);
-            }
-        }
-        events.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
+    let init = pending.get_mut(recruit_index)
+        .and_then(|event| event.pointer_mut("/content/initRecruit"))
+        .and_then(Value::as_object_mut)
+        .or_internal("开局招募事件内容缺失")?;
+    init.insert("tickets".into(), Value::Array(tickets));
+    if (is_rogue_6 || theme == "rogue_5") && is_monthly {
+        show_rogue_6_practitioner(&current, &detail, init);
     }
+    pending.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
+    pending.install(&mut player);
     if theme != "rogue_2" {
         crate::rlv2::settle::record_opening(state, &inventory, select)?;
     }

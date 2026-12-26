@@ -47,9 +47,9 @@ pub(in crate::rlv2) mod grid {
             player: &mut Value, now: i64, choice: &ChoiceRow, saved_preview: Option<&str>,
             scene: &Value, event: &str,
         ) -> RuleResult<StoryFollowup> {
-            if story::apply_wish_upgrade(state, detail, current, player, scene, &choice.id, event)? {
+            if let Some(offer) = story::upgrade_wish(state, pkg, detail, current, player, scene, &choice.id, event)? {
                 engine::portal::resolve_scene_node(current);
-                return Ok(StoryFollowup { events: Vec::new(), pushes: Vec::new(), map_changed: false });
+                return Ok(StoryFollowup { events: vec![offer], pushes: Vec::new(), map_changed: false });
             }
             let saved_preview = if choice.id.starts_with("choice_ro6_wish_") {
                 Some(story::saved_wish_reward(detail, current, scene, &choice.id)
@@ -366,10 +366,9 @@ pub(in crate::rlv2) mod routes {
         pkg: &Package, theme: &str, current: &mut Value, player: &mut Value, amount: i64,
     ) {
         if theme == engine::rogue_3_story::THEME {
-            engine::rogue_3_chaos::change_vision(current, pkg, -amount);
-            if let Some(module_player) = current.get("player") {
-                player["property"]["hp"] = module_player["property"]["hp"].clone();
-            }
+            engine::runtime::with_player(current, player, |current| {
+                engine::rogue_3_chaos::change_vision(current, pkg, -amount);
+            });
         } else {
             let value = current["module"]["vision"]["value"].i64_or_zero();
             if let Some(module) = current.get_mut("module") {

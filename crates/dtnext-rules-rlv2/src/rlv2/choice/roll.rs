@@ -12,7 +12,7 @@ impl SceneChoice<'_> {
         let mut dice = dice_event_content(
             self.pkg,
             self.theme,
-            self.now,
+            draft.state,
             seq,
             &draft.current,
             self.detail,
@@ -70,7 +70,7 @@ impl SceneChoice<'_> {
         let mut dice = dice_event_content(
             self.pkg,
             self.theme,
-            self.now,
+            draft.state,
             seq,
             &draft.current,
             self.detail,

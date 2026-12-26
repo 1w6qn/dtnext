@@ -24,14 +24,9 @@ pub(super) fn select(
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
-    let mut player = current["player"].clone();
-    let pending = player
-        .get_mut("pending").and_then(Value::as_array_mut).or_bad_request("没有待处理的先行一步")?;
-    let expedition = pending
-        .first()
-        .and_then(|event| event.pointer("/content/expedition")).or_bad_request("没有待处理的先行一步")?;
-    let choice_id = expedition.field_str("_choiceId")
-        .unwrap_or_default();
+    let mut player = current["player"].take();
+    let (mut pending, child) = crate::rlv2::runtime::pending::PendingQueue::dispatch(&mut player)?;
+    let choice_id = child["content"]["expedition"]["_choiceId"].str_or_empty();
     let order = match choice_id {
         "choice_ro6_scout_1" => NORMAL,
         "choice_ro6_scout_3" if story::base_routes_unlocked(state, &current) => ENDING,
@@ -53,27 +48,19 @@ pub(super) fn select(
         state.save_part("troop", &*troop)?;
         run_counter_add(state, &["expeditions"], 1);
     }
-    pending.remove(0);
-    if let Some(event) = pending
-        .first_mut()
-        .filter(|event| event["content"]["scene"]["id"].as_str() == Some("scene_ro6_scout_enter"))
-    {
-        if !leave {
-            let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-            let scene = if order == ENDING {
-                "scene_ro6_scout_3"
-            } else {
-                "scene_ro6_scout_2"
-            };
-            event["content"]["scene"] =
-                choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &current["player"], scene)?;
-        }
+    if !leave {
+        let event = pending.linked_scene(&child)?;
+        RuleError::reject_if(event["content"]["scene"]["id"] != "scene_ro6_scout_enter", "缺少先行一步场景")?;
+        let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
+        let scene = if order == ENDING {
+            "scene_ro6_scout_3"
+        } else {
+            "scene_ro6_scout_2"
+        };
+        event["content"]["scene"] =
+            choice::pinned_scene_content(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &player, scene)?;
     }
-    player["state"] = json!(if pending.is_empty() {
-        "WAIT_MOVE"
-    } else {
-        "PENDING"
-    });
+    pending.resume(&mut player);
     let mut pushes = Vec::new();
     if mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
         state.save_part("map", current["map"].take())?;

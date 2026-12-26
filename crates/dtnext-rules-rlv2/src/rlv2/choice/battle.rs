@@ -102,7 +102,6 @@ impl SceneChoice<'_> {
             next.map_changed = true;
         } else {
             next.push(pending_event("BATTLE", seq, json!({"battle":{"state":0}})));
-            set_event_seq(draft.state, seq + 1)?;
         }
         Ok(true)
     }

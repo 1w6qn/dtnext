@@ -108,7 +108,7 @@ impl SceneChoice<'_> {
             routes::record_copper_hp_cost(self.pkg, &mut draft.current, cost_receipt.paid_hp);
         }
         let trade_failed =
-            trade_failed(self.id, &self.row.description, self.now, self.event_index)?;
+            trade_failed(draft.state, &draft.current, self.id, &self.row.description, self.event_index)?;
         if trade_failed || redeemed {
             additional_rewards.clear();
         }
@@ -166,6 +166,7 @@ impl SceneChoice<'_> {
         rogue_1_node: i64,
         divine_applied: bool,
     ) -> RuleResult<ChoiceCostReceipt> {
+        let hp_before = draft.player["property"]["hp"]["current"].i64_or_zero();
         let mut cost_receipt = ChoiceCostReceipt::default();
         if let Some(relic) = routes::story_relic_cost(self.id) {
             routes::consume_story_relic(draft.state, &mut draft.current, relic)?;
@@ -224,7 +225,7 @@ impl SceneChoice<'_> {
                 self.charge(draft, &mut cost_receipt)?;
             }
             if self.theme == "rogue_2" {
-                let before = draft.current["player"]["property"]["hp"]["current"].i64_or_zero();
+                let before = hp_before;
                 let after = draft.player["property"]["hp"]["current"]
                     .as_i64()
                     .unwrap_or(before);

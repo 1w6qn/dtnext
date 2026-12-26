@@ -1,4 +1,5 @@
 mod rewards;
+pub(in crate::rlv2) use rewards::{draw_small_gift, newest_relic_slot};
 
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
@@ -248,6 +249,7 @@ enum GrantOrigin {
     Standard,
     LevelUp,
     PostedBattle,
+    Effect,
 }
 
 #[derive(Clone, Copy)]
@@ -262,6 +264,10 @@ pub(super) struct RunRewards<'a> {
 impl<'a> RunRewards<'a> {
     pub(super) fn new(pkg: &'a crate::Context<'a>, theme: &'a str, detail: &'a Record<'a>, now: i64) -> Self {
         Self { pkg, theme, detail, now, origin: GrantOrigin::Standard }
+    }
+
+    pub(super) fn from_effect(self) -> Self {
+        Self { origin: GrantOrigin::Effect, ..self }
     }
 
     pub(super) fn from_level_up(self) -> Self {

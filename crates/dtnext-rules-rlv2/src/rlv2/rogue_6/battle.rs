@@ -1,6 +1,6 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
 use dtnext_rules_core::prelude::*;
-use crate::rlv2::runes::Runes;
+use crate::rlv2::{runes::Runes, runtime::pending::PendingQueue};
 use super::super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +9,6 @@ const THEME: &str = "rogue_6";
 const TRADER: &str = "enemy_2153_shcan";
 
 pub(in crate::rlv2) fn check_stage(pkg: &Package, stage: &str) -> RuleResult {
-    // Missing base rewards must not replace the gate on the actual stage.
     RuleError::reject_if(
         stage.is_empty() || !pkg.rogue_detail(THEME).is_some_and(|detail| detail.dict_record("Stages", stage).is_some()),
         "当前黑流树海战斗不属于原包关卡",
@@ -17,10 +16,9 @@ pub(in crate::rlv2) fn check_stage(pkg: &Package, stage: &str) -> RuleResult {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(in crate::rlv2) enum ShopBattleFacts {
-    Unobserved,
-    Escaped,
-    Defeated { recovered_safes: Option<i64> },
+pub(in crate::rlv2) struct ShopBattleFacts {
+    escaped: bool,
+    safes: i64,
 }
 
 pub(in crate::rlv2) fn shop_battle_facts(
@@ -30,47 +28,50 @@ pub(in crate::rlv2) fn shop_battle_facts(
     kills: &BTreeMap<String, i64>,
 ) -> ShopBattleFacts {
     use super::super::battle::simple_counter;
-    if matched_battle {
-        if simple_counter(report, TRADER, "enemy_shcan_exit").is_some_and(|n| n > 0) {
-            return ShopBattleFacts::Escaped;
-        }
-        if let Some(recovered) = simple_counter(report, TRADER, "trap_shchst_get") {
-            return ShopBattleFacts::Defeated { recovered_safes: Some(recovered) };
-        }
-    }
-    // Older receipts can still identify the outcome, but cannot reveal the safe count.
-    if exits.get(TRADER).is_some_and(|n| *n > 0) {
-        ShopBattleFacts::Escaped
-    } else if kills.contains_key(TRADER) {
-        ShopBattleFacts::Defeated { recovered_safes: None }
-    } else {
-        ShopBattleFacts::Unobserved
+    let counter = |unit, key| matched_battle.then(|| simple_counter(report, unit, key)).flatten();
+    let escaped = counter(TRADER, "enemy_shcan_exit").is_some_and(|n| n > 0)
+        || exits.get(TRADER).is_some_and(|n| *n > 0);
+    let picked = counter("trap_327_shchst", "trap_shchst_get").unwrap_or(0);
+    let recovered = counter(TRADER, "trap_shchst_get");
+    let defeated = !escaped && (recovered.is_some() || kills.get(TRADER).is_some_and(|n| *n > 0));
+    ShopBattleFacts {
+        escaped,
+        safes: picked + if defeated { recovered.unwrap_or(0) } else { 0 },
     }
 }
 
-pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutcome) -> RuleResult {
-    let Some(facts) = outcome.rogue_6().filter(|_| outcome.played_out()) else {
+pub(in crate::rlv2) fn settle_shop_loot(
+    state: &mut PlayerState, current: &Value, player: &mut Value, outcome: &BattleOutcome, battle_id: &str,
+) -> RuleResult {
+    let Some(facts) = outcome.rogue_6().filter(|_| outcome.played_out()).map(|facts| facts.shop) else {
         return Ok(());
     };
-    match facts.shop {
-        ShopBattleFacts::Escaped => {
-            let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
-            add_property_i64(player, "gold", -gold);
-            if let Some(pending) = player["pending"].as_array_mut() {
-                pending.retain(|event| event["type"] != "BATTLE_SHOP");
+    if facts.escaped {
+        let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
+        add_property_i64(player, "gold", -gold);
+    }
+    let mut pending = PendingQueue::take(player);
+    if let Some((pos, _)) = pending.find_kind("BATTLE_SHOP") {
+        let goods = pending.as_mut_slice()[pos]["content"]["battleShop"]["goods"].as_array_mut()
+            .or_internal("商店战缺少商品货架")?;
+        let mut available: Vec<_> = goods.iter().enumerate()
+            .filter_map(|(index, item)| (item["count"].i64_or_zero() > 0).then_some(index)).collect();
+        // sktok_shchst 每柜可取 1–2 件。战报未给等级与货位时按每柜一件、不放回等权抽取。
+        let mut rng = super::reward_pools::rng(state, current, &format!("trader|{battle_id}"));
+        let keep = (facts.safes as usize).min(available.len());
+        for start in 0..keep {
+            let selected = start + rng_below(&mut rng, available.len() - start);
+            available.swap(start, selected);
+        }
+        if keep == 0 {
+            pending.remove_at(pos);
+        } else {
+            for &index in &available[keep..] {
+                goods[index]["count"] = json!(0);
             }
         }
-        ShopBattleFacts::Defeated { recovered_safes }
-            if player["pending"].array_items().any(|event| event["type"] == "BATTLE_SHOP") =>
-        {
-            let message = recovered_safes.map_or_else(
-                || "本场没有可核对的保险柜与货位对应关系，保留原有货架和待结算状态".to_owned(),
-                |count| format!("已核对回收保险柜数量为 {count}，但没有可核对的等级与货位关系，保留原有货架和待结算状态"),
-            );
-            return Err(RuleError::bad_request(message));
-        }
-        _ => {}
     }
+    pending.install(player);
     Ok(())
 }
 
@@ -255,10 +256,12 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
     }
     if !runes.is_empty() {
         let mut player = current["player"].clone();
-        let buffs = player
-            .pointer_mut("/pending/0/content/battle/unKeepBuff")
+        let mut pending = PendingQueue::take(&mut player);
+        let buffs = pending.get_mut(0)
+            .and_then(|event| event.pointer_mut("/content/battle/unKeepBuff"))
             .and_then(Value::as_array_mut).or_internal("理想域战斗效果投影缺失")?;
         buffs.append(&mut runes);
+        pending.install(&mut player);
         state.save_part("player", player)?;
     }
     if main.is_some() && weather.fertile_at(node) {

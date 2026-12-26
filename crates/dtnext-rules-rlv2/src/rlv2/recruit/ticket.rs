@@ -130,6 +130,9 @@ pub(in crate::rlv2) mod activation {
         if rules.wait_for_initial_group && initial && !rogue_6_initial_ticket_ready(current, id) {
             return Ok(false);
         }
+        if ticket_state == 0 && ticket["from"] == "buff" && next_buff_ticket(current) != Some(id) {
+            return Ok(false);
+        }
         if ticket_state == 1 {
             return ensure_recruit_pending(state, &mut current["player"], id);
         }
@@ -205,10 +208,7 @@ pub(in crate::rlv2) mod activation {
                 } else {
                     0
                 };
-            let run_seed = self
-                .rules
-                .run_seed
-                .map_or(self.now, |seed| seed(state, current));
+            let run_seed = crate::rlv2::random::run_seed(state, current) as i64;
             let guaranteed = self.guaranteed_rarity(detail, ticket);
             let ticket_direct =
                 !self.upgrade_only && native_ticket_direct_upgrade(detail, theme, self.ticket_id);
@@ -276,6 +276,7 @@ pub(in crate::rlv2) mod activation {
 pub(in crate::rlv2) mod stash {
     use dtnext_rules_core::some_or;
     use crate::rlv2::recruit::*;
+    use crate::rlv2::runtime::pending::PendingQueue;
 
     fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
         let prefix = format!("{theme}_recruit_ticket_");
@@ -411,7 +412,7 @@ pub(in crate::rlv2) mod stash {
                 Value::Array(items) => items.push(json!(stashed_id)),
                 _ => return Err(RuleError::internal("暂存招募券列表无效")),
             }
-            retire_ticket(state, current, ticket_index)?;
+            retire_ticket(state, pkg, current, ticket_index)?;
             Ok(true)
         })
     }
@@ -428,18 +429,17 @@ pub(in crate::rlv2) mod stash {
             let needs_event = matches!(theme, "rogue_5" | "rogue_6");
             let mut player = current["player"].take();
             let pending = if needs_event {
-                let events = some_or!(player["pending"].as_array_mut(), return Ok(false));
-                if events.first().is_none_or(|event| event["type"] != "USE_STASHED_TICKET") {
+                let mut events = PendingQueue::take(&mut player);
+                let Some(head) = events.front().filter(|event| event["type"] == "USE_STASHED_TICKET") else {
                     return Ok(false);
-                }
+                };
                 if id.is_empty() {
-                    events.remove(0);
-                    let next = if events.is_empty() { "WAIT_MOVE" } else { "PENDING" };
-                    player["state"] = json!(next);
+                    events.remove_at(0);
+                    events.resume(&mut player);
                     state.save_part("player", player)?;
                     return Ok(true);
                 }
-                let count = events[0]["content"]["useStashedTicket"]["count"].as_i64()
+                let count = head["content"]["useStashedTicket"]["count"].as_i64()
                     .or_internal("暂存招募券使用次数缺失")?;
                 if count <= 0 {
                     return Ok(false);
@@ -463,17 +463,18 @@ pub(in crate::rlv2) mod stash {
                 (mapped, index)
             };
             stash.remove(index);
-            if let Some((events, count)) = pending {
+            if let Some((mut events, count)) = pending {
                 if count == 1 || stash.is_empty() {
-                    events.remove(0);
+                    events.remove_at(0);
                 } else {
-                    events[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
+                    events.as_mut_slice()[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
                 }
+                events.install(&mut player);
                 // 旧存档可能从待办队列推导下一事件编号，先反映本次用券。
                 state.save_part("player", &player)?;
             }
             current["player"] = player;
-            let index = add_recruit_ticket_entry(current, stored_id, now, TicketSource::Stash)?;
+            let index = add_recruit_ticket_entry(state, current, stored_id, now, TicketSource::Stash)?;
             activation::activate_and_save(state, pkg, now, &index, current)
         })
     }

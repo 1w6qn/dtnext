@@ -375,11 +375,6 @@ pub(in crate::rlv2) fn change_ending(player: &mut Value, ending: &str) {
 
 pub(in crate::rlv2) fn on_story_relic(current: &Value, player: &mut Value, id: &str) {
     match id {
-        INSTRUMENT => {
-            player["property"]["gold"] = json!(0);
-            let max = player["property"]["population"]["max"].i64_or_zero();
-            player["property"]["population"]["cost"] = json!(max);
-        }
         DOLL => change_ending(player, "ro5_ending_5"),
         PAINT if !has_relic(current, DOLL) => change_ending(player, "ro5_ending_3"),
         SCROLL if !has_relic(current, DOLL) => change_ending(player, "ro5_ending_4"),
@@ -564,8 +559,7 @@ pub(in crate::rlv2) fn pick_relics(
 pub(in crate::rlv2) fn battle_rewards(
     detail: &Record<'_>,
     stage: &str,
-    now: i64,
-    battle: &str,
+    battle_seed: u64,
     mut rewards: Vec<Value>,
 ) -> Vec<Value> {
     let reward = |index: usize, id: &str, count: i64| json!({"index": index, "done": 0, "items": [{"id": id, "count": count, "sub": 0}]});
@@ -577,7 +571,7 @@ pub(in crate::rlv2) fn battle_rewards(
     if trial(stage) || duel(stage) || matches!(stage, "ro5_dv_5" | RECALL_STAGE) {
         return rewards;
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("battle-reward|{battle}")));
+    let mut rng = SeededRng::new(battle_seed);
     let tickets = recruit::profession_tickets(detail, THEME);
     if !tickets.is_empty() {
         rewards.push(reward(rewards.len(), &tickets[rng_below(&mut rng, tickets.len())], 1));
@@ -896,22 +890,13 @@ pub(in crate::rlv2) fn expedition_choice(
     leave: bool,
 ) -> RuleResult {
     let detail = pkg.rogue_detail(THEME).or_internal("界园内容包缺失")?;
-    let mut player = current["player"].clone();
-    let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
-    let id = pending
-        .first()
-        .filter(|event| event["type"].as_str() == Some("EXPEDITION"))
-        .and_then(|event| event.pointer("/content/expedition/_choiceId"))
-        .and_then(Value::as_str).or_bad_request("没有待处理的先行一步")?
-        .to_owned();
+    let mut player = current["player"].take();
+    let (mut pending, child) = crate::rlv2::runtime::pending::PendingQueue::dispatch(&mut player)?;
+    let id = child["content"]["expedition"]["_choiceId"].str_or_empty();
     let (kind, cost) = expedition_spec(&id).or_bad_request("无效的先行一步选项")?;
-    pending.remove(0);
     if !leave {
         let inst = choice
             .filter(|inst| can_dispatch(&current, inst, kind)).or_bad_request("无法派遣该干员")?;
-        if pending.first().and_then(|event| event["type"].as_str()) != Some("SCENE") {
-            return Err(RuleError::internal("先行一步续幕缺失"));
-        }
         let ty = match kind {
             "GUIDED" => GUIDED,
             "CANDLE" => 2,
@@ -927,19 +912,13 @@ pub(in crate::rlv2) fn expedition_choice(
         current["troop"]["expeditionDetails"][inst] = json!(ty);
         let row = detail.dict_record("Choices", &id).or_internal("先行一步选项缺失")?;
         let scene = row.nonempty_str("NextSceneId").or_internal("先行一步续幕未配置")?;
-        let seq = next_event_index(state)?;
-        player["pending"][0] =
+        let seq = child["content"]["expedition"]["_originEventIndex"].str_or_empty().strip_prefix("e_")
+            .and_then(|s| s.parse().ok()).or_internal("先行一步缺少来源场景编号")?;
+        *pending.linked_scene(&child)? =
             super::super::choice::chain_scene_event(crate::rlv2::catalog::loaded(pkg)?.menus(), &detail, &current, &player, scene, seq)?;
-        set_event_seq(state, seq + 1)?;
         state.save_part("troop", current["troop"].take())?;
     }
-    player["state"] = json!(
-        if player["pending"].as_array().is_some_and(|p| p.is_empty()) {
-            "WAIT_MOVE"
-        } else {
-            "PENDING"
-        }
-    );
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     Ok(())
 }

@@ -766,9 +766,6 @@ pub(super) fn startbuff_choices(
     let stem = scene.strip_prefix("scene_").and_then(|s| s.strip_suffix("_enter"))
         .or_bad_request("开局支援场景格式错误")?;
     detail.dict_record("ChoiceScenes", &scene).or_bad_request("原包没有本主题开局支援场景")?;
-    if !pkg.allows_custom_rlv2_rules() {
-        return Err(RuleError::bad_request("原包未提供开局支援基础选项的抽取数量和权重"));
-    }
     let count = crate::rlv2::catalog::loaded(pkg)?.table("openingSupport")["offerCount"]
         .as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0)
         .or_bad_request("本地开局支援没有配置正的候选数")?;

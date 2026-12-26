@@ -49,17 +49,6 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn enable_rlv2_hope_pricing(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if dtnext_rules::ext::ext_get_i64(state, &["rlv2", "hopePricingRevision"]).unwrap_or(0) >= 3 {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, OP_RLV2_ACTIVE_RECRUIT_TICKET, |player, _| {
-            dtnext_rules::rlv2::enable_hope_pricing(&mut player.player)?;
-            Ok(())
-        })
-    }
-
     pub(super) fn rlv2_copper(
         &mut self,
         uid: &str,
@@ -110,16 +99,12 @@ impl ShardWorker {
             mode_grade,
             predefined_id: predefined_id.map(str::to_string),
             activity_id: activity_id.map(str::to_string),
-            rogue_6_pool_revision: dtnext_rules::rlv2::Rogue6PoolRevision::RarityV1,
         };
         let reply = self.commit_observed_exploration(
             uid,
             now,
             OP_RLV2_CREATE_GAME, Action::Start, None,
             |player, package| {
-                if theme == "rogue_6" {
-                    dtnext_rules::ext::ext_set_i64(&mut player.player, &["rlv2", "failureRecordingRevision"], 1)?;
-                }
                 let pushes = dtnext_rules::rlv2::create_game(
                     &mut player.player,
                     &rogue_context(package),

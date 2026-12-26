@@ -3,7 +3,7 @@ use crate::rlv2::runtime::profile::Topic;
 
 pub(in crate::rlv2) use super::rewards::claim;
 pub(in crate::rlv2) mod start {
-    pub(in crate::rlv2) use crate::rlv2::{battle::{chest_count, setup::{Loadout, Start}}, common::seed, monthly, training_effects};
+    pub(in crate::rlv2) use crate::rlv2::{battle::{chest_count, setup::{Loadout, Start}}, monthly, training_effects};
     pub(in crate::rlv2) use dtnext_rules_core::prelude::*;
 
     use crate::rlv2::rogue_1::battle_start as rogue_1;
@@ -51,7 +51,6 @@ pub(in crate::rlv2) mod start {
 
         fn stage_override(&self, _detail: &Record<'_>, _current: &Value, _zone: i64, _kind: i64) -> RuleResult<Option<String>> { Ok(None) }
         fn preflight_stage(&self, _pkg: &Package, _stage: &str, _zone: i64, _current: &Value) -> RuleResult { Ok(()) }
-        fn landed_property(&self, _current: &Value, _player: &mut Value) {}
         fn spent_route_item(&self, _pkg: &Package, _count: i64, _current: &Value, _player: &mut Value) {}
         fn sky_visit(&self, _sky: bool, _stage: &str) -> bool { false }
         fn node_entry(&self, _phase: &mut MovePhase<'_, '_>) -> RuleResult { Ok(()) }
@@ -201,9 +200,9 @@ pub(in crate::rlv2) mod finish {
 
         pub fn discard_shop_loot(&mut self) {
             if matches!(self.battle.kind, EV_BATTLE_SHOP | EV_SHOP) {
-                if let Some(pending) = self.player["pending"].as_array_mut() {
-                    pending.retain(|event| event["type"] != "BATTLE_SHOP");
-                }
+                let mut pending = crate::rlv2::runtime::pending::PendingQueue::take(self.player);
+                pending.retain(|event| event["type"] != "BATTLE_SHOP");
+                pending.install(self.player);
             }
         }
 
@@ -284,7 +283,7 @@ pub(in crate::rlv2) mod finish {
         fn recovery(&self, _phase: &mut BattlePhase<'_, '_, '_>, _r: &Resolution) -> RuleResult<i64> { Ok(0) }
         fn owns_defeat_shop_cleanup(&self) -> bool { false }
 
-        fn prepare_award(&self, _b: &FinishInput<'_>, _r: &mut Resolution) -> RuleResult { Ok(()) }
+        fn prepare_award(&self, _p: &mut BattlePhase<'_, '_, '_>, _current: &Value, _r: &mut Resolution) -> RuleResult { Ok(()) }
         fn record_trace(&self) -> bool { true }
         fn reward_ready(&self, _phase: &mut BattlePhase<'_, '_, '_>) {}
         fn ending_verified(&self, _phase: &mut BattlePhase<'_, '_, '_>, _ending: &str) -> RuleResult { Ok(()) }

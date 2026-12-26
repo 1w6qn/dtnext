@@ -2,37 +2,163 @@ use dtnext_rules_core::prelude::*;
 
 use super::{Grant, RunRewards};
 use crate::rlv2::{
-    add_hp, add_property_i64, apply_resource_gain, dice, economy::NativeResource, portal, push,
-    rogue_2_combat, rogue_2_story, rogue_5_copper, rogue_5_mechanics, roguelike_item_type,
-    run_counter_add, RelicBuff,
+    add_hp, add_property_i64,
+    buffs::{ImmediateEffect, RewardTarget},
+    dice, push, random, rogue_2_combat, rogue_5_copper, rogue_5_mechanics, rogue_6_relics,
+    roguelike_item_type, RelicBuff, SeededRng,
 };
 
 impl Grant<'_, '_> {
-    pub(super) fn rogue_5_effects(&mut self, id: &str) -> RuleResult {
+    pub(in crate::rlv2::economy::rewards) fn activate_virtues(
+        &mut self,
+        virtues: Vec<String>,
+    ) -> RuleResult {
+        for id in virtues {
+            let rows = self
+                .run
+                .detail
+                .dict_record("SquadBuffData", &id)
+                .and_then(|row| row.list("Buffs"))
+                .ok_or_else(|| RuleError::internal(format!("启示 {id} 缺少效果定义")))?;
+            let buffs = rows
+                .records()
+                .map(RelicBuff::from_record)
+                .collect::<Option<Vec<_>>>()
+                .or_internal("启示效果配置无效")?;
+            self.execute_effects(&id, "squad", &buffs)?;
+            // 新建探索没有前一帧快照，按原包顺序在所有衍生奖励之后提示本条启示。
+            if self.player["state"] == "INIT" {
+                self.pushes
+                    .push(push::message("rlv2GotSquadBuff", json!({"idList":[id]})));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn execute_effects(
+        &mut self,
+        id: &str,
+        slot: &str,
+        buffs: &[RelicBuff],
+    ) -> RuleResult {
         let RunRewards {
-            pkg, detail, now, ..
+            pkg,
+            theme,
+            detail,
+            now,
+            ..
         } = self.run;
-        if self.relic_buffs(id).any(|buff| buff.key == "wrath_pacify") {
-            rogue_5_copper::pacify(self.state, pkg, self.current)?;
-        }
-        if id == rogue_5_mechanics::SHUTTLE {
-            portal::reveal_current_shops(self.state, pkg, self.current, self.player, now)?;
-        }
-        for buff in self.relic_buffs(id) {
-            if convert_current_life(detail, self.player, &buff)
-                || buff.key != "immediate_reward"
-                || buff.text("zone_type").is_some()
+        for (ordinal, buff) in buffs.iter().enumerate() {
+            // 天途区域奖励和通宝投出效果由对应阶段处理。
+            if theme == "rogue_5"
+                && (buff.label_value("zone_type").is_some()
+                    || buff.label_value("trig_type").is_some())
             {
                 continue;
             }
-            let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else {
-                continue;
-            };
-            if resource != id && amount > 0.0 {
-                self.secondary(&resource, amount as i64)?;
+            match ImmediateEffect::read(buff)? {
+                Some(ImmediateEffect::Reward(RewardTarget::Item(item), count)) => {
+                    self.secondary(item, count)?
+                }
+                Some(ImmediateEffect::Reward(RewardTarget::Pool(pool), count)) => {
+                    let source = format!("relic-gain|{slot}|{id}|{ordinal}");
+                    let mut rng =
+                        SeededRng::new(random::keyed(self.state, self.current, theme, &source));
+                    self.award_pool(pool, count, &mut rng)?;
+                }
+                Some(ImmediateEffect::Cost(item, count)) if item == id && count > 0 => {
+                    // 组合分队已经入包，只移除当前这份原分队。
+                    if let Some(relics) = self.current["inventory"]["relic"].as_object_mut() {
+                        relics.remove(slot);
+                    }
+                }
+                Some(ImmediateEffect::Cost(item, count)) => self.cost(item, count)?,
+                Some(ImmediateEffect::Cover(item, count)) => {
+                    if roguelike_item_type(detail, item) != Some("HP") {
+                        return Err(RuleError::internal(format!("未配置物品 {item} 的覆盖规则")));
+                    }
+                    self.player["property"]["hp"] = json!({"current":count, "max":count});
+                }
+                Some(ImmediateEffect::Convert { from, to }) => self.convert(from, to)?,
+                None => match (theme, buff.key.as_str()) {
+                    ("rogue_2", "immediate_mutation") => dice::grant_immediate_mutation(
+                        self.state,
+                        pkg,
+                        detail,
+                        self.current,
+                        id,
+                    )?,
+                    ("rogue_2", "immediate_virtue") => {
+                        let count = buff.num("count").or_internal("美德奖励缺少数量")?;
+                        let virtues = dice::grant_immediate_virtues(
+                            self.state,
+                            detail,
+                            self.current,
+                            id,
+                            count as usize,
+                        );
+                        self.activate_virtues(virtues)?;
+                    }
+                    ("rogue_2", "upgrade_dice") => rogue_2_combat::upgrade_dice(pkg, self.current),
+                    ("rogue_5", "wrath_pacify") => {
+                        rogue_5_copper::pacify(self.state, pkg, self.current)?
+                    }
+                    ("rogue_6", _) => self.pushes.extend(rogue_6_relics::apply_effect(
+                        self.state,
+                        pkg,
+                        detail,
+                        self.current,
+                        self.player,
+                        id,
+                        now,
+                        buff,
+                    )?),
+                    _ => {}
+                },
             }
         }
-        rogue_5_mechanics::on_story_relic(self.current, self.player, id);
+        Ok(())
+    }
+
+    fn cost(&mut self, id: &str, count: i64) -> RuleResult {
+        let kind = roguelike_item_type(self.run.detail, id)
+            .ok_or_else(|| RuleError::internal(format!("即时消耗物品 {id} 缺少原包定义")))?;
+        // 黑流的探险者状态由救援剧情维护，不是背包中的可消耗道具。
+        if kind == "FEATURE" && id == "rogue_6_feature_adventurer_dead_1" {
+            return Ok(());
+        }
+        let paid = match kind {
+            "GOLD" | "POPULATION" => count.min(self.balance(kind, id).unwrap_or(0).max(0)),
+            _ => count,
+        };
+        self.secondary(id, paid.saturating_neg())
+    }
+
+    fn convert(&mut self, from: &str, to: &str) -> RuleResult {
+        let detail = self.run.detail;
+        let (key, reserve) = match (
+            roguelike_item_type(detail, from),
+            roguelike_item_type(detail, to),
+        ) {
+            (Some("HP"), Some("SHIELD")) => ("current", 1),
+            (Some("HPMAX"), Some("SHIELD")) => ("max", 0),
+            _ => {
+                return Err(RuleError::internal(format!(
+                    "缺少资源转换规则 {from} -> {to}"
+                )))
+            }
+        };
+        let transfer = self.player["property"]["hp"][key]
+            .i64_or_zero()
+            .saturating_sub(reserve)
+            .max(0);
+        add_hp(self.player, key, -transfer);
+        add_property_i64(self.player, "shield", transfer);
+        Ok(())
+    }
+
+    pub(super) fn multiply_items(&mut self, id: &str, now: i64) -> RuleResult {
+        let RunRewards { pkg, detail, .. } = self.run;
         for (resource, extra, multiplier) in rogue_5_mechanics::random_item_multipliers(
             pkg,
             detail,
@@ -49,142 +175,4 @@ impl Grant<'_, '_> {
         }
         Ok(())
     }
-
-    pub(super) fn rogue_1_effects(&mut self, id: &str) -> RuleResult {
-        let detail = self.run.detail;
-        if self.rogue_1_exploring {
-            run_counter_add(self.state, &["gainedRelics"], 1);
-        }
-        for buff in self.relic_buffs(id) {
-            if buff.key != "immediate_reward" {
-                continue;
-            }
-            let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else {
-                continue;
-            };
-            match roguelike_item_type(detail, &resource) {
-                Some("HP") => apply_resource_gain(
-                    &mut self.player["property"],
-                    detail,
-                    &resource,
-                    amount as i64,
-                ),
-                Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
-                    self.secondary(&resource, amount as i64)?;
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn rogue_2_effects(&mut self, id: &str) -> RuleResult {
-        let RunRewards {
-            pkg, detail, now, ..
-        } = self.run;
-        for buff in self.relic_buffs(id) {
-            let amount = buff.num("count").unwrap_or(0.0) as i64;
-            match buff.key.as_str() {
-                "immediate_reward" | "immediate_cost" => {
-                    let reward = some_or!(buff.text("id").filter(|reward| reward != id), continue);
-                    let count = if buff.key == "immediate_cost" {
-                        -amount
-                    } else {
-                        amount
-                    };
-                    if count != 0 {
-                        self.secondary(&reward, count)?;
-                    }
-                }
-                "immediate_mutation" => {
-                    dice::grant_immediate_mutation(self.state, pkg, detail, self.current, now, id)?
-                }
-                "immediate_virtue" => dice::grant_immediate_virtues(
-                    detail,
-                    self.current,
-                    now,
-                    id,
-                    amount.max(0) as usize,
-                ),
-                "upgrade_dice" => rogue_2_combat::upgrade_dice(pkg, self.current),
-                "count_a_to_b" => {
-                    convert_current_life(detail, self.player, &buff);
-                }
-                _ => {}
-            }
-        }
-        self.pushes.extend(rogue_2_story::relic_ending_preview(
-            detail,
-            self.current,
-            self.player,
-            id,
-        ));
-        Ok(())
-    }
-
-    pub(super) fn rogue_3_effects(&mut self, id: &str) -> RuleResult {
-        let detail = self.run.detail;
-        for buff in self.relic_buffs(id) {
-            if convert_current_life(detail, self.player, &buff) {
-                continue;
-            }
-            let sign = match buff.key.as_str() {
-                "immediate_reward" => 1,
-                "immediate_cost" => -1,
-                _ => continue,
-            };
-            let Some(resource) = buff.text("id") else {
-                continue;
-            };
-            let Some(amount) = buff.num("count") else {
-                continue;
-            };
-            let Some(kind) = roguelike_item_type(detail, &resource) else {
-                continue;
-            };
-            if matches!(
-                kind,
-                "HPMAX"
-                    | "HP"
-                    | "GOLD"
-                    | "VISION"
-                    | "CHAOS"
-                    | "CHAOS_PURIFY"
-                    | "CHAOS_LEVEL"
-                    | "SHIELD"
-                    | "POPULATION"
-                    | "SQUAD_CAPACITY"
-                    | "UPGRADE_TICKET"
-            ) {
-                self.secondary(&resource, sign * amount as i64)?;
-                if kind == "HPMAX" && sign * (amount as i64) < 0 {
-                    for key in ["current", "max"] {
-                        let hp = &mut self.player["property"]["hp"][key];
-                        *hp = json!(hp.as_i64().unwrap_or(1).max(1));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-fn convert_current_life(detail: &Record<'_>, player: &mut Value, buff: &RelicBuff) -> bool {
-    if buff.key != "count_a_to_b"
-        || !NativeResource::Hp
-            .id(detail)
-            .is_some_and(|id| buff.label_value("id_a") == Some(id))
-        || !NativeResource::Shield
-            .id(detail)
-            .is_some_and(|id| buff.label_value("id_b") == Some(id))
-    {
-        return false;
-    }
-    let converted = player["property"]["hp"]["current"]
-        .i64_or_zero()
-        .saturating_sub(1)
-        .max(0);
-    add_hp(player, "current", -converted);
-    add_property_i64(player, "shield", converted);
-    true
 }

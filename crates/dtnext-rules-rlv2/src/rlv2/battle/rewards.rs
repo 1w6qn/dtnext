@@ -99,7 +99,7 @@ impl RewardPhase<'_, '_, '_> {
 pub(in crate::rlv2) mod claim {
     use crate::rlv2::{
         battle::policy::finish::{Rogue6, Rogue2, Rogue5, Legacy, Rogue1, Rogue3, Rogue4},
-        common::{next_event_index, pending_event, run_counter_add, set_event_seq},
+        common::{next_event_index, pending_event, run_counter_add},
     };
     use dtnext_rules_core::prelude::*;
     use crate::rlv2::{
@@ -117,7 +117,6 @@ pub(in crate::rlv2) mod claim {
         pub theme: &'a str,
         pub detail: &'a Record<'a>,
         pub pool: Option<&'a RunPoolConfig>,
-        pub now: i64,
         pub index: i64,
         pub sub: i64,
     }
@@ -209,7 +208,7 @@ pub(in crate::rlv2) mod claim {
                 modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", cost);
                 combat::on_spend_dice(p.pkg, p.current, cost);
                 let seq = next_event_index(p.state)?;
-                let content = dice_event_content(p.pkg, p.theme, p.now, seq, p.current, p.detail,
+                let content = dice_event_content(p.pkg, p.theme, p.state, seq, p.current, p.detail,
                     "rogue_2_dicegroup_9", false, 0, Vec::new(), p.pool)?;
                 crate::ext::ext_set(p.state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
                 let mut pending = PendingQueue::from_player(p.player);
@@ -217,7 +216,6 @@ pub(in crate::rlv2) mod claim {
                 pending.insert(insert_at, pending_event("DICE", seq, content));
                 pending.install(p.player);
                 p.player["state"] = json!("PENDING");
-                set_event_seq(p.state, seq + 1)?;
             }
             commission::resources(p.player, p.current, plan.tracked_before);
             Ok(())
@@ -322,7 +320,6 @@ pub(in crate::rlv2) mod award {
         rewards: &mut Vec<Value>,
     ) -> RuleResult {
         let theme = battle.theme;
-        let now = battle.now;
         let battle_id = battle.snapshot["battleId"].str_or_empty();
         let hooks = BattleRules::for_theme(theme).claim;
         if !hooks.awards_recruit_tickets() { return Ok(()); }
@@ -345,7 +342,7 @@ pub(in crate::rlv2) mod award {
             Some(index) => index,
             None => {
                 let Some(ticket) = pick_pool_n(
-                    seed(now, theme, &format!("battle-recruit|{battle_id}|base")),
+                    crate::rlv2::random::keyed(state, current, "battle", &format!("battle-recruit|{battle_id}|base")),
                     &pool,
                     1,
                     pool_config.as_ref(),
@@ -375,7 +372,7 @@ pub(in crate::rlv2) mod award {
                     && !items.iter().any(|item| item["id"].as_str() == Some(*id))
             }) {
                 // 未知实际提高倍率，用战斗种子在一半胜场追加指定职业候选。
-                let mut rng = SeededRng::new(seed(now, theme, &format!("investigation-ticket|{battle_id}")));
+                let mut rng = SeededRng::new(crate::rlv2::random::keyed(state, current, "battle", &format!("investigation-ticket|{battle_id}")));
                 if rng_chance(&mut rng, 0.5) {
                     let sub = items.len();
                     items.push(json!({"sub":sub,"id":ticket,"count":1}));
@@ -409,10 +406,7 @@ pub(in crate::rlv2) mod award {
                     }
                     "battle_extra_recruit" => {
                         let probability = buff.num("up").unwrap_or(0.0).clamp(0.0, 1.0);
-                        let mut buff_rng = SeededRng::new(seed(
-                            now,
-                            theme,
-                            &format!("battle-extra-recruit|{battle_id}|{slot}|{index}"),
+                        let mut buff_rng = SeededRng::new(crate::rlv2::random::keyed(state, current, "battle", &format!("battle-extra-recruit|{battle_id}|{slot}|{index}"),
                         ));
                         if rng_chance(&mut buff_rng, probability) {
                             extra_tickets = extra_tickets.saturating_add(1);
@@ -430,7 +424,7 @@ pub(in crate::rlv2) mod award {
             else {
                 return Ok(());
             };
-            let rng_seed = seed(now, theme, &format!("battle-recruit|{battle_id}|extra-options"));
+            let rng_seed = crate::rlv2::random::keyed(state, current, "battle", &format!("battle-recruit|{battle_id}|extra-options"));
             let existed: std::collections::BTreeSet<_> = items.iter().filter_map(|item| item.field_str("id")).collect();
             let mut by_id = std::collections::BTreeMap::<String, usize>::new();
             let mut candidates = Vec::<(String, usize)>::new();
@@ -476,10 +470,7 @@ pub(in crate::rlv2) mod award {
         }
         for extra in 0..extra_tickets {
             let Some(ticket) = pick_pool_n(
-                seed(
-                    now,
-                    theme,
-                    &format!("battle-extra-ticket|{battle_id}|{extra}"),
+                crate::rlv2::random::keyed(state, current, "battle", &format!("battle-extra-ticket|{battle_id}|{extra}"),
                 ),
                 &pool,
                 1,
@@ -504,14 +495,14 @@ pub(in crate::rlv2) mod award {
     /// ticket group). Its own source is part of the seed and cannot reapply radio.
     pub(in crate::rlv2) fn append_independent_recruit_ticket_drop(
         state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
-        theme: &str, now: i64, battle_id: &str, source: &str, rewards: &mut Vec<Value>,
+        theme: &str, battle_id: &str, source: &str, rewards: &mut Vec<Value>,
     ) -> RuleResult {
         let hooks = BattleRules::for_theme(theme).claim;
         if !hooks.awards_recruit_tickets() { return Ok(()); }
         let mut pool = crate::rlv2::recruit::battle_recruit_ticket_pool(detail, theme);
         hooks.filter_tickets(current, &mut pool);
         let config = active_pool_config(state, theme)?;
-        if let Some(ticket) = pick_pool_n(seed(now, theme, &format!("battle-recruit|{battle_id}|{source}")),
+        if let Some(ticket) = pick_pool_n(crate::rlv2::random::keyed(state, current, "battle", &format!("battle-recruit|{battle_id}|{source}")),
             &pool, 1, config.as_ref(), PoolKind::RecruitTicket).pop()
         {
             let id = recruit_ticket_variant(pkg, current, theme, &ticket, "battle");
@@ -545,10 +536,9 @@ pub(in crate::rlv2) mod award {
         let theme = common::require_theme(state)?;
         let pool_config = active_pool_config(state, &theme)?;
         let detail = common::theme_detail(pkg, &theme)?;
-        let mut current = common::require_current(state)?;
-        let mut player = common::player_from_current(&current)?;
-        common::ensure_active(&player)?;
-        let mut pending = PendingQueue::from_player(&player);
+        let crate::rlv2::runtime::ActionContext { state, mut current, mut player, .. } =
+            crate::rlv2::runtime::ActionContext::load(state)?;
+        let mut pending = PendingQueue::take(&mut player);
         let Some((pos, reward)) = pending.find_kind("BATTLE_REWARD") else {
             return Ok((false, Vec::new()));
         };
@@ -583,10 +573,10 @@ pub(in crate::rlv2) mod award {
         let pushes = {
             let mut phase = ClaimPhase {
                 state, pkg, player: &mut player, current: &mut current, theme: &theme, detail: &detail,
-                pool: pool_config.as_ref(), now, index, sub,
+                pool: pool_config.as_ref(), index, sub,
             };
             let plan = hooks.preflight(&mut phase, &mut item)?;
-            if let Some(group) = pending.events_mut()[pos]
+            if let Some(group) = pending.as_mut_slice()[pos]
                 .get_mut("content")
                 .and_then(|c| c.get_mut("battleReward"))
                 .and_then(|b| b.get_mut("rewards"))
@@ -611,7 +601,7 @@ pub(in crate::rlv2) mod award {
         // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
         refresh_cursor_fog(state, pkg, &mut current)?;
         hooks.before_map_update(state, &current)?;
-        state.set_value(&["rlv2", "current"], current)?;
+        state.save_present(&current, &["player", "map", "module", "inventory", "troop", "buff"])?;
         common::refresh_missions(state, pkg)?;
         Ok((true, pushes))
     }
@@ -630,25 +620,19 @@ pub(in crate::rlv2) mod award {
         pkg: &crate::Context<'_>,
         now: i64,
     ) -> RuleResult<Vec<Value>> {
-        let mut current = common::require_current(state)?;
         let theme = common::require_theme(state)?;
         let detail = common::theme_detail(pkg, &theme)?;
-        let mut player = common::player_from_current(&current)?;
-        common::ensure_active(&player)?;
-        let mut pending = PendingQueue::from_player(&player);
+        let crate::rlv2::runtime::ActionContext { state, mut current, mut player, .. } =
+            crate::rlv2::runtime::ActionContext::load(state)?;
+        let mut pending = PendingQueue::take(&mut player);
         let (pos, reward) = pending.find_kind("BATTLE_REWARD").or_bad_request("当前没有待领取的战斗奖励")?;
         RuleError::reject_if(pos != 0, "当前还有未完成的奖励事件")?;
         let event_index = reward.field_str("index").unwrap_or_default().to_string();
-        pending.events_mut().remove(pos);
+        pending.remove_at(pos);
         let hooks = BattleRules::for_theme(&theme).claim;
         hooks.close_markers(state)?;
         let still_pending = !pending.is_empty();
-        pending.install(&mut player);
-        player["state"] = json!(if still_pending {
-            "PENDING"
-        } else {
-            "WAIT_MOVE"
-        });
+        pending.resume(&mut player);
 
         let module_before = current.get("module").cloned();
         let inventory_before = current.get("inventory").cloned();
@@ -662,8 +646,8 @@ pub(in crate::rlv2) mod award {
         }
 
         map_changed |= hooks.post_transition(state, pkg, now, &mut current, &mut player, &mut pushes)?;
-        current["player"] = player.clone();
-        state.save_part("player", player)?;
+        current["player"] = player;
+        state.save_part("player", &current["player"])?;
         if map_changed {
             hooks.before_map_update(state, &current)?;
             state.save_part("map", &current["map"])?;

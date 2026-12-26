@@ -226,12 +226,12 @@ fn choice_deterministic_items(
         None
     };
     let kind = some_or!(random_kind, return Ok(Vec::new()));
-    let phase = rewards::PoolPhase::Resolve(choice_id);
+    let phase = rewards::PoolPhase::Resolve;
     let pool = selection::for_theme(theme).relics.pool(state, pkg, detail, current, theme, kind, now, phase)?;
     if pool.is_empty() {
         return Ok(rewards);
     }
-    let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::draw(state, current, "choice-reward", choice_id)?);
     let count = if kind == "relic" {
         super::scene::relic_reward_count(&choice.description)
     } else {
@@ -271,7 +271,7 @@ fn incident_has_cost(description: &str) -> bool {
             && tagged_loss(description).is_some_and(|(_, resource)| !resource.is_empty()))
 }
 
-fn trade_failed(choice: &str, description: &str, now: i64, event: &str) -> RuleResult<bool> {
+fn trade_failed(state: &mut PlayerState, current: &Value, choice: &str, description: &str, event: &str) -> RuleResult<bool> {
     if !matches!(choice, "choice_ro2_trade4_2" | "choice_ro2_trade4_3") {
         return Ok(false);
     }
@@ -279,7 +279,7 @@ fn trade_failed(choice: &str, description: &str, now: i64, event: &str) -> RuleR
         .and_then(|(prefix, _)| prefix.rsplit_once("lose>"))
         .and_then(|(_, value)| value.parse::<usize>().ok())
         .filter(|value| *value <= 100).or_internal("交易选项缺少有效的获奖概率")?;
-    let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("trade|{event}|{choice}")));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "trade", &format!("{event}|{choice}")));
     Ok(rng_below(&mut rng, 100) >= percent)
 }
 
@@ -616,7 +616,7 @@ impl ChoiceGrants {
 pub(super) fn dice_event_content(
     pkg: &Package,
     theme: &str,
-    now: i64,
+    state: &mut PlayerState,
     event_seq: i64,
     current: &Value,
     detail: &Record<'_>,
@@ -629,7 +629,7 @@ pub(super) fn dice_event_content(
     let (_, mut result) = roll_dice_result(
         pkg,
         theme,
-        now,
+        state,
         current,
         detail,
         group,
@@ -846,10 +846,9 @@ impl LeaveAdvance {
     pub(super) fn apply_transition(self, player: &mut Value, pushes: &mut Vec<Value>) -> bool {
         pushes.extend(self.pushes);
         if self.map_changed {
-            let mut pending = PendingQueue::from_player(player);
+            let mut pending = PendingQueue::take(player);
             pending.extend(self.events);
-            pending.install(player);
-            player["state"] = json!(self.next_state);
+            pending.resume(player);
         }
         self.map_changed
     }
@@ -877,7 +876,7 @@ pub(super) fn advance_after_sky_return(
     player: &mut Value,
     seed_event_index: &str,
 ) -> RuleResult<LeaveAdvance> {
-    current["player"] = player.clone();
+    current["player"]["cursor"] = player["cursor"].clone();
     let mut advance = advance_after_exit(
         state, pkg, now, "rogue_5", detail, current, player, seed_event_index, false,
     )?;
@@ -903,7 +902,7 @@ pub(super) fn advance_after_sky_entry(
     if let Some(advance) = sky_return_if_exhausted(state, pkg, now, detail, current, player, event)? {
         return Ok(advance);
     }
-    current["player"] = player.clone();
+    current["player"]["cursor"] = player["cursor"].clone();
     Ok(LeaveAdvance {
         map_changed: true,
         next_state: "PENDING",
@@ -950,8 +949,8 @@ fn advance_after_exit(
     let sky = super::portal::is_sky_zone(current, zone);
     let failed = sky && crate::ext::ext_remove(state, &["rlv2", "run", "sky", "failedBattle"])?;
     if theme == "rogue_5" && !failed && player.pointer("/cursor/position/x").is_some() {
-        let battle = PendingQueue::view(&current["player"]).first()
-            .is_some_and(|event| event["type"] == "BATTLE_REWARD");
+        let battle = state.get(&["rlv2", "current", "player", "pending"])
+            .is_some_and(|events| events[0]["type"] == "BATTLE_REWARD");
         coin::finish_node_draw(pkg, current, player, battle);
     }
     if sky {
@@ -996,7 +995,7 @@ fn advance_after_exit(
     let zone = player["cursor"].field_i64("zone").or_internal("离开节点时玩家游标缺少区域编号")?;
     let next_zone = entry.next_zone;
     let returning_to_entrance = entry.replacing_source;
-    let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
+    let map_seed = crate::rlv2::random::keyed(state, current, "floor", &format!("{next_zone}|{seed_event_index}"));
     let mut floor = exploration::policy::NextFloor {
         state, pkg, theme, detail, current, player, entry: &entry, source_zone: zone,
         node_type, now, seed: map_seed, quiet_room, pool: pool_config.as_ref(),
@@ -1085,14 +1084,14 @@ fn select_choice_inner(
         crate::ext::ext_set(state, &["rlv2", "run", "initial", "support"], json!(choice))?;
         return Ok(outcome);
     }
-    let player = common::player_from_current(&current)?;
-    common::ensure_active(&player)?;
+    let player = &current["player"];
+    common::ensure_active(player)?;
     let ChoicePlan {
         event,
         position,
         row,
         projected,
-    } = ChoicePlan::read(&theme, &current, &player, &detail, choice)?;
+    } = ChoicePlan::read(&theme, &current, player, &detail, choice)?;
     let selected = SceneChoice {
         pkg,
         now,
@@ -1107,12 +1106,7 @@ fn select_choice_inner(
         scene: scene_content(&event).or_bad_request("当前场景事件内容缺失")?,
         row,
     };
-    let draft = ChoiceDraft {
-        state,
-        current,
-        player,
-        outcome: SelectChoiceOutcome::default(),
-    };
+    let draft = ChoiceDraft::open(state, current)?;
     selected.apply(draft, position, projected)
 }
 
@@ -1131,12 +1125,7 @@ struct SceneChoice<'a> {
     row: ChoiceRow,
 }
 
-struct ChoiceDraft<'a> {
-    state: &'a mut PlayerState,
-    current: Value,
-    player: Value,
-    outcome: SelectChoiceOutcome,
-}
+type ChoiceDraft<'a> = crate::rlv2::runtime::ActionContext<'a, SelectChoiceOutcome>;
 
 struct SceneRoute {
     trial_failed: bool,

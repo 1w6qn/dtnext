@@ -571,7 +571,6 @@ pub(in crate::rlv2) mod assist {
         let mut next_index = 0;
         let mut once_slots_by_option = BTreeMap::new();
         let mut limited_direct_options = Vec::new();
-        let revision = crate::rlv2::recruit_effects::hope_pricing_revision(state);
         for orig in profiles {
             let uid = some_or!(orig.field_str("uid"), continue);
             let list = if orig["isStarFriend"].as_bool() == Some(true) {
@@ -592,13 +591,9 @@ pub(in crate::rlv2) mod assist {
                     continue;
                 }
                 let base_matches = dtnext_rules_core::character::char_profession(pkg, char_id).as_deref() == Some(profession);
-                let alternative_professions = if revision >= 2 {
-                    crate::rlv2::recruit_effects::alternative_hope_professions(pkg, char_id, source, None)
-                } else {
-                    Vec::new()
-                };
+                let alternative_professions = crate::rlv2::recruit_effects::alternative_hope_professions(pkg, char_id, source, None);
                 let projected;
-                let source = if revision >= 3 && char_id == AMIYA {
+                let source = if char_id == AMIYA {
                     let Some(form) = amiya_ticket_form(source, base_matches, &alternative_professions, &[profession])
                         else { continue; };
                     if source["currentTmpl"].as_str().unwrap_or(AMIYA) == form {
@@ -625,10 +620,9 @@ pub(in crate::rlv2) mod assist {
                     continue;
                 };
                 if let Some(rarity) = rarity {
-                    let new_pricing = revision >= 2;
-                    let best_profession_only = revision >= 3 && char_id == AMIYA;
+                    let best_profession_only = char_id == AMIYA;
                     let base = base_hope(&theme, rarity, false)
-                        + if new_pricing { policy::require(&theme).ok().and_then(|p|p.recruit.operator_discount).map_or(0,|delta|delta(&theme,source)) } else { 0 };
+                        + policy::require(&theme)?.recruit.operator_discount.map_or(0, |delta| delta(&theme, source));
                     let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
                     let effects = candidate_effects(
                         state,
@@ -818,8 +812,7 @@ pub(in crate::rlv2) mod assist {
             return Ok(RecruitOutcome::empty());
         };
         let mut result = some_or!(cached.get("recruit").cloned(), return Ok(RecruitOutcome::empty()));
-        let matching_profession = if crate::rlv2::recruit_effects::hope_pricing_revision(state) >= 3
-            && assist_char_id == AMIYA
+        let matching_profession = if assist_char_id == AMIYA
         {
             let form = result["currentTmpl"].as_str().unwrap_or(AMIYA);
             if form == AMIYA {
@@ -911,10 +904,6 @@ pub(in crate::rlv2) mod assist {
         record_recruit(state, &current, &ticket, &result, cost)?;
         let upgrade = result["isUpgrade"].as_bool() == Some(true);
         ticket["result"] = result.clone();
-        rules.count(state,&ticket,upgrade,false);
-        if !upgrade {
-            rules.record_profession(state, pkg, &result);
-        }
         recruit.insert(ticket_index.to_string(), ticket);
         inventory["recruit"] = Value::Object(recruit);
         current["inventory"] = inventory;
@@ -927,7 +916,7 @@ pub(in crate::rlv2) mod assist {
                 &mut player,
                 &result,
                 cost,
-                false,
+                upgrade,
                 true,
                 false,
             );

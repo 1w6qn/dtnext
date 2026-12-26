@@ -14,9 +14,6 @@ pub(in crate::rlv2) struct HiringTerms {
     pub(super) purchase_limit: i64, pub(super) refresh_limit: i64, pub(super) refresh_step: i64,
 }
 pub(super) fn hiring_terms(pkg: &Package) -> RuleResult<&HiringTerms> {
-    if !pkg.allows_custom_rlv2_rules() {
-        return Err(RuleError::bad_request("当前原包没有临时雇佣的基础标价、货位和刷新费，未变更已有名单"));
-    }
     Ok(&crate::rlv2::catalog::loaded(pkg)?.hiring)
 }
 

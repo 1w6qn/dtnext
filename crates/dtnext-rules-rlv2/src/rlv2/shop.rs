@@ -69,7 +69,7 @@ type PresentStock=fn(&Package,&Record<'_>,&Value,&Value,&ShelfRules,&dyn Fn(&str
 
 struct StockView<'a,'p> {
     rules:&'a ShelfRules,state:&'a mut PlayerState,pkg:&'a Package,detail:&'a Record<'p>,current:&'a Value,
-    now:i64,event_index:i64,refresh_generation:i64,refresh_count:i64,
+    node_type:i64,now:i64,event_index:i64,refresh_generation:i64,refresh_count:i64,
 }
 
 fn present_copper_prices(pkg:&Package,detail:&Record<'_>,current:&Value,node:&Value,
@@ -119,17 +119,52 @@ fn present_investment_prices(pkg:&Package,_detail:&Record<'_>,current:&Value,_no
     }
     sync_rogue_2_gold_prices(pkg,current,goods);
 }
-fn finish_travel_stock(view:StockView<'_,'_>,shop:&mut Value) {
+fn finish_travel_stock(view:StockView<'_,'_>,shop:&mut Value) -> RuleResult {
     configure_rogue_3_shop(view.rules,view.state,view.detail,view.current,shop,view.now,view.event_index,view.refresh_generation);
     if let Some(goods)=shop["goods"].as_array_mut(){apply_rogue_3_hammer(view.pkg,view.detail,view.current,goods);}
+    Ok(())
 }
-fn finish_copper_stock(view:StockView<'_,'_>,shop:&mut Value) {
+fn finish_copper_stock(view:StockView<'_,'_>,shop:&mut Value) -> RuleResult {
     super::rogue_5_mechanics::project_refresh_cost(view.pkg,view.current,shop,view.refresh_count,false);
+    Ok(())
 }
-fn finish_graded_stock(view:StockView<'_,'_>,shop:&mut Value) {
+fn finish_graded_stock(view:StockView<'_,'_>,shop:&mut Value) -> RuleResult {
     let enabled=research_shop_permit(view.current,"node_update_7");
     shop["recycleCount"]=json!(if enabled{view.rules.rogue_4_recycles}else{0});
     sync_rogue_4_recycle(shop,view.current,view.detail);
+    Ok(())
+}
+
+fn supplement_grid_stock(
+    stock: ExtraStock<'_, '_>,
+    specs: &mut Vec<(String, i64)>,
+    _: &std::collections::BTreeSet<&str>,
+    rng: &mut SeededRng,
+) {
+    let id = rogue_6_effects::SANDBOX_BETA;
+    if !(1000..=1002).contains(&stock.zone) || stock.node["type"] == ROGUE_6_SCRAP_SHOP
+        || has_relic(stock.current, id)
+        || !rogue_6_story::base_routes_unlocked(stock.state, stock.current)
+    {
+        return;
+    }
+    // PRTS 只给出前三层和 1 锭售价。未公布上架率，暂按陈列和不陈列等权。
+    if rng_below(rng, 2) == 0 {
+        specs.push((id.to_owned(), 1));
+    }
+}
+
+fn finish_grid_stock(view: StockView<'_, '_>, shop: &mut Value) -> RuleResult {
+    let StockView { state, pkg, detail, current, node_type, refresh_count, .. } = view;
+    if refresh_count > 0 {
+        shop["refreshCost"] = json!(rogue_6_refresh_cost(pkg, current, node_type, refresh_count)?);
+    }
+    sync_rogue_6_merchant_shelf(pkg, detail, current, shop);
+    if rogue_6_can_recycle(state, pkg, node_type) {
+        shop["recycleGoods"] = json!([]);
+        sync_rogue_6_scrap_recycle(pkg, shop, current, detail);
+    }
+    Ok(())
 }
 
 #[derive(Clone,Copy)]
@@ -153,7 +188,6 @@ const SKY_MARKET:RegionalMarket=RegionalMarket {
 };
 #[derive(Clone,Copy)]
 pub(in crate::rlv2) struct MerchantRules {
-    normal_shelf:bool,
     discount:ShelfDiscount,
     archive:ShelfArchive,
     dice_refresh:bool,
@@ -179,10 +213,10 @@ pub(in crate::rlv2) struct MerchantRules {
     fragment_stock:Option<for<'a> fn(&'a Package,&mut SeededRng)->Option<(&'a str,i64)>>,
     supplement:Option<ExtendStock>,
     present_stock:Option<PresentStock>,
-    finish_stock:Option<fn(StockView<'_,'_>,&mut Value)>,
+    finish_stock:Option<fn(StockView<'_,'_>,&mut Value)->RuleResult>,
 }
 const ORDINARY_SHOP:MerchantRules=MerchantRules {
-    normal_shelf:true,discount:ShelfDiscount::Entrance,archive:ShelfArchive::Conditions,
+    discount:ShelfDiscount::Entrance,archive:ShelfArchive::Conditions,
     dice_refresh:false,initial_job_subset:false,individual_regions:false,graded_collection:false,
     copper_extensions:false,grid_merchant:false,rarity_price:false,double_ticket_price:false,temporary_ticket:None,
     refresh_limit:|_,_,_,_,_|Ok(0),
@@ -229,7 +263,15 @@ pub(in crate::rlv2) const SHOP_5:MerchantRules=MerchantRules {
     present_stock:Some(present_copper_prices),finish_stock:Some(finish_copper_stock),..ORDINARY_SHOP
 };
 pub(in crate::rlv2) const SHOP_6:MerchantRules=MerchantRules {
-    normal_shelf:false,grid_merchant:true,discount:ShelfDiscount::None,archive:ShelfArchive::None,
+    grid_merchant:true,discount:ShelfDiscount::None,archive:ShelfArchive::None,
+    rarity_price:true,double_ticket_price:true,
+    archive_stock:Some(|state,_,detail,current|relics::random_pool(state,detail,current)),
+    refresh_limit:|state,pkg,_,theme,_|{
+        Ok(if native_growth::run(state,pkg,theme,Growth::MerchantRefresh)>0 {
+            super::mercenary::hiring_terms(pkg)?.refresh_limit
+        } else { 0 })
+    },
+    supplement:Some(supplement_grid_stock),finish_stock:Some(finish_grid_stock),
     quote_offer:grid_quote,finish_venue:Some(|s,p,n,c,u,events|super::rogue_6_mechanics::after_action(s,p,n,c,u,events)),..ORDINARY_SHOP
 };
 
@@ -319,11 +361,6 @@ pub(super) fn build_employ_shop(
     event: i64,
     previous: Option<Value>,
 ) -> RuleResult<Value> {
-    if !pkg.allows_custom_rlv2_rules() {
-        if let Some(old) = previous.as_ref().filter(|s| s["goods"].is_array()) {
-            return Ok(old.clone());
-        }
-    }
     let terms = super::mercenary::hiring_terms(pkg)?;
     let mut shop = previous.unwrap_or_else(|| {
         json!({
@@ -359,7 +396,7 @@ pub(super) enum DiceShelf { Partial(usize), Full, Premium }
 
 pub(super) enum ShopRound {
     Direct(i64),
-    Dice(DiceShelf),
+    Dice { result: DiceShelf, previous: Value, generation: i64 },
 }
 
 struct MerchantDice {
@@ -465,9 +502,6 @@ pub(in crate::rlv2) struct ShelfRules {
 }
 
 fn local_shelf(pkg: &Package) -> RuleResult<&ShelfRules> {
-    if !pkg.allows_custom_rlv2_rules() {
-        return Err(RuleError::bad_request("当前原包没有行商基础进货和购买定价表；已有货架保持不变"));
-    }
     Ok(&crate::rlv2::catalog::loaded(pkg)?.shelf)
 }
 
@@ -564,11 +598,11 @@ fn sync_rogue_2_gold_prices(pkg: &Package, current: &Value, goods: &mut [Value])
 // 低点只换两个货位，保留其余商品的售罄状态和原折扣。
 pub(super) fn apply_rogue_2_roll(
     state: &mut PlayerState, pkg: &Package, current: &Value, previous: &Value,
-    rebuilt: &mut Value, result: DiceShelf, now: i64, event: &str,
+    rebuilt: &mut Value, result: DiceShelf, event: &str,
 ) {
     let Ok(rules) = local_shelf(pkg) else { return };
     let Some(goods) = rebuilt["goods"].as_array_mut() else { return };
-    let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("shop-roll|{event}")));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "shop-roll", event));
     let mut changed: Vec<_> = (0..goods.len()).collect();
     if let DiceShelf::Partial(changed_count) = result {
         let Some(old) = previous["goods"].as_array() else { return };
@@ -620,12 +654,12 @@ pub(super) fn apply_rogue_2_roll(
 }
 
 pub(super) fn offer_rogue_2_refresh_relic(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     shop: &mut Value,
     result: DiceShelf,
-    now: i64,
     event: &str,
     pool_config: Option<&RunPoolConfig>,
 ) {
@@ -641,7 +675,7 @@ pub(super) fn offer_rogue_2_refresh_relic(
         return;
     }
     // PRTS 已确认骰点门槛，缺少官服出现率和货位样本。
-    let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("merchant-refresh-relic|{event}")));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "merchant-refresh-relic", event));
     if !rng_chance(&mut rng, rules.rogue_2_refresh_relic_chance) {
         return;
     }
@@ -767,7 +801,7 @@ fn configure_rogue_3_shop(
     generation: i64,
 ) {
     let goods = some_or!(shop["goods"].as_array_mut(), return);
-    let mut rng = SeededRng::new(seed(now, "rogue_3", &format!("invite|{event_index}|{generation}")));
+    let mut rng = SeededRng::new(super::random::keyed(state, current, "invite", &format!("{event_index}|{generation}")));
     if super::rogue_3_chaos::invite_available(state, detail, current, now)
         && rng_chance(&mut rng, rules.rogue_3_invitation_chance)
     {
@@ -868,14 +902,6 @@ pub fn repair_rogue_6_shop_prices(pkg: &Package, current: &mut Value) {
     sync_rogue_6_merchant_shelf(pkg, &detail, current, &mut shop);
     project_rogue_6_shelf(current, &zone, &node, &shop);
     replace_shop_content(&mut current["player"]["pending"][position], shop);
-}
-
-/// 既有货架可沿用，原包的回收价不能代作新货架的进货表和购买价。
-pub(super) fn require_rogue_6_merchant_stock(node_type: i64) -> RuleResult {
-    if is_rogue_6_merchant(node_type) {
-        return Err(RuleError::bad_request("当前原包没有行商进货表和购买标价，不能新建或刷新货架；不会覆盖已有货架"));
-    }
-    Ok(())
 }
 
 /// 客户端用 recycleGoods[].index 反查 scrap.inventory；回收报价是实例当前估价，
@@ -1090,11 +1116,11 @@ fn buy_shop_good(
         if let Some(bonus)=merchant.trade_bonus {bonus(state,pkg,detail,current,player,now)?;}
         if is_ticket {
             // Keep the shop's deferred ticket source and activation/receipt.
-            let index=add_recruit_ticket_entry(current,&item_id,now,super::recruit::TicketSource::Shop)?;
+            let index=add_recruit_ticket_entry(state, current,&item_id,now,super::recruit::TicketSource::Shop)?;
             ticket_indexes.push(index);
         } else if kind=="EXPLORE_TOOL" {
-            add_explore_tool(current,&item_id,1,now);
-            count_exploration_item(state,theme,1);
+            add_explore_tool(state, current,&item_id,1,now)?;
+            count_exploration_item(state, 1);
         }
         Ok(Vec::new())
     })?);
@@ -1338,8 +1364,8 @@ fn apply_shop_action(
     let theme=common::require_theme(state)?;
     let merchant=policy::require(&theme)?.shop;
     let detail = common::theme_detail(pkg, &theme)?;
-    let mut current = common::require_current(state)?;
-    let mut player = common::player_from_current(&current)?;
+    let super::runtime::ActionContext { state, mut current, mut player, .. } =
+        super::runtime::ActionContext::load(state)?;
     let pending = PendingQueue::view(&player);
     if pending_has_battle(pending) {
         return Ok((false, Vec::new()));
@@ -1484,7 +1510,7 @@ fn apply_shop_action(
         }
     }
     // 收藏品入手效果可能在 player.pending 前插招募，结账时不能用旧队列覆盖。
-    let mut pending=PendingQueue::from_player(&player);
+    let mut pending = PendingQueue::take(&mut player);
     let event=pending.event_mut(&event_index).or_internal("交易后商店事件不存在")?;
     replace_shop_content(event,shop);
     if leave {
@@ -1492,8 +1518,7 @@ fn apply_shop_action(
         pending.consume(&event_index).or_internal("离店事件不存在")?;
     }
     let queue_empty = pending.is_empty();
-    player["state"] = json!(if queue_empty { "WAIT_MOVE" } else { "PENDING" });
-    pending.install(&mut player);
+    pending.resume(&mut player);
 
     let mut map_changed = false;
     if leave && queue_empty {
@@ -1524,27 +1549,25 @@ fn apply_shop_action(
     if current.get("buff") != buff_before.as_ref() {
         state.save_part("buff", &current["buff"])?;
     }
-    current["player"] = player.clone();
     if merchant.individual_regions && module_before.as_ref().map(super::exploration::vision_value)
         != current.get("module").map(super::exploration::vision_value)
     {
-        super::exploration::refresh_cursor_fog(state, pkg, &mut current)?;
+        super::runtime::with_player(&mut current, &mut player, |run| super::exploration::refresh_cursor_fog(state, pkg, run))?;
     }
     state.save_changed(&current,"troop",&troop_before)?;
     if merchant.dice_refresh && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
         player["state"] = json!("PENDING");
-        current["player"] = player.clone();
     }
     scrap::removal_delta(state, &current)?;
     // Activate the bought ticket in the same candidate; a missing native ticket
     // definition cannot leave the price or shelf committed.
     for ticket_index in ticket_indexes {
-        current["player"]=player;
         RuleError::internal_if(
-            !super::recruit::activate_recruit_ticket_in_current(state,pkg,now,&ticket_index,&mut current)?,
+            !super::runtime::with_player(&mut current, &mut player, |run| {
+                super::recruit::activate_recruit_ticket_in_current(state, pkg, now, &ticket_index, run)
+            })?,
             "所购招募券无法生成原包候选；未完成购买",
         )?;
-        player=current["player"].clone();
     }
 
     state.save_part("player", player)?;
@@ -1595,16 +1618,11 @@ pub(super) fn project_rogue_6_shelf(current: &mut Value, zone: &str, node: &str,
 fn rogue_6_refresh_remaining(
     state: &mut PlayerState,
     pkg: &Package,
-    current: &Value,
     shop: &Value,
     node_type: i64,
 ) -> Option<i64> {
     let limit = super::mercenary::hiring_terms(pkg).ok()?.refresh_limit;
     let remaining = shop["refreshCnt"].as_i64().filter(|count| (1..=limit).contains(count))?;
-    let pending = current.pointer("/player/pending")?.as_array()?;
-    if pending_has_battle(pending) || find_shop_event(pending) != Some(0) {
-        return None;
-    }
     if matches!(node_type, EV_SHOP | EV_BATTLE_SHOP) && shop["hasBoss"] == false {
         return None;
     }
@@ -1637,13 +1655,24 @@ pub(super) fn refresh_rogue_6_shelf(
         return Ok(false);
     };
     let node_type = map_node["type"].i64_or_zero();
-    let remaining = some_or!(rogue_6_refresh_remaining(state, pkg, current, shop, node_type), return Ok(false));
-    require_rogue_6_merchant_stock(node_type)?;
-    if node_type != super::mercenary::NODE { return Ok(false); }
+    let remaining = some_or!(rogue_6_refresh_remaining(state, pkg, shop, node_type), return Ok(false));
     let generation = super::mercenary::hiring_terms(pkg)?.refresh_limit - remaining + 1;
     let next_remaining = remaining - 1;
-    let next_price = rogue_6_refresh_cost(pkg, current, node_type, next_remaining)?;
-    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation)?);
+    let next_price = if next_remaining > 0 {
+        rogue_6_refresh_cost(pkg, current, node_type, next_remaining)?
+    } else {
+        0
+    };
+    shop["goods"] = if node_type == super::mercenary::NODE {
+        json!(employ_goods(state, pkg, detail, current, now, seq, generation)?)
+    } else {
+        let pool = active_pool_config(state, "rogue_6")?;
+        let mut rebuilt = rebuild_shop_for_event(
+            state, pkg, now, "rogue_6", detail, current, seq, ShopRound::Direct(generation), pool.as_ref(),
+        )?.or_internal("黑流树海商店缺少当前节点")?;
+        rebuilt["goods"].take()
+    };
+    shop["showRefresh"] = json!(next_remaining > 0);
     shop["refreshCnt"] = json!(next_remaining);
     shop["refreshCost"] = json!(next_price);
     Ok(true)
@@ -1661,20 +1690,20 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     let theme=common::require_theme(state)?;
     let merchant=policy::require(&theme)?.shop;
     let detail = common::theme_detail(pkg, &theme)?;
-    let mut current = common::require_current(state)?;
-    let mut player = common::player_from_current(&current)?;
-    let mut pending = common::pending_events(&player);
-    if pending_has_battle(&pending) {
+    let super::runtime::ActionContext { state, mut current, mut player, .. } =
+        super::runtime::ActionContext::load(state)?;
+    let mut pending = PendingQueue::take(&mut player);
+    if pending_has_battle(pending.as_slice()) {
         return Ok(false);
     }
-    let shop_position = some_or!(find_shop_event(&pending).filter(|&pos| pos == 0), return Ok(false));
-    let event_index_text = pending[shop_position].field_str("index")
+    let shop_position = some_or!(find_shop_event(pending.as_slice()).filter(|&pos| pos == 0), return Ok(false));
+    let event_index_text = pending.as_slice()[shop_position].field_str("index")
         .unwrap_or_default()
         .to_string();
     let event_index = event_index_text
         .strip_prefix("e_")
         .and_then(|value| value.parse::<i64>().ok()).or_bad_request("商店事件缺少 index")?;
-    let shop = shop_content(&pending[shop_position]).or_bad_request("商店事件内容缺失")?;
+    let shop = shop_content(&pending.as_slice()[shop_position]).or_bad_request("商店事件内容缺失")?;
     if merchant.grid_merchant {
         let mut shop = shop;
         let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(&current) else {
@@ -1682,8 +1711,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         };
         let node_type = map_node["type"].i64_or_zero();
         if node_type == super::mercenary::NODE { super::mercenary::hiring_terms(pkg)?; }
-        let remaining = some_or!(rogue_6_refresh_remaining(state, pkg, &current, &shop, node_type), return Ok(false));
-        require_rogue_6_merchant_stock(node_type)?;
+        let remaining = some_or!(rogue_6_refresh_remaining(state, pkg, &shop, node_type), return Ok(false));
         let cost = rogue_6_refresh_cost(pkg, &current, node_type, remaining)?;
         let cost_id = NativeResource::ShopRefresh.require(&detail)?;
         if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, cost_id, cost)
@@ -1692,9 +1720,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             return Ok(false);
         }
         project_rogue_6_shelf(&mut current, &zone, &node, &shop);
+        run_counter_add(state, &["shopRefresh"], 1);
         state.save_part("module", current["module"].take())?;
-        replace_shop_content(&mut pending[shop_position], shop);
-        player["pending"] = Value::Array(pending);
+        replace_shop_content(&mut pending.as_mut_slice()[shop_position], shop);
+        pending.resume(&mut player);
         state.save_part("player", player)?;
         return Ok(true);
     }
@@ -1716,8 +1745,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 )?;
                 (venue.save)(state,&zone,&node,&shop)?;
                 (venue.project)(&mut current,&zone,&node,&shop);
-                replace_shop_content(&mut pending[shop_position], shop);
-                player["pending"] = json!(pending);
+                replace_shop_content(&mut pending.as_mut_slice()[shop_position], shop);
+                pending.resume(&mut player);
                 state.save_part("player", player)?;
                 state.save_part("inventory", current["inventory"].take())?;
                 state.save_part("module", current["module"].take())?;
@@ -1758,7 +1787,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             "content": dice_event_content(
                 pkg,
                 &theme,
-                now,
+                state,
                 seq,
                 &current,
                 &detail,
@@ -1771,17 +1800,14 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         });
         let mut shop = shop;
         shop["refreshCnt"] = json!(refresh_cnt - 1);
-        replace_shop_content(&mut pending[shop_position], shop);
+        replace_shop_content(&mut pending.as_mut_slice()[shop_position], shop);
         pending.insert(0, dice_event);
-        set_event_seq(state, seq + 1)?;
-        player["pending"] = Value::Array(pending);
-        player["state"] = json!("PENDING");
-        current["player"] = player.clone();
-        // 延迟换货标记只存在 dnExt，不污染客户端 current。
+        pending.resume(&mut player);
+            // 延迟换货标记只存在 dnExt，不污染客户端 current。
         crate::ext::ext_set(
             state,
             &["rlv2", "shopRefresh"],
-            json!({ "event": event_index_text, "diceEvent": dice_index, "generation": 1 }),
+            json!({ "event": event_index_text, "diceEvent": dice_index }),
         )?;
         state.save_part("player", player)?;
         state.save_changed(&current, "module", &module_before)?;
@@ -1819,15 +1845,13 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
         rebuilt["recycleCount"] = shop["recycleCount"].clone();
         sync_rogue_4_recycle(&mut rebuilt, &current, &detail);
     }
-    if let Some(event) = pending
+    if let Some(event) = pending.as_mut_slice()
         .iter_mut()
         .find(|event| event.field_str("index") == Some(event_index_text.as_str()))
     {
         replace_shop_content(event, rebuilt);
     }
-    player["pending"] = Value::Array(pending);
-    player["state"] = json!("PENDING");
-    current["player"] = player.clone();
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     state.save_changed(&current, "inventory", &inventory_before)?;
     super::common::run_counter_add(state, &["shopRefresh"], 1);
@@ -1845,15 +1869,16 @@ pub fn shop_battle_start(state:&mut PlayerState,_pkg:&Package,now:i64)->RuleResu
 fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
     let theme = common::require_theme(state)?;
     let mut current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
-    let mut player = some_or!(current.get("player").cloned(), return Ok(false));
+    let mut player = current["player"].take();
+    current["player"]["cursor"] = player["cursor"].clone();
     if player.field_str("state") != Some("PENDING") {
         return Ok(false);
     }
-    let mut pending = common::pending_events(&player);
-    if pending_has_battle(&pending) || pending_has_copper(&pending) {
+    let mut pending = PendingQueue::take(&mut player);
+    if pending_has_battle(pending.as_slice()) || pending_has_copper(pending.as_slice()) {
         return Ok(false);
     }
-    let Some(shop_position) = pending
+    let Some(shop_position) = pending.as_slice()
         .iter()
         .position(|event| event.field_str("type") == Some("BATTLE_SHOP"))
     else {
@@ -1862,7 +1887,7 @@ fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
     if shop_position != 0 {
         return Ok(false);
     }
-    let mut shop = some_or!(shop_content(&pending[shop_position]), return Ok(false));
+    let mut shop = some_or!(shop_content(&pending.as_slice()[shop_position]), return Ok(false));
     if shop.field_bool("canBattle") != Some(true)
         || shop["hasBoss"] == false
         || (policy::require(&theme)?.shop.individual_regions && current["game"]["mode"] == "CHALLENGE")
@@ -1913,7 +1938,7 @@ fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
         bank.insert("canPut".into(), json!(false));
         bank.insert("canWithdraw".into(), json!(false));
     }
-    replace_shop_content(&mut pending[shop_position], shop);
+    replace_shop_content(&mut pending.as_mut_slice()[shop_position], shop);
     pending.insert(
         0,
         json!({
@@ -1925,8 +1950,7 @@ fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
             } }
         }),
     );
-    player["pending"] = Value::Array(pending);
-    current["player"] = player.clone();
+    pending.resume(&mut player);
     state.save_part("player", player)?;
     crate::ext::ext_set(
         state,

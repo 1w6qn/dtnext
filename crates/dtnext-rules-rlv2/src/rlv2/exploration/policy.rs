@@ -31,7 +31,7 @@ mod rogue_6 {
         },
         node: NodeRules {
             extra_shop: |kind| matches!(kind, mercenary::NODE | shop::ROGUE_6_SCRAP_SHOP),
-            shop: shop_override, before_stock, scene: scene_id, filter_scene, before_queue,
+            shop: shop_override, scene: scene_id, filter_scene, before_queue,
             rest_heal: true, ..NodeRules::BASE
         },
         portal: PortalRules { blocked_return: "请先完成黑潭当前节点", hunt: Some(HuntRules { waiting: rogue_6_mechanics::hunt_waiting, start: start_hunt }), ..PortalRules::BASE },
@@ -101,9 +101,6 @@ mod rogue_6 {
             return Ok(previous);
         }
         shop::build_employ_shop(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.now, v.index, previous).map(Some)
-    }
-    fn before_stock(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
-        shop::require_rogue_6_merchant_stock(v.landing.kind)
     }
     fn duel_scene(v: &NodeVisit<'_, '_, '_>) -> Option<&'static str> {
         if v.landing.kind != event_kind::DUEL {
@@ -423,7 +420,6 @@ pub(super) struct NodeRules {
     pub(super) rest_heal: bool,
     pub(super) extra_shop: fn(i64) -> bool,
     pub(super) shop: ShopOverride,
-    pub(super) before_stock: NodeHook,
     pub(super) after_stock: NodeSection,
     pub(super) withdraw: &'static str,
     pub(super) refresh: &'static str,
@@ -434,7 +430,7 @@ impl NodeRules {
         before_queue: |_, _| Ok(()), after_queue: |_| Ok(()), after_projection: |_| Ok(()),
         after_reveal: |_| Ok(()), before_save_player: |_, _| Ok(()), after_save: |_| Ok(()),
         save_changed_inventory: false, rest_heal: false, extra_shop: |_| false, shop: |_, _| Ok(None),
-        before_stock: |_| Ok(()), after_stock: |_, _| Ok(()), withdraw: "fee_add", refresh: "direct",
+        after_stock: |_, _| Ok(()), withdraw: "fee_add", refresh: "direct",
     };
 }
 
@@ -715,7 +711,8 @@ pub(in crate::rlv2) mod landing {
             let minimum = if self.intent == LandingIntent::Battle { 2 } else { 1 };
             let span = vision_distance(pkg, theme, raw_vision).map_or(minimum, |distance| distance.max(minimum));
             let columns = sight_columns(map, &self.zone_key, self.x, span);
-            recompute_fog(state, &self.zone_key, map, &columns, Some(&NodeCoord::new(self.x,self.y).position())).map(|_| ())
+            let position = NodeCoord::new(self.x, self.y).position();
+            recompute_fog(state, &self.zone_key, map, &columns, Some(&position), false).map(|_| ())
         }
 
         pub(in crate::rlv2) fn install_cursor(&self, player: &mut Value) {

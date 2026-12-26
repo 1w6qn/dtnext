@@ -241,6 +241,7 @@ fn append_encore_runes(
 }
 
 pub(in crate::rlv2) fn start(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
@@ -248,7 +249,6 @@ pub(in crate::rlv2) fn start(
     stage: &str,
     battle_id: &str,
     battle: &mut Value,
-    now: i64,
 ) {
     let capsule = drama_id(current);
     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
@@ -281,7 +281,7 @@ pub(in crate::rlv2) fn start(
             .filter(|id| !super::super::mercenary::in_troop(current, id, false))
             .filter_map(|id| super::super::mercenary::character(pkg, id, inst))
             .collect();
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-support|{battle_id}")));
+            let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("castle-support|{battle_id}")));
             if let Some(mut character) = draw(&mut rng, candidates) {
                 character["type"] = json!("FREE");
                 character["upgradeLimited"] = json!(true);
@@ -289,7 +289,7 @@ pub(in crate::rlv2) fn start(
             }
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-chests|{battle_id}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("castle-chests|{battle_id}")));
     let slots = row.as_ref().and_then(|row| row.list("VutresProb"));
     let mut count = 0;
     if let Some(slots) = slots {
@@ -486,13 +486,12 @@ pub(in crate::rlv2) fn battle_rewards(
     let snapshot = p.battle.snapshot;
     let node_type = p.battle.kind;
     let zone_end = p.battle.zone_end;
-    let now = p.battle.now;
     let stage = snapshot["stage"].str_or_empty();
     let battle_id = snapshot["battleId"].str_or_empty();
     let zone = snapshot["zone"].as_i64().unwrap_or(1);
     let zone_key = zone.to_string();
     let elite = node_type == 2;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-reward|{battle_id}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "battle", &format!("castle-reward|{battle_id}")));
     let mut rewards = Vec::new();
     if let Some((_, base_gold)) = base_rewards(stage, zone, node_type, false) {
         let mut bonuses = relic_modifiers(pkg, current, "up_reward", GOLD);
@@ -532,7 +531,7 @@ pub(in crate::rlv2) fn battle_rewards(
             if let Some(&id) = pool.get(rng_below(&mut rng, pool.len())) {
                 let index = rewards.len();
                 let mut items = vec![json!({"id":id,"count":1,"sub":0})];
-                let mut extras = SeededRng::new(seed(now, THEME, &format!("clover|{battle_id}|{index}")));
+                let mut extras = SeededRng::new(random::keyed(state, current, "battle", &format!("clover|{battle_id}|{index}")));
                 crate::rlv2::battle::extend_collectible_choices(pkg, current, &mut items, pool, None, &mut extras);
                 rewards.push(json!({"index":index,"done":0,"items":items}));
             }

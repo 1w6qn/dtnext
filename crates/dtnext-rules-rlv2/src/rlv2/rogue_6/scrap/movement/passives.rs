@@ -32,7 +32,10 @@ impl Movement<'_> {
         match self.node_kind {
             event_kind::RAIN_VIEW => self.reveal_zone()?,
             event_kind::REST if first_instance(self.current, "rogue_6_scrap_P_09").is_some() => {
-                return Err(reward_pools::missing("pool_scrap_3"));
+                self.pushes.extend(reward_pools::grant_scrap(
+                    self.state, self.pkg, self.current, self.now, "pool_scrap_3", 1,
+                    &format!("vehicle-rest|{vehicle}|{}", self.player["cursor"]),
+                )?);
             }
             _ => {}
         }
@@ -148,14 +151,9 @@ impl Movement<'_> {
 }
 
 fn add_battle_attack_speed(player: &mut Value, speed: f64) {
-    let buffs = player
-        .get_mut("pending")
-        .and_then(Value::as_array_mut)
-        .and_then(|events| {
-            events
-                .iter_mut()
-                .find(|event| event.field_str("type") == Some("BATTLE"))
-        })
+    let mut pending = crate::rlv2::runtime::pending::PendingQueue::take(player);
+    let buffs = pending.as_mut_slice().iter_mut()
+        .find(|event| event.field_str("type") == Some("BATTLE"))
         .and_then(|battle| battle.pointer_mut("/content/battle/unKeepBuff"))
         .and_then(Value::as_array_mut);
     if let Some(buffs) = buffs {
@@ -164,4 +162,5 @@ fn add_battle_attack_speed(player: &mut Value, speed: f64) {
             "blackboard":[{"key":"attack_speed","value":speed}],
         }));
     }
+    pending.install(player);
 }

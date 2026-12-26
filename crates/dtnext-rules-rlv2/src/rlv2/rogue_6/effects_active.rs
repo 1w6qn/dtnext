@@ -9,12 +9,11 @@ pub(in crate::rlv2) mod bands {
     use crate::rlv2::recruit_effects::HopeProfession;
     use crate::rlv2::{
         RelicBuff, add_property_i64, pick_n, recruit,
-        rng_below, seed,
+        seed,
     };
     use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
     use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
-    use dtnext_rules_core::random::SeededRng;
 
     const THEME: &str = "rogue_6";
     const RIVER_RITE: &str = "rogue_6_relic_fight_22";
@@ -211,31 +210,6 @@ pub(in crate::rlv2) mod bands {
             Ok(())
         }
 
-    }
-
-    pub(in crate::rlv2) fn ordinary_battle_rewards(
-        detail: &Record<'_>,
-        stage: &str,
-        gold: i64,
-        now: i64,
-        battle_id: &str,
-        rewards: &mut Vec<Value>,
-    ) {
-        let mut add = |id: &str, count: i64| {
-            let index = rewards.len();
-            rewards.push(json!({"index":index,"done":0,"items":[{"id":id,"count":count,"sub":0}]}));
-        };
-        if gold > 0 {
-            add("rogue_6_gold", gold);
-        }
-        if stage.starts_with("ro6_duel_") {
-            return;
-        }
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("battle-ticket|{battle_id}")));
-        let tickets = recruit::profession_tickets(detail, THEME);
-        if let Some(id) = tickets.get(rng_below(&mut rng, tickets.len())) {
-            add(id, 1);
-        }
     }
 
     pub(in crate::rlv2) fn command_recovery(
@@ -520,17 +494,6 @@ pub(in crate::rlv2) mod bands {
             .map_or(0, |max| geology_node_types(state).len().min(max as usize))
     }
 
-    pub(in crate::rlv2) fn note_geology_reward_modifier(
-        state: &mut PlayerState, pkg: &Package, current: &Value, receipt: &str,
-    ) -> RuleResult {
-        let layers = geology_stacks(state, pkg, current);
-        if layers > 0 {
-            // This changes the probability of the base collectible, not its count.
-            crate::rlv2::rogue_6::reward_pools::defer(state, "battlePoolModifier", receipt,
-                &format!("{GEOLOGY_NOTES}:{layers}"), "drop_extra_pool", None)?;
-        }
-        Ok(())
-    }
 }
 
 pub(in crate::rlv2) mod difficulty {

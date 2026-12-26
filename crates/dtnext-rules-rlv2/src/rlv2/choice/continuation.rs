@@ -141,7 +141,7 @@ impl SceneChoice<'_> {
             id,
             seq,
         )?);
-        set_event_seq(draft.state, seq + 1)
+        Ok(())
     }
 
     fn stashed_ticket(&self, draft: &mut ChoiceDraft<'_>, next: &mut Continuation) -> RuleResult {
@@ -207,7 +207,7 @@ impl SceneChoice<'_> {
         ));
         // 派遣后复用原场景及其事件编号（抓包 n=1800/2360）。
         next.push(self.event.clone());
-        set_event_seq(draft.state, seq + 1)
+        Ok(())
     }
 
     fn leave(
