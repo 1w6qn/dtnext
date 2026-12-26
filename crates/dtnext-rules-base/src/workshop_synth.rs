@@ -84,7 +84,6 @@ pub use crate::formula_unlock::{RoomRequirement as UnlockRoom, StageRequirement 
 pub struct ExtraOutcomeItem {
     pub item_id: String,
     pub item_count: i64,
-    /// 权重；内容包省略默认值时为 1。
     pub weight: i64,
 }
 
@@ -110,31 +109,27 @@ pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopForm
         package,
         WORKSHOP_FORMULAS_FIELD,
         "skip malformed workshop formula",
-        |id, ty, count| FormulaCost { id, ty, count },
-        |fields, row| WorkshopFormula {
+        |id, ty, count| Some(FormulaCost { id, ty, count }),
+        |fields, row| Some(WorkshopFormula {
             formula_id: fields.formula_id,
             item_id: fields.item_id,
             count: fields.count,
-            gold_cost: row.i64_or_zero("GoldCost"),
-            ap_cost: row.i64_or_zero("ApCost"),
-            buff_type: row.str("BuffType").unwrap_or("W_BUILDING").to_owned(),
-            formula_type: row
-                .i64("FormulaType")
-                .and_then(|value| package.enum_name(FORMULA_TYPE_ENUM, value))
-                .unwrap_or("")
-                .to_owned(),
+            gold_cost: row.i64("GoldCost")?,
+            ap_cost: row.i64("ApCost")?,
+            buff_type: row.nonempty_str("BuffType")?.to_owned(),
+            formula_type: row.enum_name("FormulaType", FORMULA_TYPE_ENUM)?.to_owned(),
             costs: fields.costs,
             require_rooms: fields.require_rooms,
             require_stages: fields.require_stages,
-            extra_outcome_rate: row.f32("ExtraOutcomeRate").unwrap_or(0.0).max(0.0) as f64,
-            extra_outcome_group: row.records("ExtraOutcomeGroup").filter_map(|item| {
+            extra_outcome_rate: f64::from(row.f32("ExtraOutcomeRate")?),
+            extra_outcome_group: super::formula::entries(row, "ExtraOutcomeGroup", |item| {
                 Some(ExtraOutcomeItem {
-                    item_id: item.str("ItemId")?.to_owned(),
-                    item_count: item.i64("ItemCount").unwrap_or(1).max(1),
-                    weight: item.i64("Weight").unwrap_or(1).max(1),
+                    item_id: item.nonempty_str("ItemId")?.to_owned(),
+                    item_count: item.i64("ItemCount").filter(|&n| n > 0)?,
+                    weight: item.i64("Weight").filter(|&n| n > 0)?,
                 })
-            }).collect(),
-        },
+            })?,
+        }),
     )
 }
 
@@ -367,12 +362,9 @@ impl ItemCatalog {
 
 pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     let mut catalog = ItemCatalog::default();
-    for (key, record) in package.indexed_records(ITEM_TABLE, ITEMS_CONTAINER) {
-        let Ok(item_id) = std::str::from_utf8(key) else {
-            continue;
-        };
+    for (item_id, record) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
         let name = some_or!(record.str("Name"), continue);
-        let rarity = record.i64_or_zero("Rarity");
+        let rarity = some_or!(record.enum_value("Rarity"), continue);
         catalog.by_id.insert(
             item_id.to_string(),
             ItemInfo {
@@ -881,14 +873,14 @@ pub fn plan_workshop_synthesis(
             let total_weight: i64 = formula
                 .extra_outcome_group
                 .iter()
-                .map(|item| item.weight.max(1))
+                .map(|item| item.weight)
                 .sum();
             let mut pick = rng.next_f64() * total_weight as f64;
             for item in &formula.extra_outcome_group {
-                pick -= item.weight.max(1) as f64;
+                pick -= item.weight as f64;
                 if pick <= 0.0 {
                     let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), items);
-                    push_item(&mut bonus, &item_id, item.item_count.max(1));
+                    push_item(&mut bonus, &item_id, item.item_count);
                     gained = true;
                     break;
                 }

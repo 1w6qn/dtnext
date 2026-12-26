@@ -3,7 +3,6 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 
 pub const TYPE: &str = "TYPE_ACT9D0";
-use crate::tables::ACTIVITY_TABLE as TABLE;
 pub const DETAILS: &str = "TypeAct9d0Data";
 pub const MAIN_ENTRY: &str = "main_01-10";
 
@@ -12,13 +11,11 @@ pub fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
 }
 
 pub fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    editions(package).find_map(|(key, record)| (key == id).then_some(record))
+    super::tables::first_detail(package, DETAILS, id)
 }
 
 pub fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)? == TYPE)
-        .then_some(basic)
+    super::tables::verified_basic(package, id, TYPE)
 }
 
 pub fn token<'a>(package: &'a Package, id: &str) -> Option<&'a str> {

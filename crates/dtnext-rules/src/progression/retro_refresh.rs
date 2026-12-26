@@ -43,10 +43,8 @@ impl Constants {
         let mut caps = Vec::with_capacity(levels.len());
         for index in 0..levels.len() {
             let level = levels.table(index).or_internal("回溯等级上限记录损坏")?;
-            // FlatBuffers 的默认 Key=0 可省略；不能用标量字典索引漏掉这一档。
-            let key = level.i64_or_zero("Key");
+            let key = content_count(level.i64("Key"), "RetroCoinMaxOfLevels.Key")?;
             let cap = content_count(level.i64("Value"), "RetroCoinMaxOfLevels.Value")?;
-            RuleError::internal_if(!(0..=i32::MAX as i64).contains(&key), "回溯等级上限的等级非法")?;
             caps.push((key, cap));
         }
         caps.sort_unstable_by_key(|entry| entry.0);
@@ -149,7 +147,7 @@ impl RetroActivities {
                 break;
             };
             let start = act.i64_or_zero("StartTime");
-            let kind = pkg.enum_name(RETRO_TYPE, act.i64_or_zero("Type"));
+            let kind = act.enum_name("Type", RETRO_TYPE);
             let valid_kind = matches!(kind, Some("SIDESTORY" | "BRANCHLINE"));
             let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
             let trail = if act.bool("HaveTrail") == Some(true) && trail_start >= 0 {

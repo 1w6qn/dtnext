@@ -216,7 +216,7 @@ pub(in crate::rlv2) mod rewards {
     }
 
     pub(in crate::rlv2) fn valid_dual_recruit_offer(
-        pkg: &Package, detail: &Record<'_>, theme: &str, rewards: &[Value],
+        detail: &Record<'_>, theme: &str, rewards: &[Value],
     ) -> bool {
         let [reward] = rewards else { return false; };
         let Some(id) = reward["id"].as_str() else { return false; };
@@ -224,16 +224,16 @@ pub(in crate::rlv2) mod rewards {
             return false;
         };
         let Some(ticket) = detail.dict_record("RecruitTickets", id) else { return false; };
+        let Some(item) = detail.dict_record("Items", id) else { return false; };
         matches!(suffix, "1" | "2" | "3" | "4")
             && reward.get("count").is_none_or(|n| n.as_i64() == Some(1))
             && reward.get("type").is_none_or(|kind| kind == "ITEM")
-            && engine::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+            && engine::content::item_type_name(&item) == Some("RECRUIT_TICKET")
             && ticket.list("ProfessionList").is_some_and(|professions| {
                 professions.len() == 2
-                    && professions.i64(0).is_some() && professions.i64(1).is_some()
-                    && professions.i64(0) != professions.i64(1)
+                    && professions.i64(0).zip(professions.i64(1)).is_some_and(|(a, b)| a != b)
             })
-            && detail.dict_record("Items", id).and_then(|item| item.str("Usage"))
+            && item.str("Usage")
                 .is_some_and(|copy| copy.starts_with("招募一个") && copy.ends_with("干员") && copy.contains('或'))
     }
 

@@ -20,10 +20,10 @@ fn chaos_ranges(pkg:&Package, chaos:&Record<'_>, mode:&str, grade:i64, predefine
             .any(|line|line.contains("坍缩范式初始较难获得，但后续非常容易加深")));
     let threshold = difficulty_effects::at(pkg,THEME,mode,grade).count("chaos.deepen");
     let choices: Vec<Vec<_>> = chaos.records("LevelInfoDict").filter_map(|entry| {
-        let mut rows:Vec<_> = entry.list("Value")?.records().filter_map(|row|{
-            let bounds=row.table("Value")?;
-            Some((row.i64_or_zero("Key"),bounds.i64_or_zero("ChaosLevelBeginNum"),bounds.i64("ChaosLevelEndNum")?))
-        }).collect();
+        let mut rows = entry.list("Value")?.records().map(|row| {
+            let bounds = row.table("Value")?;
+            Some((row.i64("Key")?, bounds.i64("ChaosLevelBeginNum")?, bounds.i64("ChaosLevelEndNum")?))
+        }).collect::<Option<Vec<_>>>()?;
         rows.sort_unstable_by_key(|row|row.0);
         (rows.first().is_some_and(|r|r.0==0 && r.1==0) && rows.iter().all(|r|r.2>r.1)
             && rows.windows(2).all(|r|r[1].0==r[0].0+1 && r[1].1==r[0].2)).then_some(rows)

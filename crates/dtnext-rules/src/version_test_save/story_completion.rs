@@ -8,13 +8,6 @@ use dtnext_rules_core::activity::{stage_cleared, window::ActivityPeriod};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
-fn entry_kind<'a>(package: &'a Package, group: Record<'_>) -> Option<&'a str> {
-    package.enum_name(
-        "enum__Torappu_StoryReviewEntryType",
-        group.i64_or_zero("EntryType"),
-    )
-}
-
 fn activity_playable(package: &Package, id: &str, now: i64) -> bool {
     package
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
@@ -36,10 +29,10 @@ impl BattleScenes {
             let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &id) else {
                 continue;
             };
-            let open = match entry_kind(package, group) {
-                Some("MAINLINE") => story_review::chapter_archive_available(&group, package, now),
+            let open = match story_review::story_review_entry_type(&group) {
+                Some("MAINLINE") => story_review::chapter_archive_available(&group, now),
                 Some("ACTIVITY") => {
-                    story_review::chapter_archive_available(&group, package, now)
+                    story_review::chapter_archive_available(&group, now)
                         || activity_playable(package, &id, now)
                 }
                 _ => false,
@@ -82,10 +75,7 @@ impl BattleScenes {
             {
                 continue;
             }
-            match package.enum_name(
-                "enum__Torappu_StoryData_Trigger_TriggerType",
-                trigger.i64_or_zero("Type"),
-            ) {
+            match trigger.enum_name("Type", "enum__Torappu_StoryData_Trigger_TriggerType") {
                 Some("BEFORE_BATTLE") => result.before.push(script),
                 Some("AFTER_BATTLE") => result.after.push(script),
                 _ => {}
@@ -138,9 +128,9 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, id) else {
             continue;
         };
-        let kind = entry_kind(package, group);
+        let kind = story_review::story_review_entry_type(&group);
         let live = kind == Some("ACTIVITY") && activity_playable(package, id, now);
-        let open = story_review::chapter_archive_available(&group, package, now);
+        let open = story_review::chapter_archive_available(&group, now);
         if !match kind {
             Some("NONE") => unlocked_operator_sets.contains(id),
             Some("MAINLINE") => open,

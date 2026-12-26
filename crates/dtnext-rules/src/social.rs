@@ -16,7 +16,7 @@ pub fn friend_rules(package: Option<&Package>) -> FriendRules {
     let Some(root) = package.and_then(|pkg| pkg.root(GAME_DATA_TABLE)) else {
         return FriendRules::default();
     };
-    let nonnegative = |name: &str| root.native_i64(name).filter(|n| *n >= 0);
+    let nonnegative = |name: &str| root.i64(name).filter(|n| *n >= 0);
     FriendRules {
         daily_add_uids: nonnegative("FriendAddUidLimit").and_then(|n| usize::try_from(n).ok()),
         same_friend_cooldown_secs: nonnegative("RequestSameFriendCd"),
@@ -33,8 +33,8 @@ pub fn quest_assist_epoch(package: &Package, now: i64) -> Option<i64> {
     if schedule.is_empty() { return None; }
     let mut slots = Vec::with_capacity(schedule.len());
     for row in schedule.records() {
-        let hour = row.native_i64("Hour")?;
-        let minute = row.native_i64("Minute")?;
+        let hour = row.i64("Hour")?;
+        let minute = row.i64("Minute")?;
         if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
             return None;
         }

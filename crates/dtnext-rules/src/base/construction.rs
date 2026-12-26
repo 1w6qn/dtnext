@@ -1,3 +1,4 @@
+use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
@@ -351,10 +352,7 @@ fn layout_id(state: &mut PlayerState, package: &Package) -> Option<String> {
 fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
     let layout_id = some_or!(layout_id(state, package), return false);
     let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id), return false);
-    let slot = layout.records("Slots")
-        .filter_map(|entry| entry.table("Value"))
-        .find(|slot| slot.str("Id") == Some(slot_id))
-        .and_then(RoomFootprint::read);
+    let slot = layout.dict_record("Slots", slot_id).and_then(RoomFootprint::read);
     slot.zip(RoomFootprint::for_room(package, room_id))
         .is_some_and(|(slot, room)| slot.accepts(&room))
 }
@@ -418,28 +416,21 @@ fn clean_room_plan(
         .record(BUILDING_TABLE, "Layouts", &layout_id(state, package).ok_or(MissingLayoutData)?)
         .ok_or(MissingLayoutData)?;
     let slots = layout.list("Slots").ok_or(MissingLayoutData)?;
-    let entries = slots.records().filter_map(|entry| entry.table("Value"));
-    let target = entries.clone()
-        .find(|slot| slot.str("Id") == Some(room_slot_id))
+    let target = layout.dict_record("Slots", room_slot_id)
         .ok_or(UnknownRoomSlot)?;
     if existing.contains_key(room_slot_id) {
         return Err(AlreadyClean);
     }
     let storey_id = target.str("StoreyId").ok_or(MissingLayoutData)?;
-    let storeys = layout.list("Storeys").ok_or(MissingLayoutData)?;
     // Native passage elevators may be attached directly to the control floor.
     // An explicitly empty storey is not the same as a missing authored floor.
     let floor_level = if storey_id.is_empty()
-        && target.i64("Category").and_then(|category| {
-            package.enum_name("enum__Torappu_BuildingData_RoomCategory", category)
-        }) == Some("ELEVATOR")
+        && target.enum_name("Category", "enum__Torappu_BuildingData_RoomCategory") == Some("ELEVATOR")
     {
         None
     } else {
         Some(
-            storeys.records()
-                .filter_map(|entry| entry.table("Value"))
-                .find(|storey| storey.str("Id") == Some(storey_id))
+            layout.dict_record("Storeys", storey_id)
                 .and_then(|storey| storey.i64("UnlockControlLevel"))
                 .ok_or(MissingLayoutData)?,
         )
@@ -457,8 +448,10 @@ fn clean_room_plan(
     let mut count = 0;
     let mut connected = Vec::new();
     let mut unvisited = Vec::new();
-    for slot in entries {
-        let id = some_or!(slot.str("Id").filter(|id| existing.contains_key(*id)), continue);
+    for (id, slot) in key_values(Some(slots)) {
+        if !existing.contains_key(id) {
+            continue;
+        }
         if slot.str("CleanCostId") == Some(cost_id) {
             count += 1;
         }
@@ -490,14 +483,10 @@ fn clean_room_plan(
         return Err(Unreachable);
     }
 
-    let costs = layout.list("CleanCosts").ok_or(MissingLayoutData)?;
-    let cost = costs.records()
-        .filter_map(|entry| entry.table("Value"))
-        .find(|cost| cost.str("Id") == Some(cost_id))
-        .ok_or(MissingLayoutData)?;
+    let cost = layout.dict_record("CleanCosts", cost_id).ok_or(MissingLayoutData)?;
     let tiers = cost.list("Number").ok_or(MissingLayoutData)?;
     let tier = tiers.records()
-        .find(|tier| tier.i64_or_zero("Key") == count)
+        .find(|tier| tier.i64("Key") == Some(count))
         .and_then(|tier| tier.table("Value"))
         .ok_or(MissingLayoutData)?;
     let mut items = Vec::new();
@@ -586,9 +575,8 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
     else {
         return Ok(());
     };
-    let rows = slots.records().filter_map(|entry| entry.table("Value"));
     let max_control = room_max_level(package, "CONTROL");
-    if max_control <= 0 || !rows.clone().any(|slot| slot.str("Id") == Some(control)) {
+    if max_control <= 0 || !key_values(Some(slots)).any(|(id, _)| id == control) {
         return Ok(());
     }
     if state.object_len(&["building", "roomSlots"]) != Some(0)
@@ -598,8 +586,7 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
     }
     state.set_value(&["building", "layout"], Value::String(layout))?;
     let mut capacity = root.i64_or_zero("InitMaxLabor").max(0);
-    for slot in rows {
-        let id = some_or!(slot.nonempty_str("Id"), continue);
+    for (id, slot) in key_values(Some(slots)) {
         if id == control {
             write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
             touch_max_level(state, "CONTROL", max_control)?;
@@ -663,8 +650,7 @@ fn plan_maxed_base_layout(
         .and_then(|layout| layout.list("Slots")).or_internal("满配基建缺少原生房间布局")?;
     let mut footprints = std::collections::BTreeMap::new();
     let mut order = std::collections::BTreeMap::new();
-    for (i, slot) in layout.records().filter_map(|entry| entry.table("Value")).enumerate() {
-        let Some(id) = slot.str("Id") else { continue };
+    for (i, (id, slot)) in key_values(Some(layout)).enumerate() {
         footprints.entry(id).or_insert_with(|| RoomFootprint::read(slot));
         let Some(offset) = slot.table("Offset") else { continue };
         if let (Some(row), Some(col)) = (offset.i64("Row"), offset.i64("Col")) {

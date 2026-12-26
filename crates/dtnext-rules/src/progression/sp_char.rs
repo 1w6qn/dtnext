@@ -42,22 +42,9 @@ fn sp_char_mission<'a>(
     char_id: &str,
     mission_id: &str,
 ) -> Option<Record<'a>> {
-    let root = package.root(CHAR_META_TABLE)?;
-    let list = root.list("SpCharMissions")?;
-    for index in 0..list.len() {
-        let entry = list.table(index)?;
-        if entry.str("Key") != Some(char_id) {
-            continue;
-        }
-        let inner = entry.list("Value")?;
-        for inner_index in 0..inner.len() {
-            let mission_entry = inner.table(inner_index)?;
-            if mission_entry.str("Key") == Some(mission_id) {
-                return mission_entry.table("Value");
-            }
-        }
-    }
-    None
+    package.list(CHAR_META_TABLE, "SpCharMissions", char_id)?
+        .find_by_str("Key", mission_id)?
+        .table("Value")
 }
 
 pub fn get_sp_char_mission_reward(
@@ -82,14 +69,13 @@ pub fn get_sp_char_mission_reward(
         .and_then(|row| row.i64("RejectSpCharMission"))
         .filter(|&ts| ts > 0);
     RuleError::reject_if(closes_at.is_some_and(|ts| now >= ts), "旧异格干员任务已结束")?;
-    let cond_type = mission.i64_or_zero("CondType");
-    let cond_name = package
-        .enum_name(MISSION_COND_ENUM, cond_type)
-        .unwrap_or("NONE");
-    if cond_name == "EVOLVE_PHASE" || cond_type == 1 {
-        let mut params = strings(mission.list("Param"));
-        let mut next = || params.next().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
-        let (phase_req, level_req) = (next(), next());
+    let condition = mission.enum_name("CondType", MISSION_COND_ENUM)
+        .or_internal("异格干员任务条件类型无效")?;
+    if condition == "EVOLVE_PHASE" {
+        let params = mission.list("Param").or_internal("异格干员任务缺少等级条件")?;
+        let required = |index| params.str(index).and_then(|s| s.trim().parse::<i64>().ok())
+            .or_internal("异格干员任务等级条件无效");
+        let (phase_req, level_req) = (required(0)?, required(1)?);
         let Some(character) = find_char(state, char_id) else {
             return Err(RuleError::bad_request(format!("干员不存在: {char_id}")));
         };
@@ -118,15 +104,13 @@ fn check_unlock_params(
     story_id: &str,
 ) -> RuleResult {
     for param in set.records("UnlockParam") {
-        let number = |key| param.str(key).and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
-        let raw_type = param.i64_or_zero("UnlockType");
-        let unlock_type = package
-            .enum_name(UNLOCK_TYPE_ENUM, raw_type)
-            .unwrap_or("NONE");
+        let number = |key| param.str(key).and_then(|s| s.trim().parse::<i64>().ok());
+        let unlock_type = param.enum_name("UnlockType", UNLOCK_TYPE_ENUM)
+            .or_internal("干员密录解锁条件类型无效")?;
         match unlock_type {
             "AWAKE" => {
-                let phase = number("UnlockParam1");
-                let level = number("UnlockParam2");
+                let phase = number("UnlockParam1").or_internal("密录缺少有效的精英化阶段")?;
+                let level = number("UnlockParam2").or_internal("密录缺少有效的等级要求")?;
                 if (character.evolve_phase, character.level) < (phase, level) {
                     return Err(RuleError::bad_request(format!(
                         "密录 {story_id} 需精英化{phase} Lv{level}（当前精{} Lv{}）",
@@ -135,7 +119,7 @@ fn check_unlock_params(
                 }
             }
             "FAVOR" => {
-                let favor = param.str("UnlockParam1").and_then(|raw| raw.trim().parse::<i64>().ok())
+                let favor = number("UnlockParam1")
                     .filter(|n| *n >= 0).or_internal("密录缺少有效的信赖要求")?;
                 let curve = super::favor::FavorCurve::from_package(package)?;
                 let need = curve.points_for_percent(favor).or_internal("密录信赖要求超出内容包曲线")?;
@@ -157,16 +141,9 @@ fn handbook_avg_group<'a>(
     char_id: &str,
     story_id: &str,
 ) -> Option<Record<'a>> {
-    let root = package.root(HANDBOOK_TABLE)?;
-    let list = root.list("HandbookDict")?;
-    for index in 0..list.len() {
-        let entry = list.table(index)?;
-        if entry.str("Key") != Some(char_id) {
-            continue;
-        }
-        return entry.table("Value")?.list("HandbookAvgList")?.find_by_str("StorySetId", story_id);
-    }
-    None
+    package.record(HANDBOOK_TABLE, "HandbookDict", char_id)?
+        .list("HandbookAvgList")?
+        .find_by_str("StorySetId", story_id)
 }
 
 fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Option<String> {

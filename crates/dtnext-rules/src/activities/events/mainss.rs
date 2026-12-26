@@ -522,7 +522,7 @@ pub(crate) fn favored(
         return &[];
     }
     let row = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id), return &[]);
-    let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
+    let kind = row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
     if !matches!(kind, Some("MAIN" | "DAILY")) {
         return &[];
     }

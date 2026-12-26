@@ -196,32 +196,19 @@ fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) 
 // 手册另存一份进度，须与关卡首通记录同步，避免游玩时重复发奖。
 fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     use dtnext_rules_core::{
-        stage::{paradox_meta, COMPLETE_STATE},
+        stage::{paradox_meta, ParadoxStages, COMPLETE_STATE},
         tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE},
     };
     use dtnext_state::{DungeonStageEntry, DungeonStageField};
     use serde_json::{json, Value};
-    use std::collections::{BTreeMap, BTreeSet};
 
-    let mut keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER).unwrap_or_default();
-    keys.sort_unstable();
-    let mut candidates = BTreeMap::new();
-    let mut duplicates = BTreeSet::new();
-    for character in &keys {
-        let Some(row) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, character)
-            else { continue; };
-        let Some(stage) = row.str("StageId").filter(|id| id.starts_with("mem_")) else { continue; };
-        if candidates.insert(stage, character).is_some() {
-            duplicates.insert(stage);
-        }
-    }
     let mut draft = state.fork();
     let mut seeded = 0;
-    for (stage, character) in candidates {
-        if duplicates.contains(stage) { continue; }
+    for (stage, character) in ParadoxStages::load(package).entries() {
+        if !stage.starts_with("mem_") { continue; }
         let Some(record) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, character)
             else { continue; };
-        if record.str("CharId") != Some(character.as_str())
+        if record.str("CharId") != Some(character)
             || record.str("LevelId").is_none_or(str::is_empty)
             || record.i64("StageGetTime").is_some_and(|time| time > now)
         {
@@ -229,33 +216,24 @@ fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -
         }
         if record.list("UnlockParam").is_some_and(|conditions| (0..conditions.len()).any(|index| {
             conditions.table(index).is_none_or(|condition| {
-                let kind = condition.i64("UnlockType")
-                    .and_then(|ty| package.enum_name(DATA_UNLOCK_TYPE_ENUM, ty));
-                kind != Some("AWAKE") || !["UnlockParam1", "UnlockParam2"].iter().all(|field| {
-                    condition.str(field).and_then(|value| value.trim().parse::<i64>().ok())
-                        .is_some_and(|value| value >= 0)
-                })
+                condition.enum_name("UnlockType", DATA_UNLOCK_TYPE_ENUM) != Some("AWAKE")
             })
         })) {
             continue;
         }
 
         let Some(meta) = paradox_meta(package, stage) else { continue; };
-        if meta.char_id.as_str() != character.as_str() { continue; }
+        if meta.unlock_phase < 0 || meta.unlock_level < 0 { continue; }
         let Some(instance) = catalog::owned_instance(&mut draft, character) else { continue; };
         let char_path = ["troop", "chars", &instance];
         let Some(profile) = draft.get(&char_path) else { continue; };
-        if profile["charId"].as_str() != Some(character.as_str())
+        if profile["charId"].as_str() != Some(character)
             || profile["evolvePhase"].as_i64().is_none_or(|phase| phase < meta.unlock_phase)
             || profile["level"].as_i64().is_none_or(|level| level < meta.unlock_level)
         {
             continue;
         }
-        if record.list("RewardItem").is_some_and(|items| items.len() != meta.rewards.len()) {
-            continue;
-        }
-
-        let path = ["troop", "addon", character.as_str(), "stage", stage];
+        let path = ["troop", "addon", character, "stage", stage];
         let addon = draft.get(&path);
         let addon_complete = addon.as_ref().and_then(|value| value["state"].as_i64())
             .is_some_and(|value| value >= COMPLETE_STATE);

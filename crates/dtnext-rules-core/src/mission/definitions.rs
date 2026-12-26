@@ -51,13 +51,11 @@ pub struct PeriodRewardDef {
     pub id: String,
     pub cost: i64,
     pub group_id: String,
-    pub begin: i64,
-    pub end: i64,
     pub rewards: Vec<RewardBundle>,
 }
 
-pub(super) fn mission_type<'a>(pkg: &'a Package, rec: &Record<'_>) -> &'a str {
-    pkg.enum_name(MISSION_TYPE_ENUM, rec.i64_or_zero("Type")).unwrap_or("NONE")
+pub(super) fn mission_type<'a>(rec: &Record<'a>) -> &'a str {
+    rec.enum_name("Type", MISSION_TYPE_ENUM).unwrap_or("UNKNOWN")
 }
 
 pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
@@ -65,7 +63,7 @@ pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
         .filter_map(|item| {
             let id = item.nonempty_str("Id")?;
             let count = item.i64("Count").filter(|&count| count > 0)?;
-            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.i64_or_zero("Type")).unwrap_or("NONE");
+            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.enum_value("Type")?)?;
             Some(RewardBundle::new(id, count, ty))
         })
         .collect()
@@ -73,18 +71,17 @@ pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
 
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let row = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
-    Some(meta_from_record(pkg, mission_id, &row, None))
+    Some(meta_from_record(mission_id, &row, None))
 }
 
 pub fn meta_from_record(
-    pkg: &Package,
     mission_id: &str,
     rec: &Record<'_>,
     bucket: Option<&str>,
 ) -> MissionDef {
     MissionDef {
         id: mission_id.to_string(),
-        ty: bucket.unwrap_or_else(|| mission_type(pkg, rec)).to_owned(),
+        ty: bucket.unwrap_or_else(|| mission_type(rec)).to_owned(),
         template: rec.str("Template").unwrap_or("").to_string(),
         template_type: rec.str("TemplateType").unwrap_or("").to_string(),
         param: str_list(rec, "Param"),
@@ -101,14 +98,14 @@ pub fn meta_from_record(
 
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
-    let mut meta = meta_from_record(pkg, mission_id, &rec, None);
+    let mut meta = meta_from_record(mission_id, &rec, None);
     meta.rewards = rewards_of(pkg, &rec);
     Some(meta)
 }
 
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let rec = pkg.record(MISSION_TABLE, "MissionGroups", group_id)?;
-    Some(GroupDef::from_record(pkg, &rec, mission_type(pkg, &rec)))
+    Some(GroupDef::from_record(pkg, &rec, mission_type(&rec)))
 }
 
 impl PeriodRewardDef {
@@ -118,8 +115,6 @@ impl PeriodRewardDef {
             is_weekly,
             cost: rec.i64_or_zero("PeriodicalPointCost"),
             group_id: rec.str("GroupId").unwrap_or_default().to_owned(),
-            begin: rec.i64_or_zero("BeginTime"),
-            end: rec.i64_or_zero("EndTime"),
             rewards: rewards_of(pkg, rec),
         }
     }
@@ -167,8 +162,8 @@ pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
     pkg.records(MISSION_TABLE, "WeeklyRewards")
         .filter_map(|(_, rec)| {
-            let begin = rec.i64_or_zero("BeginTime");
-            let end = rec.i64_or_zero("EndTime");
+            let begin = rec.i64("BeginTime")?;
+            let end = rec.i64("EndTime")?;
             (begin..=end).contains(&now).then_some((begin, rec.str("GroupId")?))
         })
         .min_by_key(|(begin, _)| std::cmp::Reverse(*begin))

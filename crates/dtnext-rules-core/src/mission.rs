@@ -232,7 +232,7 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
             // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
             state_of(state, &meta.ty, pre)
         } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
-            state_of(state, definitions::mission_type(pkg, &row), pre)
+            state_of(state, definitions::mission_type(&row), pre)
         } else {
             return false;
         };
@@ -628,7 +628,7 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
         let mut definitions = HashMap::new();
         let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
         for (mission_id, row) in pkg.records(MISSION_TABLE, "Missions") {
-            let meta = meta_from_record(pkg, mission_id, &row, None);
+            let meta = meta_from_record(mission_id, &row, None);
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
                 groups
                     .entry(meta.mission_group.clone())
@@ -821,10 +821,7 @@ fn mission_window<'a>(
     id: &str,
     family: &str,
 ) -> Option<(Record<'a>, i64, i64, i64)> {
-    let basic = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)?;
-    if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(family) {
-        return None;
-    }
+    let basic = crate::activity::tables::verified_basic(pkg, id, family)?;
     let (start, end, claim) = ActivityWindow::from_fields(basic)?.bounds();
     (0 <= start && start <= end && end <= claim).then_some((basic, start, end, claim))
 }
@@ -848,7 +845,7 @@ pub fn group_mission_rows<'a>(
 }
 
 fn activity_definition(pkg: &Package, row: &Record<'_>, with_rewards: bool) -> Option<MissionDef> {
-    let mut meta = meta_from_record(pkg, row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
+    let mut meta = meta_from_record(row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
     if with_rewards {
         meta.rewards = rewards_of(pkg, row);
     }
@@ -865,7 +862,7 @@ pub fn activity_definitions<'a>(
 }
 
 pub fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let row = activity_mission_rows(pkg).find(|row| row.str("Id") == Some(mission_id))?;
+    let row = pkg.record(ACTIVITY_TABLE, ACTIVITY_MISSION_FIELD, mission_id)?;
     activity_definition(pkg, &row, true)
 }
 
@@ -874,8 +871,7 @@ pub fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<Mission
 }
 
 pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let root = pkg.root(ACTIVITY_TABLE)?;
-    let group = root.list("MissionGroup")?.find_by_str("Id", group_id)?;
+    let group = pkg.record(ACTIVITY_TABLE, "MissionGroup", group_id)?;
     Some(GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE))
 }
 

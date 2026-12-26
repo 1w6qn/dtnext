@@ -5,7 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
-use super::common::{self, default_ending, mode_id};
+use super::common::{self, default_ending};
 use super::runtime::{RunTxn, pending::PendingQueue, profile::Topic};
 pub(super) mod policy;
 use policy::{FloorScore, GrowthCurrency, RecordPhase, ScoreInput, SettlementPolicy};
@@ -415,13 +415,11 @@ struct ScoreFactor {
 }
 
 impl ScoreFactor {
-    fn from_row(row: &Record<'_>) -> Self {
-        // FlatBuffers omits an authored zero. BpValue is evidence for an exact
-        // integer ratio only when it describes the same ScoreFactor.
-        let display = factor_f64(row.f32("ScoreFactor").unwrap_or(0.0));
-        let exact_hundredths = row.i64_or_zero("BpValue").checked_add(100)
+    fn from_row(row: Record<'_>) -> Option<Self> {
+        let display = factor_f64(row.f32("ScoreFactor")?);
+        let exact_hundredths = row.i64("BpValue").and_then(|value| value.checked_add(100))
             .filter(|&rate| rate >= 0 && display == rate as f64 / 100.0);
-        Self { display, exact_hundredths }
+        Some(Self { display, exact_hundredths })
     }
 
     fn apply(&self, raw: i64) -> i64 {
@@ -436,28 +434,10 @@ impl ScoreFactor {
 fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> RuleResult<ScoreFactor> {
     RuleError::reject_if(!matches!(mode, "NORMAL" | "EASY" | "HARD" | "MONTH_TEAM" | "CHALLENGE"),
         "未知集成战略模式没有结算倍率")?;
-    pkg.rogue_detail(theme).and_then(|detail| {
-        let rows = detail.list("Difficulties")?;
-        let row = find_difficulty_row(&rows, mode_id(mode), mode_grade)?;
-        Some(ScoreFactor::from_row(&row))
-    }).ok_or_else(|| RuleError::bad_request(format!("当前原包没有 {theme}/{mode}/{mode_grade} 对应的结算倍率行")))
-}
-
-fn find_difficulty_row<'a>(
-    rows: &'a dtnext_data::List<'a>,
-    mode: i64,
-    mode_grade: i64,
-) -> Option<Record<'a>> {
-    for row in rows.records() {
-        if row.i64("ModeDifficulty") != Some(mode) {
-            continue;
-        }
-        if row.i64_or_zero("Grade") != mode_grade {
-            continue;
-        }
-        return Some(row);
-    }
-    None
+    pkg.rogue_detail(theme)
+        .and_then(|detail| common::difficulty(&detail, mode, mode_grade))
+        .and_then(ScoreFactor::from_row)
+        .ok_or_else(|| RuleError::bad_request(format!("当前原包没有 {theme}/{mode}/{mode_grade} 对应的结算倍率")))
 }
 
 /// f32 内容包数值 → f64，用最短十进制串解析，避免 1.2f32 变成 1.2000000476837158。

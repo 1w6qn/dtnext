@@ -105,7 +105,6 @@ pub(super) fn marked_starting_rarity(detail: &Record<'_>, current: &Value, ticke
 }
 
 fn pick_recruit_tickets(
-    pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     select: &str,
@@ -157,7 +156,7 @@ fn pick_recruit_tickets(
         if let Some(name) = desc.strip_prefix("两张").filter(|name| !name.is_empty()) {
             let mut matches = dtnext_data::record::key_values(detail.list("Items"))
                 .filter(|(id, item)| item.str("Name") == Some(name)
-                    && roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+                    && content::item_type_name(item) == Some("RECRUIT_TICKET")
                     && detail.dict_record("RecruitTickets", id).is_some());
             if let Some((id, _)) = matches.next().filter(|_| matches.next().is_none()) {
                 return vec![id.to_owned(), id.to_owned()];
@@ -453,7 +452,6 @@ fn choose_initial_recruit_set_inner(
         crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
-            pkg,
             &theme,
             &detail,
             select,

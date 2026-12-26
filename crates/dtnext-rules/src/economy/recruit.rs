@@ -6,7 +6,9 @@ use slot_profiles::{slot_rules, recruit_only};
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE};
+use dtnext_rules_core::character::{
+    character_rarity, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE,
+};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::GACHA_TABLE;
 use dtnext_rules_core::item::Resource;
@@ -121,7 +123,9 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     for entry in root.records(GACHA_RARITY_TABLE) {
         let minutes = some_or!(entry.i64("Key"), continue);
         let value = some_or!(entry.table("Value"), continue);
-        rarity_table.insert(minutes, (value.i64_or_zero("RarityStart"), value.i64_or_zero("RarityEnd")));
+        let range = value.i64("RarityStart").zip(value.i64("RarityEnd"))
+            .or_bad_request("内容包缺少公开招募稀有度范围")?;
+        rarity_table.insert(minutes, range);
     }
     for entry in root.records(GACHA_SPECIAL_TABLE) {
         let tag = entry.i64("Key").filter(|tag| tag_ids.contains(tag))
@@ -136,29 +140,26 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     let recruitable = root.str(GACHA_DETAIL).map(parse_recruitable).unwrap_or_default();
     let mut chars = Vec::new();
     let mut by_rarity: Vec<Vec<usize>> = vec![Vec::new(); 6];
-    let mut keys = package
-        .keys(CHARACTER_TABLE, CHARACTERS)
-        .unwrap_or_default();
-    keys.sort();
-    for char_id in keys {
+    let mut operators: Vec<_> = package.records(CHARACTER_TABLE, CHARACTERS).collect();
+    operators.sort_by_key(|(id, _)| *id);
+    for (char_id, record) in operators {
         // character_table 也收录同名陷阱；只接受可获得且与说明星级一致的干员。
         if !char_id.starts_with("char_") {
             continue;
         }
-        let record = some_or!(package.record(CHARACTER_TABLE, CHARACTERS, &char_id), continue);
         // 招募说明文本用的是客户端本地化名（中文），机器人/联动干员则是英文名；
         // 因此同时接受 Name 与 Appellation 两种键。
         if record.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let rarity = record.i64_or_zero("Rarity");
+        let rarity = some_or!(character_rarity(&record), continue);
         let name = record.str("Name");
         let appellation = record.str("Appellation");
         let matched = name
             .into_iter()
             .chain(appellation)
             .any(|candidate| recruitable.get(candidate) == Some(&rarity));
-        if !matched || !(0..=5).contains(&rarity) {
+        if !matched {
             continue;
         }
         let mut tags = Vec::new();
@@ -175,16 +176,16 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
                 add_tag(*tag);
             }
         }
-        match record.i64("Position") {
+        match record.enum_value("Position") {
             Some(1) => add_tag(9),
             Some(2) => add_tag(10),
             _ => {}
         }
-        if let Some(tag) = record.i64("Profession").and_then(profession_tag) {
+        if let Some(tag) = record.enum_value("Profession").and_then(profession_tag) {
             add_tag(tag);
         }
         let index = chars.len();
-        chars.push(RecruitChar { char_id, tags });
+        chars.push(RecruitChar { char_id: char_id.to_owned(), tags });
         by_rarity[rarity as usize].push(index);
     }
 
@@ -644,7 +645,7 @@ fn check_recruit_balance(state: &mut PlayerState, field: &str, count: i64, name:
     Ok(())
 }
 
-// CalcCommonRecruitBuildCost 累加时长和标签数的价格。FBO 会省略为零的价格字段。
+// CalcCommonRecruitBuildCost 累加时长和标签数的价格。
 fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> RuleResult<i64> {
     let pool = package
         .root(GACHA_TABLE)
@@ -657,11 +658,11 @@ fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> R
     let times = pool.list("RecruitTimeTable").or_bad_request("内容包缺少公开招募时间档位")?;
     let time_price = times.records()
         .find(|entry| entry.i64("TimeLength") == Some(duration / 60))
-        .map(|entry| entry.i64_or_zero("RecruitPrice")).or_bad_request("公开招募时长不在允许档位内")?;
+        .and_then(|entry| entry.i64("RecruitPrice")).or_bad_request("公开招募时长不在允许档位内")?;
     let prices = constants.list("TagPriceList").or_bad_request("内容包缺少公开招募标签价格")?;
     let tag_price = prices.records()
-        .find(|entry| entry.i64_or_zero("Key") == tag_count as i64)
-        .map(|entry| entry.i64_or_zero("Value")).or_bad_request("内容包缺少该标签数的招募价格")?;
+        .find(|entry| entry.i64("Key") == Some(tag_count as i64))
+        .and_then(|entry| entry.i64("Value")).or_bad_request("内容包缺少该标签数的招募价格")?;
     RuleError::reject_if(time_price < 0 || tag_price < 0, "公开招募价格配置无效")?;
     time_price.checked_add(tag_price).or_bad_request("公开招募价格溢出")
 }

@@ -440,9 +440,7 @@ pub(crate) fn record_clear(
     common::increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
     if mode == "NORMAL" {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
-            let band = detail.dict_record("BandRef", band)
-                .and_then(|row| row.nonempty_str("NormalBandId"))
-                .unwrap_or(band);
+            let band = content::normal_band_id(detail, band);
             common::record_band(outer, band, ending, grade, grade);
         }
     }

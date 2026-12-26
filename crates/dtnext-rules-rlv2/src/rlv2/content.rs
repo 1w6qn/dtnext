@@ -26,6 +26,19 @@ impl RogueTables for Package {
     }
 }
 
+pub(super) fn customize_data<'a>(root: &Record<'a>, theme: &str) -> Option<Record<'a>> {
+    let field = match theme {
+        "rogue_1" => "Rl01",
+        "rogue_2" => "Rl02",
+        "rogue_3" => "Rl03",
+        "rogue_4" => "Rl04",
+        "rogue_5" => "Rl05",
+        "rogue_6" => "Rl06",
+        _ => return None,
+    };
+    root.table("CustomizeData")?.table(field)
+}
+
 // 内容包顺序决定随机抽取时的下标。
 pub(super) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
     detail.records("Stages")
@@ -119,23 +132,18 @@ pub(super) struct BandRefRow {
 pub(super) use dtnext_rules_core::str_list as vec_strings;
 
 pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
-    detail.records("BandRef").filter_map(|entry| {
-        let value = entry.table("Value")?;
+    dtnext_data::record::key_values(detail.list("BandRef")).map(|(id, value)| {
         let band = BandRefRow {
             band_level: value.i64_or_zero("BandLevel"),
             normal_band_id: value.str("NormalBandId").unwrap_or_default().to_owned(),
         };
-        Some((value.str("ItemId")?.to_owned(), band))
+        (id.to_owned(), band)
     }).collect()
 }
 
 pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str {
-    detail
-        .records("BandRef")
-        .filter_map(|row| row.table("Value"))
-        .find(|row| row.str("ItemId") == Some(band))
-        .and_then(|row| row.str("NormalBandId"))
-        .filter(|id| !id.is_empty())
+    detail.dict_record("BandRef", band)
+        .and_then(|row| row.nonempty_str("NormalBandId"))
         .unwrap_or(band)
 }
 
@@ -157,7 +165,7 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
         if let Some(root) = pkg.rogue_root() {
             for (theme, detail) in dtnext_data::record::key_values(root.list("Details")) {
                 let bands = dtnext_data::record::key_values(detail.list("Items"))
-                    .filter(|(_, item)| pkg.enum_name(RLV2_ITEM_TYPE_ENUM, item.i64_or_zero("Type")) == Some("BAND"))
+                    .filter(|(_, item)| item_type_name(item) == Some("BAND"))
                     .map(|(id, _)| id.to_owned()).collect();
                 let relics: std::collections::HashMap<_, _> = detail.record_positions("Relics").filter_map(|(ordinal, row)| {
                     Some((row.str("Key")?.to_owned(), Slot { ordinal, buffs: Default::default() }))
@@ -169,7 +177,7 @@ fn native_index(pkg: &Package) -> std::sync::Arc<NativeIndex> {
                     let mut valid = true;
                     for member in group.records("RelicData") {
                         let Some(id) = member.nonempty_str("RelicId") else { valid = false; break; };
-                        let grade = member.i64_or_zero("EquivalentGrade");
+                        let Some(grade) = member.i64("EquivalentGrade") else { valid = false; break; };
                         if grade < 0 || !relics.contains_key(id) || grades.insert(grade, id).is_some() {
                             valid = false;
                             break;
@@ -208,7 +216,7 @@ fn relic_family_row<'a>(pkg: &'a Package, theme: &str, id: &str) -> Option<Recor
 /// The grade-zero identity is stable across drops, purchases, and older saves.
 pub(in crate::rlv2) fn base_relic_id<'a>(pkg: &'a Package, theme: &str, id: &'a str) -> &'a str {
     relic_family_row(pkg, theme, id)
-        .and_then(|row| row.records("RelicData").find(|member| member.i64_or_zero("EquivalentGrade") == 0))
+        .and_then(|row| row.list("RelicData")?.find_by_i64("EquivalentGrade", 0))
         .and_then(|row| row.nonempty_str("RelicId")).unwrap_or(id)
 }
 
@@ -223,9 +231,10 @@ pub(super) fn resolve_relic_family<'a>(pkg: &'a Package, current: &Value, id: &s
     let grade = game.field_i64("equivalentGrade").or_else(|| game.field_i64("modeGrade")).unwrap_or(0);
     relic_family_row(pkg, theme, id)?
         .records("RelicData")
-        .filter(|m| m.i64_or_zero("EquivalentGrade") <= grade)
-        .max_by_key(|m| m.i64_or_zero("EquivalentGrade"))?
-        .nonempty_str("RelicId")
+        .filter_map(|member| Some((member.i64("EquivalentGrade")?, member)))
+        .filter(|(minimum, _)| *minimum <= grade)
+        .max_by_key(|(minimum, _)| *minimum)?
+        .1.nonempty_str("RelicId")
 }
 
 pub(in crate::rlv2) fn has_relic_family(pkg: &Package, current: &Value, id: &str) -> bool {
@@ -300,10 +309,16 @@ pub(super) fn dispatch_relic(pkg: &Package, theme: &str, relic_id:&str, phase:&s
         let row = pkg.rogue_detail(theme)?.list("Relics")?.table(slot.ordinal)?.table("Value")?;
         Some(row.list("Buffs")?.records().filter_map(|buff| {
             let key = buff.str("Key")?.to_owned();
-            let entries = buff.records("Blackboard").filter_map(|pair| Some((
-                pair.str("Key")?.to_owned(), pair.f32("Value").map(f64::from),
-                pair.str("ValueStr").map(str::to_owned),
-            ))).collect();
+            let entries = buff.records("Blackboard").filter_map(|pair| {
+                let text = pair.str("ValueStr");
+                // 纯文本参数不参与数值运算。没有文本时，省略的 Value 是数值 0。
+                let number = if text.is_some() && !pair.has("Value") {
+                    None
+                } else {
+                    pair.f32("Value").map(f64::from)
+                };
+                Some((pair.str("Key")?.to_owned(), number, text.map(str::to_owned)))
+            }).collect();
             Some(RelicBuff { key, entries })
         }).collect())
     }).as_ref()?;
@@ -311,9 +326,10 @@ pub(super) fn dispatch_relic(pkg: &Package, theme: &str, relic_id:&str, phase:&s
     Some(())
 }
 
-const RLV2_ITEM_TYPE_ENUM: &str = "enum__Torappu_RoguelikeGameItemType";
+pub(super) fn item_type_name<'a>(item: &Record<'a>) -> Option<&'a str> {
+    item.enum_name("Type", "enum__Torappu_RoguelikeGameItemType")
+}
 
-pub(super) fn roguelike_item_type(pkg: &Package, detail: &Record<'_>, item_id: &str) -> Option<String> {
-    let kind = detail.dict_record("Items", item_id)?.i64_or_zero("Type");
-    pkg.enum_name(RLV2_ITEM_TYPE_ENUM, kind).map(str::to_owned)
+pub(super) fn roguelike_item_type<'a>(detail: &Record<'a>, item_id: &str) -> Option<&'a str> {
+    item_type_name(&detail.dict_record("Items", item_id)?)
 }

@@ -21,9 +21,9 @@ struct SpecialOperatorIds(HashSet<String>);
 
 pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
     let known = pkg.cached_projection(|| {
-        let ids = pkg.root(SPECIAL_OPERATOR_TABLE)
-            .into_iter().flat_map(|root| root.records("OperatorBasicData"))
-            .filter_map(|entry| entry.nonempty_str("Key").map(str::to_owned))
+        let ids = pkg.key_iter(SPECIAL_OPERATOR_TABLE, "OperatorBasicData")
+            .into_iter().flatten()
+            .map(str::to_owned)
             .collect();
         SpecialOperatorIds(ids)
     });
@@ -62,11 +62,10 @@ fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
         let rows = pkg.root(SPECIAL_OPERATOR_TABLE)
             .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD));
         let training = dtnext_data::record::key_values(rows)
-            .map(|(id, row)| meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
+            .map(|(id, row)| meta_from_record(id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
             .collect();
         let mut weekly = Vec::new();
-        for key in pkg.keys(MISSION_TABLE, "SoCharMissionGroupInfo").unwrap_or_default() {
-            let Some(rec) = pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", &key) else { continue };
+        for (_, rec) in pkg.records(MISSION_TABLE, "SoCharMissionGroupInfo") {
             let tasks = dtnext_data::record::strings(rec.list("MissionIds"))
                 .filter_map(|id| meta_of(pkg, id))
                 .collect();
@@ -229,9 +228,8 @@ pub(crate) fn on_rlv2_settled(
 }
 
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let root = pkg.root(SPECIAL_OPERATOR_TABLE)?;
-    let entry = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?.find_by_str("Key", mission_id)?;
-    Some(meta_from_record(pkg, mission_id, &entry.table("Value")?, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
+    let row = pkg.record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_MISSION_FIELD, mission_id)?;
+    Some(meta_from_record(mission_id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
 }
 
 /// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。

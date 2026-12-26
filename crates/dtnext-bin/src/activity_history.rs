@@ -58,7 +58,7 @@ impl<'a> Activity<'a> {
         Some(Self {
             id: row.str("Id")?,
             name: row.str("Name").unwrap_or_default(),
-            is_replicate: row.native_bool("IsReplicate"),
+            is_replicate: row.bool("IsReplicate"),
             kind: row
                 .i64("Type")
                 .and_then(|kind| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, kind))

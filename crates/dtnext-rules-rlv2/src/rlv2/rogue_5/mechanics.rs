@@ -30,7 +30,7 @@ pub(in crate::rlv2) fn random_item_multipliers(
             }
             let options: Vec<_> = ids.split(',').map(str::trim)
                 .filter_map(|id| {
-                    let value = match roguelike_item_type(pkg, detail, id).as_deref() {
+                    let value = match roguelike_item_type(detail, id) {
                         Some("GOLD") => property["gold"].as_i64()?,
                         Some("SHIELD") => property["shield"].as_i64()?,
                         Some("POPULATION") => property["population"]["max"].as_i64()?
@@ -725,8 +725,7 @@ pub(in crate::rlv2) fn discount_shop(
         let Some(base) = good["origCost"].as_i64().filter(|cost| *cost > 0) else { continue };
         let Some(rarity) = good["itemId"].as_str()
             .and_then(|id| detail.dict_record("Items", id))
-            .and_then(|row| row.i64("Rarity"))
-            .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
+            .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
         else { continue };
         let quote = |buff: &RelicBuff| {
             if buff.text("id").as_deref() != good["priceId"].as_str()
@@ -1036,31 +1035,12 @@ pub(in crate::rlv2) fn entry_ap(detail: &Record<'_>, feature: &str) -> Option<(S
     if !feature.starts_with("rogue_5_feature_ap_") {
         return None;
     }
-    let row = detail.dict_record("Relics", feature)?;
-    let buffs = row.list("Buffs")?;
-    for buff in buffs.records() {
-        if buff.str("Key") != Some("secret_into_reward_once") {
-            continue;
-        }
-        let board = buff.list("Blackboard")?;
-        let id = (0..board.len()).find_map(|n| {
-            let part = board.table(n)?;
-            (part.str("Key") == Some("id"))
-                .then(|| part.str("ValueStr"))
-                .flatten()
-        })?;
-        let count = (0..board.len()).find_map(|n| {
-            let part = board.table(n)?;
-            (part.str("Key") == Some("count"))
-                .then(|| {
-                    part.i64("Value")
-                        .or_else(|| part.f32("Value").map(|v| v as i64))
-                })
-                .flatten()
-        })?;
-        return (count > 0).then(|| (id.to_owned(), count));
-    }
-    None
+    let buff = detail.dict_record("Relics", feature)?.list("Buffs")?
+        .find_by_str("Key", "secret_into_reward_once")?;
+    let board = buff.list("Blackboard")?;
+    let id = board.find_by_str("Key", "id")?.nonempty_str("ValueStr")?;
+    let count = board.find_by_str("Key", "count")?.f32("Value")?;
+    (count > 0.0 && count.fract() == 0.0).then(|| (id.to_owned(), count as i64))
 }
 
 pub(in crate::rlv2) fn on_new_floor(

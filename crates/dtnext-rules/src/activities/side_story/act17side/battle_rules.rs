@@ -545,7 +545,7 @@ pub(crate) mod mission_rules {
             {
                 continue;
             }
-            let meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
+            let meta = meta_from_record(id, &row, Some(ACTIVITY_MISSION_TYPE));
             if (activity_id == DEEPSEA_RETRO && meta.template == "ActivityCoinGain")
                 || (meta.count_end_ts >= 0 && now > meta.count_end_ts)
                 || !conditions_met(state, pkg, &meta)

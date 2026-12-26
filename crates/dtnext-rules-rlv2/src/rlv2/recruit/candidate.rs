@@ -1,6 +1,6 @@
 use dtnext_rules_core::some_or;
 use dtnext_data::enums::PROFESSION_ID;
-use dtnext_rules_core::character::record_profession;
+use dtnext_rules_core::character::{PATCH_CHARS_CONTAINER, record_profession, skill_unlock_requirement};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
@@ -72,9 +72,9 @@ pub(in crate::rlv2) fn project_capped_skills(pkg: &Package, candidate: &mut Valu
     if let Some(templates) = candidate.get_mut("tmpl").and_then(Value::as_object_mut) {
         for (id, profile) in templates {
             let definition = if *id == char_id {
-                base.clone()
+                base
             } else {
-                pkg.record(CHAR_PATCH_TABLE, "PatchChars", id)
+                pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id)
             };
             if let Some(available) = definition.and_then(|row| row.list("Skills")) {
                 cap_skill_profile(pkg, &available, (phase, level), profile);
@@ -101,12 +101,8 @@ fn cap_skill_profile(
             available.records().find(matches)
         });
         if let Some(row) = row {
-            let condition = row.table("InitialUnlockCond").or_else(|| row.table("UnlockCond"));
-            let required = (
-                condition.as_ref().and_then(|row| row.i64("Phase")).unwrap_or(0),
-                condition.as_ref().and_then(|row| row.i64("Level")).unwrap_or(0),
-            );
-            skill.insert("unlock".into(), json!(i64::from(effective_level >= required)));
+            let unlocked = skill_unlock_requirement(&row).is_some_and(|required| effective_level >= required);
+            skill.insert("unlock".into(), json!(i64::from(unlocked)));
         }
         skill.insert("specializeLevel".into(), json!(0));
     }
@@ -576,7 +572,7 @@ pub(in crate::rlv2) mod assist {
             .and_then(|record| record.int_lists("MaxLevel"))
             .unwrap_or_default();
         let band_effects = band_recruit_effect(state, pkg, &current);
-        let ticket_direct = activation::native_ticket_direct_upgrade(pkg, &detail, &theme, &ticket_id);
+        let ticket_direct = activation::native_ticket_direct_upgrade(&detail, &theme, &ticket_id);
         let initial = ticket["from"].as_str() == Some("initial");
         let limit = pkg
             .root(GAME_DATA_TABLE)
@@ -866,7 +862,7 @@ pub(in crate::rlv2) mod assist {
         }
         // Reapply the deterministic ticket capability to the original assistance
         // snapshot, not to the operator on this account, and keep the ASSIST origin.
-        if activation::native_ticket_direct_upgrade(pkg, &detail, &theme, ticket_id) {
+        if activation::native_ticket_direct_upgrade(&detail, &theme, ticket_id) {
             let orig = &cached["orig"];
             if let Some(source) = orig["assistSlotIndex"].as_u64()
                 .and_then(|slot| orig["assistCharList"].get(slot as usize))

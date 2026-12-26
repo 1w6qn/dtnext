@@ -224,8 +224,8 @@ pub mod drops {
         for i in 0..display.len() {
             let row = display.table(i).or_internal("炼金奖励条目无效")?;
             let id = row.nonempty_str("Id").or_internal("炼金奖励缺少物品标识")?;
-            let ty = row.i64("Type").and_then(|v| package.enum_name(dtnext_rules_core::reward::ITEM_TYPE_ENUM, v));
-            let kind = package.enum_name("enum__Torappu_StageDropType", row.i64_or_zero("DropType"));
+            let ty = row.enum_name("Type", dtnext_rules_core::reward::ITEM_TYPE_ENUM);
+            let kind = row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE);
             let (target, item) = match kind {
                 Some("COMPLETE" | "ONCE") if first && rank == COMPLETE_STATE => (
                     &mut first_rewards,

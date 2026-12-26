@@ -186,10 +186,10 @@ pub mod content {
     }
 
     fn investigation(package: &Package, row: Record<'_>) -> RuleResult<Investigation> {
-        let kind = match row.i64_or_zero("InvestType") {
-            0 => InvestigationKind::Major,
-            1 => InvestigationKind::Rare,
-            2 => InvestigationKind::Daily,
+        let kind = match row.enum_name("InvestType", "enum__Torappu_Act29SideData_Act29SideInvestType") {
+            Some("MAJOR") => InvestigationKind::Major,
+            Some("RARE") => InvestigationKind::Rare,
+            Some("NORMAL") => InvestigationKind::Daily,
             _ => return Err(missing("InvestType")),
         };
         let reward = row

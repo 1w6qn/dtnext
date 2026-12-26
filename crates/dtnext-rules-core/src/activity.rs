@@ -30,14 +30,7 @@ pub fn halfidle_stage_belongs(stage: &str) -> bool {
 }
 
 pub fn is_boss_rush(package: &Package, id: &str) -> bool {
-    package
-        .record(
-            crate::tables::ACTIVITY_TABLE,
-            crate::tables::ACTIVITY_BASIC_INFO,
-            id,
-        )
-        .and_then(|basic| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?))
-        == Some("BOSS_RUSH")
+    tables::verified_basic(package, id, "BOSS_RUSH").is_some()
 }
 
 pub fn boss_rush_stage_belongs(package: &Package, stage: &str) -> bool {

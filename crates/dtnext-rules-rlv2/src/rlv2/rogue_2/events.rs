@@ -34,7 +34,7 @@ pub(in crate::rlv2) fn royal_roll(
     let outcome = dice.dict_record("DiceEvents", result["diceEventId"].as_str().unwrap_or_default())
         .filter(|row| row.str("DiceGroupId") == Some(group) && row.str("DiceEndingScene") == Some("诸王不再"))
         .or_bad_request("原包缺少诸王不再的骰点结果")?;
-    match pkg.enum_name("enum__Torappu_DiceResultClass", outcome.i64_or_zero("DiceResultClass")) {
+    match outcome.enum_name("DiceResultClass", "enum__Torappu_DiceResultClass") {
         Some("BAD") => {
             // An unsuccessful roll returns to the search, not the final
             // walk-away. The authored leave choice alone links to that ending.
@@ -150,7 +150,7 @@ pub(in crate::rlv2) fn story_dice_route(
     let rule = dice.dict_record("DiceEvents", &id)
         .filter(|rule| rule.str("DiceGroupId") == Some(group) && rule.str("DiceEndingScene") == Some(title))
         .or_bad_request("原包没有对应的场景骰结果")?;
-    let good = match pkg.enum_name("enum__Torappu_DiceResultClass", rule.i64_or_zero("DiceResultClass")) {
+    let good = match rule.enum_name("DiceResultClass", "enum__Torappu_DiceResultClass") {
         Some("GOOD") => true,
         Some("BAD" | "NORMAL") => false,
         _ => return Err(RuleError::bad_request("原包场景骰结果无法辨识")),

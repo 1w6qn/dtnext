@@ -115,32 +115,6 @@ pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
     stage_id_prefix(stage_id).filter(|prefix| prefix.starts_with("act"))
 }
 
-struct ZoneActivities(HashMap<String, Option<String>>);
-
-impl ZoneActivities {
-    fn load(pkg: &Package) -> Self {
-        let mut zones = HashMap::new();
-        if let Some(list) = pkg
-            .root(ACTIVITY_TABLE)
-            .and_then(|root| root.list(ACTIVITY_ZONE_MAP))
-        {
-            for index in 0..list.len() {
-                let Some(entry) = list.table(index) else {
-                    continue;
-                };
-                let Some(zone) = entry.str("Key") else {
-                    continue;
-                };
-                // 与顺序查找一致，首条映射即使缺少 Value 也不能回退到后续重复键。
-                zones
-                    .entry(zone.to_owned())
-                    .or_insert_with(|| entry.str("Value").map(str::to_owned));
-            }
-        }
-        Self(zones)
-    }
-}
-
 /// 关卡所属原活动：复刻仍使用原关卡 id，优先读该 id 对应的活动，缺失时走区域映射。
 pub fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_data::Record<'a>> {
     if let Some(id) = stage_activity_id(stage_id) {
@@ -150,12 +124,8 @@ pub fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_dat
     }
     let stage = pkg.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)?;
     let zone = stage.str("ZoneId")?;
-    let zones = pkg.cached_projection(|| ZoneActivities::load(pkg));
-    pkg.record(
-        ACTIVITY_TABLE,
-        ACTIVITY_BASIC_INFO,
-        zones.0.get(zone)?.as_deref()?,
-    )
+    let id = pkg.str(ACTIVITY_TABLE, ACTIVITY_ZONE_MAP, zone)?;
+    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
 }
 
 pub fn activity_template_shop<'a>(pkg: &'a Package, activity_id: &str) -> Option<&'a str> {

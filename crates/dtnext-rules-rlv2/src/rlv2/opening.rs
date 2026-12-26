@@ -229,17 +229,15 @@ pub(super) fn find_init_row<'a>(
 
 pub(super) fn init_property(detail: &Record<'_>, init: &Record<'_>, previous: Option<&Value>) -> RuleResult<Value> {
     let hp = init.i64_or_zero("InitialHp");
-    let max_hp = init.i64("InitialMaxHp").unwrap_or(hp);
+    // 古堡的生命上限均为 0，部分预设队伍的人口上限也为 0。
+    let max_hp = init.i64("InitialMaxHp").filter(|&limit| limit != 0).unwrap_or(hp);
     let gold = init.i64_or_zero("InitialGold");
     let initial_limit = |field| {
-        let limit = match init.i64(field) {
-            Some(value) => Some(value),
-            None => {
-                let mut ordinary = detail.records("Init").filter(|row| row.i64("ModeId") == Some(mode_id("NORMAL")));
-                ordinary.next().and_then(|row| row.i64(field))
-                    .filter(|&value| ordinary.all(|row| row.i64(field) == Some(value)))
-            }
-        };
+        let limit = init.i64(field).filter(|&value| value != 0).or_else(|| {
+            let mut ordinary = detail.records("Init").filter(|row| row.i64("ModeId") == Some(mode_id("NORMAL")));
+            let value = ordinary.next()?.i64(field)?;
+            ordinary.all(|row| row.i64(field) == Some(value)).then_some(value)
+        });
         limit.filter(|value| *value > 0).ok_or_else(|| {
             RuleError::bad_request(format!("当前内容包无法确定集成战略开局限制：{field}"))
         })
@@ -263,9 +261,8 @@ pub(super) fn init_property(detail: &Record<'_>, init: &Record<'_>, previous: Op
 }
 
 pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
-    super::common::mode_grades(detail, mode)
-        .find(|(grade, _)| *grade == mode_grade)
-        .and_then(|(_, row)| row.i64("EquivalentGrade"))
+    super::common::difficulty(detail, mode, mode_grade)
+        .and_then(|row| row.i64("EquivalentGrade"))
         .unwrap_or(mode_grade)
 }
 

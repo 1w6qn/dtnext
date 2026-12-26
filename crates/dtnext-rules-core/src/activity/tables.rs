@@ -4,7 +4,7 @@ use dtnext_data::{List, Package, Record};
 
 pub fn verified_basic<'a>(package: &'a Package, id: &str, kind: &str) -> Option<Record<'a>> {
     let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
-    let name = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)?;
+    let name = row.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE)?;
     (name == kind && row.str("Id") == Some(id)).then_some(row)
 }
 

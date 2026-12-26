@@ -872,7 +872,7 @@ fn node_completion_rewards(
                 continue;
             }
             // Named relic pools do not identify concrete items in this package.
-            if !matches!(roguelike_item_type(pkg, detail, &resource).as_deref(),
+            if !matches!(roguelike_item_type(detail, &resource),
                 Some("SPECIAL_ZONE_AP" | "DIVINATION_KIT"))
             {
                 continue;

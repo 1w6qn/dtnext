@@ -2,7 +2,7 @@ use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 
 pub(crate) use dtnext_rules_core::tables::BUILDING_TABLE;
-const CHARS_CONTAINER: &str = "Chars";
+const BUILDING_CHARS_CONTAINER: &str = "Chars";
 pub(crate) const BUFFS_CONTAINER: &str = "Buffs";
 pub const ACTIVITY_ROOM_EXCLUSION: ActivationFlag =
     ActivationFlag(&["building", "activityRoomExclusionAt"]);
@@ -95,18 +95,19 @@ pub fn active_buffs_with_slot_selection(
     if dispersed {
         return out;
     }
-    let operator = some_or!(package.record(BUILDING_TABLE, CHARS_CONTAINER, char_id), return out);
+    let room_flag = some_or!(crate::construction::room_type_flag(room_type), return out);
+    let operator = some_or!(package.record(BUILDING_TABLE, BUILDING_CHARS_CONTAINER, char_id), return out);
     let slots = some_or!(operator.list("BuffChar"), return out);
     let load_buff = |(buff_id, (cond_phase, cond_level)): (&str, (i64, i64))| {
         let buff = package.record(BUILDING_TABLE, BUFFS_CONTAINER, buff_id)?;
-        let buff_room = buff_room_type(&buff);
-        if buff_room.is_some_and(|flags| !room_type_matches(flags, room_type)) {
+        let buff_room = buff.enum_value("RoomType")?;
+        if buff_room & room_flag == 0 {
             return None;
         }
         Some(ActiveBuff {
             buff_id: buff_id.to_owned(),
             description: buff.str("Description").unwrap_or_default().to_owned(),
-            room_type: buff_room,
+            room_type: Some(buff_room),
             cond_level,
             cond_phase,
             targets: dtnext_rules_core::str_list(&buff, "Targets"),
@@ -142,20 +143,6 @@ pub fn active_buffs_with_slot_selection(
         }
     }
     out
-}
-
-fn buff_room_type(record: &dtnext_data::Record<'_>) -> Option<i64> {
-    record
-        .i64("RoomType")
-        .or_else(|| record.str("RoomType").and_then(crate::construction::room_type_flag))
-}
-
-fn room_type_matches(flags: i64, room_type: &str) -> bool {
-    if flags <= 0 {
-        return true;
-    }
-    let flag = some_or!(crate::construction::room_type_flag(room_type), return false);
-    flags == flag || flags & flag != 0
 }
 
 pub fn buff_group_key(buff_id: &str) -> &str {

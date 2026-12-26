@@ -399,22 +399,7 @@ pub(in crate::rlv2) fn level_table(
     detail: &Record<'_>,
     current: &Value,
 ) -> Option<Vec<super::super::battle::LevelRow>> {
-    let levels = investigation_levels(detail, current)?;
-    Some(
-        (0..levels.len())
-            .filter_map(|index| {
-                let row = levels.table(index)?;
-                let data = row.table("Value")?;
-                Some(super::super::battle::LevelRow {
-                    level: row.i64("Key")?,
-                    exp: data.i64_or_zero("Exp"),
-                    population_up: data.i64_or_zero("PopulationUp"),
-                    squad_capacity_up: data.i64_or_zero("SquadCapacityUp"),
-                    max_hp_up: data.i64_or_zero("MaxHpUp"),
-                })
-            })
-            .collect(),
-    )
+    investigation_levels(detail, current).map(super::super::battle::level_rows)
 }
 
 pub(in crate::rlv2) fn boss_tools(

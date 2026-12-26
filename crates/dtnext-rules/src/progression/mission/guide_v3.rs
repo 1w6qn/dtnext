@@ -52,8 +52,8 @@ impl GuideData {
                 .filter_map(|row| {
                     Some(GuideMission {
                         id: row.str("Id")?.to_owned(),
-                        required: row.i64_or_zero("OpenServerMissionType") == 0,
-                        jump_type: row.i64_or_zero("JumpType"),
+                        required: row.i64("OpenServerMissionType")? == 0,
+                        jump_type: row.i64("JumpType")?,
                         place: row.str("JumpPlace").unwrap_or("").to_owned(),
                         description: row.str("Description").unwrap_or("").to_owned(),
                     })
@@ -139,17 +139,11 @@ struct GuideStages {
 impl GuideStages {
     fn load(package: &Package) -> Self {
         let mut out = Self::default();
-        for id in package
-            .keys(STAGE_TABLE, STAGES_CONTAINER)
-            .unwrap_or_default()
-        {
-            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else {
-                continue;
-            };
+        for (id, row) in package.records(STAGE_TABLE, STAGES_CONTAINER) {
             let Some(zone) = row.nonempty_str("ZoneId") else {
                 continue;
             };
-            match super::battle::stage_type(package, row) {
+            match super::battle::stage_type(row) {
                 Some("DAILY") => {
                     let kind = package
                         .record("zone_table", "WeeklyAdditionInfo", zone)
@@ -158,10 +152,10 @@ impl GuideStages {
                         continue;
                     }
                     if kind == Some("EVOLVE") {
-                        out.chips.push(id.clone());
+                        out.chips.push(id.to_owned());
                     }
                     if let Some(level) = row.i64("DailyStageDifficulty").filter(|n| *n > 0) {
-                        out.daily.entry(level).or_default().push(id);
+                        out.daily.entry(level).or_default().push(id.to_owned());
                     }
                 }
                 Some("MAIN") => {
@@ -173,7 +167,7 @@ impl GuideStages {
                         .record(STAGE_TABLE, STAGES_CONTAINER, hard)
                         .is_some_and(|target| {
                             target.str("ZoneId") == Some(zone)
-                                && super::battle::stage_type(package, target) == Some("MAIN")
+                                && super::battle::stage_type(target) == Some("MAIN")
                         })
                     {
                         out.challenges
@@ -226,7 +220,7 @@ fn challenge_done(
     let Some(anchor) = package.record(STAGE_TABLE, STAGES_CONTAINER, place) else {
         return false;
     };
-    if super::battle::stage_type(package, anchor) != Some("MAIN") {
+    if super::battle::stage_type(anchor) != Some("MAIN") {
         return false;
     }
     let Some(zone) = anchor.nonempty_str("ZoneId") else {
@@ -235,7 +229,7 @@ fn challenge_done(
     let agrees = package
         .record("zone_table", "Zones", zone)
         .is_some_and(|row| {
-            package.enum_name("enum__Torappu_ZoneType", row.i64_or_zero("Type")) == Some("MAINLINE")
+            row.enum_name("Type", "enum__Torappu_ZoneType") == Some("MAINLINE")
                 && row.str("ZoneNameTitleCurrent") == Some(episode)
         });
     agrees
@@ -336,7 +330,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                 package
                     .record(STAGE_TABLE, STAGES_CONTAINER, place)
                     .is_some_and(|stage| {
-                        super::battle::stage_type(package, stage) == Some("MAIN")
+                        super::battle::stage_type(stage) == Some("MAIN")
                             && stage.nonempty_str("Code") == Some(code)
                     })
                     && stage_cleared(state, place)

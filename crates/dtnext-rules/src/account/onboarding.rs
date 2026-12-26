@@ -65,8 +65,8 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     let levels = gamedata::player_levels(package);
     let Some(ap) = levels.as_ref().as_ref().and_then(|curve| curve.ap(1)) else { return Ok(()) };
     let Some(data) = gamedata::root(package) else { return Ok(()) };
-    let Some((gold, shards)) = data.native_i64("InitPlayerGold")
-        .zip(data.native_i64("InitPlayerDiamondShard"))
+    let Some((gold, shards)) = data.i64("InitPlayerGold")
+        .zip(data.i64("InitPlayerDiamondShard"))
         .filter(|&(gold, shards)| gold >= 0 && shards >= 0)
     else { return Ok(()) };
     let Some(list) = data.list("InitCharIdList") else { return Ok(()) };
@@ -76,7 +76,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     if distinct.len() != ids.len()
         || !distinct.contains(AMIYA)
         || ids.iter().any(|id| !package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-            .is_some_and(|record| record.native_bool("IsNotObtainable") == Some(false)))
+            .is_some_and(|record| record.bool("IsNotObtainable") == Some(false)))
         || package.record(STAGE_TABLE, STAGES_CONTAINER, "main_00-01").is_none()
         || home::starter_appearance(package).is_none()
     {

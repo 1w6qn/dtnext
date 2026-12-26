@@ -1,14 +1,12 @@
 use dtnext_data::{Package, Record};
 
 use super::window::ActivityPeriod;
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE};
 
 pub const FAMILIES: [&str; 5] = ["act3fun", "act4fun", "act5fun", "act6fun", "act7fun"];
 pub const RAP_ACTIVITY: &str = "act17d7";
 
 fn activity_info<'a>(package: &'a Package, family: &str) -> Option<Record<'a>> {
-    let info = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, family)?;
-    (package.enum_name(ACTIVITY_ENUM, info.i64("Type")?)? == "APRIL_FOOL").then_some(info)
+    super::tables::verified_basic(package, family, "APRIL_FOOL")
 }
 
 pub fn featured(package: &Package, family: &str, now: i64) -> bool {

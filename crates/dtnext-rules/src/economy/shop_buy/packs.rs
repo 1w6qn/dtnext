@@ -75,8 +75,7 @@ pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<Re
 /// 组合包票券（GIFTPACKAGE_TKT）可兑价格档：取 `Usage` 文案里 `￥` 之后的数字。
 pub(in crate::economy) fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64> {
     let record = package.record(ITEM_TABLE, ITEM_CONTAINER, ticket_id)?;
-    let ty = record.i64(ITEM_TYPE_FIELD).unwrap_or(-1);
-    if package.enum_name(ITEM_TYPE_ENUM, ty) != Some(GP_TICKET_TYPE) {
+    if record.enum_name("ItemType", ITEM_TYPE_ENUM) != Some(GP_TICKET_TYPE) {
         return None;
     }
     let usage = record.str("Usage").unwrap_or("");
@@ -456,8 +455,7 @@ pub(crate) mod shop_items {
     ) -> RuleResult<i64> {
         let item_type = package
             .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
-            .and_then(|item| item.i64("ItemType"))
-            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
+            .and_then(|item| item.enum_name("ItemType", ITEM_TYPE_ENUM));
         RuleError::internal_if(
             item_type != Some(reward.item_type.as_str()),
             "商店消耗品类型与内容包不一致",
@@ -564,8 +562,7 @@ pub(crate) mod shop_items {
                     .nonempty_str("Id")
                     .or_internal("商店家具收藏包物品 ID 缺失")?;
                 let item_type = nested
-                    .i64("Type")
-                    .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
+                    .enum_name("Type", ITEM_TYPE_ENUM)
                     .or_internal("商店家具收藏包奖励类型无效")?;
                 let count = nested
                     .i64("Count")

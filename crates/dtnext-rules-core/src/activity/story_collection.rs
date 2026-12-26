@@ -5,7 +5,6 @@ use super::window::ActivityPeriod;
 use crate::prelude::*;
 use crate::reward::RewardBundle;
 use crate::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE};
 use dtnext_data::List;
 
 pub mod legacy {
@@ -75,8 +74,7 @@ pub fn entered(state: &mut PlayerState) -> bool {
 }
 
 pub fn modern_basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let basic = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
-    (package.enum_name(ACTIVITY_ENUM, basic.i64("Type")?)? == TYPE).then_some(basic)
+    super::tables::verified_basic(package, id, TYPE)
 }
 
 pub fn detail_rows(package: &Package) -> impl Iterator<Item = Record<'_>> {

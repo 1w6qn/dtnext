@@ -260,13 +260,10 @@ fn check_entry(
     reward_period: bool,
 ) -> RuleResult {
     RuleError::reject_if(stage_state(state, "main_01-10") < 3, "奇象巡展需要通关主线 1-10")?;
-    let entries = package
-        .and_then(|package| package.root(TABLE))
-        .and_then(|root| root.list("BasicInfo")).or_internal("奇象巡展活动日历未加载")?;
-    let event = entries.find_by_str("Key", ACTIVITY_ID)
-        .and_then(|entry| entry.table("Value")).or_bad_request("奇象巡展未开放")?;
-    let start = event.i64_or_zero("StartTime");
-    let end = event.i64_or_zero("EndTime");
+    let package = package.or_internal("奇象巡展活动日历未加载")?;
+    let event = package.record(TABLE, "BasicInfo", ACTIVITY_ID).or_bad_request("奇象巡展未开放")?;
+    let start = event.i64("StartTime").or_internal("奇象巡展开始时间缺失")?;
+    let end = event.i64("EndTime").or_internal("奇象巡展结束时间缺失")?;
     let deadline = if reward_period {
         event.i64("RewardEndTime").unwrap_or(end).max(end)
     } else {
@@ -280,11 +277,10 @@ fn scene_spawn(package: &Package, map: i64) -> Option<[f32; 3]> {
     let scenes = package
         .record("arkvent_table", "ArkventDataMap", ACTIVITY_ID)?
         .list("SceneDataMap")?;
-    let position = scenes.records()
-        .find(|entry| entry.i64("Key") == Some(map))?
+    let position = scenes.find_by_i64("Key", map)?
         .table("Value")?
         .table("SpawnPos")?;
-    Some(["X", "Y", "Z"].map(|axis| position.f32(axis).unwrap_or_default()))
+    Some([position.f32("X")?, position.f32("Y")?, position.f32("Z")?])
 }
 
 fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) -> RuleResult<Value> {

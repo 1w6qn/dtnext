@@ -7,7 +7,7 @@ pub fn root(package: &Package) -> Option<Record<'_>> {
 }
 
 pub fn feature_flag(package: &Package, field: &str) -> Option<bool> {
-    root(package)?.native_bool(field)
+    root(package)?.bool(field)
 }
 
 pub struct PlayerLevels {

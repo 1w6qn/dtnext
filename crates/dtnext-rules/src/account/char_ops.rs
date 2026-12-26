@@ -4,7 +4,7 @@ pub use dtnext_rules_core::character::{
     SKIN_TABLE,
 };
 use dtnext_rules_core::character::{
-    built_in_skin_allowed, char_key, char_object, char_row, ProfileRow,
+    built_in_skin_allowed, char_key, char_object, char_row, character_rarity, ProfileRow,
     initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
     set_char_value, GAME_DATA_TABLE,
 };
@@ -388,27 +388,19 @@ pub fn boost_potential(
             return Ok(CharOutcome::empty(char_inst_id));
         }
         if !personal_tokens.clone().any(|allowed| allowed == item_id) {
-            // 原生 bool 未编码即为 false；未声明此能力的未知记录也不开放通用信物。
             if record.bool("CanUseGeneralPotentialItem") != Some(true) {
                 return Ok(CharOutcome::empty(char_inst_id));
             }
             let (Some(rarity), Some(profession)) = (
-                record.i64("Rarity"),
+                character_rarity(&record),
                 dtnext_rules_core::character::record_profession(package, &record),
             ) else {
                 return Ok(CharOutcome::empty(char_inst_id));
             };
             let common = package
-                .root(ITEM_TABLE)
-                .is_some_and(|root| {
-                    root.records("PotentialItems")
-                        .filter(|row| row.i64("Key") == Some(rarity))
-                        .flat_map(|row| row.records("Value"))
-                        .any(|entry| {
-                            entry.str("Key") == Some(profession) && entry.str("Value") == Some(item_id)
-                        })
-                });
-            if !common {
+                .list(ITEM_TABLE, "PotentialItems", &rarity.to_string())
+                .and_then(|items| items.find_by_str("Key", profession)?.str("Value"));
+            if common != Some(item_id) {
                 return Ok(CharOutcome::empty(char_inst_id));
             }
             let Some(required) = package

@@ -98,14 +98,12 @@ struct Pool {
 
 fn pool(package: &Package, now: i64) -> Option<Pool> {
     package
-        .keys(TABLE, POOLS)?
-        .into_iter()
-        .filter_map(|id| {
-            let record = package.record(TABLE, POOLS, &id)?;
+        .records(TABLE, POOLS)
+        .filter_map(|(id, record)| {
             let start = record.i64("ItemPoolStartTime")?;
             let end = record.i64("ItemPoolEndTime")?;
             (start <= now && now <= end).then(|| Pool {
-                id,
+                id: id.to_owned(),
                 extra: record.str("ExtraPoolId").unwrap_or_default().to_owned(),
                 requirement: record.i64_or_zero("ExtraPoolRequirement"),
                 start,
@@ -326,10 +324,9 @@ pub(crate) fn next_boundary(state: &mut PlayerState, package: &Package, now: i64
         return None;
     }
     let mut next = package
-        .keys(TABLE, POOLS)?
-        .into_iter()
-        .filter_map(|id| {
-            let record = package.record(TABLE, POOLS, &id)?;
+        .record_entries(TABLE, POOLS)?
+        .filter_map(|(_, record)| {
+            let record = record?;
             [
                 record.i64("ItemPoolStartTime")?,
                 record.i64("ItemPoolEndTime")?.saturating_add(1),

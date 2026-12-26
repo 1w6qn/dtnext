@@ -1,6 +1,6 @@
 //! Unlock only collection eligibility proved by a completed exploration and
 //! an unambiguous original-package rule. This never grants a collectible.
-use crate::rlv2::{common, ending_details, roguelike_item_type};
+use crate::rlv2::{common, content, ending_details};
 use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -102,12 +102,9 @@ mod observations {
 
     pub(in crate::rlv2) fn enabled(detail: &Record<'_>, game: &Value) -> bool {
         if game["theme"].as_str() != Some(THEME) { return false; }
-        let mode = crate::rlv2::mode_id(game["mode"].str_or_empty());
-        let grade = game["modeGrade"].i64_or_zero();
-        detail.records("Difficulties").any(|row| {
-            row.i64("ModeDifficulty") == Some(mode)
-                && row.i64_or_zero("Grade") == grade && row.bool("CanUnlockItem") == Some(true)
-        })
+        let Some(grade) = game["modeGrade"].as_i64() else { return false };
+        common::difficulty(detail, game["mode"].str_or_empty(), grade)
+            .is_some_and(|row| row.bool("CanUnlockItem") == Some(true))
     }
 
     pub(in crate::rlv2) fn note_roster(
@@ -308,8 +305,7 @@ mod observations {
             for (prefix, elite) in [("在不损失目标生命的情况下胜利战斗【", false), ("在不损失目标生命的情况下胜利紧急作战【", true)] {
                 let Some(name) = between(condition, prefix, "】") else { continue; };
                 let mut candidates = detail.records("Stages").filter_map(|row| row.table("Value")).filter(|stage| {
-                    stage.str("Name") == Some(name)
-                        && (stage.bool("IsElite") == Some(true) || stage.i64("IsElite") == Some(1)) == elite
+                    stage.str("Name") == Some(name) && stage.i64("IsElite") == Some(i64::from(elite))
                 });
                 let id = candidates.next()?.nonempty_str("Id")?;
                 if candidates.next().is_none() { return one(self.flawless_stages.contains(id)); }
@@ -355,15 +351,15 @@ fn authored_clear(outer: &Value, detail: &Record<'_>, band: Option<&str>) -> boo
 }
 
 fn threshold(
-    pkg: &Package, detail: &Record<'_>, outer: &Value, facts: &Totals, fresh_clear: bool, text: &str,
+    detail: &Record<'_>, outer: &Value, facts: &Totals, fresh_clear: bool, text: &str,
 ) -> Option<(i64, i64)> {
     let one = |yes| Some((i64::from(yes), 1));
     if let Some(goal) = between(text, "在“前瞻性投资系统”中的投资储备余额最高达到过", "").and_then(count) {
         // The original BankRewards names the items and threshold; this uses
         // a previously accepted bank balance, not deposits counted as income.
         let authored = detail.records("BankRewards").any(|row| {
-            row.i64("UnlockGoldCnt") == Some(goal) && row.i64("RewardType")
-                .and_then(|kind| pkg.enum_name("enum__Torappu_RoguelikeTopicBankRewardType", kind)) == Some("UNLOCK_ITEM")
+            row.i64("UnlockGoldCnt") == Some(goal)
+                && row.enum_name("RewardType", "enum__Torappu_RoguelikeTopicBankRewardType") == Some("UNLOCK_ITEM")
         });
         if authored {
             let old_record = outer["bank"]["record"].i64_or_zero();
@@ -374,8 +370,8 @@ fn threshold(
         return one(fresh_clear || authored_clear(outer, detail, None));
     }
     if let Some(name) = between(text, "选择【", "】完成游戏结局") {
-        let mut bands = key_values(detail.list("Items")).filter(|(id, row)| {
-            row.str("Name") == Some(name) && roguelike_item_type(pkg, detail, id).as_deref() == Some("BAND")
+        let mut bands = key_values(detail.list("Items")).filter(|(_, row)| {
+            row.str("Name") == Some(name) && content::item_type_name(row) == Some("BAND")
         });
         let (id, _) = bands.next()?;
         return if bands.next().is_none() { one(authored_clear(outer, detail, Some(id))) } else { None };
@@ -456,7 +452,7 @@ pub(super) fn record(
             || !common::enrollment_open(detail, entry.str("EnrollId"), now)
         { continue; }
         let Some(rule) = items.get(id).and_then(|row| row.nonempty_str("UnlockCondDesc")) else { continue; };
-        let Some((value, target)) = threshold(pkg, detail, outer, &facts, fresh_clear, rule)
+        let Some((value, target)) = threshold(detail, outer, &facts, fresh_clear, rule)
             .or_else(|| facts.observations.threshold(detail, fresh_clear, rule))
         else { continue; };
         let slot = &mut outer["collect"]["relic"][id];

@@ -56,21 +56,21 @@ pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactForm
         package,
         MANUFACT_FORMULAS_FIELD,
         "skip malformed manufacture formula",
-        |id, ty, count| ManufactCost {
+        |id, ty, count| Some(ManufactCost {
             id,
-            ty: package.enum_name(crate::item::ITEM_TYPE_ENUM, ty).unwrap_or("MATERIAL").to_owned(),
+            ty: package.enum_name(crate::item::ITEM_TYPE_ENUM, ty)?.to_owned(),
             count,
-        },
-        |fields, row| ManufactFormula {
+        }),
+        |fields, row| Some(ManufactFormula {
             formula_id: fields.formula_id,
             item_id: fields.item_id,
             count: fields.count,
-            cost_point: row.i64_or_zero("CostPoint"),
-            output_weight: row.i64_or_zero("Weight"),
+            cost_point: row.i64("CostPoint")?,
+            output_weight: row.i64("Weight")?,
             costs: fields.costs,
             require_rooms: fields.require_rooms,
             require_stages: fields.require_stages,
-        },
+        }),
     )
 }
 

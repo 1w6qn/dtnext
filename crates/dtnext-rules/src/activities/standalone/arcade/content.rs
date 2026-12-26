@@ -225,14 +225,14 @@ fn read_stage(row: Record<'_>) -> Option<Stage> {
 }
 
 fn read_badge(id: &str, row: Record<'_>) -> Option<Badge> {
-    let badge_type = row.i64_or_zero("BadgeType"); // COMMON 是 FlatBuffers 默认值。
+    let badge_type = row.enum_name("BadgeType", "enum__Torappu_ActArcadeData_BadgeType")?;
     let mut tiers: Vec<_> = dictionary(row, "Tiers")
         .map(|(tier_id, row)| {
             // 这两期的活动表将珐琅解锁条件保存在 UnlockDesc 中，RuneData 存放解锁后的增益。
             let condition = row.str("UnlockDesc")?;
             let goal = match badge_type {
-                0 => BadgeGoal::Token(condition_number(condition)?),
-                1 => {
+                "COMMON" => BadgeGoal::Token(condition_number(condition)?),
+                "ZONE" => {
                     let rank = condition.split_once("达到")?.1.split_once("得分评级")?.0;
                     let rank = Rank::from_name(rank)?;
                     if condition.contains("第一关") {
@@ -243,7 +243,7 @@ fn read_badge(id: &str, row: Record<'_>) -> Option<Badge> {
                         return None;
                     }
                 }
-                2 => BadgeGoal::TotalScore(condition_number(condition)?),
+                "ULTIMATE" => BadgeGoal::TotalScore(condition_number(condition)?),
                 _ => return None,
             };
             Some((

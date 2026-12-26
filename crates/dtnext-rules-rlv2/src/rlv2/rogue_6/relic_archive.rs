@@ -96,11 +96,10 @@ impl<'a> Archive<'a> {
 
     fn variants(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
         key_values(self.detail.list("DifficultyUpgradeRelicGroups")).flat_map(|(_, group)| {
-            let members = group.records("RelicData");
-            let base = group.records("RelicData")
-                .find(|row| row.i64_or_zero("EquivalentGrade") == 0)
+            let members = group.list("RelicData");
+            let base = members.and_then(|list| list.find_by_i64("EquivalentGrade", 0))
                 .and_then(|row| row.str("RelicId"));
-            members.filter_map(move |row| {
+            dtnext_data::record::rows(members).filter_map(move |row| {
                 let id = row.str("RelicId")?;
                 base.filter(|base| *base != id).map(|base| (id, base))
             })
@@ -110,11 +109,9 @@ impl<'a> Archive<'a> {
     fn can_record(&self, game: &Value) -> bool {
         game["theme"].as_str() == Some(THEME)
             && game["mode"].as_str() == Some("NORMAL")
-            && self.detail.records("Difficulties").any(|row| {
-                row.i64("ModeDifficulty") == Some(super::super::mode_id("NORMAL"))
-                    && Some(row.i64_or_zero("Grade")) == game["modeGrade"].as_i64()
-                    && row.bool("CanUnlockItem") == Some(true)
-            })
+            && game["modeGrade"].as_i64()
+                .and_then(|grade| common::difficulty(&self.detail, "NORMAL", grade))
+                .is_some_and(|row| row.bool("CanUnlockItem") == Some(true))
     }
 
     pub(super) fn sync_outer(

@@ -491,7 +491,7 @@ pub(in crate::rlv2) fn enter_portal(
         let Some(count) = buff.num("count").filter(|count| {
             count.is_finite() && count.fract() == 0.0 && *count > 0.0 && *count <= f64::from(i32::MAX)
         }) else { continue };
-        if super::super::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("CHAOS_PURIFY") {
+        if super::super::content::roguelike_item_type(detail, id) == Some("CHAOS_PURIFY") {
             pushes.extend(RunRewards::new(pkg, THEME, detail, now).give(state, player, current, id, count as i64)?);
         }
     }

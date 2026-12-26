@@ -440,8 +440,7 @@ pub(in crate::rlv2) fn grant_effect(
     if id.starts_with("pool_") || id == "drop_extra_pool" {
         return Err(reward_pools::missing(id));
     } else {
-        let repeat_ticket = roguelike_item_type(pkg, detail, id)
-            .is_some_and(|kind| matches!(kind.as_str(), "RECRUIT_TICKET" | "UPGRADE_TICKET"));
+        let repeat_ticket = matches!(roguelike_item_type(detail, id), Some("RECRUIT_TICKET" | "UPGRADE_TICKET"));
         if repeat_ticket {
             for _ in 0..count.min(20) {
                 gain_recruit_ticket(state, pkg, player, current, id, now)?;
@@ -477,7 +476,7 @@ pub(in crate::rlv2) fn shop_price(
     id: &str,
     price: i64,
 ) -> i64 {
-    let kind = some_or!(roguelike_item_type(pkg, detail, id), return price);
+    let kind = some_or!(roguelike_item_type(detail, id), return price);
     let rarity = match rarity(detail, id) {
         4 => "SUPER_RARE",
         3 => "RARE",
@@ -486,7 +485,7 @@ pub(in crate::rlv2) fn shop_price(
     let ratio = buffs(pkg, current, "shop_discount_item")
         .into_iter()
         .filter(|buff| {
-            buff.text("type").as_deref() == Some(kind.as_str())
+            buff.label_value("type") == Some(kind)
                 && buff.text("rarity").as_deref() == Some(rarity)
         })
         .filter_map(|buff| buff.num("ratio"))

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, RwLock, Weak};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+    skill_unlock_requirement, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::data::AutoChessData;
@@ -141,12 +141,7 @@ pub(crate) fn skill_at_level(
     else {
         return false;
     };
-    let condition = skill
-        .table("InitialUnlockCond")
-        .or_else(|| skill.table("UnlockCond"));
-    let required_phase = condition.and_then(|row| row.i64("Phase")).unwrap_or(0);
-    let required_level = condition.and_then(|row| row.i64("Level")).unwrap_or(1);
-    growth >= (required_phase, required_level)
+    skill_unlock_requirement(&skill).is_some_and(|required| growth >= required)
 }
 
 pub(crate) fn equip_matches(package: &Package, char_id: &str, template: &str, equip_id: &str) -> bool {

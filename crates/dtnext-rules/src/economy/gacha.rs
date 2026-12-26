@@ -8,6 +8,40 @@ pub use dtnext_rules_gacha::{
 };
 pub(crate) use dtnext_rules_gacha::{historical_regular_union, reset_return_pity, selected_up};
 
+pub(crate) struct TicketSource {
+    container: &'static str,
+    ten: Option<bool>,
+}
+
+impl TicketSource {
+    pub(crate) fn for_kind(kind: &str) -> Option<Self> {
+        let (container, ten) = match kind {
+            "LIMITED_TKT_GACHA_10" => ("LimitTenGachaItem", None),
+            "LINKAGE_TKT_GACHA" => ("LinkageGachaItem", Some(false)),
+            "LINKAGE_TKT_GACHA_10" => ("LinkageGachaItem", Some(true)),
+            "EXCLUSIVE_TKT_GACHA" => ("NormalGachaItem", Some(false)),
+            "EXCLUSIVE_TKT_GACHA_10" => ("NormalGachaItem", Some(true)),
+            _ => return None,
+        };
+        Some(Self { container, ten })
+    }
+
+    pub(crate) fn expiry(&self, package: &Package, id: &str) -> Option<i64> {
+        let row = package.record(GACHA_TABLE, self.container, id)?;
+        if row.str("ItemId") != Some(id) {
+            return None;
+        }
+        if let Some(ten) = self.ten {
+            if row.bool("IsTen")? != ten {
+                return None;
+            }
+            let pool = row.nonempty_str("GachaPoolId")?;
+            package.record(GACHA_TABLE, "GachaPoolClient", pool)?;
+        }
+        row.i64("EndTime").filter(|expiry| *expiry > 0)
+    }
+}
+
 pub fn draw(
     state: &mut PlayerState,
     package: &Package,

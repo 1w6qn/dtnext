@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::ITEM_TABLE;
 
 /// 收藏包份数已乘包数。缺少配置返回 `None`，由发奖入口决定是否拒绝整包。
@@ -13,30 +12,14 @@ pub(super) fn uni_collection_contents(
         .list("UniqueItem")?;
     let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
     for bundle in content.records() {
-        let content_id = some_or!(bundle.str("Id"), continue);
-        let count = bundle
-            .i64("Count")
-            .unwrap_or(1)
-            .max(0)
-            .saturating_mul(pack_count)
-            .min(9999);
-        if content_id.is_empty() || count <= 0 {
-            continue;
-        }
-        let content_type = bundle
-            .i64("Type")
-            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-            .map(str::to_string)
-            .or_else(|| bundle.str("Type").map(str::to_string));
-        let Some(content_type) = content_type else {
-            tracing::warn!(
-                item = item_id,
-                content = content_id,
-                "reward granting: UNI_COLLECTION content type unknown; entry skipped"
-            );
+        let Ok(mut reward) = RewardBundle::try_from_record(package, bundle, |id| !id.is_empty()) else {
+            tracing::warn!(item = item_id, "reward granting: invalid UNI_COLLECTION entry skipped");
             continue;
         };
-        out.push(RewardBundle::new(content_id, count, content_type));
+        reward.count = reward.count.saturating_mul(pack_count).min(9999);
+        if reward.count > 0 {
+            out.push(reward);
+        }
     }
     Some(out)
 }

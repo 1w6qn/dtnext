@@ -127,7 +127,7 @@ pub(in crate::rlv2) mod claim {
         #[default]
         Grant,
         Decline,
-        Roll,
+        Roll { cost: i64 },
     }
 
     #[derive(Default)]
@@ -183,13 +183,13 @@ pub(in crate::rlv2) mod claim {
         }
         fn preflight(&self, p: &mut ClaimPhase<'_, '_>, item: &mut Value) -> RuleResult<ClaimPlan> {
             let tracked_before = commission::resource(p.player, p.current);
-            let action = if item["id"].as_str() != Some("rogue_2_treasure") { ClaimAction::Grant }
+            let action = if item["id"].as_str() != Some(combat::TREASURE) { ClaimAction::Grant }
                 else {
                     let (action, quote) = match combat::treasure_action(p.detail, p.sub)? {
                         combat::TreasureAction::Key =>
                             (ClaimAction::Grant, Some(locked_chest_quote(p.detail, p.theme)?)),
                         combat::TreasureAction::Dice { cost, .. } =>
-                            (ClaimAction::Roll, Some(ResourceQuote::single(SpendKind::Reroll, cost)?)),
+                            (ClaimAction::Roll { cost }, Some(ResourceQuote::single(SpendKind::Reroll, cost)?)),
                         combat::TreasureAction::Break => (ClaimAction::Decline, None),
                     };
                     if let Some(quote) = quote {
@@ -197,17 +197,14 @@ pub(in crate::rlv2) mod claim {
                         RuleError::reject_if(!quote.can_pay_parts(p.player, p.current), "开启漂流秘匣所需资源不足")?;
                         // The item grant charges the authored key once. The alternate
                         // route consumes its dice now and grants only through its continuation.
-                        if action == ClaimAction::Roll { quote.pay_parts(p.player, p.current)?; }
+                        if matches!(action, ClaimAction::Roll { .. }) { quote.pay_parts(p.player, p.current)?; }
                     }
                     action
                 };
             Ok(ClaimPlan { action, tracked_before })
         }
         fn granted(&self, p: &mut ClaimPhase<'_, '_>, item: &Value, plan: ClaimPlan) -> RuleResult {
-            if plan.action == ClaimAction::Roll {
-                let combat::TreasureAction::Dice { cost, .. } = combat::treasure_action(p.detail, p.sub)? else {
-                    return Err(RuleError::bad_request("漂流秘匣未选择掷骰"));
-                };
+            if let ClaimAction::Roll { cost } = plan.action {
                 crate::rlv2::monthly::note_item_use(p.state, p.pkg, &p.current["game"], "DICE_POINT", cost)?;
                 modes::progress(p.pkg, p.current, p.player, "ITEM_COST", "DICE_POINT", cost);
                 combat::on_spend_dice(p.pkg, p.current, cost);

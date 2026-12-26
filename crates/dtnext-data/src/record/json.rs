@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use super::{List, Record, JSON_MAX_DEPTH, JSON_MAX_VALUES};
+use super::{List, Record, ValueRef, JSON_MAX_DEPTH, JSON_MAX_VALUES};
 use crate::schema::{FieldType, Kind, SchemaField};
 
 /// 业务层只负责需要领域知识的记录和枚举替换。
@@ -78,18 +78,23 @@ impl Reader<'_> {
         }
         let name = field.name.as_str();
         let child_depth = depth + usize::from(strict);
+        if field.kind.is_inline()
+            && matches!(row.source, ValueRef::Json(obj) if obj.get(name).is_none())
+        {
+            return Some(Value::Null);
+        }
         Some(match field.kind {
             FieldType::Scalar(Kind::Str) => Value::from(row.str(name)),
-            FieldType::Scalar(Kind::Bool) => Value::from(row.bool(name).unwrap_or_default()),
+            FieldType::Scalar(Kind::Bool) => Value::from(row.bool(name)?),
             FieldType::Scalar(Kind::Int(_)) => {
-                let value = row.i64_or_zero(name);
+                let value = row.integer(field)?;
                 match self.format {
                     JsonFormat::Projection(projection) => projection.integer(row, name, value),
                     _ => Value::from(value),
                 }
             }
-            FieldType::Scalar(Kind::F32) => Value::from(row.f32(name).unwrap_or_default()),
-            FieldType::Scalar(Kind::F64) => Value::from(row.f64(name).unwrap_or_default()),
+            FieldType::Scalar(Kind::F32) => Value::from(row.f32(name)?),
+            FieldType::Scalar(Kind::F64) => Value::from(row.f64(name)?),
             FieldType::Scalar(Kind::Table) => match row.table(name) {
                 Some(child) => self.record(child, child_depth)?,
                 None if strict && row.has(name) => return None,
@@ -155,15 +160,10 @@ impl Reader<'_> {
                 }
                 JsonFormat::Default | JsonFormat::Strict => {
                     let row = list.table(i)?;
-                    let key = match row.str("Key") {
-                        Some(key) => key.to_owned(),
-                        None if matches!(self.format, JsonFormat::Default)
-                            || row.class().field("Key")?.kind.is_integer() =>
-                        {
-                            row.i64_or_zero("Key").to_string()
-                        }
-                        None => return None,
-                    };
+                    let key = row
+                        .str("Key")
+                        .map(str::to_owned)
+                        .or_else(|| row.i64("Key").map(|key| key.to_string()))?;
                     (row, key, row.class().field("Value")?)
                 }
             };

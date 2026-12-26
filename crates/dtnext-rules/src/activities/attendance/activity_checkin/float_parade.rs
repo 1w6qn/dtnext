@@ -10,10 +10,8 @@ use crate::random::next_f64;
 const KIND: &str = "FLOAT_PARADE";
 
 fn schedule<'a>(content: Record<'a>, id: &str, day: i64) -> RuleResult<Record<'a>> {
-    usize::try_from(day)
-        .ok()
-        .and_then(|index| content.list("DailyDataDic")?.table(index))
-        .filter(|row| row.i64_or_zero("DayIndex") == day)
+    content.list("DailyDataDic")
+        .and_then(|rows| rows.find_by_i64("DayIndex", day))
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少第 {} 日的日程", day + 1)))
 }
 
@@ -163,8 +161,7 @@ pub(super) fn raffle(
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少活动配置")))?;
     let daily = schedule(content, id, day)?;
     let tactics = content.list("TacticList").or_internal("洽谈会缺少谈判策略配置")?;
-    let tactic = tactics.records()
-        .find(|row| row.i64("Id") == Some(strategy)).or_bad_request("未知谈判策略")?;
+    let tactic = tactics.find_by_i64("Id", strategy).or_bad_request("未知谈判策略")?;
     let mut activity = advance_day(state, id, day)?;
     let day_key = day.to_string();
     let receipt_path = day_path(id, &day_key);

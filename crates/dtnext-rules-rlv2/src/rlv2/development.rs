@@ -1,5 +1,5 @@
 pub(in crate::rlv2) mod effects;
-use crate::rlv2::content::RogueTables;
+use crate::rlv2::content::{RogueTables, customize_data};
 use super::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
 use effects::Effect;
 use dtnext_rules_core::prelude::*;
@@ -19,17 +19,7 @@ fn growth_cost(id: &str, node: &Record<'_>) -> Option<i64> {
 }
 
 pub(super) fn theme_data<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
-    let key = match theme {
-        "rogue_1" => "Rl01",
-        "rogue_2" => "Rl02",
-        "rogue_3" => "Rl03",
-        super::rogue_4_mechanics::THEME => "Rl04",
-        "rogue_5" => "Rl05",
-        THEME => "Rl06",
-        _ => return None,
-    };
-    let data = pkg.rogue_root()?
-        .table("CustomizeData")?.table(key)?;
+    let data = customize_data(&pkg.rogue_root()?, theme)?;
     match theme {
         "rogue_1" | "rogue_2" | "rogue_3" => Some(data),
         _ => data.table("CommonDevelopment"),

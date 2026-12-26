@@ -479,8 +479,7 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     let list = root.list("BasicInfo")?;
     Some(package.cached_projection(|| {
         let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
-        for entry in list.records() {
-            let value = some_or!(entry.table("Value"), continue);
+        for (activity_id, value) in dtnext_data::record::key_values(Some(list)) {
             let shop_id = some_or!(value.nonempty_str("TemplateShopId"), continue);
             let start = value.i64_or_zero("StartTime");
             if start <= 0 {
@@ -496,14 +495,9 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
                 .push(ShopWindow {
                     start,
                     end,
-                    activity_id: value
-                        .str("Id")
-                        .or_else(|| entry.str("Key"))
-                        .unwrap_or("")
-                        .to_string(),
+                    activity_id: activity_id.to_owned(),
                     activity_type: value
-                        .i64("Type")
-                        .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
+                        .enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE)
                         .unwrap_or("")
                         .to_string(),
                 });
@@ -730,9 +724,7 @@ fn local_act9d0_good_supported(
                             && package
                                 .root(BUILDING_TABLE)
                                 .and_then(|root| root.table("CustomData"))
-                                .and_then(|custom| custom.list("Furnitures"))
-                                .and_then(|rows| rows.find_by_str("Key", id))
-                                .and_then(|row| row.table("Value"))
+                                .and_then(|custom| custom.dict_record("Furnitures", id))
                                 .is_some_and(|furn| furn.str("Id") == Some(id));
                     }
                     let Some(replication) = replication_entries(package, edition) else {
@@ -745,19 +737,15 @@ fn local_act9d0_good_supported(
                     let Some(replacement) = row.table("ReplicateTokenItem") else {
                         return false;
                     };
-                    let item_type = |record: Record<'_>| {
-                        record.i64("Type").and_then(|ty| {
-                            package.enum_name(dtnext_rules_core::item::ITEM_TYPE_ENUM, ty)
-                        })
-                    };
+                    use dtnext_rules_core::item::ITEM_TYPE_ENUM;
                     rows.next().is_none()
                         && reward["count"].as_i64() == Some(1)
                         && item.i64("Count").is_some_and(|limit| {
                             limit > 0 && Some(limit) == good["availCount"].as_i64()
                         })
-                        && item_type(item) == Some("FURN")
+                        && item.enum_name("Type", ITEM_TYPE_ENUM) == Some("FURN")
                         && replacement.str("Id") == Some("REP_COIN")
-                        && item_type(replacement) == Some("REP_COIN")
+                        && replacement.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN")
                         && replacement.i64("Count").is_some_and(|value| value > 0)
                 }
                 _ => false,
@@ -850,11 +838,8 @@ pub(crate) fn grant_template_rewards(
             let valid = package
                 .and_then(|pkg| pkg.root(DISPLAY_META_TABLE))
                 .and_then(|root| root.table("NameCardV2Data"))
-                .is_some_and(|data| {
-                    data.records("SkinData").any(|row| {
-                        row.str("Key") == Some(reward.id.as_str()) && row.table("Value").is_some()
-                    })
-                });
+                .and_then(|data| data.dict_record("SkinData", &reward.id))
+                .is_some();
             RuleError::internal_if(reward.count != 1 || !valid, "模板商店名片皮肤定义无效")?;
             // 原生拥有判定使用 unlock；progress 是可空的解锁任务进度，保留已有记录。
             let path = ["nameCardStyle", "skin", "state", &reward.id, "progress"];

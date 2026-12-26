@@ -82,11 +82,10 @@ pub fn item_meta(pkg: &Package, item_id: &str) -> RuleResult<(String, String)> {
     let rec = pkg
         .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
-    let ty = rec.i64_or_zero("ItemType");
     let name = rec.str("Name").unwrap_or(item_id).to_string();
-    let ty = pkg
-        .enum_name(ITEM_TYPE_ENUM, ty)
-        .unwrap_or("NONE")
+    let ty = rec
+        .enum_name("ItemType", ITEM_TYPE_ENUM)
+        .ok_or_else(|| RuleError::internal(format!("物品类型缺失或无效 {item_id}")))?
         .to_string();
     Ok((ty, name))
 }
@@ -228,8 +227,7 @@ pub fn debit_gold(state: &mut PlayerState, package: &Package, now: i64, amount: 
 
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
     let rec = pkg.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
-    let ty = rec.i64_or_zero("ItemType");
-    pkg.enum_name(ITEM_TYPE_ENUM, ty).map(|s| s.to_string())
+    rec.enum_name("ItemType", ITEM_TYPE_ENUM).map(str::to_owned)
 }
 
 pub const GOLD_ID: &str = "4001";
@@ -311,8 +309,7 @@ pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<G
     let mut out = Vec::with_capacity(list.len());
     for i in 0..list.len() {
         let bundle = list.table(i).ok_or_else(invalid)?;
-        let ty_num = bundle.i64("Type").ok_or_else(invalid)?;
-        let ty = pkg.enum_name(ITEM_TYPE_ENUM, ty_num).ok_or_else(invalid)?;
+        let ty = bundle.enum_name("Type", ITEM_TYPE_ENUM).ok_or_else(invalid)?;
         if status_field(ty).is_none()
             && !is_inventory_type(ty)
             && !is_consumable_type(ty)

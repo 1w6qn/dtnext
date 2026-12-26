@@ -5,7 +5,7 @@ pub mod social_ops {
     use dtnext_data::record::strings;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::{
-        assist_rarity_limit, char_row, character_rarity, template_unlocked, ProfileRow,
+        assist_rarity_limit, char_row, character_rarity, skill_unlock_requirement, template_unlocked, ProfileRow,
         CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
     };
     use dtnext_rules_core::squad::{slot_string, SlotOptions};
@@ -201,13 +201,8 @@ pub mod social_ops {
                 .and_then(|definition| definition.list("Skills"))
                 .and_then(|skills| skills.table(skill_index as usize))
                 .or_bad_request("助战技能不在干员内容定义中")?;
-            let condition = skill_definition
-                .table("InitialUnlockCond")
-                .or_else(|| skill_definition.table("UnlockCond"));
-            let required = (
-                condition.and_then(|condition| condition.i64("Phase")).unwrap_or(0),
-                condition.and_then(|condition| condition.i64("Level")).unwrap_or(1),
-            );
+            let required = skill_unlock_requirement(&skill_definition)
+                .or_internal("助战技能缺少解锁条件")?;
             let current = (
                 operator.get_i64("evolvePhase").unwrap_or(0),
                 operator.get_i64("level").unwrap_or(1),

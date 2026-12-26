@@ -616,8 +616,12 @@ pub(in crate::rlv2) fn apply_battle_exp(
 }
 
 pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
-    let consts = some_or!(detail.table("DetailConst"), return Vec::new());
-    let mut out: Vec<_> = consts.records("PlayerLevelTable").filter_map(|entry| {
+    detail.table("DetailConst").and_then(|data| data.list("PlayerLevelTable"))
+        .map(level_rows).unwrap_or_default()
+}
+
+pub(super) fn level_rows(levels: dtnext_data::List<'_>) -> Vec<LevelRow> {
+    let mut out: Vec<_> = levels.records().filter_map(|entry| {
         let value = entry.table("Value")?;
         Some(LevelRow {
             level: entry.i64("Key")?,

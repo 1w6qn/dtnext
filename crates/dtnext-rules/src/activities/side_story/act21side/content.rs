@@ -249,8 +249,8 @@ fn validate_references(content: &Content<'_>) -> RuleResult {
 }
 
 fn read_card<'a>(id: &'a str, row: Record<'a>) -> Option<Card<'a>> {
-    let (gain, params) = match row.i64_or_zero("GainType") {
-        0 => {
+    let (gain, params) = match row.enum_name("GainType", "enum__Torappu_SiracusaData_CardGainType")? {
+        "NONE" => {
             // 内容包只有解锁说明。关卡取 PRTS「叙拉古人」，人物事项按 2023 复刻实测流程。
             let (gain, param) = match id {
                 "char_card_Texas" => (Gain::Stage, "act21side_01"),
@@ -267,8 +267,8 @@ fn read_card<'a>(id: &'a str, row: Record<'a>) -> Option<Card<'a>> {
             };
             (gain, vec![param])
         }
-        1 => (Gain::Stage, strings(row, "GainParamList")?),
-        2 => (Gain::Task, strings(row, "GainParamList")?),
+        "STAGE_GAIN" => (Gain::Stage, strings(row, "GainParamList")?),
+        "TASK_GAIN" => (Gain::Task, strings(row, "GainParamList")?),
         _ => return None,
     };
     Some(Card {

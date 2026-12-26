@@ -20,11 +20,9 @@ pub fn project(building: &Value, package: Option<&Package>) -> Value {
     let layout = package.and_then(|pkg| pkg.record(
         rules::BUILDING_TABLE, LAYOUTS, get("layout").as_str().unwrap_or("v0"),
     ));
-    let blueprint = layout.into_iter().flat_map(|layout| layout.records("Slots"))
-        .filter_map(|entry| {
-            let slot = entry.table("Value")?;
-            Some((slot.str("Id")?.to_owned(), slot))
-        }).collect::<std::collections::BTreeMap<_, _>>();
+    let blueprint = dtnext_data::record::key_values(layout.and_then(|layout| layout.list("Slots")))
+        .map(|(id, slot)| (id.to_owned(), slot))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let room_types = ROOM_TYPES.iter().filter_map(|id| {
         Some((*id, rules::RoomFootprint::for_room(package?, id)?))
     }).collect::<Vec<_>>();

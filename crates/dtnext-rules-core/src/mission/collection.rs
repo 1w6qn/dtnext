@@ -34,7 +34,7 @@ impl Edition {
             let point_id = row.nonempty_str("PointId")?.to_owned();
             let threshold = row.i64("PointCnt").filter(|&n| n > 0)?;
             let item_id = row.nonempty_str("ItemId")?;
-            let item_type = pkg.enum_name(ITEM_TYPE_ENUM, row.i64("ItemType")?)?;
+            let item_type = row.enum_name("ItemType", ITEM_TYPE_ENUM)?;
             let count = row.i64("ItemCnt").filter(|&n| n > 0)?;
             let reward = RewardBundle::new(item_id, count, item_type);
             Some((index, Milestone { point_id, threshold, reward }))

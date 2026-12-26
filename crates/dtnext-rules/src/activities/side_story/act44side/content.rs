@@ -74,7 +74,7 @@ pub fn is_activity(package: &Package, id: &str) -> bool {
 
 pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, String)> {
     let constants = detail(package, id)?.table("ConstData")?;
-    let (id, item_type) = token_fields(package, constants)?;
+    let (id, item_type) = token_fields(constants)?;
     Some((id, item_type.to_owned()))
 }
 
@@ -84,7 +84,7 @@ fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
 
 fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> Option<Activity> {
     let constants = row.table("ConstData")?;
-    let (token_id, _) = token_fields(package, constants)?;
+    let (token_id, _) = token_fields(constants)?;
     let (mut customers, known_specials) = categories(row.list("CustomerDataMap")?)?;
     let (tags, special_tags) = categories(row.list("TagDataMap")?)?;
     let [special_tag] = special_tags.try_into().ok()?;
@@ -111,7 +111,7 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
             Some(Milestone {
                 id: milestone.nonempty_str("MileStoneId")?.to_owned(),
                 points: positive(milestone, "NeedPointCnt")?,
-                reward: read_reward(package, milestone.table("RewardItem")?)?,
+                reward: RewardBundle::try_from_record(package, milestone.table("RewardItem")?, |id| !id.is_empty()).ok()?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -212,18 +212,10 @@ fn news_rule(id: &str, text: &str, groups: &BTreeMap<&str, Vec<String>>) -> Opti
     })
 }
 
-fn token_fields<'a>(package: &'a Package, constants: Record<'a>) -> Option<(&'a str, &'a str)> {
+fn token_fields(constants: Record<'_>) -> Option<(&str, &str)> {
     Some((
         constants.nonempty_str("InformantItemId")?,
-        package.enum_name(ITEM_TYPE_ENUM, constants.i64("InformantItemType")?)?,
-    ))
-}
-
-fn read_reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
-    Some(RewardBundle::new(
-        row.nonempty_str("Id")?,
-        positive(row, "Count")?,
-        package.enum_name(ITEM_TYPE_ENUM, row.i64_or_zero("Type"))?,
+        constants.enum_name("InformantItemType", ITEM_TYPE_ENUM)?,
     ))
 }
 

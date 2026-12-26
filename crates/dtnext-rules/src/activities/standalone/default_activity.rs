@@ -28,8 +28,7 @@ const HX_STAGES: [&str; 6] = [
 
 fn basic(package: &Package) -> Option<Record<'_>> {
     let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
-    let activity_type = record.i64_or_zero("Type");
-    (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity_type) == Some("DEFAULT"))
+    (record.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE) == Some("DEFAULT"))
         .then_some(record)
 }
 

@@ -84,7 +84,7 @@ impl<'a> Season<'a> {
             .and_then(|list| list.find_by_str("Key", stage))
             .and_then(|row| row.list("Value"));
         rows(drops)
-            .filter_map(|row| Some((row.i64_or_zero("Key"), row.table("Value")?)))
+            .filter_map(|row| Some((row.i64("Key")?, row.table("Value")?)))
     }
 
     pub fn relics(&self) -> impl Iterator<Item = Record<'a>> {
@@ -96,7 +96,7 @@ impl<'a> Season<'a> {
             .and_then(|data| data.list("LevelInfos"));
         rows(list).filter_map(|row| {
             let level = row.i64("Key")?;
-            let cost = row.table("Value")?.i64_or_zero("NeedItemCount");
+            let cost = row.table("Value")?.i64("NeedItemCount")?;
             (level > 0 && cost >= 0).then_some((level, cost))
         })
     }

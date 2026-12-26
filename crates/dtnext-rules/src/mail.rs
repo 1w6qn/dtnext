@@ -1,7 +1,8 @@
 // 邮件元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
+use crate::gacha::TicketSource;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 use serde::{Deserialize, Serialize};
 
 mod archive;
@@ -382,34 +383,6 @@ pub struct MailClaim {
     pub items: Vec<MailReward>,
 }
 
-/// 寻访券的有效期属于券本身，不能用投递或邮件过期时间代替。
-fn ticket_source(kind: &str) -> Option<(&'static str, Option<bool>)> {
-    match kind {
-        "LIMITED_TKT_GACHA_10" => Some(("LimitTenGachaItem", None)),
-        "LINKAGE_TKT_GACHA" => Some(("LinkageGachaItem", Some(false))),
-        "LINKAGE_TKT_GACHA_10" => Some(("LinkageGachaItem", Some(true))),
-        "EXCLUSIVE_TKT_GACHA" => Some(("NormalGachaItem", Some(false))),
-        "EXCLUSIVE_TKT_GACHA_10" => Some(("NormalGachaItem", Some(true))),
-        _ => None,
-    }
-}
-
-fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option<i64> {
-    let (source, ten) = ticket_source(kind)?;
-    let row = package.record(GACHA_TABLE, source, id)?;
-    if row.str("ItemId") != Some(id) {
-        return None;
-    }
-    if let Some(ten) = ten {
-        if row.bool("IsTen").unwrap_or(false) != ten {
-            return None;
-        }
-        let pool = row.nonempty_str("GachaPoolId")?;
-        package.record(GACHA_TABLE, "GachaPoolClient", pool)?;
-    }
-    row.i64("EndTime").filter(|expiry| *expiry > 0)
-}
-
 /// 元信息和发放共用静态判定。None 为普通附件，Err 为缺少发放依据的配置。
 pub fn reward_kind(package: &dtnext_data::Package, id: &str) -> Option<String> {
     dtnext_rules_core::item::item_type_name(package, id)
@@ -447,12 +420,14 @@ pub fn attachment_expiry(
         "邮件附件无效",
     )?;
     let catalog_type = reward_kind(package, id);
-    if ticket_source(kind).is_some() || catalog_type.as_deref().and_then(ticket_source).is_some() {
+    if let Some(ticket) = TicketSource::for_kind(kind)
+        .or_else(|| catalog_type.as_deref().and_then(TicketSource::for_kind))
+    {
         RuleError::internal_if(
             catalog_type.as_deref() != Some(kind),
             "寻访票内容包类型不一致",
         )?;
-        let expiry = ticket_expiry(package, id, kind).or_internal("邮件寻访票缺少原生有效期")?;
+        let expiry = ticket.expiry(package, id).or_internal("邮件寻访票缺少原生有效期")?;
         RuleError::internal_if(
             item.expires_at.is_some_and(|value| value != expiry),
             "不可修改原生限时寻访票有效期",

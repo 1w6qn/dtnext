@@ -194,27 +194,19 @@ pub mod credit_shop {
     fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
         let package = some_or!(package, return Vec::new());
         let mut rows = Vec::new();
-        for group in package
-            .keys(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD)
-            .unwrap_or_default()
-        {
-            let record = some_or!(
-                package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group),
-                continue
-            );
+        for (group, record) in package.records(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD) {
             let started = record.i64_or_zero("StartDateTime");
             if started > now {
                 continue;
             }
-            let entries = some_or!(record.list("CharDict"), continue);
-            for i in 0..entries.len() {
-                let entry = some_or!(entries.table(i), continue);
+            for entry in record.records("CharDict") {
                 let char_id = some_or!(entry.nonempty_str("CharId"), continue);
+                let sort_id = some_or!(entry.i64("SortId"), continue);
                 rows.push((
                     started,
-                    entry.i64("SortId").unwrap_or(i as i64),
+                    sort_id,
                     ContractTier {
-                        group: group.clone(),
+                        group: group.to_owned(),
                         char_id: char_id.to_string(),
                         unlock: entry.i64_or_zero("UnlockNum"),
                     },

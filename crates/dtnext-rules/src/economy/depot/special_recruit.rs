@@ -30,9 +30,6 @@ fn build(pkg: &Package) -> Catalog {
     else {
         return result;
     };
-    let Some(shop) = pkg.root(SHOP_CLIENT_TABLE) else {
-        return result;
-    };
     for rule in facts["specialRecruit"].array_items() {
         let Some(lower) = rule
             .field_str("standardThrough")
@@ -55,10 +52,7 @@ fn build(pkg: &Package) -> Catalog {
             let Some(def) = pkg.record(SHOP_CLIENT_TABLE, "ShopGPDataDict", id) else {
                 continue;
             };
-            let Some(rel) = shop
-                .records("ChooseShopRelations")
-                .find(|r| r.str("GoodId") == Some(id))
-            else {
+            let Some(rel) = pkg.record(SHOP_CLIENT_TABLE, "ChooseShopRelations", id) else {
                 continue;
             };
             let Some(list) = rel.list("OptionList") else {
@@ -256,7 +250,7 @@ pub(crate) fn detail(pkg: &Package, id: &str) -> Option<Value> {
     let draw = catalog.vouchers.get(id)?;
     let pool:Vec<_>=draw.members.iter().enumerate().rev().flat_map(|(rank,ids)| ids.iter().filter_map(move |id|{
         let ch=pkg.record(CHARACTER_TABLE,CHARS_CONTAINER,id)?;
-        let job=pkg.enum_name(dtnext_data::enums::PROFESSION_CATEGORY,ch.i64_or_zero("Profession")).unwrap_or_default();
+        let job=ch.enum_name("Profession",dtnext_data::enums::PROFESSION_CATEGORY).unwrap_or_default();
         let rate=draw.rates[rank] as f64 / 100.0 / ids.len() as f64;
         Some(json!({"charId":id,"charName":ch.str("Name"),"rarity":rank+2,"professionName":job,"weight":1,
             "dedicatedRate":0.0,"rateLockRatio":0.0,"computedRate":rate}))

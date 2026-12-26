@@ -102,10 +102,7 @@ mod replication {
                 .table("ReplicateTokenItem")
                 .filter(|token| {
                     token.str("Id") == Some("REP_COIN")
-                        && token
-                            .i64("Type")
-                            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                            == Some("REP_COIN")
+                        && token.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN")
                 })
                 .and_then(|token| token.i64("Count"))
                 .and_then(|count| count.checked_mul(duplicates))
@@ -172,7 +169,9 @@ impl RewardBundle {
         Self {
             id: bundle.str("Id").unwrap_or("").to_string(),
             count: bundle.i64_or_zero("Count"),
-            item_type: item_type_name(package, bundle.i64_or_zero("Type")),
+            item_type: bundle.enum_value("Type")
+                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
+                .unwrap_or("NONE").to_owned(),
         }
     }
 
@@ -190,7 +189,7 @@ impl RewardBundle {
             .filter(|&count| count > 0)
             .ok_or(RewardDecodeError::InvalidCount)?;
         let ty = record
-            .i64("Type")
+            .enum_value("Type")
             .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
             .filter(|&ty| ty != "NONE")
             .ok_or(RewardDecodeError::InvalidType)?;

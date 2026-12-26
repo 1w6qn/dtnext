@@ -123,20 +123,27 @@ pub(super) fn enrollment_open(detail: &Record<'_>, enroll: Option<&str>, now: i6
     })
 }
 
+pub(super) fn difficulty_rows(data: Record<'_>) -> impl Iterator<Item = ((i64, i64), Record<'_>)> {
+    data.records("Difficulties")
+        .filter_map(|row| Some(((row.enum_value("ModeDifficulty")?, row.i64("Grade")?), row)))
+}
+
 pub(super) fn mode_grades<'a>(
     detail: &Record<'a>,
     mode: &str,
 ) -> impl Iterator<Item = (i64, Record<'a>)> {
     let mode = mode_id(mode);
-    detail.records("Difficulties").filter_map(move |row| {
-        (row.i64("ModeDifficulty") == Some(mode)).then(|| (row.i64_or_zero("Grade"), row))
+    difficulty_rows(*detail).filter_map(move |((id, grade), row)| {
+        (id == mode).then_some((grade, row))
     })
 }
 
+pub(super) fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<'a>> {
+    mode_grades(detail, mode).find_map(|(id, row)| (id == grade).then_some(row))
+}
+
 pub(super) fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> bool {
-    mode_grades(detail, mode).any(|(id, row)| {
-        id == grade && enrollment_open(detail, row.str("EnrollId"), now)
-    })
+    difficulty(detail, mode, grade).is_some_and(|row| enrollment_open(detail, row.str("EnrollId"), now))
 }
 
 pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
@@ -388,7 +395,7 @@ pub(crate) fn mode_id(mode: &str) -> i64 {
         "HARD" => 3,
         "MONTH_TEAM" => 5,
         "CHALLENGE" => 6,
-        _ => 2,
+        _ => 0,
     }
 }
 

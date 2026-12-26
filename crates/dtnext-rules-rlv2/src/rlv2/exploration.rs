@@ -452,13 +452,11 @@ fn vision_distance(pkg: &Package, theme: &str, value: i64) -> Option<i64> {
     let vision = module.table("Vision")?;
     let mut top = None;
     for entry in vision.records("VisionDatas") {
-        let sight = entry.i64_or_zero("Key");
-        let Some(row) = entry.table("Value").filter(|row| row.i64_or_zero("SightNum") == sight) else {
+        let Some(sight) = entry.i64("Key") else { continue };
+        let Some(row) = entry.table("Value").filter(|row| row.i64("SightNum") == Some(sight)) else {
             continue;
         };
-        let Some(distance) = row.i64("DividedDis").or_else(|| (sight == 0).then_some(0))
-            .filter(|distance| *distance >= 0)
-        else {
+        let Some(distance) = row.i64("DividedDis").filter(|distance| *distance >= 0) else {
             continue;
         };
         if sight == value {
@@ -731,7 +729,7 @@ pub(super) fn spend_route_key(
         .unwrap_or(0);
     RuleError::reject_if(have < count, "钥匙不足，无法开启该路线")?;
     consumable_add(current, &item_id, -count);
-    if roguelike_item_type(pkg, detail, &item_id).as_deref() == Some("KEY_POINT") {
+    if roguelike_item_type(detail, &item_id) == Some("KEY_POINT") {
         super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
     }
     Ok(Some(RouteKeySpend::Consumable))

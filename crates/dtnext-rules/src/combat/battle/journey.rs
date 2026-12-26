@@ -19,11 +19,12 @@ mod materials {
             let ap = row.i64_or_zero("ApCost");
             if row.bool("IsStoryOnly") == Some(true) || ap <= 0 {continue}
             let zone = row.str("ZoneId").unwrap_or("");
-            let kind = package.enum_name("enum__Torappu_StageType",row.i64_or_zero("StageType"));
+            let kind = row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
             if !(zone.starts_with("main_") || matches!(kind,Some("MAIN"|"DAILY"))) {continue}
             let Some(info) = row.table("StageDropInfo") else {continue};
             for entry in info.records("DisplayDetailRewards") {
-                if !matches!(entry.i64("DropType"),Some(2|3|4)) {continue}
+                if !matches!(entry.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE),
+                    Some("NORMAL" | "SPECIAL" | "ADDITIONAL")) {continue}
                 if let Some(item) = entry.nonempty_str("Id") {
                     map.entry(item.into()).or_default().insert((ap,id.into()));
                 }

@@ -89,8 +89,8 @@ pub(in crate::rlv2) mod difficulty {
             let id=slot.id.as_str();
             let weight=u64::from(slot.weight);
             if detail.dict_record("Relics",id).is_none()
-                || detail.dict_record("Items",id).and_then(|item|item.i64("SubType"))
-                    .and_then(|v|pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType",v))!=Some("CURSE") {return Err(missing());}
+                || detail.dict_record("Items",id)
+                    .and_then(|item|item.enum_name("SubType","enum__Torappu_RoguelikeGameItemSubType"))!=Some("CURSE") {return Err(missing());}
             if let Some(enroll)=&slot.enroll {
                 let gate=detail.dict_record("Enrolls",enroll)
                     .and_then(|r|r.i64("EnrollTime")).ok_or_else(missing)?;
@@ -423,7 +423,7 @@ pub(crate) mod modes {
         }
         let mut pushes = Vec::new();
         let mut player = current["player"].take();
-        for reward in virtue_relics(state, pkg, detail, generosity, "initial")? {
+        for reward in virtue_relics(state, detail, generosity, "initial")? {
             // 官服 268/270：开局启示发出的 4 件计入进度，确认模式固定藏品时不再计数。
             progress(pkg, current, &mut player, "ITEM_GET", "RELIC", 1);
             pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &reward)?);
@@ -434,7 +434,6 @@ pub(crate) mod modes {
 
     pub(in crate::rlv2) fn virtue_relics(
         state: &mut PlayerState,
-        pkg: &Package,
         detail: &Record<'_>,
         virtue: &str,
         event: &str,
@@ -444,17 +443,17 @@ pub(crate) mod modes {
             return Ok(Vec::new());
         };
         let mut rewards = Vec::new();
-        for (ordinal, buff) in buffs.records().enumerate() {
+        for (ordinal, buff) in buffs.record_positions() {
             if buff.str("Key") != Some("immediate_reward") {
                 continue;
             }
-            let field = |key: &str| buff.records("Blackboard").find(|row| row.str("Key") == Some(key));
-            let Some(id) = field("id").and_then(|row| row.nonempty_str("ValueStr")) else { continue };
-            let Some(count) = field("count").and_then(|row| row.f32("Value")).filter(|n| {
+            let Some(board) = buff.list("Blackboard") else { continue };
+            let Some(id) = board.find_by_str("Key", "id").and_then(|row| row.nonempty_str("ValueStr")) else { continue };
+            let Some(count) = board.find_by_str("Key", "count").and_then(|row| row.f32("Value")).filter(|n| {
                 n.is_finite() && n.fract() == 0.0 && *n > 0.0 && f64::from(*n) <= f64::from(i32::MAX)
             }) else { continue };
             let count = count as i64;
-            if crate::rlv2::content::roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC") {
+            if crate::rlv2::content::roguelike_item_type(detail, id) == Some("RELIC") {
                 rewards.push(json!({"id":id,"count":count}));
             } else {
                 // Authored pool names and counts do not authorize a roll against

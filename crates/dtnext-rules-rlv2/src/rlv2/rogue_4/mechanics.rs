@@ -575,7 +575,7 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
 }
 
 fn alchemy_tier(pkg: &Package, recipe: &Record<'_>) -> RuleResult<(&'static str, i64)> {
-    let tier = pkg.enum_name("enum__Torappu_AlchemyPoolRarityType", recipe.i64_or_zero("PoolRarity"))
+    let tier = recipe.enum_name("PoolRarity", "enum__Torappu_AlchemyPoolRarityType")
         .or_bad_request("原包解读配方的池档无效")?;
     // Pool classes and item rarity are different native enums.
     let name = match tier {

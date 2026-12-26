@@ -3,7 +3,7 @@ use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEM_TABLE, RETRO_ACT_LIST};
-use dtnext_rules_core::item::{full_potential_target, item_type_name, FULL_POTENTIAL_TYPE};
+use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
 pub use dtnext_rules_core::tables::RETRO_TABLE;
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
@@ -127,59 +127,10 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i6
     }
 }
 
-fn trail_reward(
-    package: &Package,
-    retro_id: &str,
-    reward_id: &str,
-) -> Option<(i64, String, i64, String)> {
-    let record = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id)?;
-    let list = record.list("TrailRewardList")?;
-    for i in 0..list.len() {
-        let Some(item) = list.table(i) else { continue };
-        if item.str("TrailRewardId") != Some(reward_id) {
-            continue;
-        }
-        let star = item.i64_or_zero("StarCount").max(0);
-        let reward = item.table("RewardItem")?;
-        let id = reward.str("Id")?.to_string();
-        let count = reward.i64("Count").unwrap_or(1).max(1);
-        let ty_num = reward.i64_or_zero("Type");
-        let ty = item_type_name(package, &id)
-            .or_else(|| {
-                package
-                    .enum_name(ITEM_TYPE_ENUM, ty_num)
-                    .map(|s| s.to_string())
-            })
-            .unwrap_or_else(|| "MATERIAL".to_string());
-        return Some((star, id, count, ty));
-    }
-    None
-}
-
-fn trail_stages(package: &Package, retro_id: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let record = some_or!(package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id), return out);
-    if let Some(list) = record.list("StageList") {
-        for i in 0..list.len() {
-            if let Some(stage) = list.str(i) {
-                out.push(stage.to_string());
-            }
-        }
-    }
-    out
-}
-
 /// 唯一物品上限。该标量字典必须遍历根向量，不能把索引偏移当成记录或整数值。
 fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
-    let list = package
-        .root(ITEM_TABLE)?
-        .list("UniqueInfo")?;
-    for record in list.records() {
-        if record.str("Key") == Some(item_id) {
-            return Some(record.i64_or_zero("Value").max(0));
-        }
-    }
-    None
+    package.root(ITEM_TABLE)?.list("UniqueInfo")?
+        .find_by_str("Key", item_id)?.i64("Value").map(|cap| cap.max(0))
 }
 
 fn owns_char(state: &mut PlayerState, char_id: &str) -> bool {
@@ -216,10 +167,7 @@ fn trail_reward_bundles(
             for index in 0..list.len() {
                 let item = some_or!(list.table(index), return Vec::new());
                 let id = some_or!(item.str("Id"), return Vec::new());
-                let Some(ty) = item
-                    .i64("Type")
-                    .and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
-                else {
+                let Some(ty) = item.enum_name("Type", ITEM_TYPE_ENUM) else {
                     return Vec::new();
                 };
                 // 当前官方全部收藏包均为家具；新类型需要明确其持有量口径后再放行。
@@ -271,8 +219,7 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
                 !items.is_empty() && (0..items.len()).all(|index| {
                     let Some(item) = items.table(index) else { return false; };
                     let Some(id) = item.nonempty_str("Id") else { return false; };
-                    if item.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
-                        != Some("FURN") { return false; }
+                    if item.enum_name("Type", ITEM_TYPE_ENUM) != Some("FURN") { return false; }
                     let count = some_or!(item.i64("Count").filter(|count| *count > 0), return false);
                     let target = count.saturating_mul(reward.count).min(9999);
                     let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
@@ -380,13 +327,16 @@ pub fn retro_trail_reward(
     {
         return Ok(RetroTrailRewardOutcome::default());
     }
-    let Some((star_need, item_id, count, ty)) = trail_reward(package, retro_id, reward_id) else {
+    let Some(tier) = trail.list("TrailRewardList")
+        .and_then(|rows| rows.find_by_str("TrailRewardId", reward_id))
+    else {
         return Ok(RetroTrailRewardOutcome::default());
     };
+    let star_need = tier.i64("StarCount").or_internal("记录修复奖励缺少星数要求")?;
     if star_need > 0 {
         let mut stars: i64 = 0;
-        for stage in trail_stages(package, retro_id) {
-            stars += stage_stars(state, package, &stage);
+        for stage in dtnext_data::record::strings(trail.list("StageList")) {
+            stars += stage_stars(state, package, stage);
         }
         if stars < star_need {
             return Ok(RetroTrailRewardOutcome::default());
@@ -396,7 +346,9 @@ pub fn retro_trail_reward(
     if flag(state, &path) {
         return Ok(RetroTrailRewardOutcome::default());
     }
-    let reward = RewardBundle::new(item_id, count, ty);
+    let item = tier.table("RewardItem").or_internal("记录修复奖励缺少物品")?;
+    let reward = RewardBundle::try_from_record(package, item, |id| !id.is_empty())
+        .map_err(|_| RuleError::internal("记录修复奖励物品无效"))?;
     let mut draft = state.fork();
     let outcome = if reward.item_type == "ACTIVITY_POTENTIAL" {
         // 活动文件夹领取即入职/升潜；原生 ItemGet 携带 charGet，而不是仓库消耗品。
@@ -535,22 +487,16 @@ pub mod retro_pass {
 
     // The live and archived stage records independently declare their first-clear furniture.
     // As in normal first-clear settlement, one unambiguous furniture card is one item.
-    fn first_clear_furniture<'a>(
-        package: &Package,
-        stage: dtnext_data::Record<'a>,
-    ) -> Option<std::collections::BTreeSet<&'a str>> {
+    fn first_clear_furniture(stage: dtnext_data::Record<'_>) -> Option<std::collections::BTreeSet<&str>> {
         let rewards = stage.table("StageDropInfo")?.list("DisplayDetailRewards")?;
         let mut furniture = std::collections::BTreeSet::new();
         for i in 0..rewards.len() {
             let reward = rewards.table(i)?;
-            let drop = package.enum_name(
-                "enum__Torappu_StageDropType",
-                reward.i64_or_zero("DropType"),
-            )?;
+            let drop = reward.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE)?;
             if !matches!(drop, "ONCE" | "COMPLETE") {
                 continue;
             }
-            if package.enum_name(ITEM_TYPE_ENUM, reward.i64("Type")?)? == "FURN" {
+            if reward.enum_name("Type", ITEM_TYPE_ENUM)? == "FURN" {
                 let id = reward.nonempty_str("Id")?;
                 if !furniture.insert(id) {
                     return None;
@@ -572,8 +518,8 @@ pub mod retro_pass {
             return None;
         }
         let archived = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?;
-        let live = first_clear_furniture(package, live)?;
-        let archived = first_clear_furniture(package, archived)?;
+        let live = first_clear_furniture(live)?;
+        let archived = first_clear_furniture(archived)?;
         Some(live.difference(&archived).copied().collect())
     }
 }

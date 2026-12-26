@@ -38,16 +38,14 @@ mod material_vouchers {
                     continue;
                 };
                 for relation in relations.records() {
-                    let (Some(voucher_id), Some(voucher_type)) =
-                        (relation.str("VoucherId"), relation.i64("VoucherItemType"))
-                    else {
+                    let Some(voucher_id) = relation.str("VoucherId") else {
                         continue;
                     };
                     // VoucherItemType describes the source voucher, not the reward.
                     let Some(expected_type) = item_type_name(package, voucher_id) else {
                         continue;
                     };
-                    if package.enum_name(ITEM_TYPE_ENUM, voucher_type)
+                    if relation.enum_name("VoucherItemType", ITEM_TYPE_ENUM)
                         != Some(expected_type.as_str())
                         || !seen
                             .entry(voucher_id.to_owned())
@@ -587,14 +585,11 @@ fn expand_reward(
         let id = row.str("Id").or_bad_request("收藏包物品不存在")?;
         let count = row
             .i64("Count")
-            .unwrap_or(1)
-            .checked_mul(item.count)
+            .and_then(|count| count.checked_mul(item.count))
             .filter(|count| *count > 0)
             .or_bad_request("收藏包数量溢出或非法")?;
         let ty = real_type(package, id).or_bad_request("收藏包物品不存在")?;
-        let declared_type = row
-            .i64("Type")
-            .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
+        let declared_type = row.enum_name("Type", ITEM_TYPE_ENUM);
         RuleError::reject_if(
             declared_type != Some(ty.as_str()),
             "凭证奖励包内容类型不匹配",

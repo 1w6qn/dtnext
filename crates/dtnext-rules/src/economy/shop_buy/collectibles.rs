@@ -448,7 +448,8 @@ pub fn decompose_potential_item(
             {
                 return Err(RuleError::bad_request("只能兑换满潜能干员多余的信物"));
             }
-            let rarity = char.i64_or_zero("Rarity"); // 一星的 FlatBuffers 默认槽位可缺省。
+            let rarity = dtnext_rules_core::character::character_rarity(&char)
+                .or_internal("干员稀有度配置缺失")?;
             let field = if classic {
                 "ClassicPotentialItemId"
             } else {
@@ -463,12 +464,12 @@ pub fn decompose_potential_item(
             if count <= 0 || count > i64::from(i32::MAX) {
                 continue;
             }
-            let (conv_id, conv_count) = some_or!(converters.get(&rarity), continue);
+            let conversion = some_or!(converters.get(&rarity), continue);
             costs.push((potential_item_id.to_string(), count));
             rewards.push(RewardBundle::new(
-                conv_id,
-                checked_product(*conv_count, count)?,
-                item_type_of(Some(package), conv_id).unwrap_or_default(),
+                &conversion.id,
+                checked_product(conversion.count, count)?,
+                &conversion.item_type,
             ));
         }
         if costs.is_empty() {
@@ -485,7 +486,7 @@ pub fn decompose_potential_item(
 fn potential_converters(
     package: &Package,
     classic: bool,
-) -> Option<std::collections::BTreeMap<i64, (String, i64)>> {
+) -> Option<std::collections::BTreeMap<i64, RewardBundle>> {
     let root = package.root(GACHA_TABLE)?;
     let field = if classic {
         "ClassicPotentialMaterialConverter"
@@ -496,11 +497,9 @@ fn potential_converters(
     let mut out = std::collections::BTreeMap::new();
     for index in 0..list.len() {
         let entry = list.table(index)?;
-        let rarity = entry.i64_or_zero("Key"); // FlatBuffers 默认 Key=0 可不存槽位。
-        let bundle = entry.table("Value")?;
-        let id = bundle.str("Id")?.to_string();
-        let count = bundle.i64("Count").unwrap_or(1);
-        if out.insert(rarity, (id, count)).is_some() {
+        let rarity = entry.i64("Key")?;
+        let reward = RewardBundle::try_from_record(package, entry.table("Value")?, |id| !id.is_empty()).ok()?;
+        if out.insert(rarity, reward).is_some() {
             return None;
         }
     }

@@ -209,6 +209,13 @@ impl AutoChessData {
         self.legacy_reward_ends.is_some()
     }
 
+    pub(super) fn match_seconds(&self) -> i64 {
+        self.shared["constData"]["matchTimeMax"]
+            .as_f64()
+            .map_or(120, |seconds| seconds as i64)
+            .max(1)
+    }
+
     pub fn version(&self, version_id: &str) -> Option<&Value> {
         self.versions.get(version_id)
     }

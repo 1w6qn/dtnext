@@ -2,8 +2,9 @@
 
 use dtnext_rules_core::character::{
     CHAR_PATCH_TABLE, CHARACTER_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER, load_max_favor,
-    patch_default_skin,
+    max_potential_rank, patch_default_skin, skill_unlock_requirement,
 };
+use dtnext_rules_core::equipment::{self, EquipInfo};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER, UNIEQUIP_TABLE};
 
@@ -34,38 +35,31 @@ fn highest_phase(def: &Record<'_>) -> Option<(i64, i64)> {
     })
 }
 
-fn grade_need(entry: &Record<'_>, field: &str) -> (i64, i64) {
-    let cond = entry.table(field);
-    (
-        cond.as_ref().and_then(|row| row.i64("Phase")).unwrap_or(0),
-        cond.and_then(|row| row.i64("Level")).unwrap_or(1),
-    )
+fn upgrade_requirement(entry: Record<'_>) -> Option<(i64, i64)> {
+    let cond = entry.table("UnlockCond")?;
+    Some((cond.enum_value("Phase")?, cond.i64("Level")?))
 }
 
 fn profile(
-    package: &Package,
     def: &Record<'_>,
     grade: (i64, i64),
     skin: &str,
-    module_ids: &[String],
-) -> Value {
+    modules: &[(EquipInfo<'_>, Record<'_>)],
+) -> RuleResult<Value> {
     let mut skills = Vec::new();
     if let Some(list) = def.list("Skills") {
         for skill in list.records() {
             let id = some_or!(skill.nonempty_str("SkillId"), continue);
-            let field = if skill.table("InitialUnlockCond").is_some() {
-                "InitialUnlockCond"
-            } else {
-                "UnlockCond"
-            };
-            let unlocked = grade >= grade_need(&skill, field);
+            let unlocked = grade >= skill_unlock_requirement(&skill)
+                .or_internal("测试账号技能缺少初始解锁条件")?;
             let mut mastery = 0;
             if unlocked {
                 if let Some(levels) = skill.list("SpecializeLevelUpData") {
                     for i in 0..levels.len() {
                         if !levels
                             .table(i)
-                            .is_some_and(|entry| grade >= grade_need(&entry, "UnlockCond"))
+                            .and_then(upgrade_requirement)
+                            .is_some_and(|need| grade >= need)
                         {
                             break;
                         }
@@ -84,15 +78,10 @@ fn profile(
 
     let mut equip = Map::new();
     let mut current_equip = None;
-    for id in module_ids {
-        let row = some_or!(package.record(UNIEQUIP_TABLE, "EquipDict", id), continue);
-        let visible = grade.0 >= row.i64("ShowEvolvePhase").unwrap_or(2);
-        let unlocked = visible
-            && grade
-                >= (
-                    row.i64_or_zero("UnlockEvolvePhase"),
-                    row.i64_or_zero("UnlockLevel"),
-                );
+    for (info, row) in modules {
+        let id = &info.id;
+        let visible = grade.0 >= info.show_phase;
+        let unlocked = visible && grade >= (info.unlock_phase, info.unlock_level);
         let level = if unlocked {
             row.list("ItemCost")
                 .and_then(|list| {
@@ -123,7 +112,7 @@ fn profile(
             json!({"hide":i64::from(!visible),"locked":i64::from(!unlocked),"level":level}),
         );
     }
-    json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
+    Ok(json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip}))
 }
 
 fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>> {
@@ -131,16 +120,15 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
         .keys(CHARACTER_TABLE, CHARS_CONTAINER)
         .or_internal("测试账号缺少干员表索引")?;
     keys.sort();
-    let mut modules = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut modules = std::collections::BTreeMap::new();
     let mut module_ids = package
         .keys(UNIEQUIP_TABLE, "EquipDict")
         .unwrap_or_default();
     module_ids.sort();
     for id in module_ids {
-        let row = some_or!(package.record(UNIEQUIP_TABLE, "EquipDict", &id), continue);
-        let base = some_or!(row.nonempty_str("CharId"), continue);
-        let template = row.nonempty_str("TmplId").unwrap_or(base);
-        modules.entry(template.to_owned()).or_default().push(id);
+        let (info, row) = equipment::lookup(package, &id)
+            .ok_or_else(|| RuleError::internal(format!("测试账号模组定义不完整 {id}")))?;
+        modules.entry(info.template_id).or_insert_with(Vec::new).push((info, row));
     }
 
     let mut roster = Vec::new();
@@ -159,7 +147,8 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
             for index in 0..levels.len() {
                 if !levels
                     .table(index)
-                    .is_some_and(|entry| grade >= grade_need(&entry, "UnlockCond"))
+                    .and_then(upgrade_requirement)
+                    .is_some_and(|need| grade >= need)
                 {
                     break;
                 }
@@ -169,12 +158,11 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
 
         let skin = format!("{id}#1");
         let mut base = profile(
-            package,
             &def,
             grade,
             &skin,
-            modules.get(&id).map(Vec::as_slice).unwrap_or_default(),
-        );
+            modules.get(id.as_str()).map(Vec::as_slice).unwrap_or_default(),
+        )?;
         let mut templates = Map::new();
         if let Some(list) = package
             .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &id)
@@ -192,12 +180,11 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
                 templates.insert(
                     template.to_owned(),
                     profile(
-                        package,
                         &def,
                         grade,
                         &skin,
                         modules.get(template).map(Vec::as_slice).unwrap_or_default(),
-                    ),
+                    )?,
                 );
             }
         }
@@ -205,11 +192,7 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
             templates.insert(id.clone(), base.clone());
         }
 
-        // 存档从零记录已提升的次数；没有潜能的干员有空的升级表，不是缺省满五次。
-        let potential = def
-            .i64("MaxPotentialLevel")
-            .or_else(|| i64::try_from(def.list("PotentialRanks")?.len()).ok())
-            .filter(|&rank| rank >= 0)
+        let potential = max_potential_rank(&def)
             .ok_or_else(|| RuleError::internal(format!("测试账号缺少有效潜能配置：{id}")))?;
         let mut operator = json!({
             "charId":id,"favorPoint":favor,

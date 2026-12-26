@@ -140,8 +140,7 @@ fn random_curse(pkg: &Package, detail: &Record<'_>, kind: &str, rng: &mut Seeded
     RuleError::reject_if(!pkg.allows_custom_rlv2_rules(), "当前原包未定义古堡负面收藏品的抽取权重")?;
     let mut ids: Vec<_> = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id, row)| {
         let name = row.str("Name")?;
-        let subtype = row.i64_or_zero("SubType");
-        (pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType",subtype)==Some("CURSE")
+        (row.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType") == Some("CURSE")
             && match kind {
                 "manuscript" => name.starts_with("剧作家手稿："),
                 "reforged" => name.ends_with("（重铸）"),
@@ -157,10 +156,10 @@ fn positive_relic(pkg:&Package, detail:&Record<'_>, rng:&mut SeededRng) -> RuleR
     RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),"当前原包未定义古堡正面收藏品的抽取范围或权重")?;
     let policy = &crate::rlv2::catalog::loaded(pkg)?.table("rogue_1.opening")["positiveRarities"];
     let ids = dtnext_data::record::key_values(detail.list("Items")).filter_map(|(id,row)| {
-        let rarity = row.i64_or_zero("Rarity");
-        (pkg.enum_name("enum__Torappu_RoguelikeGameItemType",row.i64_or_zero("Type")) == Some("RELIC")
+        let rarity = row.i64("Rarity")?;
+        (content::item_type_name(&row) == Some("RELIC")
             && policy.as_array()?.iter().any(|r|r.as_i64()==Some(rarity))
-            && row.i64_or_zero("SubType")==0 && row.nonempty_str("UnlockCondDesc").is_none()
+            && row.i64("SubType") == Some(0) && row.nonempty_str("UnlockCondDesc").is_none()
             && !id.starts_with("rogue_1_relic_sp")).then_some(id)
     }).collect();
     super::battle::draw(rng,ids).map(str::to_owned).or_bad_request("古堡正面收藏品池无可用候选")

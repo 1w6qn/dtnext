@@ -23,16 +23,15 @@ pub fn seed_template_mode_access(
     for theme in themes {
         if !common::topic_open(state, pkg, &theme, now) { continue; }
         let Some(detail) = pkg.rogue_detail(&theme) else { continue; };
-        let any_normal = detail.records("Difficulties").any(|row| {
-            row.i64("ModeDifficulty") == Some(mode_id("NORMAL")) && common::enrollment_open(&detail, row.str("EnrollId"), now)
-        });
+        let any_normal = common::mode_grades(&detail, "NORMAL")
+            .any(|(_, row)| common::enrollment_open(&detail, row.str("EnrollId"), now));
         if any_normal {
             development::seed_template_growth(state, pkg, &theme, now)?;
         }
         for mode in ["EASY", "NORMAL", "HARD", "MONTH_TEAM", "CHALLENGE"] {
-            let mut grades: Vec<_> = detail.records("Difficulties").filter(|row| {
-                row.i64("ModeDifficulty") == Some(mode_id(mode)) && common::enrollment_open(&detail, row.str("EnrollId"), now)
-            }).map(|row| row.i64_or_zero("Grade")).filter(|grade| *grade >= 0).collect();
+            let mut grades: Vec<_> = common::mode_grades(&detail, mode)
+                .filter(|(grade, row)| *grade >= 0 && common::enrollment_open(&detail, row.str("EnrollId"), now))
+                .map(|(grade, _)| grade).collect();
             grades.sort_unstable();
             grades.dedup();
             for grade in grades {

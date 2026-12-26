@@ -84,6 +84,7 @@ impl<'a> Record<'a> {
         }
     }
 
+    /// 检查物理槽或 JSON 非空属性。读取标量值时直接调用相应的类型方法。
     pub fn has(&self, name: &str) -> bool {
         self.field_value(name).is_some()
     }
@@ -100,25 +101,65 @@ impl<'a> Record<'a> {
         Some((value, field))
     }
 
-    fn scalar(&self, name: &str, kind: Kind) -> Option<ValueRef<'a>> {
-        let (value, field) = self.field_value(name)?;
-        (field.kind == FieldType::Scalar(kind)).then_some(value)
-    }
-
     pub fn str(&self, name: &str) -> Option<&'a str> {
-        self.scalar(name, Kind::Str)?.str()
+        let (value, field) = self.field_value(name)?;
+        (field.kind == FieldType::Scalar(Kind::Str))
+            .then_some(value)?
+            .str()
     }
 
     pub fn nonempty_str(&self, name: &str) -> Option<&'a str> {
         self.str(name).filter(|value| !value.is_empty())
     }
 
+    /// 客户端解包器给整数、枚举、浮点和布尔字段传零值。仅当 FBO 已声明且槽位省略时适用。
+    fn scalar<T: Default>(
+        &self,
+        field: &SchemaField,
+        width: usize,
+        decode: impl FnOnce(ValueRef<'a>) -> Option<T>,
+    ) -> Option<T> {
+        let value = match self.source {
+            ValueRef::FlatBuffer { buf, pos } => {
+                let slots = vtable(buf, pos)?;
+                let size = usize::from(u16le(slots, 2)?);
+                if size < 4 || slots.len() % 2 != 0 || size > buf.len().checked_sub(pos)? {
+                    return None;
+                }
+                if field.slot >= slots.len() {
+                    return Some(T::default());
+                }
+                let off = usize::from(u16le(slots, field.slot)?);
+                if off == 0 {
+                    return Some(T::default());
+                }
+                if off < 4 || off.checked_add(width)? > size {
+                    return None;
+                }
+                ValueRef::FlatBuffer {
+                    buf,
+                    pos: pos + off,
+                }
+            }
+            ValueRef::Json(object) => ValueRef::Json(object.get(&field.name)?),
+        };
+        decode(value)
+    }
+
+    fn typed_field(&self, name: &str, kind: Kind) -> Option<&'a SchemaField> {
+        let field = self.class.field(name)?;
+        (field.kind == FieldType::Scalar(kind)).then_some(field)
+    }
+
     pub fn i64(&self, name: &str) -> Option<i64> {
-        let (value, field) = self.field_value(name)?;
-        match field.kind {
-            FieldType::Scalar(Kind::Int(integer)) => value.i64(integer),
-            _ => None,
-        }
+        self.integer(self.class.field(name)?)
+    }
+
+    fn integer(&self, field: &SchemaField) -> Option<i64> {
+        let FieldType::Scalar(Kind::Int(integer)) = field.kind else {
+            return None;
+        };
+        self.scalar(field, integer.width(), |value| value.i64(integer))
     }
 
     pub fn i64_or_zero(&self, name: &str) -> i64 {
@@ -126,79 +167,27 @@ impl<'a> Record<'a> {
     }
 
     pub fn f32(&self, name: &str) -> Option<f32> {
-        self.scalar(name, Kind::F32)?.f32()
+        self.scalar(self.typed_field(name, Kind::F32)?, 4, ValueRef::f32)
     }
 
     pub fn f64(&self, name: &str) -> Option<f64> {
-        self.scalar(name, Kind::F64)?.f64()
+        self.scalar(self.typed_field(name, Kind::F64)?, 8, ValueRef::f64)
     }
 
     pub fn bool(&self, name: &str) -> Option<bool> {
-        self.scalar(name, Kind::Bool)?.bool()
+        self.scalar(self.typed_field(name, Kind::Bool)?, 1, ValueRef::bool)
     }
 
-    /// 只有 schema 已声明、物理槽位省略的标量才取原生零值。
-    fn native_scalar(&self, field: &SchemaField, width: usize) -> Option<Option<ValueRef<'a>>> {
-        match self.source {
-            ValueRef::FlatBuffer { buf, pos } => {
-                let slots = vtable(buf, pos)?;
-                let size = usize::from(u16le(slots, 2)?);
-                buf.get(pos..)?.get(..size)?;
-                if size < 4 || slots.len() % 2 != 0 {
-                    return None;
-                }
-                if field.slot >= slots.len() {
-                    return Some(None);
-                }
-                let off = usize::from(u16le(slots, field.slot)?);
-                if off == 0 {
-                    return Some(None);
-                }
-                if off < 4 || off.checked_add(width)? > size {
-                    return None;
-                }
-                Some(Some(ValueRef::FlatBuffer {
-                    buf,
-                    pos: pos.checked_add(off)?,
-                }))
-            }
-            ValueRef::Json(object) => Some(Some(ValueRef::Json(object.get(&field.name)?))),
-        }
+    pub fn enum_name(&self, name: &str, enum_name: &str) -> Option<&'a str> {
+        self.schema.enum_name(enum_name, self.enum_value(name)?)
     }
 
-    pub fn native_bool(&self, name: &str) -> Option<bool> {
-        let field = self.class.field(name)?;
-        if field.kind != FieldType::Scalar(Kind::Bool) {
-            return None;
-        }
-        match self.native_scalar(field, 1)? {
-            None => Some(false),
-            Some(ValueRef::FlatBuffer { buf, pos }) => match buf.get(pos)? {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            },
-            Some(ValueRef::Json(value)) => value.as_bool(),
-        }
-    }
-
-    pub fn native_i64(&self, name: &str) -> Option<i64> {
-        let field = self.class.field(name)?;
-        let FieldType::Scalar(Kind::Int(integer)) = field.kind else {
-            return None;
-        };
-        match self.native_scalar(field, integer.width())? {
-            Some(value) => value.i64(integer),
-            None => Some(0),
-        }
-    }
-
-    pub fn native_enum_i32(&self, name: &str) -> Option<i64> {
+    pub fn enum_value(&self, name: &str) -> Option<i64> {
         let field = self.class.field(name)?;
         if field.ty != "enum" {
             return None;
         }
-        self.native_i64(name)
+        self.integer(field)
     }
 
     pub fn table(&self, name: &str) -> Option<Record<'a>> {
@@ -352,6 +341,10 @@ impl<'a> List<'a> {
         self.records().find(|row| row.str(field) == Some(value))
     }
 
+    pub fn find_by_i64(self, field: &str, value: i64) -> Option<Record<'a>> {
+        self.records().find(|row| row.i64(field) == Some(value))
+    }
+
     pub(crate) fn from_vector(
         buf: &'a [u8],
         pos: usize,
@@ -459,7 +452,11 @@ impl<'a> ValueRef<'a> {
 
     fn bool(self) -> Option<bool> {
         match self {
-            Self::FlatBuffer { buf, pos } => buf.get(pos).map(|byte| *byte != 0),
+            Self::FlatBuffer { buf, pos } => match buf.get(pos)? {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            },
             Self::Json(value) => value.as_bool(),
         }
     }

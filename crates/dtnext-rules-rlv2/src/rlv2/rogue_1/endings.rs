@@ -230,7 +230,7 @@ pub(crate) fn settle(
         entry["state"] = json!(status.max(next));
     }
     for id in record["relicList"].array_items().filter_map(Value::as_str) {
-        if roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC") {
+        if roguelike_item_type(&detail, id) == Some("RELIC") {
             outer["collect"]["relic"][id] = json!({"state":2,"progress":[]});
         }
     }

@@ -182,13 +182,13 @@ pub(in crate::rlv2) fn enter_floor(
     // Consume only held, package-authored AP receipts, on materializing a grid.
     let ap_item = "rogue_6_ap";
     if current["module"]["gridZone"]["stepRemain"].is_i64()
-        && roguelike_item_type(pkg, &detail, ap_item).as_deref() == Some("SPECIAL_ZONE_AP")
+        && roguelike_item_type(&detail, ap_item) == Some("SPECIAL_ZONE_AP")
     {
         let due: Vec<_> = current["inventory"]["consumable"]
             .object_entries()
             .filter_map(|(id, stored)| {
                 let units = stored.as_i64().filter(|n| *n > 0)?;
-                if roguelike_item_type(pkg, &detail, id).as_deref() != Some("FEATURE") {
+                if roguelike_item_type(&detail, id) != Some("FEATURE") {
                     return None;
                 }
                 let buffs = relic_buffs(pkg, THEME, id)?;

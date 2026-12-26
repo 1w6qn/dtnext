@@ -377,11 +377,8 @@ fn claim_inner(
             let target = value_i64(&pack["loginRecord"]).clamp(0, cap.max(0));
             let defs = rows.list("RewardDict").or_internal("缺少回归累计登录奖励")?;
             for day in (received + 1)..=target {
-                let key = day.to_string();
-                let items = defs.records()
-                    .find(|entry| {
-                        entry.str("Key") == Some(key.as_str()) || entry.i64("Key") == Some(day)
-                    }).and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
+                let items = defs.find_by_i64("Key", day)
+                    .and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
                 selected.extend(RewardBundle::from_list(pkg, items));
             }
             pack["recvStage"] = json!(target);

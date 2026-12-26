@@ -9,6 +9,7 @@ const PENDING: [&str; 4] = ["dnExt", "aprilFool", "act4fun", "live"];
 const LAST_SETTLED: [&str; 4] = ["dnExt", "aprilFool", "act4fun", "lastSettledLive"];
 const VALUE_IDS: [&str; 3] = ["liveValue_1", "liveValue_2", "liveValue_3"];
 const MAX_MATERIALS: usize = 1024;
+const CHAT_TYPE: &str = "enum__Torappu_Act4funSuperChatType";
 // 客户端只显示累计粉丝。用真实存档 7 次完播、2458 名粉丝的均值近似每场增量。
 const FANS_PER_LIVE: i64 = 351;
 
@@ -157,7 +158,7 @@ fn normal_material(
     let (key,magnitude)=crate::battle::drop_patterns::draw_mode(weights,&mut StdRng::seed_from_u64(seed))
         .or_internal("普通直播素材不能使用空效果")?;
     let (sign,addon)=match key {"positive"=>(0,magnitude),"negative"=>(1,-magnitude),_=>return Err(RuleError::internal("直播素材符号非法"))};
-    RuleError::internal_if(!effects.records().any(|r|r.i64_or_zero("Key")==sign),"原包缺少此直播素材效果")?;
+    effects.find_by_i64("Key", sign).or_internal("原包缺少此直播素材效果")?;
     Ok(
         json!({"instId": inst_id, "materialId": id, "materialType": 0,
         "normalEffect": {"sign": sign, "addon": addon}}),
@@ -265,7 +266,7 @@ fn effect(data: Record<'_>, effect_id: &str) -> RuleResult<[i64; 3]> {
                 .iter()
                 .position(|id| entry.str("Key") == Some(*id))
             {
-                result[index] = entry.i64_or_zero("Value");
+                result[index] = entry.i64("Value").or_internal("直播效果缺少数值")?;
             }
         }
     }
@@ -287,8 +288,7 @@ fn material_effect(data: Record<'_>, material: &Value) -> RuleResult<[i64; 3]> {
         _ => return Err(RuleError::internal("普通素材属性无效")),
     };
     let effects = info.list("EffectInfos").or_internal("普通素材属性表缺失")?;
-    let effect = effects.records()
-        .find(|item| item.i64_or_zero("Key") == sign)
+    let effect = effects.find_by_i64("Key", sign)
         .and_then(|item| item.table("Value")).or_internal("普通素材效果映射缺失")?;
     let index = VALUE_IDS
         .iter().position(|id| effect.str("ValueId") == Some(*id)).or_internal("未知直播属性")?;
@@ -354,7 +354,7 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResu
     let mut rolled_draws = 0;
     let rolled_count = entries(data, "SuperChatInfoDict")
         .iter()
-        .filter(|(_, info)| info.i64_or_zero("ChatType") == 0)
+        .filter(|(_, info)| info.enum_name("ChatType", CHAT_TYPE) == Some("ROLLED"))
         .count();
     let mut ending = None;
     for turn in process {
@@ -375,10 +375,10 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResu
         if let Some(sc) = turn.get("sc").filter(|v| !v.is_null()) {
             let sc = sc.as_str().filter(|id| !id.is_empty()).or_bad_request("sc 必须为非空字符串")?;
             let info = dict(data, "SuperChatInfoDict", sc).or_bad_request("未知 SuperChat")?;
-            let chat_type = info.i64_or_zero("ChatType");
+            let chat_type = info.enum_name("ChatType", CHAT_TYPE);
             let valid = match related {
-                Some(id) => chat_type == 1 && sc == id,
-                None => chat_type == 0 && rolled_draws <= rolled_count && used_rolled.insert(sc),
+                Some(id) => chat_type == Some("RELATED") && sc == id,
+                None => chat_type == Some("ROLLED") && rolled_draws <= rolled_count && used_rolled.insert(sc),
             };
             RuleError::reject_if(!valid, "SuperChat 与素材不匹配")?;
             // Lua 先判照片是否越界，再决定是否执行已点选的 SC。

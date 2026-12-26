@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::SKIN_TABLE;
+use dtnext_rules_core::character::built_in_skin_allowed;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub use dtnext_rules_core::gallery::initialize;
 use dtnext_rules_core::gallery::{flag, item_definition, leaf_definition, magazine_data, meta};
@@ -74,35 +74,15 @@ fn built_in_skin_owned(
     let target = skin.nonempty_str("TmplId")
         .unwrap_or(base);
     let characters = some_or!(state.get(&["troop", "chars"]).and_then(|v| v.as_object().cloned()), return false);
-    let root = some_or!(package.root(SKIN_TABLE), return false);
     characters.values().any(|character| {
         if character.field_str("charId") != Some(base) {
             return false;
         }
-        if target != base {
-            if character.get("tmpl").and_then(|v| v.get(target)).is_none() {
-                return false;
-            }
-            return dict_entry(root, "BuildinPatchMap", base)
-                .and_then(|entry| entry.list("Value"))
-                .and_then(|entries| entries.find_by_str("Key", target))
-                .is_some_and(|entry| entry.str("Value") == Some(id));
-        }
-        if id == format!("{base}#1") {
-            return true;
-        }
-        let phase = character.field_i64("evolvePhase")
-            .unwrap_or(0);
-        let Some(entries) =
-            dict_entry(root, "BuildinEvolveMap", base).and_then(|entry| entry.list("Value"))
-        else {
+        if target != base && character.get("tmpl").and_then(|v| v.get(target)).is_none() {
             return false;
-        };
-        (0..entries.len()).any(|index| {
-            entries.table(index).is_some_and(|entry| {
-                entry.i64_or_zero("Key") <= phase && entry.str("Value") == Some(id)
-            })
-        })
+        }
+        let phase = character.field_i64("evolvePhase").unwrap_or(0);
+        built_in_skin_allowed(package, base, target, phase, id)
     })
 }
 

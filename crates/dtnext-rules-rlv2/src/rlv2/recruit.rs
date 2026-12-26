@@ -47,16 +47,14 @@ pub use activation::repair_pending_reward_tickets;
 #[derive(Clone,Copy,PartialEq,Eq)]
 pub(in crate::rlv2) enum TicketEffect { Cure, Candle }
 
-pub(in crate::rlv2) fn custom_ticket_effect(
-    pkg: &Package, detail: &Record<'_>, id: &str,
-) -> Option<TicketEffect> {
+pub(in crate::rlv2) fn custom_ticket_effect(detail: &Record<'_>, id: &str) -> Option<TicketEffect> {
     let ticket = detail.dict_record("CustomTickets", id)?;
     if ticket.nonempty_str("Id") != Some(id)
-        || roguelike_item_type(pkg, detail, id).as_deref() != Some("CUSTOM_TICKET")
+        || roguelike_item_type(detail, id) != Some("CUSTOM_TICKET")
     {
         return None;
     }
-    match pkg.enum_name("enum__Torappu_CustomTicketType", ticket.i64_or_zero("SubType"))? {
+    match ticket.enum_name("SubType", "enum__Torappu_CustomTicketType")? {
         "PURIFY" => Some(TicketEffect::Cure),
         "GET_CANDLE" => Some(TicketEffect::Candle),
         _ => None,
@@ -101,8 +99,8 @@ pub(in crate::rlv2) struct RecruitRules {
 }
 
 impl RecruitRules {
-    fn special_ticket(self, pkg: &Package, detail: &Record<'_>, id: Option<&str>) -> Option<SpecialTicket> {
-        let effect = custom_ticket_effect(pkg, detail, id?)?;
+    fn special_ticket(self, detail: &Record<'_>, id: Option<&str>) -> Option<SpecialTicket> {
+        let effect = custom_ticket_effect(detail, id?)?;
         self.special.filter(|ticket| ticket.effect == effect)
     }
 
@@ -483,7 +481,7 @@ fn recruit_char_inner(
         return Ok(RecruitOutcome::empty());
     };
     let detail = common::theme_detail(pkg, ticket_theme(&current)?)?;
-    let special = rules.special_ticket(pkg, &detail, ticket["id"].as_str());
+    let special = rules.special_ticket(&detail, ticket["id"].as_str());
     let candle_only=special.is_some_and(|s|s.effect==TicketEffect::Candle);
     let cure_only=special.is_some_and(|s|s.effect==TicketEffect::Cure);
     let custom_only=special.is_some();
@@ -518,7 +516,7 @@ fn recruit_char_inner(
     };
     let direct_from_ticket = result["type"].as_str() == Some("UPGRADE_BONUS")
         && ticket["id"].as_str().is_some_and(|id| {
-            activation::native_ticket_direct_upgrade(pkg, &detail, current["game"]["theme"].str_or_empty(), id)
+            activation::native_ticket_direct_upgrade(&detail, current["game"]["theme"].str_or_empty(), id)
         });
     if let Some(prepare) = rules.prepare_direct.filter(|_| !upgrade && !direct_from_ticket) {
         prepare(state, pkg, &current, &mut result)?;

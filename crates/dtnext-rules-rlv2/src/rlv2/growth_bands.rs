@@ -101,7 +101,7 @@ pub(super) fn for_package(pkg: &Package) -> Arc<BandRules> {
             let refs: BTreeMap<_, _> = band_ref_rows(&detail).into_iter().collect();
             let mut bands = BTreeMap::new();
             for (&id, row) in &items {
-                if pkg.enum_name("enum__Torappu_RoguelikeGameItemType", row.i64_or_zero("Type")) != Some("BAND") {
+                if super::content::item_type_name(row) != Some("BAND") {
                     continue;
                 }
                 let internal_variant = matches!(theme, "rogue_4" | "rogue_5") && refs.get(id)
@@ -131,7 +131,7 @@ pub(super) fn for_package(pkg: &Package) -> Arc<BandRules> {
                         let node = name.as_deref().and_then(|name| names.get(name).copied().flatten())
                             .and_then(|(id, row)| {
                                 let minimum_grade = if matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") {
-                                    match pkg.enum_name("enum__Torappu_RoguelikeCommonDevelopmentNodeType", row.i64_or_zero("NodeType"))? {
+                                    match row.enum_name("NodeType", "enum__Torappu_RoguelikeCommonDevelopmentNodeType")? {
                                         "DIFFICULTY" => Some(development?.dict_record("DevelopmentsDifficultyNodeInfos", id)?
                                             .i64("EnableGrade").filter(|grade| *grade >= 0)?),
                                         "NORMAL" | "KEY" => None,

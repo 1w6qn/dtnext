@@ -21,12 +21,9 @@ pub(in crate::rlv2) fn mode_tracks_objectives(pkg: &Package, game: &Value) -> bo
         game["theme"].as_str(), game["mode"].as_str(), game["modeGrade"].as_i64(),
     ) else { return false; };
     let Some(mode) = super::runtime::profile::Mode::parse(mode) else { return false; };
-    let native_mode = super::mode_id(mode.id());
-    pkg.rogue_detail(theme).is_some_and(|detail| detail.records("Difficulties").any(|row| {
-        row.i64("ModeDifficulty") == Some(native_mode)
-            && row.i64_or_zero("Grade") == grade
-            && row.bool("DoMonthTask") == Some(true)
-    }))
+    pkg.rogue_detail(theme)
+        .and_then(|detail| common::difficulty(&detail, mode.id(), grade))
+        .is_some_and(|row| row.bool("DoMonthTask") == Some(true))
 }
 
 fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
@@ -45,9 +42,7 @@ pub(super) fn month_available(pkg: &Package, theme: &str, row: &Record<'_>, now:
     if stored_at(pkg, theme).is_some_and(|end| now >= end) {
         return true;
     }
-    // The first squad omits its zero-valued FlatBuffers StartTime.
-    let start = row.native_i64("StartTime");
-    start.is_some_and(|start| now >= topic_start.max(start))
+    row.i64("StartTime").is_some_and(|start| now >= topic_start.max(start))
         && row.i64("EndTime").is_some_and(|end| now < end)
 }
 

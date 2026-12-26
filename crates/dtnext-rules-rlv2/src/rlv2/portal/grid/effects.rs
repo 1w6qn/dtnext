@@ -463,7 +463,7 @@ pub(in crate::rlv2) mod quest {
         }
         let detail = pkg.rogue_detail("rogue_6")?;
         let item = detail.dict_record("Choices", id)?;
-        match pkg.enum_name(CHOICE_ENUM, item.i64_or_zero("Type"))? {
+        match item.enum_name("Type", CHOICE_ENUM)? {
             "MOVE" => Some(Err(RuleError::bad_request("原包未提供剧情前往的路径或行动力规则"))),
             "VISION" => Some(reveal(&detail, current, player, item.str("Description").unwrap_or_default())
                 .or_bad_request("当前区域没有可以明确标记的目标")),
@@ -477,9 +477,8 @@ pub(in crate::rlv2) mod quest {
             "标记应急助力位置" => (EMERGENCY_AID, "应急助力", false),
             _ => return None,
         };
-        if !detail.records("NodeTypeData").any(|row| row.i64_or_zero("Key") == kind
-            && row.table("Value").and_then(|value| value.nonempty_str("Name")) == Some(name))
-        {
+        let node_type = detail.list("NodeTypeData")?.find_by_i64("Key", kind)?.table("Value")?;
+        if node_type.nonempty_str("Name") != Some(name) {
             return None;
         }
         let zone = player["cursor"]["zone"].as_i64()?.to_string();

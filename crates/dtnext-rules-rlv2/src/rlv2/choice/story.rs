@@ -274,11 +274,10 @@ pub(in crate::rlv2) mod routes {
             return None;
         }
         let rule = pkg.rogue_module(theme)?.table("Vision")?.dict_record("VisionChoices", id)?;
-        let threshold = rule.i64_or_zero("Value");
         Some(
-            pkg.enum_name("enum__Torappu_RoguelikeVisionModuleData_VisionChoiceCheckType", rule.i64_or_zero("Type"))
+            rule.enum_name("Type", "enum__Torappu_RoguelikeVisionModuleData_VisionChoiceCheckType")
                 == Some("LOWER")
-                && current["module"]["vision"]["value"].i64_or_zero() > threshold,
+                && rule.i64("Value").is_some_and(|threshold| current["module"]["vision"]["value"].i64_or_zero() > threshold),
         )
     }
 

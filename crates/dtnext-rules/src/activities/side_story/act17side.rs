@@ -443,10 +443,10 @@ fn refresh_logs(state: &mut PlayerState, group: &Group<'_>) -> RuleResult {
     for (&id, row) in &group.archives {
         let chapter = some_or!(row.nonempty_str("ChapterId"), continue);
         let target = row.str("NodeId").unwrap_or_default();
-        let unlocked = match row.i64_or_zero("UnlockCondition") {
-            0 => true,
-            1 => stage_state(state, target) >= row.i64("StageParam").unwrap_or(1),
-            2 => cleared_node(state, group, target),
+        let unlocked = match row.enum_name("UnlockCondition", "enum__Torappu_Act17sideData_ArchiveItemUnlockCondition") {
+            Some("NONE") => true,
+            Some("STAGE") => row.enum_value("StageParam").is_some_and(|min| stage_state(state, target) >= min),
+            Some("NODE") => cleared_node(state, group, target),
             _ => false,
         };
         if unlocked {

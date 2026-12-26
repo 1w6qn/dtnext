@@ -158,21 +158,21 @@ pub(in crate::activities) fn fixed_item(
         let mut quantity = None;
         let mut matching: Option<RewardBundle> = None;
         for row in group {
-            match row.i64_or_zero("Weight") {
+            match row.i64("Weight")? {
                 0 => continue,
                 ..0 => return None,
                 _ => {}
             }
             let count = if row.nonempty_str("Id").is_none()
-                && row.i64_or_zero("Count") == 0
-                && pkg.enum_name(
-                    dtnext_rules_core::reward::ITEM_TYPE_ENUM,
-                    row.i64_or_zero("Type"),
-                ) == Some("NONE")
+                && row.i64("Count")? == 0
+                && row.enum_name("Type", dtnext_rules_core::reward::ITEM_TYPE_ENUM) == Some("NONE")
             {
                 0
             } else {
-                if !matches!(row.i64_or_zero("DropType"), 2 | 3 | 4 | 7 | 9) {
+                if !matches!(
+                    row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE)?,
+                    "NORMAL" | "SPECIAL" | "ADDITIONAL" | "FUNITURE_DROP" | "CHARM_DROP"
+                ) {
                     return None;
                 }
                 let item =

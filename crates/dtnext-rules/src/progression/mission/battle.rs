@@ -32,18 +32,15 @@ pub fn on_battle_finish_with_enemy_stats(
     Ok(touched)
 }
 
-// FBO 省略为零的 StageType，主线关卡仍要参与收集和日周常任务。
-pub(super) fn stage_type<'a>(pkg: &'a Package, stage: Record<'a>) -> Option<&'a str> {
-    stage.str("StageType").or_else(|| {
-        pkg.enum_name("enum__Torappu_StageType", stage.i64_or_zero("StageType"))
-    })
+pub(super) fn stage_type(stage: Record<'_>) -> Option<&str> {
+    stage.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)
 }
 
 // 日周常的双参数 StageWithEnemyKill 只统计主线领袖。
 fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Value) -> i64 {
     let Some(rows) = enemies.as_array() else { return 0 };
     let Some(stage) = stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
-    if stage_type(pkg, stage) != Some("MAIN") {
+    if stage_type(stage) != Some("MAIN") {
         return 0;
     }
     rows.iter().filter_map(|entry| {
@@ -55,7 +52,7 @@ fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Va
             return None;
         }
         let enemy = pkg.record("enemy_handbook_table", "EnemyData", key["enemyId"].as_str()?)?;
-        let level = pkg.enum_name("enum__Torappu_EnemyLevelType", enemy.i64("EnemyLevel")?)?;
+        let level = enemy.enum_name("EnemyLevel", "enum__Torappu_EnemyLevelType")?;
         (level == "BOSS").then(|| battle_stat_count(&entry["Value"]))
     }).fold(0, i64::saturating_add)
 }
@@ -128,7 +125,7 @@ pub(crate) fn on_collection_battle(
     advance_collection_branch(state, pkg, now, "CompleteStageOrCampaign", "0", 1)?;
     collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, any_stage)?;
     let Some(stage) = stage_record_at(pkg, battle.stage_id, battle.started_at) else { return Ok(()) };
-    let kind = stage_type(pkg, stage);
+    let kind = stage_type(stage);
     if kind == Some("MAIN") && stage.i64("ApCost").is_some_and(|cost| cost > 0) {
         collection::advance(state, pkg, now, "CompleteMainStage", 1, |params| qualifies(params, 1))?;
     }

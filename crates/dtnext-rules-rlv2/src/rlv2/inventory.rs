@@ -140,7 +140,7 @@ pub(super) fn gain_exploration_relic(
             rogue_2_combat::update_battle_layers(pkg, current, None);
         }
         if pkg.rogue_detail(theme).is_some_and(|detail| {
-            roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
+            roguelike_item_type(&detail, id) == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
             if super::growth_bands::uses_authored_bands(theme) {

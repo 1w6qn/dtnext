@@ -7,8 +7,9 @@ mod standard;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 use crate::char_grant::{grant_char, CharGetOutcome, CharPotent};
+use crate::gacha::TicketSource;
 use standard::uni_collection_contents;
 
 pub use dtnext_rules_core::reward::{
@@ -299,18 +300,15 @@ pub(crate) fn grant_activity_rewards(
         let expiry = expiries
             .and_then(|rows| rows.get(&reward.id))
             .and_then(Value::as_i64)
-            .or_else(|| match reward.item_type.as_str() {
-                "LIMITED_TKT_GACHA_10" => package
-                    .record(GACHA_TABLE, "LimitTenGachaItem", &reward.id)?
-                    .i64("EndTime"),
-                "LINKAGE_TKT_GACHA_10" => package
-                    .record(GACHA_TABLE, "LinkageGachaItem", &reward.id)?
-                    .i64("EndTime"),
-                "AP_SUPPLY" => package
-                    .record(ITEM_TABLE, "ApSupplies", &reward.id)
-                    .filter(|row| !row.bool("HasTs").unwrap_or(false))
-                    .map(|_| -1),
-                _ => Some(-1),
+            .or_else(|| {
+                if let Some(ticket) = TicketSource::for_kind(&reward.item_type) {
+                    return ticket.expiry(package, &reward.id);
+                }
+                if reward.item_type == "AP_SUPPLY" {
+                    let supply = package.record(ITEM_TABLE, "ApSupplies", &reward.id)?;
+                    return (!supply.bool("HasTs")?).then_some(-1);
+                }
+                Some(-1)
             })
             .ok_or_else(|| {
                 RuleError::internal(format!("活动 {activity_id} 奖励缺少有效期：{}", reward.id))

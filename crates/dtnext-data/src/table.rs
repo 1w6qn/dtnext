@@ -24,10 +24,11 @@ pub struct Container {
     target: Target,
 }
 
-/// DPI1 的记录和列表偏移分别指向表和向量。旧版内联值索引的偏移没有读取语义。
+/// DPI1 的引用值偏移指向表、向量或字符串本体。旧版内联值索引的偏移没有读取语义。
 enum Target {
     Record(String),
     List(Kind, Option<String>),
+    Str,
     Keys,
 }
 
@@ -47,6 +48,7 @@ impl Container {
             );
             match schema::parse_kind(&pair.value.ty) {
                 (FieldType::Scalar(Kind::Table), Some(name)) => Target::Record(name),
+                (FieldType::Scalar(Kind::Str), _) => Target::Str,
                 (FieldType::List(kind), class) => Target::List(kind, class),
                 _ => Target::Keys,
             }
@@ -212,6 +214,18 @@ impl Package {
             return Record::from_json(value, rows.class, &self.schema);
         }
         rows.read(rows.index.find(key.as_bytes())?)
+    }
+
+    pub fn str(&self, table: &str, field: &str, key: &str) -> Option<&str> {
+        let table = self.table(table)?;
+        let container = table.container(field)?;
+        let Target::Str = container.target else {
+            return None;
+        };
+        let offset = container.index.find(key.as_bytes())? as usize;
+        let buf = table.fbo()?;
+        let (len, start) = crate::fbo::vector_layout(buf, offset, 1)?;
+        std::str::from_utf8(&buf[start..start + len]).ok()
     }
 
     pub fn list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {

@@ -164,7 +164,7 @@ pub(super) fn upgrade(state: &mut PlayerState, config: &Config<'_>, buff_id: &st
     let level_path = [STABLE[0], STABLE[1], "outBuff", buff_id];
     let next_level = state.get_i64_or_zero(&level_path).checked_add(1)
         .filter(|n| *n > 0).or_bad_request("灰蕈迷境强化等级无效")?;
-    let next = levels.records().find(|r| r.i64("Key") == Some(next_level))
+    let next = levels.find_by_i64("Key", next_level)
         .and_then(|r| r.table("Value")).or_bad_request("灰蕈迷境强化已达最高等级或等级无效")?;
     let cost = next.i64("Cost").filter(|c| *c > 0)
         .filter(|_| next.i64("BuffLevel") == Some(next_level))

@@ -22,11 +22,7 @@ impl FavorCurve {
         let mut frames = Vec::with_capacity(rows.len());
         for index in 0..rows.len() {
             let data = rows.table(index)?.table("Data")?;
-            // 首帧的两个零在 FlatBuffers 中都可省略，其余档位必须提供真实阈值。
-            let scalar = |key| data.i64(key).or_else(|| {
-                (index == 0 && !data.has(key)).then_some(0)
-            });
-            let (point, percent) = (scalar("FavorPoint")?, scalar("Percent")?);
+            let (point, percent) = (data.i64("FavorPoint")?, data.i64("Percent")?);
             if index == 0 && (point, percent) != (0, 0) { return None }
             if frames.last().is_some_and(|&(prev_point, prev_percent)| point <= prev_point || percent < prev_percent) {
                 return None;

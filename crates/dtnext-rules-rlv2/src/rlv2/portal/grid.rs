@@ -165,14 +165,7 @@ fn portal_choice(detail: &Record<'_>, choice: &str) -> Option<(usize, Option<usi
 }
 
 fn find_choice_type(detail: &Record<'_>, choice: &str) -> Option<i64> {
-    let choices = detail.list("Choices")?;
-    for index in 0..choices.len() {
-        let entry = choices.table(index)?;
-        if entry.str("Key") == Some(choice) {
-            return entry.table("Value")?.i64("Type");
-        }
-    }
-    None
+    detail.dict_record("Choices", choice)?.i64("Type")
 }
 
 pub(in crate::rlv2) fn resolve_target(
@@ -196,8 +189,7 @@ pub(in crate::rlv2) fn portal_family_available(family: usize, zone: i64) -> bool
 }
 
 fn contains_key(detail: &Record<'_>, list_name: &str, key: &str) -> bool {
-    let list = some_or!(detail.list(list_name), return false);
-    (0..list.len()).any(|index| list.table(index).and_then(|entry| entry.str("Key")) == Some(key))
+    detail.records(list_name).any(|entry| entry.str("Key") == Some(key))
 }
 
 fn random_index(rng: &mut SeededRng, len: usize) -> usize {
@@ -1286,7 +1278,7 @@ fn watchtower_ap(pkg: &Package) -> Option<i64> {
             }
             let id = effect.text("id")?;
             if id != "rogue_6_ap"
-                || super::super::content::roguelike_item_type(pkg, &detail, &id).as_deref() != Some("SPECIAL_ZONE_AP")
+                || super::super::content::roguelike_item_type(&detail, &id) != Some("SPECIAL_ZONE_AP")
             {
                 return None;
             }

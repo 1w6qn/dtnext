@@ -16,7 +16,7 @@ use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
 
 pub use content::is_activity;
-use content::{cups, rows, stage_open, Cup, TYPE};
+use content::{cups, stage_open, Cup, TYPE};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const TRAP_DOMAIN: &str = "template_trap_1football";
@@ -169,8 +169,8 @@ fn validate_squad(
             .get(&["troop", "chars", &instance.to_string(), "charId"])
             .and_then(|value| value.as_str().map(str::to_owned))
             .or_else(|| {
-                rows(cup.detail.list("NpcCharDataDict"))
-                    .find(|row| row.i64("Key") == Some(instance))?
+                cup.detail.list("NpcCharDataDict")?
+                    .find_by_i64("Key", instance)?
                     .table("Value")?
                     .str("CharId")
                     .map(str::to_owned)

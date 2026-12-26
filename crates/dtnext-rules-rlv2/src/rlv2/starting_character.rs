@@ -2,8 +2,8 @@ use super::content::RogueTables;
 use dtnext_data::List;
 use dtnext_rules_core::{
     character::{
-        initial_template_profile, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-        GAME_DATA_TABLE,
+        initial_template_profile, skill_unlock_requirement, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
+        GAME_DATA_TABLE, PATCH_CHARS_CONTAINER,
     },
     equipment::{char_equips, lookup, EquipInfo},
     prelude::*,
@@ -26,6 +26,16 @@ impl<'a> Member<'a> {
     fn form(self) -> &'a str {
         self.template.unwrap_or(self.id)
     }
+
+    pub(super) fn definitions<'p>(self, pkg: &'p Package) -> Option<(Record<'p>, Record<'p>)> {
+        let base = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, self.id)?;
+        let active = if self.form() == self.id {
+            base
+        } else {
+            pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, self.form())?
+        };
+        Some((base, active))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -41,8 +51,7 @@ impl UpgradeProfile {
             .rogue_detail(theme)?
             .table("DetailConst")?
             .list("CharUpgradeTable")?
-            .records()
-            .find(|row| row.i64_or_zero("Key") == i64::from(promoted))?
+            .find_by_i64("Key", i64::from(promoted))?
             .table("Value")?;
         Some(Self {
             phase: row.i64_or_zero("EvolvePhase"),
@@ -82,12 +91,7 @@ pub(super) fn apply(
     promoted: bool,
     list_modules: bool,
 ) -> Option<()> {
-    let base = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, member.id)?;
-    let active = if member.form() == member.id {
-        base
-    } else {
-        pkg.record(CHAR_PATCH_TABLE, "PatchChars", member.form())?
-    };
+    let (base, active) = member.definitions(pkg)?;
     let before_phase = character["evolvePhase"].i64_or_zero();
     let profile = UpgradeProfile::load(pkg, theme, promoted);
     let phase = profile.map_or(before_phase, |profile| {
@@ -146,7 +150,7 @@ pub(super) fn apply(
         }
         let levels = active.list("Skills");
         let mut shown = Value::Object(active_loadout);
-        apply_skills(&mut shown, levels, phase, level, specialization, false);
+        apply_skills(&mut shown, levels, phase, level, specialization, false)?;
         for key in ["skills", "defaultSkillIndex", "equip", "currentEquip"] {
             if let Some(value) = shown.get(key) {
                 character[key] = value.clone();
@@ -164,7 +168,7 @@ pub(super) fn apply(
             level,
             specialization,
             list_modules,
-        );
+        )?;
     }
     if let Some(profile) = profile {
         character["mainSkillLvl"] = json!(if character["skills"]
@@ -186,22 +190,16 @@ fn apply_skills(
     level: i64,
     specialization: Option<i64>,
     numeric_unlock: bool,
-) {
+) -> Option<()> {
     let Some(native) = rows else {
-        return;
+        return Some(());
     };
     for skill in profile["skills"].as_array_mut().into_iter().flatten() {
         let id = skill["skillId"].as_str();
         let Some(definition) = native.records().find(|row| row.str("SkillId") == id) else {
             continue;
         };
-        let condition = definition
-            .table("InitialUnlockCond")
-            .or_else(|| definition.table("UnlockCond"));
-        let required = condition.map_or((0, 0), |row| {
-            (row.i64_or_zero("Phase"), row.i64_or_zero("Level"))
-        });
-        let available = (phase, level) >= required;
+        let available = (phase, level) >= skill_unlock_requirement(&definition)?;
         skill["unlock"] = if numeric_unlock || skill["unlock"].is_number() {
             json!(i64::from(available))
         } else {
@@ -211,6 +209,7 @@ fn apply_skills(
             skill["specializeLevel"] = json!(if available { value } else { 0 });
         }
     }
+    Some(())
 }
 
 pub(super) fn build(

@@ -209,12 +209,7 @@ pub mod reslock {
             .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
             .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
         let classify = record
-            .str("ClassifyType")
-            .or_else(|| {
-                record
-                    .i64("ClassifyType")
-                    .and_then(|v| package.enum_name(CLASSIFY_TYPE_ENUM, v))
-            })
+            .enum_name("ClassifyType", CLASSIFY_TYPE_ENUM)
             .ok_or_else(|| RuleError::internal(format!("物品分类缺失：{item_id}")))?;
         let correct = if consumable {
             classify == "CONSUME"

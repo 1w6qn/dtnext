@@ -221,16 +221,7 @@ fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
     let zone = package
         .record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?
         .str("ZoneId")?;
-    let root = package.root(RETRO_TABLE)?;
-    let rows = root.list("ZoneToRetro")?;
-    rows.records()
-        .find_map(|row| {
-            if row.str("Key") == Some(zone) {
-                row.str("Value")
-            } else {
-                None
-            }
-        })
+    package.str(RETRO_TABLE, "ZoneToRetro", zone)
 }
 
 /// 记录修复跨活动期沿用关卡 ID，所有权由回溯区表确定。
@@ -684,9 +675,9 @@ pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(
         let row = list.table(i)?;
         let item = row.nonempty_str("Id")?;
         if item == native || item == coin {
-            match row.i64_or_zero("DropType") {
-                1 | 8 => first = true,
-                2 => normal = true,
+            match row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE)? {
+                "ONCE" | "COMPLETE" => first = true,
+                "NORMAL" => normal = true,
                 _ => {}
             }
         }

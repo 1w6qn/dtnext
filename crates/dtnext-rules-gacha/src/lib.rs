@@ -1,5 +1,5 @@
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE,
+    character_rarity, CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE,
 };
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
@@ -186,18 +186,8 @@ impl GachaTables {
     }
 
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
-        let records = |container: &'static str| {
-            package
-                .keys(GACHA_TABLE, container)
-                .into_iter()
-                .flatten()
-                .filter_map(move |key| {
-                    let rec = package.record(GACHA_TABLE, container, &key)?;
-                    Some((key, rec))
-                })
-        };
-        let special_percents = package
-            .root(GACHA_TABLE)
+        let root = package.root(GACHA_TABLE);
+        let special_percents = root
             .into_iter()
             .flat_map(|root| root.records("SpecialGachaPercentDict"))
             .filter_map(|entry| Some((entry.i64("Key")?, f64::from(entry.f32("Value")?))))
@@ -208,21 +198,18 @@ impl GachaTables {
             .filter(|v| *v > 0);
         let mut pools = BTreeMap::new();
         let mut selections = HashMap::new();
-        for (pool_id, rec) in records("GachaPoolClient") {
-            let rule_type = some_or!(
-                package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")),
-                continue
-            );
+        for (pool_id, rec) in package.records(GACHA_TABLE, "GachaPoolClient") {
+            let rule_type = some_or!(rec.enum_name("GachaRuleType", RULE_TYPE_ENUM), continue);
             let limit = dynamic_value(&rec, "LimitParam").unwrap_or_default();
             let linkage = dynamic_value(&rec, "LinkageParam").unwrap_or_default();
             let meta = dynamic_value(&rec, "DynMeta").unwrap_or_default();
             if let Some(ranks) = selection_ranks(package, rule_type, &meta, &special_percents) {
-                selections.insert(pool_id.clone(), ranks);
+                selections.insert(pool_id.to_owned(), ranks);
             }
             pools.insert(
-                pool_id.clone(),
+                pool_id.to_owned(),
                 PoolInfo {
-                    pool_id,
+                    pool_id: pool_id.to_owned(),
                     rule_type: rule_type.to_owned(),
                     price: standard_price,
                     open_time: rec.i64_or_zero("OpenTime"),
@@ -247,11 +234,11 @@ impl GachaTables {
                 },
             );
         }
-        for (pool_id, rec) in records("NewbeeGachaPoolClient") {
+        for (pool_id, rec) in package.records(GACHA_TABLE, "NewbeeGachaPoolClient") {
             pools.insert(
-                pool_id.clone(),
+                pool_id.to_owned(),
                 PoolInfo {
-                    pool_id,
+                    pool_id: pool_id.to_owned(),
                     rule_type: "NEWBEE".to_owned(),
                     price: rec.i64("GachaPrice").filter(|v| *v > 0),
                     times: rec.i64("GachaTimes").filter(|v| *v > 0),
@@ -259,10 +246,10 @@ impl GachaTables {
                 },
             );
         }
-        let free = records("FreeGacha")
+        let free = package.records(GACHA_TABLE, "FreeGacha")
             .map(|(id, rec)| {
                 (
-                    id,
+                    id.to_owned(),
                     FreeEntry {
                         open_time: rec.i64_or_zero("OpenTime"),
                         end_time: rec.i64_or_zero("EndTime"),
@@ -271,13 +258,10 @@ impl GachaTables {
                 )
             })
             .collect();
-        let mut limit_ten: Vec<(String, i64)> = records("LimitTenGachaItem")
-            .map(|(id, rec)| {
-                (
-                    rec.nonempty_str("ItemId").map(str::to_owned).unwrap_or(id),
-                    rec.i64_or_zero("EndTime"),
-                )
-            })
+        let mut limit_ten: Vec<(String, i64)> = root
+            .into_iter()
+            .flat_map(|root| root.records("LimitTenGachaItem"))
+            .filter_map(|rec| Some((rec.nonempty_str("ItemId")?.to_owned(), rec.i64("EndTime")?)))
             .collect();
         // 重复 ItemId 沿用原来的末行覆盖；不同券按内容包行序尝试。
         let mut seen = HashSet::new();
@@ -286,16 +270,16 @@ impl GachaTables {
         limit_ten.reverse();
         let bound_tickets = ["LinkageGachaItem", "NormalGachaItem"]
             .into_iter()
-            .flat_map(records)
-            .map(|(id, rec)| {
-                (
-                    id,
+            .flat_map(|field| package.records(GACHA_TABLE, field))
+            .filter_map(|(id, rec)| {
+                Some((
+                    id.to_owned(),
                     BoundTicket {
-                        pool_id: rec.str("GachaPoolId").unwrap_or_default().to_owned(),
-                        end_time: rec.i64_or_zero("EndTime"),
-                        ten: rec.bool("IsTen").unwrap_or(false),
+                        pool_id: rec.nonempty_str("GachaPoolId")?.to_owned(),
+                        end_time: rec.i64("EndTime")?,
+                        ten: rec.bool("IsTen")?,
                     },
-                )
+                ))
             })
             .collect();
         let mut limited_coin_end = HashMap::new();
@@ -690,9 +674,7 @@ pub fn char_exists(package: &Package, char_id: &str) -> bool {
 }
 
 pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
-    package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .map(|record| record.i64_or_zero("Rarity"))
+    character_rarity(&package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?)
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {

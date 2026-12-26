@@ -73,13 +73,13 @@ fn known(
             unavailable(check.strict_first || check.strict_repeat, RuleError::internal("原包关卡掉落展示行无效"))?;
             continue;
         };
-        let kind = pkg.enum_name("enum__Torappu_StageDropType", row.i64_or_zero("DropType"));
+        let kind = row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE);
         let is_first = matches!(kind, Some("COMPLETE" | "ONCE"));
         let strict = if is_first { check.strict_first } else { check.strict_repeat };
         if is_first && (!check.include_first || rank != COMPLETE_STATE) { continue; }
         let entry = (|| -> RuleResult<_> {
             let id = row.nonempty_str("Id").or_internal("关卡掉落缺少物品标识")?;
-            let ty = row.i64("Type").and_then(|v| pkg.enum_name(ITEM_TYPE_ENUM, v)).or_internal("关卡掉落缺少物品类型")?;
+            let ty = row.enum_name("Type", ITEM_TYPE_ENUM).or_internal("关卡掉落缺少物品类型")?;
             let event_item = matches!(ty, "ACTIVITY_COIN" | "ACTIVITY_ITEM");
             if active.is_none() && event_item { return Ok(None); }
             if is_first && id == "4002" && ty == "DIAMOND" && diamond {

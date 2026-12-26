@@ -42,10 +42,7 @@ fn eligible_stage(package: &Package, stage_id: &str) -> bool {
     package
         .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
         .is_some_and(|stage| {
-            let kind = package.enum_name(
-                "enum__Torappu_StageType",
-                stage.i64_or_zero("StageType"),
-            );
+            let kind = stage.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
             matches!(kind, Some("MAIN" | "DAILY"))
                 || (kind == Some("SUB")
                     && stage

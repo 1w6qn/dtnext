@@ -16,10 +16,7 @@ pub fn execute(
     let path = ["invite", "ACTIVITY", activity];
     let mut entry = state.get(&path).unwrap_or_else(|| json!({"closeAccept":false}));
     let mut inbox = entry["inviteList"].as_array().cloned().unwrap_or_default();
-    let ttl = data.shared["constData"]["invitationValidityPeriod"].as_i64()
-        .filter(|ttl| *ttl > 0)
-        .or_else(|| data.shared["constData"]["matchTimeMax"].as_i64().filter(|ttl| *ttl > 0))
-        .unwrap_or(120);
+    let ttl = data.match_seconds();
     inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > phase_now));
     let mut result = 0;
     let unavailable = |state: &mut PlayerState| -> RuleResult<bool> {

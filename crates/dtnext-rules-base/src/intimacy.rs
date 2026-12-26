@@ -453,16 +453,13 @@ fn dorm_comfort(state: &mut PlayerState, package: &Package) -> (i64, HashMap<i64
 }
 
 pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
-    let Some(layout_id) = package.keys(BUILDING_TABLE, "Layouts")
-        .and_then(|keys| keys.into_iter().min())
+    let Some((_, layout)) = package.records(BUILDING_TABLE, "Layouts")
+        .min_by_key(|(id, _)| *id)
     else {
         return HashMap::new();
     };
-    let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id), return HashMap::new());
-    let mut storeys = layout.records("Storeys")
-        .filter_map(|entry| {
-            let storey = entry.table("Value")?;
-            let id = storey.str("Id")?;
+    let mut storeys = dtnext_data::record::key_values(layout.list("Storeys"))
+        .filter_map(|(id, storey)| {
             (storey.i64("Type") == Some(1) || id.starts_with('B')).then(|| (
                 id,
                 storey.i64("UnlockControlLevel").unwrap_or(i64::MAX),
@@ -476,11 +473,10 @@ pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
         .enumerate()
         .map(|(rank, (id, _, _))| (id, rank as i64))
         .collect();
-    layout.records("Slots")
-        .filter_map(|entry| {
-            let slot = entry.table("Value")?;
+    dtnext_data::record::key_values(layout.list("Slots"))
+        .filter_map(|(id, slot)| {
             let rank = storey_rank.get(slot.str("StoreyId")?)?;
-            Some((slot.str("Id")?.to_owned(), *rank))
+            Some((id.to_owned(), *rank))
         })
         .collect()
 }

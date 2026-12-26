@@ -1,4 +1,4 @@
-use super::{CHARACTER_TABLE, CHARS_CONTAINER, FIVE_STAR, GACHA_TABLE, SIX_STAR};
+use super::{character_rarity, CHARACTER_TABLE, CHARS_CONTAINER, FIVE_STAR, GACHA_TABLE, SIX_STAR};
 use dtnext_rules_core::prelude::*;
 
 pub(super) fn from_newbee_text(package: &Package, pool_id: &str) -> Option<Value> {
@@ -98,20 +98,20 @@ type NativeRank = (i64, f64, Vec<String>);
 
 fn native_roster(package: &Package) -> Option<Roster<'_>> {
     let mut roster = Roster::new();
-    for id in package.keys(CHARACTER_TABLE, CHARS_CONTAINER)? {
-        let Some(row) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
+    for (id, row) in package.record_entries(CHARACTER_TABLE, CHARS_CONTAINER)? {
+        let Some(row) = row else {
             continue;
         };
         if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let Some(name) = row.nonempty_str("Name") else {
+        let (Some(name), Some(rarity)) = (row.nonempty_str("Name"), character_rarity(&row)) else {
             continue;
         };
         roster
-            .entry((row.i64_or_zero("Rarity"), name))
+            .entry((rarity, name))
             .and_modify(|result| *result = None)
-            .or_insert(Some(id));
+            .or_insert_with(|| Some(id.to_owned()));
     }
     Some(roster)
 }

@@ -174,10 +174,7 @@ pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &s
     };
     languages.records().any(|entry| {
         entry.table("Value").is_some()
-            && entry
-                .i64("Key")
-                .and_then(|key| package.enum_name(dtnext_data::enums::VOICE_LANG, key))
-                == Some(voice_lan)
+            && entry.enum_name("Key", dtnext_data::enums::VOICE_LANG) == Some(voice_lan)
     })
 }
 

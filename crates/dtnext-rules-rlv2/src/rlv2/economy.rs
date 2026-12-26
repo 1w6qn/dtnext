@@ -422,13 +422,13 @@ fn grant_reward_item(
     } else {
         grant
     };
-    let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
+    let kind = roguelike_item_type(detail, id).unwrap_or("NONE");
     if player["state"].as_str() != Some("INIT") {
-        super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
-        super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", &kind, count.saturating_neg());
+        super::rogue_2_modes::progress(pkg, current, player, "ITEM_GET", kind, count);
+        super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", kind, count.saturating_neg());
     }
     let rogue_1_exploring = theme == "rogue_1" && player["state"] != "INIT";
-    match kind.as_str() {
+    match kind {
         "GOLD" => credit_gold(state,player,theme,count,false),
         "HP" => {
             let before = player["property"]["hp"]["current"].i64_or_zero();
@@ -605,7 +605,7 @@ fn grant_reward_item(
                             continue;
                         }
                         let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
-                        match roguelike_item_type(pkg, detail, &resource).as_deref() {
+                        match roguelike_item_type(detail, &resource) {
                             Some("HP") => apply_resource_gain(&mut player["property"], detail, &resource, amount as i64),
                             Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
                                 pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
@@ -648,8 +648,8 @@ fn grant_reward_item(
                         };
                         let Some(resource) = buff.text("id") else { continue };
                         let Some(amount) = buff.num("count") else { continue };
-                        let Some(kind) = roguelike_item_type(pkg, detail, &resource) else { continue };
-                        if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY" | "UPGRADE_TICKET") {
+                        let Some(kind) = roguelike_item_type(detail, &resource) else { continue };
+                        if matches!(kind, "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY" | "UPGRADE_TICKET") {
                             pushes.extend(grant
                                 .give(state, player, current, &resource, sign * amount as i64)?);
                             if kind == "HPMAX" && sign * (amount as i64) < 0 {
@@ -707,7 +707,7 @@ fn grant_reward_item(
                     super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", count)?;
                 }
                 super::rogue_2_modes::progress(pkg,current,player,"ITEM_COST","KEY_POINT",count);
-                if theme=="rogue_2" && roguelike_item_type(pkg,detail,relic_id).as_deref()==Some("RELIC") {
+                if theme=="rogue_2" && roguelike_item_type(detail, relic_id)==Some("RELIC") {
                     pushes.extend(grant.give(state,player,current,relic_id,1)?);
                 } else {
                     gain_exploration_relic(state,pkg,current,theme,relic_id,now)?;
@@ -716,7 +716,7 @@ fn grant_reward_item(
         }
         "CUSTOM_TICKET" => {
             use super::recruit::TicketEffect;
-            match super::recruit::custom_ticket_effect(pkg, detail, id) {
+            match super::recruit::custom_ticket_effect(detail, id) {
                 Some(TicketEffect::Cure) => {
                     if count > 0 && !super::rogue_2_combat::purify_candidates(current).is_empty() {
                         gain_recruit_ticket(state, pkg, player, current, id, now)?;
@@ -743,7 +743,7 @@ fn grant_reward_item(
         }
         "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" if theme == "rogue_3" => {
             let before = current["module"]["chaos"]["value"].i64_or_zero();
-            match kind.as_str() {
+            match kind {
                 "CHAOS" => super::rogue_3_chaos::change(current, pkg, count),
                 "CHAOS_PURIFY" => super::rogue_3_chaos::change(current, pkg, count.saturating_neg()),
                 _ => super::rogue_3_chaos::change_level(current, pkg, count),
@@ -874,7 +874,7 @@ fn grant_reward_item(
     if rogue_1_exploring {
         super::rogue_1_opening::refresh_mission(state, pkg, player);
     }
-    if theme == "rogue_2" && matches!(kind.as_str(), "RELIC" | "CAPSULE") {
+    if theme == "rogue_2" && matches!(kind, "RELIC" | "CAPSULE") {
         super::rogue_2_progress::note_symbols(state, current)?;
     }
     Ok(pushes)

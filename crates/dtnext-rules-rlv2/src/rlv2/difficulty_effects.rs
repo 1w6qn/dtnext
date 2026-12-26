@@ -2,7 +2,7 @@
 //! RuleDesc stacks; the selected row's AddDesc/customized columns do not.
 use super::{
     buffs::{BuffSet, EffectContract, OperatorTarget, Phase, Stack, Units},
-    content::RogueTables,
+    content::{RogueTables, customize_data},
     RelicBuff,
 };
 use dtnext_data::{record::key_values, Package, Record};
@@ -219,6 +219,10 @@ pub(super) fn module_row<'a>(
 
 struct Index(BTreeMap<String, BTreeMap<(i64, i64), Arc<Effects>>>);
 
+fn difficulties(data: Record<'_>) -> BTreeMap<(i64, i64), Record<'_>> {
+    super::common::difficulty_rows(data).collect()
+}
+
 pub(super) fn at(pkg: &Package, theme: &str, mode: &str, grade: i64) -> Arc<Effects> {
     if !matches!(
         mode,
@@ -231,22 +235,11 @@ pub(super) fn at(pkg: &Package, theme: &str, mode: &str, grade: i64) -> Arc<Effe
         let mut map = BTreeMap::new();
         if let Some(root) = pkg.rogue_root() {
             for (theme, detail) in key_values(root.list("Details")) {
-                let custom = theme
-                    .strip_prefix("rogue_")
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| root.table("CustomizeData")?.table(&format!("Rl{n:02}")));
-                let customized: BTreeMap<_, _> = custom
-                    .into_iter()
-                    .flat_map(|r| r.records("Difficulties"))
-                    .filter_map(|r| Some(((r.i64("ModeDifficulty")?, r.i64_or_zero("Grade")), r)))
-                    .collect();
-                let ordered: BTreeMap<_, _> = detail
-                    .records("Difficulties")
-                    .filter_map(|r| Some(((r.i64("ModeDifficulty")?, r.i64_or_zero("Grade")), r)))
-                    .collect();
+                let customized = customize_data(&root, theme).map(difficulties).unwrap_or_default();
+                let modules = pkg.rogue_module(theme);
                 let phase_levels = |module: &str, field: &str| -> BTreeMap<String, Option<i64>> {
                     let mut levels = BTreeMap::new();
-                    if let Some(data) = pkg.rogue_module(theme).and_then(|m| m.table(module)) {
+                    if let Some(data) = modules.and_then(|m| m.table(module)) {
                         for (_, row) in key_values(data.list(field)) {
                             if let (Some(name), Some(level)) =
                                 (row.str("LevelName"), row.i64("Level"))
@@ -270,7 +263,7 @@ pub(super) fn at(pkg: &Package, theme: &str, mode: &str, grade: i64) -> Arc<Effe
                 let mut modes = BTreeMap::new();
                 let mut prev = None;
                 let mut running = Effects::default();
-                for ((m, g), row) in ordered {
+                for ((m, g), row) in difficulties(detail) {
                     if prev != Some(m) {
                         running = Effects::default();
                         prev = Some(m);
@@ -766,10 +759,7 @@ pub(super) fn custom_runes(
 pub(super) fn mutations(pkg: &Package, game: &Value, detail: &Record<'_>) -> Vec<String> {
     let rows: Vec<_> = key_values(detail.list("CharBuffData"))
         .filter(|(_, row)| {
-            pkg.enum_name(
-                "enum__Torappu_RoguelikeGameCharBuffType",
-                row.i64_or_zero("BuffType"),
-            ) == Some("MUTATION")
+            row.enum_name("BuffType", "enum__Torappu_RoguelikeGameCharBuffType") == Some("MUTATION")
         })
         .collect();
     let base = |id: &str, row: &Record<'_>| {

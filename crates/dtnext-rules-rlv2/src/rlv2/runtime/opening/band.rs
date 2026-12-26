@@ -118,7 +118,7 @@ mod hooks {
             if let Some(current) = state.get(&["rlv2", "current"]) {
                 rogue_2_modes::progress(pkg, &current, &mut grant.player, "ITEM_GET", "RELIC", count);
                 if count > 0 && pkg.rogue_detail("rogue_2").is_some_and(|detail| {
-                    content::roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
+                    content::roguelike_item_type(&detail, id) == Some("RELIC")
                 }) {
                     monthly::note_inventory_gain(state, pkg, &current["game"], "RELIC", 1)?;
                 }
@@ -261,7 +261,7 @@ mod hooks {
         for effect in active.opening() {
             let OpeningEffect::ImmediateReward { id, count } = effect else { continue };
             if count <= 0 { continue; }
-            match content::roguelike_item_type(pkg, &detail, id).as_deref() {
+            match content::roguelike_item_type(&detail, id) {
                 Some("RELIC" | "LEGACY" | "DIVINATION_KIT") => {
                     pushes.extend(rewards.give(state, &mut grant.player, &mut current, id, count)?);
                 }

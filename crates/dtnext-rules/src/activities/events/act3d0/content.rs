@@ -24,9 +24,9 @@ pub(super) fn milestones(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
 }
 
 pub(super) fn milestone_item<'a>(row: Record<'a>, faction: &str) -> Option<Record<'a>> {
-    match row.i64_or_zero("MileStoneType") {
-        0 => row.table("NormalItem"),
-        1 => dict(row, "SpecialItemDict").find_map(|(key, item)| (key == faction).then_some(item)),
+    match row.enum_name("MileStoneType", "enum__Torappu_Act3D0Data_GoodType")? {
+        "NORMAL" => row.table("NormalItem"),
+        "SPECIAL" => row.dict_record("SpecialItemDict", faction),
         _ => None,
     }
 }
@@ -68,9 +68,9 @@ pub(super) fn box_config<'a>(
         .i64("TokenNumOnce")
         .filter(|&count| count > 0)
         .ok_or_else(invalid)?;
-    let infinite = match row.i64_or_zero("BoxType") {
-        0 => false,
-        1 => true,
+    let infinite = match row.enum_name("BoxType", "enum__Torappu_Act3D0Data_GachaBoxType") {
+        Some("LIMITED") => false,
+        Some("UNLIMITED") => true,
         _ => return Err(invalid()),
     };
     let list = if infinite {
@@ -78,26 +78,21 @@ pub(super) fn box_config<'a>(
     } else {
         "LimitedPoolList"
     };
-    let pool = dict(detail, list)
-        .find_map(|(key, value)| (key == pool_id).then_some(value))
+    let pool = detail.dict_record(list, pool_id)
         .and_then(|pool| pool.list("PoolItemInfo"))
         .ok_or_else(invalid)?;
     let goods = pool.records()
         .map(|good| {
             let id = good.str("GoodId").ok_or_else(invalid)?;
-            let reward = match good.i64_or_zero("GoodType") {
-                0 => GoodReward::Item(
+            let reward = match good.enum_name("GoodType", "enum__Torappu_Act3D0Data_GoodType") {
+                Some("NORMAL") => GoodReward::Item(
                     good.table("ItemInfo")
                         .and_then(|item| reward(package, item))
                         .ok_or_else(invalid)?,
                 ),
-                1 => {
-                    let clue = dict(detail, "CampItemMapInfo")
-                        .find_map(|(key, value)| (key == id).then_some(value))
-                        .and_then(|row| {
-                            dict(row, "ItemDict")
-                                .find_map(|(key, value)| (key == faction).then_some(value))
-                        })
+                Some("SPECIAL") => {
+                    let clue = detail.dict_record("CampItemMapInfo", id)
+                        .and_then(|row| row.dict_record("ItemDict", faction))
                         .and_then(|item| item.str("Id"))
                         .ok_or_else(invalid)?;
                     GoodReward::Clue(clue.to_owned())
@@ -107,8 +102,7 @@ pub(super) fn box_config<'a>(
             let count = if infinite {
                 1
             } else {
-                // 客户端目录保留零库存奖品，FBO 省略为零的标量。
-                good.i64_or_zero("TotalCount")
+                good.i64("TotalCount").ok_or_else(invalid)?
             };
             if count < 0 {
                 return Err(invalid());

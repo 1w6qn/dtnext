@@ -507,8 +507,8 @@ fn release_newbie_days(
     let mut items = Vec::new();
     for i in sent + 1..=eligible {
         let rewards = def
-            .records("CheckInRewardDict")
-            .find(|r| r.i64("Key") == Some(i))
+            .list("CheckInRewardDict")
+            .and_then(|entries| entries.find_by_i64("Key", i))
             .and_then(|r| r.list("Value"))
             .or_internal("新人累计登录奖励档位不完整")?;
         for wrapper in rewards.records() {

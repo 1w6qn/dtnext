@@ -1348,7 +1348,7 @@ fn apply_choice_plan(
         additional_rewards.clear();
     }
     if rewards::dual_recruit_choice(&theme, &data) {
-        RuleError::reject_if(!rewards::valid_dual_recruit_offer(pkg, &detail, &theme, &additional_rewards),
+        RuleError::reject_if(!rewards::valid_dual_recruit_offer(&detail, &theme, &additional_rewards),
             "原包未给出本次双职业招募候选，未扣除资源")?;
     }
     let royal_choice = theme == Topic::Rogue2.id() && rolls::royal_choice(choice);
@@ -1380,8 +1380,7 @@ fn apply_choice_plan(
             // shown. A missing preview does not authorize a replacement pool.
             let has_item = matches!(additional_rewards.as_slice(), [item]
                 if item["count"].as_i64() == Some(1) && item["id"].as_str()
-                    .and_then(|id| content::roguelike_item_type(pkg, &detail, id))
-                    .as_deref() == Some("RELIC"));
+                    .and_then(|id| content::roguelike_item_type(&detail, id)) == Some("RELIC"));
             RuleError::reject_if(!has_item, "得偿所愿选项缺少已展示的收藏品")?;
         }
         dice_rewards = std::mem::take(&mut additional_rewards);

@@ -78,10 +78,9 @@ fn package_story<'a>(
     package: &'a Package,
     story_id: &str,
 ) -> Option<(String, Record<'a>, Record<'a>)> {
-    package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER)?.into_iter().find_map(|id| {
-        let group = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &id)?;
+    package.records(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).find_map(|(id, group)| {
         let story = story_in_group(&group, story_id)?;
-        Some((id, group, story))
+        Some((id.to_owned(), group, story))
     })
 }
 
@@ -89,22 +88,20 @@ fn story_in_group<'a>(group: &Record<'a>, story_id: &str) -> Option<Record<'a>> 
     group.list("InfoUnlockDatas")?.find_by_str("StoryId", story_id)
 }
 
-fn story_review_entry_type<'a>(group: &Record<'_>, package: &'a Package) -> Option<&'a str> {
-    // FlatBuffers 会省略默认枚举值；密录的 EntryType 正是这种情形。
-    package.enum_name(
-        "enum__Torappu_StoryReviewEntryType",
-        group.i64_or_zero("EntryType"),
-    )
+pub(crate) fn story_review_entry_type<'a>(group: &Record<'a>) -> Option<&'a str> {
+    group.enum_name("EntryType", "enum__Torappu_StoryReviewEntryType")
 }
 
-fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
-    story_review_entry_type(group, package) == Some("MINI_ACTIVITY")
+fn is_story_collection(group: &Record<'_>) -> bool {
+    story_review_entry_type(group) == Some("MINI_ACTIVITY")
 }
 
 // 活动关卡可先于回顾窗口开放，回顾时间不能限制关卡和剧情结算。
-pub(crate) fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
-    if !matches!(story_review_entry_type(group, package), Some("ACTIVITY" | "MAINLINE")) {
-        return true;
+pub(crate) fn chapter_archive_available(group: &Record<'_>, now: i64) -> bool {
+    match story_review_entry_type(group) {
+        Some("ACTIVITY" | "MAINLINE") => {}
+        Some(_) => return true,
+        None => return false,
     }
     group
         .i64("StartShowTime")
@@ -134,7 +131,7 @@ fn review_group_available(
     group: &Record<'_>,
     now: i64,
 ) -> bool {
-    if !is_story_collection(group, package) {
+    if !is_story_collection(group) {
         return group.i64_or_zero("StartTime") <= now;
     }
     if collection_archive_open(group_id, group, now) {
@@ -172,24 +169,27 @@ fn character_story_unlocked(
     group_id: &str,
     now: i64,
 ) -> Option<bool> {
-    package.keys(HANDBOOK_TABLE, "HandbookDict")?.into_iter().find_map(|char_id| {
-        let character = package.record(HANDBOOK_TABLE, "HandbookDict", &char_id)?;
+    package.records(HANDBOOK_TABLE, "HandbookDict").find_map(|(char_id, character)| {
         let group = character.list("HandbookAvgList")?.find_by_str("StorySetId", group_id)?;
         Some(group.i64("StoryGetTime").is_none_or(|start| start <= now)
-            && state.get_i64_or_zero(&["troop", "addon", &char_id, "story", group_id, "fts"]) > 0)
+            && state.get_i64_or_zero(&["troop", "addon", char_id, "story", group_id, "fts"]) > 0)
     })
 }
 
 fn stage_matches(state: &mut PlayerState, condition: Record<'_>) -> bool {
     let Some(id) = condition.nonempty_str("StageId") else { return false };
-    let range = condition.i64_or_zero("MinState")..=condition.i64_or_zero("MaxState");
-    range.contains(&stage_state(state, id))
+    let Some((min, max)) = condition.enum_value("MinState").zip(condition.enum_value("MaxState")) else {
+        return false;
+    };
+    (min..=max).contains(&stage_state(state, id))
 }
 
 /// StoryReviewInfoClientData 的 RequiredStages 是 PlayerStageState 的闭区间；StageCount 是
 /// 所需满足的条件条数，不是关卡星数。未玩过的关卡状态按 UNLOCKED(0) 处理。
 fn story_stage_conditions_met(state: &mut PlayerState, story: &Record<'_>) -> bool {
-    let needed = story.i64_or_zero("StageCount").max(0) as usize;
+    let Some(needed) = story.i64("StageCount").and_then(|count| usize::try_from(count).ok()) else {
+        return false;
+    };
     story.records("RequiredStages").filter(|row| stage_matches(state, *row)).take(needed).count() == needed
 }
 
@@ -209,15 +209,15 @@ fn story_can_seed<'a>(
         if story_is_unlocked(groups, group_id, id) {
             return true;
         }
-        if !visiting.insert(id) || !chapter_archive_available(group, package, now)
+        if !visiting.insert(id) || !chapter_archive_available(group, now)
             || !review_group_available(state, package, group_id, group, now)
         {
             return false;
         }
-        let kind = package.enum_name(STORY_REVIEW_UNLOCK_ENUM, story.i64_or_zero("UnLockType"));
+        let kind = story.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM);
         match kind {
             Some("STAGE_CLEAR") => {
-                if story.i64_or_zero("StageCount") == 0 {
+                if story.i64("StageCount") == Some(0) {
                     if let Some(unlocked) = character_story_unlocked(state, package, group_id, now) {
                         return unlocked;
                     }
@@ -232,8 +232,8 @@ fn story_can_seed<'a>(
         }
         let Some(prior) = story.nonempty_str("StoryDependence") else { return true };
         // V080 主线中有按自己关卡条件独立开放的条目，StoryDependence 指向自身。
-        if prior == id && kind == Some("STAGE_CLEAR") && story.i64_or_zero("StageCount") > 0
-            && story_review_entry_type(group, package) == Some("MAINLINE")
+        if prior == id && kind == Some("STAGE_CLEAR") && story.i64("StageCount").is_some_and(|count| count > 0)
+            && story_review_entry_type(group) == Some("MAINLINE")
         {
             return true;
         }
@@ -261,13 +261,13 @@ pub(crate) fn seed_authored_template_plot(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
 ) -> RuleResult<bool> {
     let group = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
-    let kind = story_review_entry_type(&group, package);
+    let kind = story_review_entry_type(&group);
     if !matches!(kind, Some("MAINLINE" | "ACTIVITY"))
         || !review_group_available(state, package, group_id, &group, now)
     {
         return Ok(false);
     }
-    if kind == Some("MAINLINE") && !chapter_archive_available(&group, package, now) {
+    if kind == Some("MAINLINE") && !chapter_archive_available(&group, now) {
         return Ok(false);
     }
     if kind == Some("ACTIVITY") {
@@ -339,7 +339,7 @@ pub(crate) fn settle_template_collection_archives(
     ids.sort_unstable();
     for group_id in ids {
         let group = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_id), continue);
-        if !is_story_collection(&group, package)
+        if !is_story_collection(&group)
             || !collection_archive_open(&group_id, &group, now)
             || !review_exchange_available(state, package, &group_id, &group, now)
         {
@@ -353,12 +353,9 @@ pub(crate) fn settle_template_collection_archives(
                 if row.i64("StoryCanShow") != Some(1) {
                     continue;
                 }
-                let unlock = row.i64("UnLockType").and_then(|n| {
-                    package.enum_name(STORY_REVIEW_UNLOCK_ENUM, n)
-                });
-                match unlock {
+                match row.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM) {
                     Some("USE_ITEM") => {
-                        let Some((item, count)) = story_in_group(&group, id).and_then(|story| coin_cost(package, story)) else {
+                        let Some((item, count)) = coin_cost(row) else {
                             continue;
                         };
                         if state.inventory_count(item) >= count {
@@ -439,7 +436,7 @@ pub(crate) fn unlock_collection_story(
     story_id: &str,
 ) -> RuleResult<bool> {
     let definition = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
-    if !is_story_collection(&definition, package) || story_in_group(&definition, story_id).is_none() {
+    if !is_story_collection(&definition) || story_in_group(&definition, story_id).is_none() {
         return Ok(false);
     }
     let mut review = review_value(state);
@@ -469,7 +466,7 @@ pub(crate) fn record_completed_activity_plot(
     let (group_id, _) = some_or!(stage_id.split_once('_'), return Ok(false));
     let code = some_or!(stage.nonempty_str("Code"), return Ok(false));
     let chapter = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
-    if story_review_entry_type(&chapter, package) != Some("ACTIVITY")
+    if story_review_entry_type(&chapter) != Some("ACTIVITY")
         || !chapter.i64("StartShowTime").is_some_and(|start| {
             start > 0 && chapter.i64("StartTime").is_some_and(|play| play > 0 && start > play)
         })
@@ -483,9 +480,7 @@ pub(crate) fn record_completed_activity_plot(
             && story.str("StoryGroup") == Some(group_id)
             && story.i64("StoryCanEnter") == Some(1)
             && story.i64("StoryCanShow") == Some(1)
-            && story.i64("UnLockType").and_then(|kind| {
-                package.enum_name(STORY_REVIEW_UNLOCK_ENUM, kind)
-            }) == Some("BY_START_TIME")
+            && story.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM) == Some("BY_START_TIME")
             && story.i64("StageCount") == Some(1)
             && story.nonempty_str("StoryDependence").is_none()
             && story.list("RequiredStages").is_some_and(|stages| {
@@ -577,10 +572,10 @@ pub fn read_story(
     let key = group_key_of(story_id, groups);
     if let Some(pkg) = package {
         if let Some(group) = pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &key) {
-            if !chapter_archive_available(&group, pkg, now)
-                || (story_review_entry_type(&group, pkg) == Some("NONE")
+            if !chapter_archive_available(&group, now)
+                || (story_review_entry_type(&group) == Some("NONE")
                     && character_story_unlocked(state, pkg, &key, now) == Some(false))
-                || (is_story_collection(&group, pkg) && !review_group_available(state, pkg, &key, &group, now))
+                || (is_story_collection(&group) && !review_group_available(state, pkg, &key, &group, now))
             {
                 return Ok(None);
             }
@@ -610,8 +605,8 @@ pub fn read_story(
 
 pub const STORY_REVIEW_UNLOCK_ENUM: &str = "enum__Torappu_StoryReviewUnlockType";
 
-fn coin_cost<'a>(package: &Package, entry: Record<'a>) -> Option<(&'a str, i64)> {
-    if package.enum_name(STORY_REVIEW_UNLOCK_ENUM, entry.i64_or_zero("UnLockType")) != Some("USE_ITEM") {
+fn coin_cost(entry: Record<'_>) -> Option<(&str, i64)> {
+    if entry.enum_name("UnLockType", STORY_REVIEW_UNLOCK_ENUM) != Some("USE_ITEM") {
         return None;
     }
     let item = entry.nonempty_str("CostItemId").unwrap_or(STORY_REVIEW_COIN);
@@ -631,7 +626,7 @@ pub fn unlock_story_by_coin(
     if !review_exchange_available(state, package, &group_key, &group_def, now) {
         return Ok(None);
     }
-    let Some((item, count)) = coin_cost(package, story) else { return Ok(None) };
+    let Some((item, count)) = coin_cost(story) else { return Ok(None) };
     if !seed_story(&mut review, &group_key, story_id, now, 0) {
         return Ok(None);
     }
@@ -659,7 +654,7 @@ pub fn reward_group(
     }
     let package = package.or_internal("内容包未加载，无法发放剧情回顾奖励")?;
     let definition = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(Vec::new()));
-    if is_story_collection(&definition, package)
+    if is_story_collection(&definition)
         && !review_exchange_available(state, package, group_id, &definition, now)
     {
         return Ok(Vec::new());
@@ -808,15 +803,13 @@ fn story_condition_met(
 
 fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> bool {
     let trigger = some_or!(story.table("Trigger"), return true);
-    let trigger_type = trigger
-        .i64("Type")
-        .and_then(|value| package.enum_name("enum__Torappu_StoryData_Trigger_TriggerType", value));
+    let trigger_type = trigger.enum_name("Type", "enum__Torappu_StoryData_Trigger_TriggerType");
     if trigger_type != Some("ACTIVITY_ANNOUNCE") {
         return true;
     }
     let id = some_or!(trigger.str("Key"), return true);
     let row = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id), return true);
-    match row.i64("Type").and_then(|ty| package.enum_name(ACTIVITY_ENUM, ty)) {
+    match row.enum_name("Type", ACTIVITY_ENUM) {
         Some("AVG_ONLY") => {
             ActivityPeriod::Play.contains_with_positive_start(row, now)
                 || (id == "act8d2" && april_fool::archive_open_since_2021(package, now))

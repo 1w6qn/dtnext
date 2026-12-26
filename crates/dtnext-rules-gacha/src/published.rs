@@ -498,7 +498,7 @@ impl HistoricalRules {
                     let Some(row) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
                         return true;
                     };
-                    if row.i64_or_zero("Rarity") != *rank
+                    if character_rarity(&row) != Some(*rank)
                         || row.bool("IsNotObtainable") == Some(true)
                     {
                         return true;

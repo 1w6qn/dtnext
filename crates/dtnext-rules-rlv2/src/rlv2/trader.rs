@@ -3,15 +3,6 @@ use super::economy::{ResourceQuote, SpendKind, credit_gold, policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
 
-/// 内容包 BankRewards 的字段兼容读取（schema 为 PascalCase，旧包可能 camelCase）。
-fn bank_reward_field_str<'a>(row: &Record<'a>, pascal: &str, camel: &str) -> Option<&'a str> {
-    row.str(pascal).or_else(|| row.str(camel))
-}
-
-fn bank_reward_field_i64(row: &Record<'_>, pascal: &str, camel: &str) -> Option<i64> {
-    row.i64(pascal).or_else(|| row.i64(camel))
-}
-
 const RLV2_BANK_REWARD_TYPE_ENUM: &str = "enum__Torappu_RoguelikeTopicBankRewardType";
 const ROGUE_1_BANK_BROKEN: &[&str] = &["rlv2", "run", "bankBroken"];
 
@@ -140,28 +131,31 @@ pub(in crate::rlv2) fn decode_bank(row: &serde_json::Value) -> RuleResult<BankTe
 }
 
 
-pub(super) fn has_bank_effect(
-    pkg: &Package, detail: &Record<'_>, kind: &str, earned: impl Fn(&str) -> bool,
-) -> bool {
-    detail.records("BankRewards").any(|row| bank_reward_type(pkg, &row) == Some(kind)
-        && bank_reward_field_str(&row, "RewardId", "rewardId").is_some_and(&earned))
+pub(super) struct BankEffects {
+    pub stock_slots: usize,
+    pub can_withdraw: bool,
+    pub can_battle: bool,
 }
 
-pub(super) fn bank_stock_slots(
-    pkg: &Package, detail: &Record<'_>, unlocked: impl Fn(&str) -> bool,
-) -> usize {
-    detail.records("BankRewards")
-        .filter(|row| bank_reward_type(pkg, row) == Some("ADD_SHOP_POS"))
-        .filter_map(|row| bank_reward_field_str(&row, "RewardId", "rewardId"))
-        .filter(|id| unlocked(id))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
+pub(super) fn bank_effects(detail: &Record<'_>, unlocked: impl Fn(&str) -> bool) -> BankEffects {
+    let mut slots = std::collections::BTreeSet::new();
+    let mut can_withdraw = false;
+    let mut can_battle = false;
+    for row in detail.records("BankRewards") {
+        let Some(id) = row.nonempty_str("RewardId").filter(|id| unlocked(id)) else { continue };
+        match row.enum_name("RewardType", RLV2_BANK_REWARD_TYPE_ENUM) {
+            Some("ADD_SHOP_POS") => { slots.insert(id); }
+            Some("UNLOCK_WITHDRAW") => can_withdraw = true,
+            Some("UNLOCK_SHOP_BATTLE") => can_battle = true,
+            _ => {}
+        }
+    }
+    BankEffects { stock_slots: slots.len(), can_withdraw, can_battle }
 }
 
-fn bank_progress_uses_total(pkg: &Package, detail: &Record<'_>) -> RuleResult<bool> {
+fn bank_progress_uses_total(detail: &Record<'_>) -> RuleResult<bool> {
     let constants = detail.table("GameConst").or_internal("原包缺少投资系统参数")?;
-    let value = bank_reward_field_i64(&constants, "BankRewardCountType", "bankRewardCountType").unwrap_or(0);
-    match pkg.enum_name("enum__Torappu_RoguelikeBankRewardCountType", value) {
+    match constants.enum_name("BankRewardCountType", "enum__Torappu_RoguelikeBankRewardCountType") {
         Some("HIGHEST_RECORD") => Ok(false),
         Some("TOTAL_SUM") => Ok(true),
         _ => Err(RuleError::bad_request("原包投资系统的累计方式无效；未扣除资产")),
@@ -214,17 +208,9 @@ pub(super) fn open_rogue_1_bank(
     shop["bank"]["open"] = json!(true);
     shop["bank"]["canPut"] = json!(crate::ext::ext_get_i64(state, ROGUE_1_BANK_BROKEN) != Some(1)
         && bank["current"].i64_or_zero() < max);
-    shop["bank"]["canWithdraw"] = json!(has_bank_effect(pkg, detail, "UNLOCK_WITHDRAW", |id| bank["reward"][id].as_i64() == Some(1)));
+    let effects = bank_effects(detail, |id| bank["reward"][id].as_i64() == Some(1));
+    shop["bank"]["canWithdraw"] = json!(effects.can_withdraw);
     Ok(())
-}
-
-fn bank_reward_type<'a>(pkg: &'a Package, row: &Record<'a>) -> Option<&'a str> {
-    bank_reward_field_str(row, "RewardType", "rewardType")
-        .filter(|name| !name.is_empty())
-        .or_else(|| {
-            let value = ["RewardType", "rewardType"].into_iter().find_map(|key| row.native_i64(key))?;
-            pkg.enum_name(RLV2_BANK_REWARD_TYPE_ENUM, value)
-        })
 }
 
 /// 按显示名从 Items 查找物品 id（银行 UNLOCK_ITEM 的 desc 只有名称）。
@@ -305,52 +291,41 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     };
 
     let rules=policy::require(&theme)?.bank;
-    let total_for_rewards = bank_progress_uses_total(pkg, &detail)?;
-    let mut can_withdraw = has_bank_effect(pkg, &detail, "UNLOCK_WITHDRAW", |id| rewards.contains_key(id));
-    let mut can_battle = !rules.deferred_open && has_bank_effect(pkg, &detail, "UNLOCK_SHOP_BATTLE", |id| rewards.contains_key(id));
-    if let Some(rows) = detail.list("BankRewards") {
-        for i in 0..rows.len() {
-            let Some(row) = rows.table(i) else { continue };
-            let Some(reward_id) = bank_reward_field_str(&row, "RewardId", "rewardId")
-                .filter(|id| !id.is_empty() && !rewards.contains_key(*id))
-            else {
-                continue;
-            };
-            let threshold =
-                bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
-            let reward_type = bank_reward_type(pkg, &row);
-            // Blackstream counts ordinary reward unlocks cumulatively; its
-            // Golden Chalice explicitly checks the highest bank balance.
-            let progress = if total_for_rewards && !(rules.item_reward_high_water && reward_type == Some("UNLOCK_ITEM")) {
-                total_put
-            } else {
-                record
-            };
-            if progress < threshold {
-                continue;
-            }
-            rewards.insert(reward_id.to_owned(), json!(1));
-            match reward_type {
-                Some("UNLOCK_WITHDRAW") => can_withdraw = true,
-                Some("UNLOCK_SHOP_BATTLE") => can_battle = true,
-                Some("UNLOCK_ITEM") if !rules.archive_unlock => {
-                    let desc = bank_reward_field_str(&row, "Desc", "desc").unwrap_or_default();
-                    let named = [('【','】'), ('「','」'), ('“','”')].iter().find_map(|&(l, r)| {
-                        let (_, rest) = desc.split_once(l)?;
-                        let (name, tail) = rest.split_once(r)?;
-                        (!tail.contains(l)).then(|| item_id_by_name(&detail, name)).flatten()
-                    });
-                    let id = named.or_else(|| {
-                        if !rules.deferred_open || !pkg.allows_custom_rlv2_rules() { return None; }
-                        local_terms(pkg).ok()?.rogue_1_reward_items.get(reward_id).map(String::as_str)
-                            .filter(|id| detail.dict_record("Items", id).is_some())
-                    }).or_bad_request("银行奖励未指定唯一可解锁的原包物品；未消耗投资")?;
-                    unlock_bank_relic(state, &theme, id)?;
-                }
-                _ => {}
-            }
+    let total_for_rewards = bank_progress_uses_total(&detail)?;
+    for row in detail.records("BankRewards") {
+        let reward_id = row.nonempty_str("RewardId").or_internal("投资奖励缺少编号")?;
+        if rewards.contains_key(reward_id) {
+            continue;
+        }
+        let threshold = row.i64("UnlockGoldCnt").or_internal("投资奖励缺少解锁金额")?;
+        let reward_type = row.enum_name("RewardType", RLV2_BANK_REWARD_TYPE_ENUM)
+            .or_internal("投资奖励类型缺失或无效")?;
+        // 黑流的普通奖励按累计投入解锁，金酒之杯按余额历史最高值解锁。
+        let progress = if total_for_rewards && !(rules.item_reward_high_water && reward_type == "UNLOCK_ITEM") {
+            total_put
+        } else {
+            record
+        };
+        if progress < threshold {
+            continue;
+        }
+        rewards.insert(reward_id.to_owned(), json!(1));
+        if reward_type == "UNLOCK_ITEM" && !rules.archive_unlock {
+            let desc = row.str("Desc").unwrap_or_default();
+            let named = [('【','】'), ('「','」'), ('“','”')].iter().find_map(|&(l, r)| {
+                let (_, rest) = desc.split_once(l)?;
+                let (name, tail) = rest.split_once(r)?;
+                (!tail.contains(l)).then(|| item_id_by_name(&detail, name)).flatten()
+            });
+            let id = named.or_else(|| {
+                if !rules.deferred_open || !pkg.allows_custom_rlv2_rules() { return None; }
+                local_terms(pkg).ok()?.rogue_1_reward_items.get(reward_id).map(String::as_str)
+                    .filter(|id| detail.dict_record("Items", id).is_some())
+            }).or_bad_request("银行奖励未指定唯一可解锁的原包物品；未消耗投资")?;
+            unlock_bank_relic(state, &theme, id)?;
         }
     }
+    let effects = bank_effects(&detail, |id| rewards.contains_key(id));
     bank["reward"] = Value::Object(rewards);
 
     quote.pay_parts(&mut player,&mut current)?;
@@ -374,8 +349,8 @@ fn bank_put_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
         .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
         .unwrap_or(0);
     let withdrawn = bank_view["withdraw"].i64_or_zero();
-    bank_view["canWithdraw"] = json!(can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
-    shop["canBattle"] = json!(can_battle);
+    bank_view["canWithdraw"] = json!(effects.can_withdraw && (rules.keyed_exchange || limit <= 0 || withdrawn < limit));
+    shop["canBattle"] = json!(!rules.deferred_open && effects.can_battle);
     replace_shop_content(&mut player["pending"][0], shop);
     state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
@@ -389,7 +364,7 @@ pub(super) fn rogue_4_withdraw_limit(pkg: &Package, detail: &Record<'_>, current
         return Ok(local_terms(pkg)?.rogue_4_upgraded_limit);
     }
     if let Some(limit) = detail.table("GameConst")
-        .and_then(|row| bank_reward_field_i64(&row, "BankDrawLimit", "bankDrawLimit"))
+        .and_then(|row| row.i64("BankDrawLimit"))
         .filter(|limit| *limit > 0) {
         return Ok(limit);
     }
@@ -479,7 +454,7 @@ fn bank_withdraw_inner(state: &mut PlayerState, pkg: &Package, count: Option<i64
     let mut quote=ResourceQuote::single(SpendKind::BankGold,total_spent)?;
     if let Some(key) = exchange_cost { quote.add(SpendKind::Consumable(key.to_owned()), 1)?; }
     let key_before = exchange_cost.as_deref()
-        .filter(|id| theme == "rogue_2" && roguelike_item_type(pkg, &detail, id).as_deref() == Some("KEY_POINT"))
+        .filter(|id| theme == "rogue_2" && roguelike_item_type(&detail, id) == Some("KEY_POINT"))
         .map(|id| (id, current["inventory"]["consumable"][id].i64_or_zero()));
     let withdraw_after=withdraw_before+taken;
     let next_cost=if exchange {withdraw_after.max(1)} else {fee(withdraw_after+1)};

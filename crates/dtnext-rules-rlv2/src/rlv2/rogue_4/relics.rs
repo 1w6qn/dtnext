@@ -158,8 +158,7 @@ pub(in crate::rlv2) fn project_layers(
             if let Some(kind) = item["id"]
                 .as_str()
                 .and_then(|id| detail.dict_record("Items", id))
-                .and_then(|row| row.i64("SubType"))
-                .and_then(|index| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", index))
+                .and_then(|row| row.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType"))
             {
                 *held_by_type.entry(kind).or_insert(0_i64) += 1;
             }
@@ -795,8 +794,7 @@ pub(in crate::rlv2) fn shop_multiplier(
     item: &str,
 ) -> f64 {
     let Some(rarity) = detail.dict_record("Items", item)
-        .and_then(|row| row.i64("Rarity"))
-        .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
+        .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
     else {
         return 1.0;
     };

@@ -684,14 +684,14 @@ pub(super) fn build_shop_content(
         take_shop_item(&draw, "totem", rules.rogue_3_totem_price, &mut rng, &mut specs, pool_config);
     }
     if let Some((id,price))=merchant.fragment_stock.and_then(|pick|pick(pkg,&mut rng)) {specs.push((id.to_owned(),price));}
-    let extra_slots = super::trader::bank_stock_slots(pkg, detail, &has);
+    let bank_effects = super::trader::bank_effects(detail, &has);
     let bonus_slots = if (merchant.individual_regions || tiered || merchant.copper_extensions) && !investigation {
         let learned = super::development::run_nodes(state,theme);
         native_growth::linked(pkg,theme,learned.as_ref(),&current["game"],Growth::ShopSlots,None).max(0) as usize
     } else { 0 };
     let rare_refresh = tiered && refresh_generation > 0 && research_shop_permit(current, "temp_update_4");
     let sale_refresh = tiered && refresh_generation > 0 && research_shop_permit(current, "temp_update_5");
-    let target_goods=extra_slots+bonus_slots+if merchant.individual_regions {
+    let target_goods=bank_effects.stock_slots+bonus_slots+if merchant.individual_regions {
         if investigation {rules.rogue_3_investigation_target} else if half {rules.rogue_3_reduced_price_target} else {
             rules.rogue_3_target[0]+rng_below(&mut rng,rules.rogue_3_target[1]-rules.rogue_3_target[0]+1)
         }
@@ -763,8 +763,8 @@ pub(super) fn build_shop_content(
         && (!profile.bank.normal_only || mode==Some("NORMAL"));
     let can_put = open && state.get_i64_or_zero(&["rlv2", "outer", theme, "bank", "current"])
         < super::trader::bank_capacity(detail)?;
-    let can_withdraw = open && super::trader::has_bank_effect(pkg, detail, "UNLOCK_WITHDRAW", &has);
-    let can_battle = !profile.bank.deferred_open && super::trader::has_bank_effect(pkg, detail, "UNLOCK_SHOP_BATTLE", &has);
+    let can_withdraw = open && bank_effects.can_withdraw;
+    let can_battle = !profile.bank.deferred_open && bank_effects.can_battle;
     let refresh_count=(merchant.refresh_limit)(state,pkg,current,theme,investigation)?;
     let withdraw_method=if profile.bank.keyed_exchange {"exchange"} else {"fee_add"};
     let refresh_method=if merchant.dice_refresh {"dice"} else {"direct"};
@@ -898,7 +898,7 @@ pub(super) fn offer_rogue_2_refresh_relic(
     pool_config: Option<&RunPoolConfig>,
 ) {
     let Ok(rules) = local_shelf(pkg) else { return };
-    if result != DiceShelf::Premium || roguelike_item_type(pkg, detail, ROGUE_2_REFRESH_RELIC).as_deref() != Some("RELIC")
+    if result != DiceShelf::Premium || roguelike_item_type(detail, ROGUE_2_REFRESH_RELIC) != Some("RELIC")
         || has_relic(current, ROGUE_2_REFRESH_RELIC)
         || pool_config.and_then(|config| config.weight(PoolKind::ItemRelic, ROGUE_2_REFRESH_RELIC)) == Some(0)
     {
@@ -915,7 +915,7 @@ pub(super) fn offer_rogue_2_refresh_relic(
     }
     let offer = goods.iter_mut().filter(|good| {
         good["itemId"].as_str().is_some_and(|id| {
-            roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC")
+            roguelike_item_type(detail, id) == Some("RELIC")
         })
     }).min_by_key(|good| good["origCost"].i64_or_zero());
     if let Some(offer) = offer {
@@ -948,8 +948,7 @@ fn apply_rogue_3_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goo
         let Some(price) = good["priceCount"].as_i64().filter(|n| *n > 0) else { continue };
         let Some(rarity) = good["itemId"].as_str()
             .and_then(|id| detail.dict_record("Items", id))
-            .and_then(|row| row.i64("Rarity"))
-            .and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", value))
+            .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
         else { continue };
         if let Some(up) = effects.iter().find(|buff| {
             buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some("rogue_3_gold")
@@ -983,7 +982,7 @@ fn band_shop_tickets(
             // and its purchase text. Only a theme already quoting it may post it.
             if let Some(id) = priced_temporary_ticket.filter(|id| {
                 let supported = detail.dict_record("RecruitTickets", id).is_some()
-                    && roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+                    && roguelike_item_type(detail, id) == Some("RECRUIT_TICKET")
                     && buffs.iter().any(|buff| buff.key == "initial_recruit_reward"
                         && buff.text("id").as_deref() == Some(*id) && buff.num("count") == Some(1.0));
                 if !supported { return false; }
@@ -1004,7 +1003,7 @@ fn band_shop_tickets(
         let ticket = format!("{theme}_recruit_ticket_double_{group}");
         if detail.dict_record("RecruitTickets", &ticket)
             .and_then(|ticket| ticket.list("ProfessionList")).is_some_and(|jobs| jobs.len() == 2)
-            && roguelike_item_type(pkg, detail, &ticket).as_deref() == Some("RECRUIT_TICKET")
+            && roguelike_item_type(detail, &ticket) == Some("RECRUIT_TICKET")
         {
             tickets.insert(ticket);
         } else if legacy_profession_preference {
@@ -1330,19 +1329,19 @@ fn buy_shop_good(
     if item_id.is_empty() {
         return Ok(false);
     }
-    let Some(kind)=roguelike_item_type(pkg,detail,&item_id).filter(|kind|kind!="NONE") else { return Ok(false); };
-    if matches!(kind.as_str(), "RELIC" | "LEGACY")
+    let Some(kind) = roguelike_item_type(detail, &item_id).filter(|&kind| kind != "NONE") else { return Ok(false); };
+    if matches!(kind, "RELIC" | "LEGACY")
         && content::resolve_relic_family(pkg, current, &item_id).is_some()
         && content::has_relic_family(pkg, current, &item_id)
     {
         return Ok(false);
     }
     let merchant=policy::require(theme)?.shop;
-    let Some(price_count)=(merchant.quote_offer)(pkg,detail,current,good,theme,&kind,half)? else {return Ok(false)};
+    let Some(price_count)=(merchant.quote_offer)(pkg,detail,current,good,theme,kind,half)? else {return Ok(false)};
     let charge=shelf_quote(detail,theme,&price_id,price_count)?;
     if !charge.quote.can_pay_parts(player,current) { return Ok(false); }
     let is_ticket=kind=="RECRUIT_TICKET" || kind=="UPGRADE_TICKET"
-        || (kind=="CUSTOM_TICKET" && recruit::custom_ticket_effect(pkg, detail, &item_id)==Some(recruit::TicketEffect::Candle));
+        || (kind=="CUSTOM_TICKET" && recruit::custom_ticket_effect(detail, &item_id)==Some(recruit::TicketEffect::Candle));
     let source_grant=is_ticket || kind=="EXPLORE_TOOL";
     let grants = if source_grant { Vec::new() } else {
         vec![json!({"id":item_id,"type":"ITEM","count":1})]

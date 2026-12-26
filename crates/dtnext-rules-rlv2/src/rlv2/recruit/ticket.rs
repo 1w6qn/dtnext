@@ -6,21 +6,21 @@ pub(in crate::rlv2) mod activation {
 
     fn candle_hope_discount(detail: &Record<'_>, current: &Value) -> i64 {
         let game = &current["game"];
-        let mode = game["mode"].as_str().map(mode_id);
+        let mode = game["mode"].str_or_empty();
         let grade = game["modeGrade"].i64_or_zero();
-        detail.records("Difficulties")
-            .filter(|row| row.i64("ModeDifficulty") == mode && row.i64_or_zero("Grade") <= grade)
-            .filter_map(|row| {
+        common::mode_grades(detail, mode)
+            .filter(|(id, _)| *id <= grade)
+            .filter_map(|(id, row)| {
                 let (_, tail) = row.str("RuleDesc")?.split_once("燃烛时招募及进阶干员减少希望变为")?;
                 let end = tail.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(tail.len());
                 let discount = tail[..end].parse::<i64>().ok()?;
-                Some((row.i64_or_zero("Grade"), discount))
+                Some((id, discount))
             })
             .max_by_key(|&(grade, _)| grade)
             .map_or(2, |(_, discount)| discount)
     }
 
-    pub(in crate::rlv2) fn native_ticket_direct_upgrade(pkg: &Package, detail: &Record<'_>, theme: &str, id: &str) -> bool {
+    pub(in crate::rlv2) fn native_ticket_direct_upgrade(detail: &Record<'_>, theme: &str, id: &str) -> bool {
         let prefix = format!("{theme}_recruit_ticket_");
         let Some(code) = id.strip_prefix(&prefix) else { return false };
         let base = code.strip_suffix("_candle").unwrap_or(code);
@@ -35,11 +35,12 @@ pub(in crate::rlv2) mod activation {
         {
             return false;
         }
-        roguelike_item_type(pkg, detail, id).as_deref() == Some("RECRUIT_TICKET")
+        let Some(item) = detail.dict_record("Items", id) else { return false };
+        content::item_type_name(&item) == Some("RECRUIT_TICKET")
             && detail.dict_record("RecruitTickets", id).is_some_and(|row| {
                 row.str("Id") == Some(id) && row.list("ProfessionList").is_some_and(|jobs| jobs.len() == 2)
             })
-            && detail.dict_record("Items", id).and_then(|item| item.str("Usage"))
+            && item.str("Usage")
                 .is_some_and(|usage| usage.ends_with("，所有干员招募时直接就是直升的状态"))
     }
 
@@ -99,7 +100,7 @@ pub(in crate::rlv2) mod activation {
             return Ok(false);
         }
         let ticket_id = ticket["id"].as_str().or_internal("招募券编号缺失")?;
-        if let Some(special)=rules.special_ticket(pkg, &detail, Some(ticket_id)) {
+        if let Some(special)=rules.special_ticket(&detail, Some(ticket_id)) {
             let choices=(special.candidates)(current);
             open_ticket(current,id,choices);
             if special.add_pending {ensure_recruit_pending(state,&mut current["player"],id)?;}
@@ -145,7 +146,7 @@ pub(in crate::rlv2) mod activation {
         } else {
             None
         };
-        let ticket_direct = !upgrade_only && native_ticket_direct_upgrade(pkg, &detail, &theme, ticket_id);
+        let ticket_direct = !upgrade_only && native_ticket_direct_upgrade(&detail, &theme, ticket_id);
         let direct_temporary = ticket_direct
             || (temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up"));
         let mut temporary_chars = Vec::new();

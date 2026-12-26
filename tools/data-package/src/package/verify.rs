@@ -717,7 +717,7 @@ impl Probe {
             def.ty,
             def.slot
         );
-        let readable = match def.kind {
+        let readable = row.has(field) && match def.kind {
             FieldType::Scalar(Kind::Str) => row.str(field).is_some(),
             FieldType::Scalar(Kind::Int(_)) => row.i64(field).is_some(),
             FieldType::Scalar(Kind::F32) => row.f32(field).is_some(),

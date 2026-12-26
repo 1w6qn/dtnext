@@ -4,6 +4,7 @@ use super::super::*;
 use std::collections::BTreeMap;
 
 const THEME: &str = "rogue_2";
+pub(in crate::rlv2) const TREASURE: &str = "rogue_2_treasure";
 const EVOLVED: &str = "rogue_2_mutation_19";
 const FLOOR_GOLD: &[&str] = &["rlv2", "run", "echoGoldBaseline"];
 const EARNED_GOLD: &[&str] = &["rlv2", "run", "goldEarned"];
@@ -332,9 +333,8 @@ pub(in crate::rlv2) fn update_battle_layers(
             .filter(|relic| relic["used"].as_bool() != Some(true))
             .filter_map(|relic| relic["id"].as_str())
         {
-            let item = some_or!(detail.dict_record("Items", id).filter(|item| item.i64("Type") == Some(9)), continue);
-            if let Some(subtype) = item.i64("SubType")
-                .and_then(|id| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", id))
+            let item = some_or!(detail.dict_record("Items", id).filter(|item| content::item_type_name(item) == Some("RELIC")), continue);
+            if let Some(subtype) = item.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType")
             {
                 *by_subtype.entry(subtype).or_default() += 1;
             }
@@ -429,18 +429,28 @@ pub(in crate::rlv2) enum TreasureAction {
     Break,
 }
 
+fn treasure_options<'a>(detail: &Record<'a>) -> RuleResult<BTreeMap<i64, Record<'a>>> {
+    let rows = detail.list("Treasures")
+        .and_then(|groups| groups.find_by_str("Key", TREASURE)?.list("Value"))
+        .or_bad_request("原包缺少漂流秘匣选项")?;
+    let mut options = BTreeMap::new();
+    for row in rows.records() {
+        RuleError::reject_if(row.str("GroupId") != Some(TREASURE), "原包漂流秘匣选项组不符")?;
+        let sub = row.i64("SubIndex").or_bad_request("原包缺少漂流秘匣选项索引")?;
+        RuleError::reject_if(options.insert(sub, row).is_some(), "原包漂流秘匣选项不唯一")?;
+    }
+    RuleError::reject_if(options.is_empty(), "原包缺少漂流秘匣选项")?;
+    Ok(options)
+}
+
 pub(in crate::rlv2) fn treasure_action(
     detail: &Record<'_>, sub: i64,
 ) -> RuleResult<TreasureAction> {
-    let group = detail.records("Treasures")
-        .find(|row| row.str("Key") == Some("rogue_2_treasure"))
-        .or_bad_request("原包缺少漂流秘匣选项")?;
-    let rows = group.list("Value").or_bad_request("原包缺少漂流秘匣选项")?;
-    let mut matches = rows.records().filter(|row| {
-        row.i64_or_zero("SubIndex") == sub && row.str("GroupId") == Some("rogue_2_treasure")
-    });
-    let row = matches.next().or_bad_request("漂流秘匣选项不存在")?;
-    RuleError::reject_if(matches.next().is_some(), "原包漂流秘匣选项不唯一")?;
+    let row = treasure_options(detail)?.get(&sub).copied().or_bad_request("漂流秘匣选项不存在")?;
+    parse_treasure_action(detail, row)
+}
+
+fn parse_treasure_action(detail: &Record<'_>, row: Record<'_>) -> RuleResult<TreasureAction> {
     let usage = row.str("Usage").unwrap_or_default();
     match row.str("TreasureId") {
         Some("rogue_2_treasure_use_key") => {
@@ -478,12 +488,10 @@ pub(in crate::rlv2) fn finish_treasure_roll(
         .find(|event| event["type"].as_str() == Some("BATTLE_REWARD"))
         .and_then(|event| event.pointer_mut("/content/battleReward/rewards"))
         .and_then(Value::as_array_mut).or_bad_request("漂流秘匣的战斗奖励已关闭")?;
-    let sub = detail.records("Treasures")
-        .find(|row| row.str("Key") == Some("rogue_2_treasure"))
-        .and_then(|row| row.list("Value"))
-        .and_then(|rows| rows.records().find(|row| row.str("TreasureId") == Some("rogue_2_treasure_use_dice")))
-        .or_bad_request("原包缺少漂流秘匣掷骰选项")?.i64_or_zero("SubIndex");
-    let TreasureAction::Dice { minimum, .. } = treasure_action(detail, sub)? else {
+    let row = treasure_options(detail)?.into_values()
+        .find(|row| row.str("TreasureId") == Some("rogue_2_treasure_use_dice"))
+        .or_bad_request("原包缺少漂流秘匣掷骰选项")?;
+    let TreasureAction::Dice { minimum, .. } = parse_treasure_action(detail, row)? else {
         return Err(RuleError::bad_request("漂流秘匣掷骰选项不再对应原包"));
     };
     let (id, count) = match relic.as_str().filter(|id| !id.is_empty()) {
@@ -604,7 +612,9 @@ pub(in crate::rlv2) fn rewards(
             .is_some_and(|p| rng_chance(&mut rng, p))
     {
         if let Some(id) = relics.get(rng_below(&mut rng, relics.len())) {
-            rewards.push(json!({"index":rewards.len(),"done":0,"items":(0..=2).map(|sub| json!({"id":"rogue_2_treasure","sub":sub,"count":1,"_actual_id":id})).collect::<Vec<_>>()}));
+            let items: Vec<_> = treasure_options(detail)?.into_keys()
+                .map(|sub| json!({"id":TREASURE,"sub":sub,"count":1,"_actual_id":id})).collect();
+            rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
         }
     }
     for (id, chance) in [

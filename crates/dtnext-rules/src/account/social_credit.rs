@@ -33,8 +33,8 @@ pub fn load_constants(package: &Package) -> RuleResult<SocialCreditConstants> {
     if let Some(entries) = game.list("AssistBeUsedSocialPt") {
         for index in 0..entries.len() {
             let entry = entries.table(index).or_bad_request("无效的被使用助战信用常量")?;
-            let count = entry.i64_or_zero("Key");
-            let amount = entry.i64_or_zero("Value");
+            let count = entry.i64("Key").or_internal("助战信用档位缺少次数")?;
+            let amount = entry.i64("Value").or_internal("助战信用档位缺少信用点数")?;
             if count <= 0 || amount < 0 || assist_be_used_social_pt.insert(count, amount).is_some()
             {
                 return Err(RuleError::bad_request("无效的被使用助战信用档位"));

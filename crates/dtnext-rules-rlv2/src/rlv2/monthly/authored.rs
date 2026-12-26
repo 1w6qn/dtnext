@@ -147,8 +147,8 @@ pub(super) fn terminal_floor(state: &mut PlayerState, pkg: &Package, theme: &str
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatPhase { Transiting, Dungeon }
 fn chat_phase(pkg: &Package, theme: &str) -> Option<ChatPhase> {
-    let raw = pkg.rogue_topic(theme)?.table("Config")?.i64("MonthChatTrigType")?;
-    match pkg.enum_name("enum__Torappu_RoguelikeMonthChatTrigType", raw)? {
+    let config = pkg.rogue_topic(theme)?.table("Config")?;
+    match config.enum_name("MonthChatTrigType", "enum__Torappu_RoguelikeMonthChatTrigType")? {
         "TRANSITING" => Some(ChatPhase::Transiting),
         "DUNGEON" => Some(ChatPhase::Dungeon),
         _ => None,
@@ -304,7 +304,8 @@ pub(in crate::rlv2) fn record_chaos_change(
 pub(in crate::rlv2) mod objective {
     //! Authored monthly-team objectives over already accepted battle facts.
     use dtnext_rules_core::prelude::*;
-    use crate::rlv2::BattleOutcome;
+    use crate::rlv2::{BattleOutcome, starting_character::Member};
+    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     use std::collections::BTreeSet;
 
     #[derive(Clone)]
@@ -329,10 +330,6 @@ pub(in crate::rlv2) mod objective {
         Some((amount, &text[end..]))
     }
 
-    fn character_record<'p>(pkg: &'p Package, id: &str) -> Option<Record<'p>> {
-        pkg.record("character_table", "Characters", id)
-    }
-
     fn required_skill<'p>(pkg: &'p Package, unit: &Record<'p>, name: &str) -> Option<&'p str> {
         let matches = unit.records("Skills").filter_map(|row| {
             let id = row.nonempty_str("SkillId")?;
@@ -353,22 +350,19 @@ pub(in crate::rlv2) mod objective {
 
     impl<'p> Objective<'p> {
         fn from_row(pkg: &'p Package, row: &Record<'p>) -> Option<Self> {
-            let member = row.list("TeamChars")?.table(0)?;
-            let base = member.nonempty_str("TeamCharId")?;
-            let form = member.nonempty_str("TeamTmplId");
-            let character = character_record(pkg, base)?;
-            let form_row = form.and_then(|id| character_record(pkg, id));
+            let member = Member::from_month(row.list("TeamChars")?.table(0)?)?;
+            let (character, actual) = member.definitions(pkg)?;
+            let (base, form) = (member.id, member.template);
             let subject = character.nonempty_str("Name")?;
-            let actual = form_row.as_ref().unwrap_or(&character);
             let text = row.nonempty_str("TaskDes")?.trim();
             let (goal, metric) = if let Some(text) = text.strip_prefix("累计开启") {
                 let (goal, tail) = quantity(text)?;
                 let name = tail.strip_prefix("次")?.strip_prefix(subject)?.strip_prefix("的")?;
-                (goal, Metric::Skill(required_skill(pkg, actual, name)?))
+                (goal, Metric::Skill(required_skill(pkg, &actual, name)?))
             } else if let Some(text) = text.strip_prefix("累计使用") {
                 let (goal, tail) = quantity(text)?;
                 if tail.strip_prefix("个")?.strip_suffix("的召唤物")? != subject { return None; }
-                let tokens = authored_tokens(actual).into_iter().collect::<Vec<_>>();
+                let tokens = authored_tokens(&actual).into_iter().collect::<Vec<_>>();
                 if tokens.is_empty() { return None; }
                 (goal, Metric::Summons { owner: base, tokens })
             } else {
@@ -377,12 +371,12 @@ pub(in crate::rlv2) mod objective {
                 if name == subject || actual.nonempty_str("Name") == Some(name) {
                     (goal, Metric::Operator { base, form })
                 } else {
-                    let candidates = authored_tokens(actual);
+                    let candidates = authored_tokens(&actual);
                     let tokens = if name.strip_suffix("的战术点") == Some(subject) {
                         candidates.into_iter().collect::<Vec<_>>()
                     } else {
                         candidates.into_iter().filter(|id| {
-                            character_record(pkg, id)
+                            pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
                                 .and_then(|row| row.nonempty_str("Name")) == Some(name)
                         }).collect()
                     };

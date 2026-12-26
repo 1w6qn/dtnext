@@ -12,14 +12,11 @@ pub(super) mod slot_rules {
     }
 
     fn main_stage(package: &Package, code: &str) -> Option<String> {
-        const KIND: &str = "enum__Torappu_StageType";
         const DIFFICULTY: &str = "enum__Torappu_LevelData_Difficulty";
-        let main = package.enum_value(KIND, "MAIN")?;
-        let normal = package.enum_value(DIFFICULTY, "NORMAL")?;
         let mut ids = package.records(STAGE_TABLE, STAGES_CONTAINER).filter_map(|(id, stage)| {
             (stage.str("Code") == Some(code)
-                && stage.i64_or_zero("StageType") == main
-                && stage.i64("Difficulty") == Some(normal)).then_some(id)
+                && stage.enum_name("StageType", dtnext_data::enums::STAGE_TYPE) == Some("MAIN")
+                && stage.enum_name("Difficulty", DIFFICULTY) == Some("NORMAL")).then_some(id)
         });
         let first = ids.next()?;
         ids.next().is_none().then(|| first.to_owned())
@@ -84,7 +81,7 @@ pub(super) mod recruit_only {
                 let row = rows.table(index)?;
                 let activity_id = row.str("Key")?;
                 let basic = package.record(TABLE, "BasicInfo", activity_id)?;
-                if package.enum_name(ACTIVITY_ENUM, basic.i64("Type")?) != Some(FAMILY) {
+                if basic.enum_name("Type", ACTIVITY_ENUM) != Some(FAMILY) {
                     return None;
                 }
                 let (activity_start, activity_end) = window(&basic)?;

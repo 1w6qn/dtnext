@@ -507,7 +507,7 @@ impl Room {
         seat.search_range = auto_match.then_some(range);
         let now = args["phaseNow"].as_i64().unwrap_or(now);
         let (phase, deadline) = if auto_match {
-            (RoomPhase::Matching, now.saturating_add(match_time(data)))
+            (RoomPhase::Matching, now.saturating_add(data.match_seconds()))
         } else {
             (
                 RoomPhase::Building,
@@ -1259,7 +1259,7 @@ impl Room {
             seat.ready = false;
         }
         self.phase = RoomPhase::Loading;
-        self.deadline = now.saturating_add(match_time(data));
+        self.deadline = now.saturating_add(data.match_seconds());
         Ok(())
     }
 
@@ -1798,7 +1798,7 @@ impl Room {
                     regulation_battle_seconds(round, !run.rounds.get(&round)?.boss_id.is_empty())
                 })
             })
-            .unwrap_or_else(|| match_time(data))
+            .unwrap_or_else(|| data.match_seconds())
     }
 
     fn groups(&self) -> Vec<Vec<usize>> {
@@ -2335,7 +2335,7 @@ impl Room {
                 self.preflight(package, data)?;
                 if self.match_open && self.seats.len() < MAX_SEATS {
                     self.phase = RoomPhase::Matching;
-                    self.deadline = now.saturating_add(match_time(data));
+                    self.deadline = now.saturating_add(data.match_seconds());
                 } else if self.seats.len() >= self.minimum_seats() {
                     self.start_briefing(package, data, time)?;
                 } else {
@@ -3301,13 +3301,6 @@ fn trophy_level(points: i64, regulation: bool) -> usize {
         &[10, 30, 60, 100]
     };
     thresholds.partition_point(|&threshold| threshold <= points)
-}
-
-fn match_time(data: &AutoChessData) -> i64 {
-    data.shared["constData"]["matchTimeMax"]
-        .as_f64()
-        .map_or(120, |seconds| seconds as i64)
-        .max(1)
 }
 
 // 基础帧不含技能、装备或养成效果，无法据此确定命中时间。

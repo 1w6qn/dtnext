@@ -605,9 +605,7 @@ fn positional_changes(before: &[serde_json::Value], after: &[i64]) -> usize {
 }
 
 fn preset_limit(package: &Package, room: &str) -> Option<usize> {
-    let root = package.root(BUILDING_TABLE)?;
-    let config = root.records("SlotPrequeDatas").find(|row| row.str("Key") == Some(room))?
-        .table("Value")?;
+    let config = package.record(BUILDING_TABLE, "SlotPrequeDatas", room)?;
     if config.bool("IsPreque") != Some(true) {
         return None;
     }

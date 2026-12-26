@@ -97,7 +97,7 @@ fn apply_dice_choice(
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
                         virtue_rewards.extend(hooks.virtue_rewards(
-                            state, pkg, &detail, virtue, &event_index,
+                            state, &detail, virtue, &event_index,
                         )?);
                     }
                 }
@@ -638,10 +638,10 @@ pub(in crate::rlv2) mod rolls {
         }
 
         pub(in crate::rlv2) fn virtue_rewards(
-            self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, virtue: &str, index: &str,
+            self, state: &mut PlayerState, detail: &Record<'_>, virtue: &str, index: &str,
         ) -> RuleResult<Vec<Value>> {
             if self.track_archive() {
-                engine::rogue_2_modes::virtue_relics(state, pkg, detail, virtue, index)
+                engine::rogue_2_modes::virtue_relics(state, detail, virtue, index)
             } else {
                 Ok(Vec::new())
             }

@@ -549,7 +549,7 @@ fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
         .filter(|ticket| ticket["state"].as_i64() == Some(2))
         .filter(|ticket| ticket["id"].as_str().is_some_and(|id| {
             detail.dict_record("RecruitTickets", id).is_some()
-                && recruit::custom_ticket_effect(pkg, &detail, id).is_none()
+                && recruit::custom_ticket_effect(&detail, id).is_none()
         }))
         .filter_map(|ticket| {
             let result = ticket.get("result")?;

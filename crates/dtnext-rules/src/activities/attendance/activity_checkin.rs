@@ -41,7 +41,7 @@ fn checkin_index(index: Option<i64>) -> RuleResult<i64> {
 }
 
 fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Record<'a>> {
-    record.records(field).find(|row| row.i64_or_zero("Key") == key)
+    record.list(field)?.find_by_i64("Key", key)
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> RuleResult<Record<'a>> {
@@ -327,7 +327,7 @@ fn dynamic_option<'a>(
     let previous = options.last().and_then(Value::as_str).unwrap_or_default();
     let question = config.records("DynCheckInDict")
         .filter_map(|row| row.table("Value"))
-        .find(|value| value.i64_or_zero("ShowDay") == day && value.str("PreOption") == Some(previous));
+        .find(|value| value.i64("ShowDay") == Some(day) && value.str("PreOption") == Some(previous));
     let Some(question) = question else {
         RuleError::reject_if(option.is_some(), "该档位没有可用的动态选项")?;
         return Ok(None);

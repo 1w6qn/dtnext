@@ -377,7 +377,6 @@ impl BuyOutcome {
     }
 }
 
-const ITEM_TYPE_FIELD: &str = "ItemType";
 const DIAMOND: &str = "4002";
 const FURNI_COIN: &str = "3401";
 const GP_TICKET_TYPE: &str = "GIFTPACKAGE_TKT";
@@ -398,10 +397,9 @@ impl Currency {
 }
 
 fn item_type_of(package: Option<&Package>, item_id: &str) -> Option<String> {
-    let package = package?;
-    let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
-    let ty = record.i64(ITEM_TYPE_FIELD).unwrap_or(-1);
-    package.enum_name(ITEM_TYPE_ENUM, ty).map(str::to_string)
+    package?.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?
+        .enum_name("ItemType", ITEM_TYPE_ENUM)
+        .map(str::to_owned)
 }
 
 fn charge(
@@ -761,17 +759,13 @@ fn chosen_festival_shop_char(
         _ => return None,
     };
     const RELATE: &str = "FesGachaPoolRelateItem";
-    let mut matches = package.keys(GACHA_TABLE, RELATE)?.into_iter().filter(|id| {
-        package
-            .record(GACHA_TABLE, RELATE, id)
-            .and_then(|row| row.str(field))
-            == Some(item_id)
-    });
-    let pool_id = matches.next()?;
+    let mut matches = package.records(GACHA_TABLE, RELATE)
+        .filter(|(_, row)| row.str(field) == Some(item_id));
+    let (pool_id, _) = matches.next()?;
     if matches.next().is_some() {
         return None;
     }
-    let pool = gacha.pool(&pool_id).filter(|pool| {
+    let pool = gacha.pool(pool_id).filter(|pool| {
         pool.rule_type == "FESCLASSIC" && (pool.open_time..=pool.end_time).contains(&now)
     })?;
     let locked = crate::gacha::selected_up(gacha, state, pool)?;

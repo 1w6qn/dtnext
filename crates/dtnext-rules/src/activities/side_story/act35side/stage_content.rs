@@ -384,11 +384,7 @@ pub mod stages {
         now: i64,
     ) -> Option<&'a str> {
         let archived_zone = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?.str("ZoneId")?;
-        let root = package.root(RETRO_TABLE)?;
-        let mappings = root.list("ZoneToRetro")?;
-        let id = mappings.records()
-            .find(|entry| entry.str("Key") == Some(archived_zone))?
-            .str("Value")?;
+        let id = package.str(RETRO_TABLE, "ZoneToRetro", archived_zone)?;
         let record = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;
         let editions = record.list("LinkedActId")?;
         (record.i64("StartTime").is_some_and(|ts| ts > 0 && ts <= now)

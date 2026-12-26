@@ -571,9 +571,7 @@ fn string_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record
 }
 
 fn int_value<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Record<'a>> {
-    record.records(field)
-        .find(|row| row.i64("Key") == Some(key))?
-        .table("Value")
+    record.list(field)?.find_by_i64("Key", key)?.table("Value")
 }
 
 fn integer(args: &Value, field: &str) -> RuleResult<i64> {

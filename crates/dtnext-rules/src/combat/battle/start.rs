@@ -601,7 +601,7 @@ fn battle_start_checked(
     }
     let practice_cost = if use_practice_ticket {
         let Some(record) = activity::quest_record(package, &stage.stage_id, now, options.is_retro)
-            .filter(|record| record.native_bool("CanPractice") == Some(true))
+            .filter(|record| record.bool("CanPractice") == Some(true))
         else {
             return Ok(StandardBattleStartOutcome::rejected());
         };

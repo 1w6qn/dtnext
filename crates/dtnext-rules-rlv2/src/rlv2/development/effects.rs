@@ -1,5 +1,3 @@
-//! Native growth effects. RL02 stores RawDesc as a string; RL03 and later use
-//! string lists. Only recognized, complete clauses are interpreted.
 use super::{nodes, theme_data};
 use crate::rlv2::{
     RelicBuff,
@@ -428,6 +426,15 @@ fn linked_record(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When
     Some((kind, when, kind.record(pkg, theme, n)?))
 }
 
+fn clauses<'a>(theme: &str, node: Record<'a>) -> impl Iterator<Item = &'a str> {
+    let (text, list) = match theme {
+        "rogue_1" => (None, None),
+        "rogue_2" => (node.str("RawDesc"), None),
+        _ => (None, node.list("RawDesc")),
+    };
+    text.into_iter().chain(strings(list)).flat_map(|s| s.split(['；', ';']))
+}
+
 fn index(pkg: &Package) -> Arc<Index> {
     pkg.cached_projection(|| {
         let mut result = Index::default();
@@ -454,20 +461,14 @@ fn index(pkg: &Package) -> Arc<Index> {
                     else {
                         continue;
                     };
-                    for text in node
-                        .str("RawDesc")
-                        .into_iter()
-                        .chain(strings(node.list("RawDesc")))
-                    {
-                        for clause in text.split(['；', ';']) {
-                            if let Some((kind, when, buff)) = linked_record(pkg, theme, clause) {
-                                rows.entry(kind).or_default().push(Grant {
-                                    node: id.to_owned(),
-                                    when,
-                                    min_grade: Some(min),
-                                    buff,
-                                });
-                            }
+                    for clause in clauses(theme, node) {
+                        if let Some((kind, when, buff)) = linked_record(pkg, theme, clause) {
+                            rows.entry(kind).or_default().push(Grant {
+                                node: id.to_owned(),
+                                when,
+                                min_grade: Some(min),
+                                buff,
+                            });
                         }
                     }
                     continue;
@@ -489,29 +490,22 @@ fn index(pkg: &Package) -> Arc<Index> {
                         });
                     }
                 }
-                for text in node
-                    .str("RawDesc")
-                    .into_iter()
-                    .chain(strings(node.list("RawDesc")))
-                {
-                    for clause in text.split(['；', ';']) {
-                        // RL05 combines an opening display bonus and a separately
-                        // triggered room bonus in one clause. Neither is the ending bonus.
-                        let clause = clause
-                            .find("，每次进入")
-                            .map_or(clause, |at| &clause[at + '，'.len_utf8()..]);
-                        let parsed = carry_threshold(pkg, theme, clause).or_else(|| {
-                            let (effect, when, n) = parse(clause)?;
-                            Some((effect, when, effect.record(pkg, theme, n)?))
+                for clause in clauses(theme, node) {
+                    // 界园把开局展示加成和进入房间的加成合在一句，后者单独生效。
+                    let clause = clause
+                        .find("，每次进入")
+                        .map_or(clause, |at| &clause[at + '，'.len_utf8()..]);
+                    let parsed = carry_threshold(pkg, theme, clause).or_else(|| {
+                        let (effect, when, n) = parse(clause)?;
+                        Some((effect, when, effect.record(pkg, theme, n)?))
+                    });
+                    if let Some((effect, when, buff)) = parsed {
+                        rows.entry(effect).or_default().push(Grant {
+                            node: id.to_owned(),
+                            when,
+                            min_grade: None,
+                            buff,
                         });
-                        if let Some((effect, when, buff)) = parsed {
-                            rows.entry(effect).or_default().push(Grant {
-                                node: id.to_owned(),
-                                when,
-                                min_grade: None,
-                                buff,
-                            });
-                        }
                     }
                 }
             }

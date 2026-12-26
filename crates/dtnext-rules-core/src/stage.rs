@@ -1,7 +1,7 @@
 pub use dtnext_data::tables::STAGE_TABLE;
 use crate::activity::stage_state;
 use crate::prelude::*;
-use crate::reward::{item_type_name, RewardBundle};
+use crate::reward::{RewardBundle, ITEM_TYPE_ENUM};
 use crate::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE};
 
 mod unlock {
@@ -113,6 +113,7 @@ const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 pub struct StandardBattleStage {
     pub stage_id: String,
     pub zone_id: String,
+    pub campaign: bool,
     pub ap_cost: i64,
     pub ap_fail_return: i64,
     pub exp_gain: i64,
@@ -155,16 +156,15 @@ impl NativeDropGroups {
                 let mut choices = Vec::new();
                 let mut total = 0u64;
                 for r in row {
-                    let weight = u64::try_from(r.i64_or_zero("Weight")).ok()?;
+                    let weight = u64::try_from(r.i64("Weight")?).ok()?;
                     if weight == 0 {
                         continue;
                     }
                     total = total.checked_add(weight)?;
-                    let ty = r.i64_or_zero("DropType");
+                    let ty = r.enum_value("DropType")?;
                     let bundle = if r.nonempty_str("Id").is_none()
-                        && r.i64_or_zero("Count") == 0
-                        && package.enum_name(crate::reward::ITEM_TYPE_ENUM, r.i64_or_zero("Type"))
-                            == Some("NONE")
+                        && r.i64("Count")? == 0
+                        && r.enum_name("Type", ITEM_TYPE_ENUM) == Some("NONE")
                     {
                         None
                     } else {
@@ -209,9 +209,8 @@ pub struct ParadoxMeta {
 }
 
 impl StandardBattleStage {
-    /// 剿灭关卡的 StageType 常为空。
     pub fn is_campaign(&self) -> bool {
-        self.stage_id.starts_with("camp_") || self.zone_id.starts_with("camp")
+        self.campaign
     }
 }
 
@@ -263,7 +262,7 @@ pub fn prerequisites<'a>(
             (0..list.len()).filter_map(move |position| {
                 let entry = list.table(position)?;
                 let stage = entry.str("StageId").filter(|id| !id.trim().is_empty())?;
-                let need = required_state(package, entry.i64_or_zero("CompleteState"))?;
+                let need = required_state(package, entry.enum_value("CompleteState")?)?;
                 Some((stage, need))
             })
         })
@@ -288,72 +287,63 @@ pub fn has_milestone_access(
     })
 }
 
+/// HandbookStageData 以 CharId 为键。关卡归属不唯一时不向任一干员写入进度。
+pub struct ParadoxStages(std::collections::BTreeMap<String, Option<String>>);
+
+impl ParadoxStages {
+    pub fn load(package: &Package) -> std::sync::Arc<Self> {
+        package.cached_projection(|| {
+            let mut owners = std::collections::BTreeMap::new();
+            for (owner, record) in package.records(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER) {
+                let Some(stage) = record.nonempty_str("StageId") else { continue };
+                owners.entry(stage.to_owned())
+                    .and_modify(|owner| *owner = None)
+                    .or_insert_with(|| Some(owner.to_owned()));
+            }
+            Self(owners)
+        })
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().filter_map(|(stage, owner)| Some((stage.as_str(), owner.as_deref()?)))
+    }
+
+    fn owner(&self, stage: &str) -> Option<&str> {
+        self.0.get(stage)?.as_deref()
+    }
+}
+
 pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
-    let wanted = stage_id.trim();
-    if wanted.is_empty() || !is_paradox_stage(package, wanted) {
-        return None;
+    let stage = stage_id.trim();
+    let stages = ParadoxStages::load(package);
+    let owner = stages.owner(stage)?;
+    let record = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, owner)?;
+    let rewards = match record.list("RewardItem") {
+        Some(items) => RewardBundle::try_from_list(package, items).ok()?,
+        None => Vec::new(),
+    };
+    // 开战只校验 AWAKE，FAVOR 等条件留给密录解锁。
+    let (mut unlock_phase, mut unlock_level) = (0, 0);
+    for param in record.records("UnlockParam") {
+        if param.enum_name("UnlockType", DATA_UNLOCK_TYPE_ENUM)? == "AWAKE" {
+            unlock_phase = param.str("UnlockParam1")?.trim().parse().ok()?;
+            unlock_level = param.str("UnlockParam2")?.trim().parse().ok()?;
+        }
     }
-    for (key, record) in package.records(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER) {
-        if record.str("StageId") != Some(wanted) {
-            continue;
-        }
-        let mut rewards = Vec::new();
-        if let Some(list) = record.list("RewardItem") {
-            for entry in list.records() {
-                let bundle = RewardBundle::new(
-                    entry.str("Id").unwrap_or(""),
-                    entry.i64_or_zero("Count"),
-                    item_type_name(package, entry.i64_or_zero("Type")),
-                );
-                if !bundle.id.is_empty() && bundle.count > 0 {
-                    rewards.push(bundle);
-                }
-            }
-        }
-        // 开战只校验 AWAKE，FAVOR 等条件留给密录解锁。
-        let (mut unlock_phase, mut unlock_level) = (0, 0);
-        if let Some(params) = record.list("UnlockParam") {
-            for param in params.records() {
-                let unlock_type = package
-                    .enum_name(DATA_UNLOCK_TYPE_ENUM, param.i64_or_zero("UnlockType"))
-                    .unwrap_or("NONE");
-                if unlock_type != "AWAKE" {
-                    continue;
-                }
-                unlock_phase = param
-                    .str("UnlockParam1")
-                    .and_then(|text| text.trim().parse::<i64>().ok())
-                    .unwrap_or(0);
-                unlock_level = param
-                    .str("UnlockParam2")
-                    .and_then(|text| text.trim().parse::<i64>().ok())
-                    .unwrap_or(0);
-            }
-        }
-        return Some(ParadoxMeta {
-            char_id: record.str("CharId").unwrap_or(key).to_string(),
-            stage_id: wanted.to_string(),
-            zone_id: record.str("ZoneId").unwrap_or("").to_string(),
-            level_id: record.str("LevelId").unwrap_or("").to_string(),
-            rewards,
-            unlock_phase,
-            unlock_level,
-            unlock_ts: record.i64_or_zero("StageGetTime"),
-        });
-    }
-    None
+    Some(ParadoxMeta {
+        char_id: owner.to_owned(),
+        stage_id: stage.to_owned(),
+        zone_id: record.str("ZoneId").unwrap_or_default().to_owned(),
+        level_id: record.str("LevelId").unwrap_or_default().to_owned(),
+        rewards,
+        unlock_phase,
+        unlock_level,
+        unlock_ts: record.i64("StageGetTime")?,
+    })
 }
 
 pub fn is_paradox_stage(package: &Package, id: &str) -> bool {
-    struct ParadoxStages(std::collections::HashSet<String>);
-    let stages = package.cached_projection(|| {
-        ParadoxStages(
-            package.records(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)
-                .filter_map(|(_, row)| row.str("StageId").map(str::to_owned))
-                .collect(),
-        )
-    });
-    stages.0.contains(id)
+    ParadoxStages::load(package).owner(id).is_some()
 }
 
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
@@ -373,6 +363,7 @@ pub fn paradox_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
     Some(StandardBattleStage {
         stage_id: meta.stage_id,
         zone_id: meta.zone_id,
+        campaign: false,
         ap_cost: 0,
         ap_fail_return: 0,
         exp_gain: 0,
@@ -424,12 +415,9 @@ pub fn stage_from_record(
         }
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for entry in list.records() {
-                let drop_type = entry.i64_or_zero("DropType");
-                let item_id = entry.str("Id").unwrap_or("").to_string();
-                if item_id.is_empty() {
-                    continue;
-                }
-                let item_type = item_type_name(package, entry.i64_or_zero("Type"));
+                let Some(drop_type) = entry.enum_value("DropType") else { continue };
+                let Some(item_id) = entry.nonempty_str("Id") else { continue };
+                let Some(item_type) = entry.enum_name("Type", ITEM_TYPE_ENUM) else { continue };
                 if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
                     // Keep display-only IDs for previews and activity-specific
                     // overrides, without treating missing quantity as a reward.
@@ -449,12 +437,12 @@ pub fn stage_from_record(
                     continue;
                 }
                 if matches!(drop_type, 2 | 3 | 4 | 7 | 9) {
+                    let Some(occ_percent) = entry.enum_value("OccPercent") else { continue };
                     drop_entries.push(StageDropEntry {
                         drop_type,
-                        // FlatBuffers 省略默认枚举值 0 ⇒ 字段缺失即 ALWAYS。
-                        occ_percent: entry.i64_or_zero("OccPercent"),
-                        item_id,
-                        item_type,
+                        occ_percent,
+                        item_id: item_id.to_owned(),
+                        item_type: item_type.to_owned(),
                     });
                 }
             }
@@ -466,6 +454,7 @@ pub fn stage_from_record(
     StandardBattleStage {
         stage_id,
         zone_id,
+        campaign: record.enum_name("StageType", dtnext_data::enums::STAGE_TYPE) == Some("CAMPAIGN"),
         ap_cost,
         ap_fail_return,
         exp_gain,

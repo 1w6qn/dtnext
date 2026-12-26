@@ -5,7 +5,7 @@ use crate::rlv2::{
 };
 
 fn section(pkg: &Package, theme: &str, id: &str, item: &Record<'_>) -> Option<&'static str> {
-    match pkg.enum_name("enum__Torappu_RoguelikeGameItemType", item.i64_or_zero("Type"))? {
+    match content::item_type_name(item)? {
         "RELIC" | "LEGACY" if content::find_relic(pkg, theme, id).is_some() => Some("relic"),
         "RECRUIT_TICKET" | "UPGRADE_TICKET" => Some("recruit"),
         "ACTIVE_TOOL" => Some("trap"),

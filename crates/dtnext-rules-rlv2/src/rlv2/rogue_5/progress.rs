@@ -5,14 +5,6 @@ use super::super::*;
 pub(in crate::rlv2) const THEME: &str = "rogue_5";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 
-fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<'a>> {
-    let rows = detail.list("Difficulties")?;
-    rows.records().find(|row| {
-        row.i64("ModeDifficulty") == Some(mode_id(mode))
-            && row.i64_or_zero("Grade") == grade
-    })
-}
-
 fn highest_clear(outer: &Value) -> Option<i64> {
     let medals = outer["record"]["bandGrade"].as_object().into_iter().flat_map(|bands| {
         bands.values().filter_map(Value::as_object).flat_map(|grades| {
@@ -58,12 +50,10 @@ pub(in crate::rlv2) fn check_entry(
     now: i64,
 ) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
-    let row = difficulty(detail, mode, args.mode_grade)
-        .filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now))
-        .or_bad_request("该界园行动模式或难度尚未开放")?;
+    let grade = args.mode_grade;
+    RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该界园行动模式或难度尚未开放")?;
     RuleError::reject_if(authored_reopen_cooldown_active(state, pkg, THEME, mode, now), "岁的界园志异仍在打扫园林冷却中")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    let grade = row.i64_or_zero("Grade");
     let predefined = args.predefined_id.as_deref().unwrap_or_default();
     let saved = |mode: &str, grade: i64| {
         outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].i64_or_zero()
@@ -214,10 +204,8 @@ pub(crate) fn settle_normal(
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
     if success && !ending.is_empty() && !band.is_empty() {
-        let root = band_ref_rows(&detail).into_iter().find(|(id, _)| id == band)
-            .map(|(_, row)| row.normal_band_id).filter(|id| !id.is_empty())
-            .unwrap_or_else(|| band.to_owned());
-        common::record_band(outer, &root, ending, grade, grade);
+        let root = content::normal_band_id(&detail, band);
+        common::record_band(outer, root, ending, grade, grade);
     }
     common::record_history(outer, &detail, THEME, brief, success, now);
     let wrath_archive = detail.table("ArchiveComp").and_then(|archive| archive.table("Wrath"));
@@ -284,26 +272,24 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
 
 fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let cleared = highest_clear(outer);
-    if let Some(difficulties) = detail.list("Difficulties") {
-        for row in difficulties.records().filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now)) {
-            let grade = row.i64_or_zero("Grade");
-            match row.i64("ModeDifficulty") {
-                Some(2) => {
-                    let slot = &mut outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"];
-                    let status = if cleared.is_some_and(|clear| grade <= clear) { 2 }
-                        else { i64::from(grade == 0 || cleared.is_some_and(|clear| grade <= clear.saturating_add(1))) };
-                    *slot = json!(slot.as_i64().unwrap_or(0).max(status));
-                }
-                Some(5) => outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"]["state"] = json!(1),
-                Some(6) if cleared.is_some() => {
-                    outer["collect"]["modeGrade"]["CHALLENGE"]["0"]["state"] = json!(1);
-                    for (id, challenge) in challenges(detail) {
-                        let status = challenge_status(detail, outer, id, &challenge);
-                        outer["challenge"]["grade"][id] = json!(status);
-                    }
-                }
-                _ => {}
+    for ((mode, grade), row) in common::difficulty_rows(*detail) {
+        if !common::enrollment_open(detail, row.str("EnrollId"), now) { continue; }
+        match mode {
+            2 => {
+                let slot = &mut outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"];
+                let status = if cleared.is_some_and(|clear| grade <= clear) { 2 }
+                    else { i64::from(grade == 0 || cleared.is_some_and(|clear| grade <= clear.saturating_add(1))) };
+                *slot = json!(slot.as_i64().unwrap_or(0).max(status));
             }
+            5 => outer["collect"]["modeGrade"]["MONTH_TEAM"][grade.to_string()]["state"] = json!(1),
+            6 if cleared.is_some() => {
+                outer["collect"]["modeGrade"]["CHALLENGE"][grade.to_string()]["state"] = json!(1);
+                for (id, challenge) in challenges(detail) {
+                    let status = challenge_status(detail, outer, id, &challenge);
+                    outer["challenge"]["grade"][id] = json!(status);
+                }
+            }
+            _ => {}
         }
     }
 }

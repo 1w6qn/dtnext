@@ -12,15 +12,15 @@ pub struct EquipInfo<'a> {
 }
 
 impl<'a> EquipInfo<'a> {
-    fn from_record(id: String, char_id: &'a str, row: Record<'a>) -> Self {
-        Self {
+    fn from_record(id: String, char_id: &'a str, row: Record<'a>) -> Option<Self> {
+        Some(Self {
             id,
             char_id,
             template_id: row.nonempty_str("TmplId").unwrap_or(char_id),
-            show_phase: row.i64("ShowEvolvePhase").unwrap_or(2),
-            unlock_phase: row.i64_or_zero("UnlockEvolvePhase"),
-            unlock_level: row.i64_or_zero("UnlockLevel"),
-        }
+            show_phase: row.enum_value("ShowEvolvePhase")?,
+            unlock_phase: row.enum_value("UnlockEvolvePhase")?,
+            unlock_level: row.i64("UnlockLevel")?,
+        })
     }
 
     pub fn free_unlock(&self) -> bool {
@@ -30,7 +30,7 @@ impl<'a> EquipInfo<'a> {
 
 pub fn lookup<'a>(package: &'a Package, id: &str) -> Option<(EquipInfo<'a>, Record<'a>)> {
     let row = package.record(TABLE, EQUIPS, id)?;
-    let info = EquipInfo::from_record(id.to_owned(), row.str("CharId")?, row);
+    let info = EquipInfo::from_record(id.to_owned(), row.str("CharId")?, row)?;
     Some((info, row))
 }
 
@@ -47,6 +47,6 @@ where
     package.records(TABLE, EQUIPS)
         .filter_map(move |(id, row)| {
             let owner = row.str("CharId").filter(|owner| *owner == char_id)?;
-            Some((EquipInfo::from_record(id.to_owned(), owner, row), row))
+            Some((EquipInfo::from_record(id.to_owned(), owner, row)?, row))
         })
 }

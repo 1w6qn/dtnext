@@ -177,11 +177,11 @@ pub mod battle {
             .and_then(|row| row.table("StageDropInfo")) else { return };
         for row in info.records("DisplayDetailRewards") {
             let Some(id) = row.nonempty_str("Id") else { continue };
-            let is_charm = row.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty)) == Some("CHARM");
+            let is_charm = row.enum_name("Type", ITEM_TYPE_ENUM) == Some("CHARM");
             if !is_charm || super::super::content::charm(package, id).is_none() { continue; }
-            let first_clear = match row.i64_or_zero("DropType") {
-                1 | 8 => true,
-                2 => false,
+            let first_clear = match row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE) {
+                Some("ONCE" | "COMPLETE") => true,
+                Some("NORMAL") => false,
                 _ => continue,
             };
             let target = if first_clear { &mut *first } else { &mut *normal };

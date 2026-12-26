@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, character_rarity};
 use serde::{Deserialize, Deserializer, Serialize};
 use super::{entries, rows, strings, Content, Progress, Upgrade};
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -86,7 +86,7 @@ fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
 }
 
 fn rarity(package: &Package, id: &str) -> Option<i64> {
-    character(package, id).map(|row| row.i64_or_zero("Rarity"))
+    character_rarity(&character(package, id)?)
 }
 
 type OwnedInstances = BTreeMap<String, Arc<str>>;
@@ -696,7 +696,7 @@ pub(super) fn upgrade(
         }).map(|(key, operator)| (key.clone(), operator.clone())).or_bad_request("干员尚未加入战备")?;
     let character =
         character(package, char_id).or_internal("次生预案缺少干员配置")?;
-    let rank = character.i64_or_zero("Rarity");
+    let rank = character_rarity(&character).or_internal("次生预案缺少干员稀有度配置")?;
     let cap = rank_cap(content, rank, operator.evolve_phase).or_internal("次生预案缺少干员培训上限配置")?;
     let profile = owned.get(char_id).and_then(|inst| player.get(&["troop", "chars", inst]));
     let discount = TrainingDiscount::for_operator(

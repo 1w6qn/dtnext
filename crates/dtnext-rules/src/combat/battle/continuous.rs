@@ -44,7 +44,7 @@ mod limits {
     pub(crate) fn batch_policy(package: &Package) -> BatchPolicy {
         *package.cached_projection(|| {
             let row = some_or!(package.root(GAME_DATA_TABLE), return BatchPolicy::Invalid);
-            match row.native_bool(OPEN) {
+            match row.bool(OPEN) {
                 Some(true) => {}
                 Some(false) => return BatchPolicy::Disabled,
                 None => return BatchPolicy::Invalid,
@@ -187,16 +187,8 @@ fn activity_open(package: &Package, id: &str, now: i64) -> bool {
 }
 
 fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
-    let Some(map) = package
-        .root(ACTIVITY_TABLE)
-        .and_then(|root| root.list("ZoneToActivity"))
-    else {
-        return false;
-    };
-    let activity_id = map.records()
-        .find(|entry| entry.str("Key") == Some(zone))
-        .and_then(|entry| entry.str("Value"));
-    activity_id.is_some_and(|id| activity_open(package, id, now))
+    package.str(ACTIVITY_TABLE, "ZoneToActivity", zone)
+        .is_some_and(|id| activity_open(package, id, now))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,8 +199,8 @@ enum BatchStage {
 
 fn mainline_sub_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -> Option<BatchStage> {
     let row = package.record("zone_table", "Zones", zone)?;
-    let zone_type = |value| package.enum_name("enum__Torappu_ZoneType", value);
-    match zone_type(row.i64("Type")?)? {
+    const ZONE_TYPE: &str = "enum__Torappu_ZoneType";
+    match row.enum_name("Type", ZONE_TYPE)? {
         "MAINLINE" => Some(BatchStage::Standard),
         "MAINLINE_ACTIVITY" if active_activity_zone(package, zone, now) => Some(BatchStage::Standard),
         "MAINLINE_RETRO" => {
@@ -220,7 +212,7 @@ fn mainline_sub_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -
                 stage_id,
             )?;
             // Verify both directions; an ordinary side-story archive is not a mainline stage.
-            (zone_type(chapter.i64("Type")?) == Some("MAINLINE_ACTIVITY")
+            (chapter.enum_name("Type", ZONE_TYPE) == Some("MAINLINE_ACTIVITY")
                 && chapter.nonempty_str("BindMainlineRetroZoneId") == Some(zone)
                 && source_stage.nonempty_str("ZoneId") == Some(original))
                 .then_some(BatchStage::ArchivedMainline)
@@ -239,7 +231,7 @@ fn batch_stage(package: &Package, stage_id: &str, now: i64) -> Option<BatchStage
         return None;
     }
     let zone = row.str("ZoneId").unwrap_or("");
-    match package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"))? {
+    match row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)? {
         "MAIN" | "DAILY" => Some(BatchStage::Standard),
         "SUB" => mainline_sub_stage(package, stage_id, zone, now),
         "ACTIVITY" => {

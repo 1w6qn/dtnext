@@ -49,12 +49,12 @@ mod rogue_4 {
 
     pub(super) const NONRETURNING_TERMINAL: &str = crate::rlv2::rogue_4_rescue::TERMINAL_ZONE;
 
-    fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> RuleResult<Vec<&'a str>> {
+    fn hidden_relic_candidates<'a>(detail: &Record<'a>) -> RuleResult<Vec<&'a str>> {
         let items = detail.list("Items").or_internal("missing Sarkaz item table")?;
         // 抽取依赖内容包原序，排除已持有收藏品时也要保留该顺序。
         let candidates = dtnext_data::record::key_values(Some(items)).filter_map(|(id, item)| {
-            if pkg.enum_name("enum__Torappu_RoguelikeGameItemType", item.i64("Type")?) != Some("RELIC")
-                || pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", item.i64("SubType")?) != Some("SECRET")
+            if content::item_type_name(&item) != Some("RELIC")
+                || item.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType") != Some("SECRET")
                 || item.bool("CanSacrifice") != Some(true)
             {
                 return None;
@@ -102,7 +102,7 @@ mod rogue_4 {
             source_zone.clamp(1, 7)
         };
         crate::rlv2::map::custom_floor_config(state, pkg, "rogue_4", source_floor, "萨卡兹隐藏地图")?;
-        let mut relics = hidden_relic_candidates(pkg, detail)?;
+        let mut relics = hidden_relic_candidates(detail)?;
         let zone_data = detail.dict_record("Zones", target).or_bad_request("隐藏区域不在内容包中")?;
         RuleError::reject_if(!zone_data.bool("IsHiddenZone").unwrap_or(false), "目标区域不是隐藏区域")?;
         let zones = detail

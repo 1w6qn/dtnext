@@ -26,10 +26,9 @@ pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
 
 pub fn character_rarity(record: &Record<'_>) -> Option<i64> {
     (record.class_name() == "clz_Torappu_CharacterData").then_some(())?;
-    record.native_enum_i32("Rarity").filter(|value| (0..6).contains(value))
+    record.enum_value("Rarity").filter(|value| (0..6).contains(value))
 }
 
-/// MaxPotentialLevel 为稀疏 FlatBuffers 字段；可由同一干员记录的潜能表确认实际档数。
 pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
     record.i64("MaxPotentialLevel")
         .or_else(|| i64::try_from(record.list("PotentialRanks")?.len()).ok())
@@ -58,21 +57,17 @@ pub fn load_max_favor(package: &Package) -> Option<i64> {
     package.root(FAVOR_TABLE)?.i64("MaxFavor").filter(|value| *value > 0)
 }
 
+pub fn skill_unlock_requirement(skill: &Record<'_>) -> Option<(i64, i64)> {
+    let condition = skill.table("InitialUnlockCond")?;
+    Some((condition.enum_value("Phase")?, condition.i64("Level")?))
+}
+
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
     let record = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return Vec::new());
-    let skills = some_or!(record.list("Skills"), return Vec::new());
-    let mut out = Vec::new();
-    for skill in skills.records() {
-        let skill_id = some_or!(skill.str("SkillId"), continue);
-        let phase = skill
-            .table("InitialUnlockCond")
-            .or_else(|| skill.table("UnlockCond"))
-            .and_then(|cond| cond.i64("Phase"))
-            .unwrap_or(0)
-            .max(0);
-        out.push((skill_id.to_string(), phase));
-    }
-    out
+    record.records("Skills").filter_map(|skill| {
+        let (phase, _) = skill_unlock_requirement(&skill)?;
+        Some((skill.nonempty_str("SkillId")?.to_owned(), phase))
+    }).collect()
 }
 
 pub fn char_key(inst: i64) -> String {
@@ -90,22 +85,10 @@ pub fn char_object(
     }
 }
 
-fn built_in_skin_entries<'a>(
-    package: &'a Package,
-    field: &str,
-    base: &str,
-) -> Option<dtnext_data::List<'a>> {
-    package.root(SKIN_TABLE)?.records(field)
-        .filter(|row| row.str("Key") == Some(base))
-        .find_map(|row| row.list("Value"))
-}
-
 pub fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
-    if let Some(skin) = built_in_skin_entries(package, "BuildinPatchMap", base).and_then(|entries| {
-        entries.records()
-            .filter(|entry| entry.str("Key") == Some(template))
-            .find_map(|entry| entry.str("Value"))
-    }) {
+    if let Some(skin) = package.list(SKIN_TABLE, "BuildinPatchMap", base)
+        .and_then(|entries| entries.find_by_str("Key", template)?.str("Value"))
+    {
         return Some(skin.to_owned());
     }
 
@@ -130,7 +113,7 @@ pub fn built_in_skin_allowed(
     if skin_id == format!("{base}#1") {
         return true;
     }
-    built_in_skin_entries(package, "BuildinEvolveMap", base).is_some_and(|entries| {
+    package.list(SKIN_TABLE, "BuildinEvolveMap", base).is_some_and(|entries| {
         entries.records().any(|entry| {
             entry.i64("Key").is_some_and(|required| required <= phase)
                 && entry.str("Value") == Some(skin_id)
@@ -157,11 +140,7 @@ pub fn initial_template_profile(
     for index in 0..skills.len() {
         let skill = skills.table(index)?;
         let skill_id = skill.nonempty_str("SkillId")?;
-        let condition = skill.table("InitialUnlockCond").or_else(|| skill.table("UnlockCond"));
-        let required = (
-            condition.and_then(|cond| cond.i64("Phase")).unwrap_or(0),
-            condition.and_then(|cond| cond.i64("Level")).unwrap_or(1),
-        );
+        let required = skill_unlock_requirement(&skill)?;
         initial_skills.push(json!({
             "skillId": skill_id, "unlock": i64::from((phase, level) >= required),
             "state": 0, "specializeLevel": 0, "completeUpgradeTime": -1,

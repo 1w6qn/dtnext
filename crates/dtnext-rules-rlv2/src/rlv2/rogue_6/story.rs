@@ -593,9 +593,9 @@ impl<'a> FloorAttachment<'a> {
         if row.str("Key") != Some("zone_into_node_attach_buff") {
             return None;
         }
-        let field = |key| row.records("Blackboard").find(|entry| entry.str("Key") == Some(key));
-        let text = |key| field(key)?.nonempty_str("ValueStr");
-        let count = field("limit")?.f32("Value")?;
+        let board = row.list("Blackboard")?;
+        let text = |key| board.find_by_str("Key", key)?.nonempty_str("ValueStr");
+        let count = board.find_by_str("Key", "limit")?.f32("Value")?;
         if !count.is_finite() || count.fract() != 0.0 || count < 1.0 || count > i16::MAX as f32 {
             return None;
         }
