@@ -2,6 +2,8 @@ use super::*;
 
 use crate::official::resources as official_resources;
 
+mod excel;
+
 pub(super) fn build(
     update: &Update,
     expected_res: Option<&str>,
@@ -91,76 +93,6 @@ fn stage_archive(
     Ok(manifest)
 }
 
-fn excel_inputs(
-    schemas: &Path,
-    hot_hash: &str,
-    installed: Option<&installed::Installed>,
-) -> Result<Vec<u8>> {
-    let mut hashes = BTreeMap::new();
-    hash_missing_files(schemas, schemas, &mut hashes)?;
-    let mut inputs = serde_json::json!({
-        "hot_update_sha256": hot_hash, "schemas": hashes,
-        "schema_resolution": super::SCHEMA_RESOLUTION,
-    });
-    // 旧版安装目录构建可能误选残留热包；同一清单在出厂和热更模式下也不能互用。
-    if let Some(game) = installed {
-        inputs["installed_v3"] = serde_json::json!({
-            "client_version": game.version["clientVersion"],
-            "hot": game.manifest.hot,
-            "bundles_sha256": resources::sha256(&serde_json::to_vec(&game.bundle_hashes)?),
-        });
-    }
-    Ok(serde_json::to_vec(&inputs)?)
-}
-
-fn matching_installed(
-    update: &Update,
-    game: &installed::Installed,
-    hot_hash: &str,
-    fingerprint: &str,
-) -> Option<resources::Release> {
-    let dir = update.root.join("releases");
-    let entries = fs::read_dir(&dir).ok()?;
-    let mut paths = entries
-        .take(256)
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            entry.file_type().ok()?.is_dir().then(|| entry.path())
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-    for path in paths {
-        let Some(id) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if update
-            .baseline
-            .as_ref()
-            .is_some_and(|baseline| baseline.id == id)
-        {
-            continue;
-        }
-        let Ok(manifest) = resources::read_release_manifest(&path, id) else {
-            continue;
-        };
-        if manifest.client_version.as_deref() == game.version["clientVersion"].as_str()
-            && manifest.res_version.as_deref() == game.version["resVersion"].as_str()
-            && manifest
-                .files
-                .get("hot_update_list.json")
-                .map(String::as_str)
-                == Some(hot_hash)
-            && excel_inputs_match(&path, &manifest, fingerprint, true)
-            && manifest.package.is_some()
-        {
-            if let Ok(release) = resources::load_release(&update.root, id) {
-                return Some(release);
-            }
-        }
-    }
-    None
-}
-
 fn stage_package(
     update: &Update,
     stage: &Path,
@@ -168,256 +100,32 @@ fn stage_package(
     expected_res: Option<&str>,
     installed: Option<&installed::Installed>,
 ) -> Result<()> {
-    let cfg = &update.config;
-    let client = &update.client;
-    let base = &update.base;
-    if cfg.excel {
-        let schemas = relative(base, &cfg.schemas);
-        if !schemas.join("gacha_table.json").is_file() {
-            bail!(
-                "缺少客户端表结构：{}。请选择匹配版本的完整资源发布，或补齐 schemas 目录。",
-                schemas.join("gacha_table.json").display()
-            );
-        }
-        let remote_version;
-        let version: &Value = if let Some(game) = installed {
-            &game.version
-        } else {
-            eprintln!("DTNEXT-PHASE 正在检查官方资源版本。");
-            remote_version =
-                dtnext_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
-            &remote_version
-        };
-        let observed = version["clientVersion"].as_str();
-        if let Some(expected) = &cfg.client_version {
-            if observed != Some(expected) {
-                bail!("upstream clientVersion {observed:?} differs from configured {expected:?}; verify schemas and client compatibility before changing the pin");
-            }
-        }
-        let res = version["resVersion"]
-            .as_str()
-            .context("version has no resVersion")?;
-        if res.is_empty()
-            || !res
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            bail!("invalid resVersion");
-        }
-        if let Some(expected) = expected_res {
-            if res != expected {
-                bail!("upstream resVersion {res:?} differs from requested {expected:?}");
-            }
-        }
-        let assets = cfg.assets_url.replace("{resVersion}", res);
-        enum BundleSource<'a> {
-            Installed(&'a installed::Installed),
-            Remote(Value),
-        }
-        let downloaded;
-        let (hot_bytes, source) = if let Some(game) = installed {
-            (game.bytes.as_slice(), BundleSource::Installed(game))
-        } else {
-            eprintln!("DTNEXT-PHASE 正在读取资源清单。");
-            downloaded = get(
-                client,
-                &format!("{}/hot_update_list.json", assets.trim_end_matches('/')),
-                MAX_JSON,
-                cfg.retries,
-            )?;
-            let hot: Value = dtnext_json::from_slice(&downloaded)?;
-            if hot["versionId"].as_str().is_some_and(|v| v != res) {
-                bail!("hot_update_list version does not match resVersion");
-            }
-            (downloaded.as_slice(), BundleSource::Remote(hot))
-        };
-        let hot_hash = resources::sha256(hot_bytes);
-        let mut inputs = excel_inputs(&schemas, &hot_hash, installed)?;
-        let fingerprint = resources::sha256(&inputs);
-        let hot_path = stage.join("hot_update_list.json");
-        fs::write(&hot_path, hot_bytes)?;
-        let mut reused = reuse_excel(
-            update.baseline.as_ref(),
-            stage,
-            &fingerprint,
-            manifest,
-            installed.is_some(),
-        )?;
-        if !reused {
-            if let Some(previous) =
-                installed.and_then(|game| matching_installed(update, game, &hot_hash, &fingerprint))
-            {
-                reused = reuse_excel(Some(&previous), stage, &fingerprint, manifest, true)?;
-            }
-        }
-        if !reused {
-            match source {
-                BundleSource::Installed(game) => {
-                    game.build(&hot_path, stage)?;
-                    eprintln!("DTNEXT-PHASE 已读完安装表包，正在构建和校验。");
-                }
-                BundleSource::Remote(hot) => {
-                    let bundle_dir = update.cache.join("bundles");
-                    let (count, cached) =
-                        cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
-                    eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建和校验内容包。");
-                    crate::package::build(&bundle_dir, &hot_path, stage)?;
-                    dtnext_log::diagnostic!(
-                        "excel: downloaded={count} cached={cached} res_version={res}"
-                    );
-                }
-            }
-            let mut packages: Vec<_> =
-                fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
-            if packages.len() != 1 {
-                bail!("expected one generated content package");
-            }
-            let package = packages.remove(0).path();
-            manifest.package = Some(format!(
-                "pkg/{}",
-                package.file_name().unwrap().to_string_lossy()
-            ));
-        }
-        let rel = manifest
-            .package
-            .as_deref()
-            .context("missing staged package")?;
-        let package = stage.join(rel);
-        check_complete_package(&package)?;
-        if !reused {
-            crate::package::index_package(&package, &schemas)?;
-        }
-        let changed = match installed {
-            Some(game) => {
-                native_schema::ensure_installed_catalog(&package, game.game_root(), observed)?
-            }
-            None => false,
-        };
-        if reused {
-            inputs = fs::read(stage.join("excel-input.json"))?;
-        }
-        if changed {
-            let schema = dtnext_data::manifest::PackageManifest::load(&package)?
-                .schema_file()
-                .to_owned();
-            let mut input: Value = dtnext_json::from_slice(&inputs)?;
-            input["native_rules_schema"] =
-                serde_json::json!(resources::sha256(&fs::read(package.join(schema))?));
-            inputs = serde_json::to_vec(&input)?;
-        }
-        if reused && !changed {
-            dtnext_log::info!("excel: unchanged res_version={res}; reused verified package");
-        } else {
-            if changed {
-                dtnext_log::info!("excel: rebuilt Stronghold native type schema res_version={res}");
-            }
-            let artifacts = crate::package::verify(&package)?;
-            manifest.files.extend(
-                artifacts
-                    .into_iter()
-                    .map(|(file, hash)| (format!("{rel}/{file}"), hash)),
-            );
-        }
-        manifest.res_version = Some(res.into());
-        manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);
-        fs::write(
-            stage.join("version.json"),
-            serde_json::to_vec_pretty(version)?,
-        )?;
-        manifest
-            .files
-            .insert("excel-input.json".into(), resources::sha256(&inputs));
-        fs::write(stage.join("excel-input.json"), inputs)?;
-        manifest
-            .files
-            .insert("hot_update_list.json".into(), hot_hash);
-    } else if let Some(package) = &cfg.package {
-        let source = relative(base, package).canonicalize()?;
+    if update.config.excel {
+        return excel::stage_package(update, stage, manifest, expected_res, installed);
+    }
+    if let Some(package) = &update.config.package {
+        let source = relative(&update.base, package).canonicalize()?;
         let artifacts = crate::package::verify(&source)?;
         check_complete_package(&source)?;
         let pkg = dtnext_data::Package::open(&source)?;
         let rel = format!("pkg/{}", pkg.content_hash);
         copy_tree(&source, &stage.join(&rel))?;
-        manifest.files.extend(
-            artifacts
-                .into_iter()
-                .map(|(file, hash)| (format!("{rel}/{file}"), hash)),
-        );
+        record_artifacts(&mut manifest.files, &rel, artifacts);
         manifest.package = Some(rel);
     }
     Ok(())
 }
 
-fn cache_bundles(
-    client: &Client,
-    bundle_dir: &Path,
-    hot: &Value,
-    assets: &str,
-    retries: u32,
-) -> Result<(usize, usize)> {
-    let bundles = hot["abInfos"]
-        .as_array()
-        .context("hot update list has no abInfos")?;
-    fs::create_dir_all(bundle_dir)?;
-    let total = bundles
-        .iter()
-        .filter(|bundle| {
-            bundle["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("anon/"))
-        })
-        .count();
-    let mut count = 0;
-    let mut names = BTreeSet::new();
-    eprintln!("DTNEXT-PHASE 正在准备资源文件 0 / {total}");
-    for bundle in bundles {
-        let name = bundle["name"].as_str().context("bundle has no name")?;
-        if !name.starts_with("anon/") {
-            continue;
-        }
-        let stem = name
-            .strip_prefix("anon/")
-            .and_then(|s| s.strip_suffix(".bin"))
-            .context("unexpected anon bundle name")?;
-        if stem.len() != 32 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!("invalid anon bundle name");
-        }
-        let file = format!("anon_{stem}.dat");
-        if !names.insert(stem) {
-            bail!("duplicate bundle name");
-        }
-        let size = bundle["totalSize"]
-            .as_u64()
-            .context("bundle has no totalSize")?;
-        if size == 0 || size > MAX_BUNDLE {
-            bail!("bundle size exceeds limit");
-        }
-        let dest = bundle_dir.join(&file);
-        let stamp = resources::sha256(&serde_json::to_vec(bundle)?);
-        if !valid_bundle(&dest, size, &stamp)? {
-            let url = format!("{}/{file}", assets.trim_end_matches('/'));
-            let (digest, identity) =
-                transfer::download(client, &url, &dest, bundle, size, &stamp, retries)?;
-            write_atomic(
-                &dest.with_extension("json"),
-                &serde_json::to_vec(&serde_json::json!({
-                    "metadata": stamp, "sha256": digest, "fileStamp": identity
-                }))?,
-            )?;
-            count += 1;
-        }
-        let done = names.len();
-        if done % 4 == 0 || done == total {
-            eprintln!(
-                "DTNEXT-PHASE 正在准备资源文件 {done} / {total}（已下载 {count}，命中缓存 {}）",
-                done - count
-            );
-        }
-    }
-    if names.is_empty() {
-        bail!("hot update list has no anon bundles");
-    }
-    Ok((count, names.len() - count))
+fn record_artifacts(
+    files: &mut BTreeMap<String, String>,
+    rel: &str,
+    artifacts: BTreeMap<String, String>,
+) {
+    files.extend(
+        artifacts
+            .into_iter()
+            .map(|(file, hash)| (format!("{rel}/{file}"), hash)),
+    );
 }
 
 fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Result<()> {
