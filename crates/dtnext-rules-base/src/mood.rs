@@ -1,49 +1,48 @@
 //! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
+use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
+pub use crate::building_skills::active_buffs_with_slot_selection;
+pub use crate::building_skills::{active_buffs, buff_group_key, ActiveBuff};
+use crate::building_skills::{Operator, BUFFS_CONTAINER, BUILDING_TABLE};
 use crate::building_timeline::ActivationFlag;
 use crate::room::RoomSlot;
-use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::prelude::*;
-use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
-pub use crate::building_skills::{
-    active_buffs, buff_group_key, ActiveBuff,
-};
-pub use crate::building_skills::active_buffs_with_slot_selection;
-use crate::building_skills::{Operator, BUFFS_CONTAINER, BUILDING_TABLE};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod control;
 mod dorm;
+mod projection;
 mod room_cost;
 
+pub(super) use control::control_trade_limit;
+pub use control::matches_described_faction;
 use control::{
-    char_in_faction, control_aegir_personal_rate, control_coefficient_value,
-    control_projection_from_active, control_room_mood_penalty, control_room_products,
-    control_target_room, FactionKind, parse_faction_term, resource_scaled_control_value,
-    room_product_family, RoomOccupancy, training_specialization_active,
-    write_control_projection, write_i64_count,
+    control_coefficient_value, control_projection_from_active, control_target_room,
+    parse_faction_term, resource_scaled_control_value, room_product_family, write_i64_count,
+    RoomOccupancy,
 };
 pub use control::{
-    control_static_skill_scope_enabled, control_training_scope_enabled, ControlProjection,
+    control_static_skill_scope_enabled, control_training_scope_enabled,
     enable_control_static_skill_scope, enable_control_training_scope, parse_percent_values,
-    CONTROL_EXPANSION, CONTROL_FACTION_MOOD, CONTROL_FACTION_ROSTER, CONTROL_TRADE_THRESHOLD,
+    ControlProjection, CONTROL_EXPANSION, CONTROL_FACTION_MOOD, CONTROL_FACTION_ROSTER,
+    CONTROL_TRADE_THRESHOLD,
 };
-pub use control::matches_described_faction;
-pub(super) use control::control_trade_limit;
+pub use dorm::exchange_dorm_pair;
+use dorm::keyword_text;
 pub use dorm::{
     apply_dorm_mood_exchange, classify_dorm_scope, dorm_lock_enabled, enable_dorm_lock,
-    DormBuffEntry, DormBuffSplit, DormConditional, DormConditionKind, DormScope,
-    sub_profession_keyword, sum_by_group_max, DORM_MEASURE_SCOPE, DORM_SELF_COUNT_FIX, DORM_SCOPE_FIX,
+    sub_profession_keyword, sum_by_group_max, DormBuffEntry, DormBuffSplit, DormConditionKind,
+    DormConditional, DormScope, DORM_MEASURE_SCOPE, DORM_SCOPE_FIX, DORM_SELF_COUNT_FIX,
 };
-use dorm::{dorm_bonuses, dorm_census, dorm_control, dorm_scale, keyword_text, write_dorm_projection};
-pub use dorm::exchange_dorm_pair;
-use room_cost::{allows_long_order_cost, write_room_ap_cost};
+use projection::project_mood;
 
 mod control_ceiling;
 pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling};
 
 pub const MAX_AP: i64 = 8_640_000;
 pub const BUILDING_AP_FIX: ActivationFlag = ActivationFlag(&["building", "preciseApReadSince"]);
-const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] = &["building", "manufactureSelfCostEliminationFixAt"];
+const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] =
+    &["building", "manufactureSelfCostEliminationFixAt"];
 
 activation_switch!(
     MANUFACTURE_SELF_COST_ELIMINATION_FIX,
@@ -111,21 +110,26 @@ const MANPOWER_DISPLAY_FACTOR: &str = "ManpowerDisplayFactor";
 
 /// 旧表缺字段时沿用既有 AP 单位，未转换存档前不能采用不一致的新单位。
 pub fn validate_raw_mood_scale(package: &Package) -> RuleResult {
-    let Some(field) = package.root_class(BUILDING_TABLE)
+    let Some(field) = package
+        .root_class(BUILDING_TABLE)
         .and_then(|class| class.field(MANPOWER_DISPLAY_FACTOR))
     else {
         return Ok(());
     };
     if !field.kind.is_integer() {
         return Err(RuleError::internal(format!(
-            "基建内容包 {MANPOWER_DISPLAY_FACTOR} 的类型 {} 不是整数", field.ty,
+            "基建内容包 {MANPOWER_DISPLAY_FACTOR} 的类型 {} 不是整数",
+            field.ty,
         )));
     }
-    let actual = package.root(BUILDING_TABLE)
+    let actual = package
+        .root(BUILDING_TABLE)
         .and_then(|root| root.i64(MANPOWER_DISPLAY_FACTOR))
-        .ok_or_else(|| RuleError::internal(format!(
-            "基建内容包声明了 {MANPOWER_DISPLAY_FACTOR}，但未能读取其值",
-        )))?;
+        .ok_or_else(|| {
+            RuleError::internal(format!(
+                "基建内容包声明了 {MANPOWER_DISPLAY_FACTOR}，但未能读取其值",
+            ))
+        })?;
     if actual != MOOD_AP_PER_POINT {
         return Err(RuleError::internal(format!(
             "基建内容包 {MANPOWER_DISPLAY_FACTOR}={actual}，排班快照使用每点 {MOOD_AP_PER_POINT} raw AP；未转换快照，停止排班",
@@ -187,478 +191,6 @@ struct MoodProjection {
     pub highest_per_slot: bool,
 }
 
-fn project_mood(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    project_room_outputs: bool,
-) -> RuleResult<Option<MoodProjection>> {
-    let Some(slots) = RoomSlot::for_mood(state) else { return Ok(None) };
-    let mut assigned = HashMap::new();
-    for (index, slot) in slots.iter().enumerate() {
-        for &inst in &slot.members {
-            assigned.insert(inst, index);
-        }
-    }
-
-    let mut working = HashSet::new();
-    let mut char_ids: HashMap<i64, String> = HashMap::new();
-    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
-    let self_cost_elimination_fix =
-        highest_per_slot && manufacture_self_cost_elimination_fix_enabled(state);
-    let mut insts: Vec<i64> = assigned.keys().copied().collect();
-    insts.sort_unstable();
-    for inst in insts {
-        let room_type = slots[assigned[&inst]].room_type.as_str();
-        let key = inst.to_string();
-        let Some(operator) = Operator::read(state, &key) else { continue };
-        let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-        // 涣散干员在宿舍仍可提供恢复。
-        let dispersed = ap <= 0.0 && room_type != "DORMITORY";
-        active.insert(inst, operator.buffs(package, room_type, dispersed, highest_per_slot));
-        if !dispersed {
-            working.insert(inst);
-        }
-        char_ids.insert(inst, operator.id);
-    }
-
-    let dorm_control = dorm_control(package, &slots, &assigned, &active, highest_per_slot);
-
-    let mut room_relief = vec![0.0_f64; slots.len()];
-    let mut room_eliminate = vec![false; slots.len()];
-    let mut room_self_cost_eliminate = vec![false; slots.len()];
-    for (index, info) in slots.iter().enumerate() {
-        for inst in info.members.iter().copied() {
-            let Some(buffs) = active.get(&inst) else {
-                continue;
-            };
-            for buff in buffs {
-                if self_cost_elimination_fix && info.room_type == "MANUFACTURE"
-                    && buff.buff_id.starts_with("manu_cost_all")
-                {
-                    room_self_cost_eliminate[index] = true;
-                } else if parse_mood_eliminate(&buff.description) {
-                    room_eliminate[index] = true;
-                }
-                if let Some(points) = parse_room_wide_relief_points(&buff.description) {
-                    room_relief[index] = room_relief[index].max(points);
-                }
-            }
-        }
-    }
-
-    let activity_room_exclusion = crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
-    let census = dorm_census(activity_room_exclusion, &slots, &char_ids, &active, highest_per_slot);
-    let resource_pool = crate::resource_points::resource_pool_from_active(
-        state,
-        &slots,
-        &active,
-        Some(package),
-    )?;
-    if highest_per_slot {
-        let points = resource_pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64;
-        for (index, info) in slots
-            .iter()
-            .enumerate()
-            .filter(|(_, info)| info.room_type == "TRADING")
-        {
-            for buff in info
-                .members
-                .iter()
-                .filter_map(|inst| active.get(inst))
-                .flatten()
-            {
-                let desc = &buff.description;
-                let mut relief = match buff_group_key(&buff.buff_id) {
-                    "trade_cost" => -parse_mood_cost_points(desc).unwrap_or(0.0),
-                    "trade_cost&bd2" => {
-                        let Some((base, extra)) = desc.split_once("每有") else {
-                            continue;
-                        };
-                        let Some((_, step)) =
-                            parse_next_stat_tag(extra).filter(|(_, step)| *step > 0.0)
-                        else {
-                            continue;
-                        };
-                        let Some((_, rate)) = extra
-                            .split_once("额外")
-                            .and_then(|(_, tail)| parse_next_stat_tag(tail))
-                        else {
-                            continue;
-                        };
-                        -parse_next_stat_tag(base).map_or(0.0, |(_, value)| value)
-                            - (points / step).floor() * rate
-                    }
-                    _ => continue,
-                };
-                if !relief.is_finite() {
-                    relief = 0.0;
-                }
-                room_relief[index] = room_relief[index].max(relief);
-            }
-        }
-    }
-    let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&slots);
-    let dorm_info = dorm_bonuses(
-        state, package, now, census, &resource_pool, extra_recruit_slots,
-    )?;
-
-    let mut occupancy = RoomOccupancy {
-        faction_roster: CONTROL_FACTION_ROSTER.enabled(state),
-        ..RoomOccupancy::default()
-    };
-    for info in &slots {
-        let chars = info
-            .members
-            .iter()
-            .filter_map(|inst| char_ids.get(inst).cloned())
-            .collect::<Vec<_>>();
-        if info.room_type == "TRAINING"
-            && training_specialization_active(state, &info.slot_id, &info.members)
-        {
-            occupancy.training_specialization = true;
-        }
-        if !chars.is_empty() {
-            occupancy.slots.push((info.room_type.clone(), chars));
-        }
-    }
-    let control_members: Vec<(i64, String)> = slots
-        .iter()
-        .filter(|info| info.room_type == "CONTROL")
-        .flat_map(|info| &info.members)
-        .filter_map(|inst| char_ids.get(inst).map(|char_id| (*inst, char_id.clone())))
-        .collect();
-    let root = package.root(BUILDING_TABLE);
-    let control_relief = root
-        .and_then(|root| root.table("ControlData"))
-        .and_then(|control| control.i64("BasicCostBuff"))
-        .or_internal("缺少控制中枢心情消耗加成")?
-        .saturating_neg()
-        .saturating_mul(
-            control_members
-                .iter()
-                .filter(|(inst, _)| working.contains(inst))
-                .count() as i64,
-        );
-    let has_amiya = control_members.iter().any(|(_, id)| id == "char_002_amiya");
-    let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
-    let control_static_skill_scope = control_static_skill_scope_enabled(state);
-    let has_reset_partner = control_members
-        .iter()
-        .any(|(_, id)| id == "char_4182_oblvns");
-    let local_trade_threshold = CONTROL_TRADE_THRESHOLD.enabled(state);
-    let mut control_projection = slots
-        .iter()
-        .find(|info| info.room_type == "CONTROL")
-        .map(|center| {
-            (
-                center.slot_id.as_str(),
-                control_projection_from_active(
-                    &control_members,
-                    &active,
-                    package,
-                    dorm_control.global,
-                    &occupancy,
-                    control_training_scope,
-                    activity_room_exclusion,
-                    control_static_skill_scope,
-                    &resource_pool,
-                    highest_per_slot,
-                    CONTROL_EXPANSION.enabled(state),
-                    CONTROL_FACTION_MOOD.enabled(state),
-                    local_trade_threshold,
-                ),
-            )
-        });
-    if highest_per_slot || control_static_skill_scope {
-        if let Some((_, projection)) = &mut control_projection {
-            projection.room_products = control_room_products(
-                &slots,
-                &control_members,
-                &active,
-                &char_ids,
-                package,
-                local_trade_threshold,
-                control_static_skill_scope && !highest_per_slot,
-            );
-        }
-    }
-    if let Some((control_slot, projection)) = &control_projection {
-        write_control_projection(state, control_slot, projection)?;
-    }
-
-    if state.object_len(&["building", "chars"]).is_none() {
-        return Ok(None);
-    }
-    let control = control_projection.as_ref().map(|(_, projection)| projection);
-    let refresh_outputs = |state: &mut PlayerState| -> RuleResult {
-        if project_room_outputs {
-            // 速度技能可能依赖刚重算的订单上限。
-            crate::trading::apply_trade_limit_projection(
-                state, &slots, &active, &char_ids, package, control,
-            )?;
-            crate::room_speed::write_from_active(
-                state, &slots, &active, &resource_pool, Some(package), &char_ids, control,
-            )?;
-        }
-        if highest_per_slot {
-            crate::trading::prepare_fixed_orders(state, package, now)?;
-        }
-        Ok(())
-    };
-    let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);
-    if scoped_trade_mood {
-        // 先锁定下一单，再据其内容计算下一段心情费率。
-        refresh_outputs(state)?;
-    }
-    let trade_long_costs: Vec<bool> = slots.iter().map(|info| {
-        allows_long_order_cost(state, &info.slot_id, &info.room_type, scoped_trade_mood)
-    }).collect();
-    let hire_idle_mood = crate::accrue::HIRE_IDLE_MOOD.enabled(state);
-    // PRTS《罗德岛基建》：停止工作的设施不再消耗基础心情。
-    let mut production_idle = vec![false; slots.len()];
-    if crate::trading::PRODUCTION_IDLE.enabled(state) {
-        for (index, info) in slots.iter().enumerate() {
-            production_idle[index] = match info.room_type.as_str() {
-                "MANUFACTURE" => crate::manufacture::idle(state, package, &info.slot_id, now)?,
-                "TRADING" => crate::trading::idle(state, &info.slot_id),
-                _ => false,
-            };
-        }
-    }
-    let control_buffs = || control_members.iter()
-        .flat_map(|(holder, _)| active.get(holder).into_iter().flatten());
-    let resets_sui = control_buffs().any(|buff| buff.buff_id.starts_with("control_facCostReset"));
-    let double = control_buffs()
-        .filter(|buff| has_amiya && buff.buff_id.starts_with("control_mp_cost_double"))
-        .filter_map(|buff| parse_vup_values(&buff.description).first().copied())
-        .max_by(f64::total_cmp);
-    let mujica = resource_pool.get("bd_mujica").copied().unwrap_or_default().max(0);
-
-    let control_scale = |state: &mut PlayerState, inst: i64| {
-        let global = control.and_then(|projection| {
-            projection.per_inst_ap_cost.iter().find(|(target, _)| *target == inst)
-        }).map_or(0, |(_, value)| *value);
-        let buffs = active.get(&inst).map(Vec::as_slice).unwrap_or_default();
-        let owns = |prefix: &str| buffs.iter().any(|buff| buff.buff_id.starts_with(prefix));
-        let eligible = buffs.iter().filter(|buff| {
-            let id = &buff.buff_id;
-            (!id.starts_with("control_mp_cost&bd3") || mujica >= 40)
-                && !id.starts_with("control_mp_aegir1")
-                && !id.starts_with("control_mp_bd&trade")
-                && !id.starts_with("control_clue_cost")
-                && !id.starts_with("control_mp&meet_spd")
-                && (!id.starts_with("control_meeting&mp_cost") || control_members.iter().any(|(other, id)| {
-                    *other != inst && occupancy.matches_faction(package, id, FactionKind::Group, "sargon")
-                }))
-        });
-        let mut personal = -points_to_scale(skill_mood_cost(eligible));
-        for buff in buffs.iter().filter(|buff| buff.buff_id.starts_with("control_mp_bd&trade")) {
-            let desc = &buff.description;
-            if let Some(step) = desc.split_once("每有")
-                .and_then(|(_, tail)| parse_vup_values(tail).first().copied()).filter(|step| *step > 0.0)
-            {
-                let rate = parse_mood_cost_points(desc).unwrap_or_default();
-                personal -= points_to_scale((mujica as f64 / step).floor() * rate);
-            }
-        }
-        let id = char_ids.get(&inst);
-        let name = id.and_then(|id| character_name(package, id));
-        let targets_me = |text: &str| keyword_text(text).is_some_and(|target| Some(target) == name);
-        for (other, _) in control_members.iter().filter(|(other, _)| *other != inst) {
-            for buff in active.get(other).into_iter().flatten() {
-                let desc = &buff.description;
-                if buff.buff_id.starts_with("control_mp&meet_spd") && targets_me(desc) {
-                    personal -= points_to_scale(parse_mood_cost_points(desc).unwrap_or_default());
-                } else if buff.buff_id.starts_with("control_dorm_rec2") {
-                    if let Some((_, clause)) = desc.split_once("；当与").filter(|(_, text)| targets_me(text)) {
-                        personal += points_to_scale(parse_vup_values(clause).first().copied().unwrap_or_default());
-                    }
-                }
-            }
-        }
-        if let Some(rate) = control_aegir_personal_rate(state, package, &slots, &char_ids, inst, &active) {
-            personal += points_to_scale(rate);
-        }
-        if resets_sui && id.is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "sui")) {
-            personal = personal.max(0);
-        }
-        if let Some(double) = double.filter(|_| id.is_some_and(|id| id == "char_002_amiya")
-            || owns("control_mp_cost_double"))
-        {
-            personal += points_to_scale(double);
-        }
-        if has_reset_partner && owns("control_mp_cost_reset") {
-            personal = personal.max(0);
-        }
-        -STANDARD_WORK_COST + control_relief + global + personal
-            - control_room_mood_penalty(&control_members, &active, inst)
-    };
-
-    let work_scale = |state: &mut PlayerState, index: usize, inst: i64| {
-        if room_eliminate[index] {
-            return 0;
-        }
-        let info = &slots[index];
-        let room = info.room_type.as_str();
-        let workers = info.members.iter().filter(|id| working.contains(*id)).count();
-        let mut scale = if highest_per_slot { -STANDARD_WORK_COST + control_relief } else { WORK_BASE_SCALE };
-        if matches!(room, "MANUFACTURE" | "TRADING") {
-            scale += if highest_per_slot {
-                let field = if room == "MANUFACTURE" { "ManufactManpowerCostByNum" } else { "TradingManpowerCostByNum" };
-                root.and_then(|root| root.list(field))
-                    .and_then(|list| list.i64(workers.min(list.len().saturating_sub(1))))
-                    .map(i64::saturating_neg)
-                    .unwrap_or_else(|| headcount_relief(workers))
-            } else {
-                headcount_relief(info.members.len())
-            };
-        }
-        scale += points_to_scale(room_relief[index]);
-        let buffs = active.get(&inst).map(Vec::as_slice).unwrap_or_default();
-        if !highest_per_slot {
-            return scale - points_to_scale(skill_mood_cost(buffs));
-        }
-        if let Some(projection) = control {
-            let control_room = match room {
-                "POWER" => "power",
-                "MANUFACTURE" => "manufacture",
-                "TRADING" => "trading",
-                "HIRE" => "hire",
-                "MEETING" => "meeting",
-                _ => "",
-            };
-            scale += projection.room_ap_costs.iter().find(|(name, _)| *name == control_room)
-                .map_or(0, |(_, value)| *value);
-        }
-        let formula = if room == "MANUFACTURE" {
-            state.get_str(&["building", "rooms", room, &info.slot_id, "formulaId"])
-                .and_then(|id| crate::room_speed::formula_buff_type(package, &id))
-        } else {
-            None
-        };
-        // 会客室要求同事处于工作状态，贸易站搭档只需进驻。
-        let partners = || info.members.iter()
-            .filter(|other| **other != inst && (room != "MEETING" || working.contains(*other)))
-            .filter_map(|other| char_ids.get(other));
-        let eligible = buffs.iter().filter(|buff| {
-            let family = buff.family().as_str();
-            let desc = &buff.description;
-            if family == "hire_spd_cost&clue" && desc.contains("每个招募位") {
-                return false;
-            }
-            if room == "MEETING" && ((desc.contains("只有自身处于工作状态") && workers != 1)
-                || (desc.contains("与其他干员进驻会客室一起工作时") && workers < 2))
-            {
-                return false;
-            }
-            let named = || keyword_text(desc).is_some_and(|name| {
-                partners().any(|id| character_name(package, id) == Some(name))
-            });
-            match (room, family) {
-                ("MANUFACTURE", _) => !room_self_cost_eliminate[index]
-                    && crate::room_speed::buff_targets_match(&buff.targets, formula.as_deref()),
-                ("TRADING", "trade_cost" | "trade_cost&bd2") => false,
-                ("TRADING", "trade_ord_long") => trade_long_costs[index],
-                ("TRADING", "trade_ord_spd&cost_P" | "trade_ord_limit&cost_P") => named(),
-                ("MEETING", "meet_spd&bd") if desc.contains("当与") => named(),
-                ("MEETING", "meet_spd&sami") if desc.contains("一起工作时") =>
-                    partners().any(|id| matches_described_faction(package, id, desc)),
-                _ => true,
-            }
-        });
-        scale -= points_to_scale(skill_mood_cost(eligible));
-        if room == "HIRE" {
-            let office_relief = buffs.iter()
-                .filter(|buff| buff.buff_id.starts_with("hire_spd_cost&clue") && buff.description.contains("每个招募位"))
-                .filter_map(|buff| parse_mood_cost_points(&buff.description))
-                .min_by(f64::total_cmp).unwrap_or_default();
-            scale -= points_to_scale(office_relief * extra_recruit_slots as f64);
-        }
-        scale
-    };
-
-    let mut changed = 0_usize;
-    let mut considered = 0_usize;
-    let mut pending = Vec::new();
-    if let Some(rows) = state.object_rows(&["building", "chars"]) {
-        for (key, row) in rows {
-            let Ok(inst) = key.parse::<i64>() else { continue };
-            considered += 1;
-            let stored = row.get_i64("changeScale").unwrap_or_default();
-            if stored != 0 || assigned.contains_key(&inst) {
-                pending.push((key.clone(), inst, stored));
-            }
-        }
-    }
-    pending.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    for (key, inst, stored) in pending {
-        let scale = match assigned.get(&inst) {
-            None => 0,
-            Some(index) => {
-                let info = &slots[*index];
-                let slot_id = &info.slot_id;
-                match info.room_type.as_str() {
-                    "CONTROL" if highest_per_slot || control_static_skill_scope => control_scale(state, inst),
-                    "RECYCLE" if crate::recycle::working(state, package, slot_id, now)? => {
-                        -STANDARD_WORK_COST + control_relief
-                            - active
-                                .get(&inst)
-                                .map_or(0, |buffs| points_to_scale(skill_mood_cost(buffs)))
-                    }
-                    "TRAINING" if highest_per_slot => active.get(&inst).map_or(0, |buffs| {
-                        let cost = crate::room_speed::training_mood_cost(
-                            state,
-                            package,
-                            slot_id,
-                            &info.members,
-                            inst,
-                            buffs,
-                        );
-                        if cost == 0.0 {
-                            0
-                        } else {
-                            -points_to_scale(cost) + control_relief
-                        }
-                    }),
-                    "DORMITORY" => dorm_scale(
-                        state, package, info, inst, &char_ids,
-                        dorm_info.get(slot_id), &dorm_control,
-                    )?,
-                    "WORKSHOP" if highest_per_slot => 0,
-                    "MANUFACTURE" | "TRADING" if production_idle[*index] => 0,
-                    "HIRE" if hire_idle_mood && crate::accrue::hire_stock_full(state, package, slot_id) => 0,
-                    room_type if work_consumes(room_type) => work_scale(state, *index, inst),
-                    _ => 0,
-                }
-            }
-        };
-        if stored != scale {
-            state
-                .set_i64(&["building", "chars", &key, "changeScale"], scale)
-                .map_err(|err| RuleError::internal(err.to_string()))?;
-            changed += 1;
-        }
-    }
-    for (slot_id, dorm) in dorm_info.iter() {
-        write_dorm_projection(state, slot_id.as_str(), dorm, dorm_control.global)?;
-    }
-    crate::workshop::apply_workshop_projection(state, package)?;
-
-    write_room_ap_cost(state, &slots, &active, package)?;
-
-    if !scoped_trade_mood {
-        refresh_outputs(state)?;
-    }
-    Ok(Some(MoodProjection {
-        outcome: MoodOutcome { changed, considered },
-        active,
-        slots,
-        highest_per_slot,
-    }))
-}
-
 fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 {
     let mut best: BTreeMap<&str, (f64, i64, i64)> = BTreeMap::new();
     for buff in active {
@@ -715,8 +247,12 @@ fn recompute_char_scales_inner(
         return Ok(MoodOutcome::default());
     };
     crate::specialization::reconcile_training_staffing(state, package)?;
-    let Some(MoodProjection { outcome, active, slots, highest_per_slot }) =
-        project_mood(state, package, now, project_room_outputs)?
+    let Some(MoodProjection {
+        outcome,
+        active,
+        slots,
+        highest_per_slot,
+    }) = project_mood(state, package, now, project_room_outputs)?
     else {
         return Ok(MoodOutcome::default());
     };
