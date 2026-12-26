@@ -1,265 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+mod definition;
+mod missions;
+mod settlement;
+
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use super::{
-    CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
-    json_str, map_stage_type, prepare_root, progress, v2_check_entry, ROOT,
-};
-use dtnext_rules_core::item::consumable::{self, GrantSource};
-use crate::grant::grant_rewards;
+
+use super::{v2_check_entry, CrisisTables};
+use missions::MissionMap;
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
 const COIN_ID: &str = "CRISIS_SHOP_COIN_V2";
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum MissionKind {
-    RunePack,
-    Challenge,
-    Treasure,
-}
-
-impl MissionKind {
-    fn parse(mission: &Value) -> Option<Self> {
-        match mission.get("type")? {
-            Value::Number(number) => match number.as_i64()? {
-                0 => Some(Self::RunePack),
-                1 => Some(Self::Challenge),
-                2 => Some(Self::Treasure),
-                _ => None,
-            },
-            Value::String(name) => match name.as_str() {
-                "RUNEPACK" => Some(Self::RunePack),
-                "CHALLENGE" => Some(Self::Challenge),
-                "TREASURE" => Some(Self::Treasure),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn state_key(self) -> &'static str {
-        match self {
-            Self::RunePack => "runePack",
-            Self::Challenge => "challenge",
-            Self::Treasure => "reward",
-        }
-    }
-
-    fn definition_key(self) -> &'static str {
-        match self {
-            Self::RunePack => "bagDataMap",
-            Self::Challenge => "challengeNodeDataMap",
-            Self::Treasure => "rewardNodeDataMap",
-        }
-    }
-}
 
 fn invalid_reward() -> RuleError {
     RuleError::internal("危机合约 V2 奖励定义缺失、无效或暂不支持")
 }
 
-/// 只接受发奖管线有明确存储语义的类型，不能落到未知类型的 inventory 兜底分支。
-fn direct_reward_type(ty: &str) -> bool {
-    dtnext_rules_core::item::status_field(ty).is_some()
-        || dtnext_rules_core::item::is_consumable_type(ty)
-        || matches!(
-            ty,
-            COIN_TYPE
-                | "MATERIAL"
-                | "CARD_EXP"
-                | "ACTIVITY_COIN"
-                | "ACTIVITY_ITEM"
-                | "PLOT_ITEM"
-                | "TKT_GACHA_PRSV"
-                | "EPGS_COIN"
-                | "REP_COIN"
-                | "VOUCHER_FULL_POTENTIAL"
-                | "SO_CHAR_EXP"
-                | "AP_GAMEPLAY"
-                | "FURN"
-                | "CHAR_SKIN"
-                | "HOME_BACKGROUND"
-                | "PLAYER_AVATAR"
-        )
-}
-
-fn decode_reward(value: &Value, package: Option<&Package>, out: &mut Vec<RewardBundle>) -> RuleResult {
-    let id = value.field_str("id")
-        .filter(|id| !id.trim().is_empty())
-        .ok_or_else(invalid_reward)?;
-    let count = value.field_i64("count")
-        .filter(|count| *count > 0)
-        .ok_or_else(invalid_reward)?;
-    let ty = match value.get("type") {
-        Some(Value::String(name)) => name.as_str(),
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .and_then(|value| {
-                package.and_then(|pkg| pkg.enum_name(ITEM_TYPE_ENUM, value))
-            })
-            .ok_or_else(invalid_reward)?,
-        _ => return Err(invalid_reward()),
-    };
-    append_reward(RewardBundle::new(id, count, ty), package, 0, out)
-}
-
-/// 收藏包必须完整展开；公共发奖函数会跳过坏的内容行，因此不能直接交给它消费节点。
-fn append_reward(
-    reward: RewardBundle,
-    package: Option<&Package>,
-    depth: usize,
-    out: &mut Vec<RewardBundle>,
-) -> RuleResult {
-    if depth > 8 || out.len() >= 4096 {
-        return Err(invalid_reward());
-    }
-    if reward.item_type == "UNI_COLLECTION" {
-        let package = package.ok_or_else(invalid_reward)?;
-        let list = package
-            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
-            .and_then(|row| row.list("UniqueItem"))
-            .filter(|list| !list.is_empty())
-            .ok_or_else(invalid_reward)?;
-        for index in 0..list.len() {
-            let row = list.table(index).ok_or_else(invalid_reward)?;
-            let id = row
-                .str("Id")
-                .filter(|id| !id.trim().is_empty())
-                .ok_or_else(invalid_reward)?;
-            let count = row
-                .i64("Count")
-                .filter(|count| *count > 0)
-                .and_then(|count| count.checked_mul(reward.count))
-                .ok_or_else(invalid_reward)?;
-            let ty = row
-                .i64("Type")
-                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                .ok_or_else(invalid_reward)?;
-            append_reward(
-                RewardBundle::new(id, count, ty),
-                Some(package),
-                depth + 1,
-                out,
-            )?;
-        }
-        return Ok(());
-    }
-    RuleError::internal_if(reward.item_type == "CHAR", "危机合约 V2 暂不支持干员奖励")?;
-    if !direct_reward_type(&reward.item_type)
-        || ((reward.item_type == COIN_TYPE) != (reward.id == COIN_ID))
-    {
-        return Err(invalid_reward());
-    }
-    out.push(reward);
-    Ok(())
-}
-
-fn node_rewards(
-    kind: MissionKind,
-    node: &Value,
-    package: Option<&Package>,
-    limited_open: bool,
-) -> RuleResult<Vec<RewardBundle>> {
-    let mut rewards = Vec::new();
-    match kind {
-        MissionKind::Challenge => {
-            let list = node.field_array("rewardList")
-                .ok_or_else(invalid_reward)?;
-            for entry in list {
-                if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
-                    continue;
-                }
-                decode_reward(
-                    entry.get("reward").ok_or_else(invalid_reward)?,
-                    package,
-                    &mut rewards,
-                )?;
-            }
-        }
-        MissionKind::RunePack => {
-            let list = node.field_array("slotPackRewards")
-                .ok_or_else(invalid_reward)?;
-            for entry in list {
-                if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
-                    continue;
-                }
-                decode_reward(entry, package, &mut rewards)?;
-            }
-        }
-        MissionKind::Treasure => decode_reward(
-            node.get("reward").ok_or_else(invalid_reward)?,
-            package,
-            &mut rewards,
-        )?,
-    }
-    Ok(rewards)
-}
-
-// 当前赛季仅模组数据整合块按永久礼包发放。未见同物品的官服实例，不能推广到其他礼包。
-fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> RuleResult<i64> {
-    let package = package.ok_or_else(invalid_reward)?;
-    let item_type = package
-        .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
-        .and_then(|item| item.i64("ItemType"))
-        .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    let pack = package.record(ITEM_TABLE, "ItemPackInfos", &reward.id);
-    let time_limited = package
-        .contains_key(ITEM_TABLE, "ItemTimeLimit", &reward.id)
-        .ok_or_else(invalid_reward)?;
-    if reward.item_type != "ITEM_PACK"
-        || reward.id != "itempack_mod_4"
-        || item_type != Some("ITEM_PACK")
-        || !pack.is_some_and(|pack| {
-            pack.str("PackId") == Some(reward.id.as_str())
-                && pack.list("Content").is_some_and(|list| !list.is_empty())
-        })
-        || time_limited
-    {
-        return Err(RuleError::internal(
-            "危机合约 V2 消耗品缺少已核验的永久期限定义",
-        ));
-    }
-    Ok(-1)
-}
-
-/// 校验合并后的数量与加法，避免通用发奖管道的 saturating_add 静默截断奖励。
-fn check_reward_capacity(state: &mut PlayerState, rewards: &[RewardBundle]) -> RuleResult {
-    let mut totals: BTreeMap<(String, String), i64> = BTreeMap::new();
-    let mut balances: BTreeMap<Vec<String>, i64> = BTreeMap::new();
-    for reward in rewards {
-        let total = totals
-            .entry((reward.id.clone(), reward.item_type.clone()))
-            .or_default();
-        *total = total.checked_add(reward.count).ok_or_else(invalid_reward)?;
-        let ty = reward.item_type.as_str();
-        let id = reward.id.as_str();
-        let path = if let Some(field) = dtnext_rules_core::item::status_field(ty) {
-            vec!["status", field]
-        } else if ty == "FURN" {
-            vec!["building", "furniture", id, "count"]
-        } else if dtnext_rules_core::item::is_consumable_type(ty) {
-            // 本域消耗品走下方真实实例入口，数量上限由选中的实例统一核验。
-            continue;
-        } else if matches!(
-            ty,
-            COIN_TYPE | "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "AP_GAMEPLAY"
-        ) {
-            continue;
-        } else {
-            vec!["inventory", id]
-        };
-        let total = balances
-            .entry(path.into_iter().map(str::to_string).collect())
-            .or_default();
-        *total = total.checked_add(reward.count).ok_or_else(invalid_reward)?;
-    }
-    for (path, count) in balances {
-        let path: Vec<&str> = path.iter().map(String::as_str).collect();
-        let current = state.get_i64_or_zero(&path);
-        RuleError::internal_if(current.checked_add(count).is_none(), "危机合约 V2 奖励库存溢出")?;
-    }
-    Ok(())
+#[derive(Debug, Clone, Default)]
+pub struct CrisisEmptyOutcome {
+    pub items: Vec<GrantedItem>,
+    pub changed: bool,
 }
 
 pub fn v2_confirm_missions(
@@ -271,120 +29,21 @@ pub fn v2_confirm_missions(
     missions: &Value,
 ) -> RuleResult<CrisisEmptyOutcome> {
     v2_check_entry(state)?;
-    let mut outcome = CrisisEmptyOutcome::default();
-    let map_id = map_id.unwrap_or("").trim();
-    let list = some_or!(missions.as_array().filter(|list| !list.is_empty()), return Ok(outcome));
-    let info = some_or!(tables.v2_info(), return Ok(outcome));
-    let season_id = json_str(info, "seasonId");
-    if season_id.is_empty() || map_id.is_empty() {
-        return Ok(outcome);
-    }
-    if !tables.v2_schedule.shop_open(now) {
-        return Ok(outcome);
-    }
-    let stage = &info["mapStageDataMap"][map_id];
-    if tables
-        .v2_schedule
-        .shift_time(super::json_i64(stage, "startTime"))
-        > now
-    {
-        return Ok(outcome);
-    }
-    let limited_open = tables.v2_schedule.limited_rewards_open(stage, now);
-    let permanent = match map_stage_type(info, map_id) {
-        Some("PERMANENT") => true,
-        Some("TEMPORARY") => false,
-        _ => return Ok(outcome),
+    let Some(missions) = missions.as_array().filter(|list| !list.is_empty()) else {
+        return Ok(CrisisEmptyOutcome::default());
     };
-    let detail = some_or!(child(info, "mapDetailDataMap").and_then(|map| child(map, map_id)), return Ok(outcome));
-    let mut next = state.fork();
-    let record: &[&str] = if permanent {
-        &[ROOT, "seasons", season_id, "permanent"]
-    } else {
-        &[ROOT, "seasons", season_id, "temporary", map_id]
+    let Some(map) = MissionMap::open(tables, now, map_id.unwrap_or_default().trim()) else {
+        return Ok(CrisisEmptyOutcome::default());
     };
-    let mut path = Vec::with_capacity(record.len() + 3);
-    path.extend_from_slice(record);
-    let mut seen = BTreeSet::new();
-    let mut rewards = Vec::new();
-    for mission in list {
-        let id = json_str(mission, "id");
-        let kind = some_or!(MissionKind::parse(mission), continue);
-        if id.is_empty()
-            || (!permanent && kind != MissionKind::Challenge)
-            || !seen.insert((kind, id))
-        {
-            continue;
-        }
-        // 存档中的 READY 不是静态节点存在的凭证，不能先迁移状态再尝试找奖励。
-        let node = some_or!(child(detail, kind.definition_key()).and_then(|nodes| nodes.get(id)), continue);
-        path.truncate(record.len());
-        path.extend([kind.state_key(), id]);
-        if kind == MissionKind::Treasure {
-            path.push("state");
-        }
-        if next.get_i64(&path) != Some(CRISIS_V2_STATE_READY) {
-            continue;
-        }
-        rewards.extend(node_rewards(kind, node, package, limited_open)?);
-        progress::write(&mut next, &path, json!(CRISIS_V2_STATE_CLAIMED))?;
-        outcome.changed = true;
-    }
-    if !outcome.changed {
-        return Ok(outcome);
-    }
-    check_reward_capacity(&mut next, &rewards)?;
-    let mut coin = 0i64;
-    let mut others = Vec::new();
-    for reward in rewards {
-        if reward.item_type == COIN_TYPE {
-            coin = coin
-                .checked_add(reward.count).or_internal("危机合约 V2 商店币奖励溢出")?;
-        } else {
-            others.push(reward);
-        }
-    }
-    prepare_root(&mut next, None)?;
-    if coin > 0 {
-        let shop = next.object_row(&[ROOT, "shop"])
-            .filter(|row| row.is_object()).or_internal("危机合约 V2 商店状态无效")?;
-        let current = match shop.member("coin") {
-            None => 0,
-            Some(value) => value
-                .as_i64().filter(|count| *count >= 0).or_internal("危机合约 V2 商店币余额无效")?,
-        };
-        let total = current.checked_add(coin).or_internal("危机合约 V2 商店币余额溢出")?;
-        progress::write(&mut next, &[ROOT, "shop", "coin"], json!(total))?;
-        outcome.items.push(GrantedItem {
-            id: COIN_ID.to_string(),
-            count: coin,
-            ty: COIN_TYPE.to_string(),
-        });
-    }
-    for reward in others {
-        if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-            let expiry = consumable_expiry(package, &reward)?;
-            consumable::grant(&mut next, &reward.id, reward.count, expiry, GrantSource::Crisis)?;
-            merge_item(
-                &mut outcome.items,
-                GrantedItem {
-                    id: reward.id,
-                    count: reward.count,
-                    ty: reward.item_type,
-                },
-            );
-            continue;
-        }
-        let granted = grant_rewards(&mut next, package, now, std::slice::from_ref(&reward))?;
-        if !matches!(granted.as_slice(), [item] if item.id == reward.id
-            && item.ty == reward.item_type && item.count == reward.count)
-        {
-            return Err(RuleError::internal("危机合约 V2 奖励未完整发放"));
-        }
-        for item in granted {
-            merge_item(&mut outcome.items, item);
-        }
-    }
-    *state = next;
-    Ok(outcome)
+
+    let mut draft = state.fork();
+    let Some(rewards) = map.claim(&mut draft, package, missions)? else {
+        return Ok(CrisisEmptyOutcome::default());
+    };
+    let items = settlement::grant(&mut draft, package, now, rewards)?;
+    *state = draft;
+    Ok(CrisisEmptyOutcome {
+        items,
+        changed: true,
+    })
 }

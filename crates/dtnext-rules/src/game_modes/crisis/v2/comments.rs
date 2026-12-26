@@ -1,67 +1,92 @@
+use std::collections::BTreeMap;
+
 use dtnext_data::Package;
 use serde_json::{Map, Value};
 
-use super::squad::profile_id;
+use super::squad::Squad;
 
-pub(super) fn evaluate(
-    package: Option<&Package>,
-    detail: &Value,
-    score: &[i64; 6],
-    slots: &[String],
-    stats: Option<&Value>,
-    squad: &[Value],
-    assist: Option<&Value>,
-) -> Vec<String> {
-    let Some(comments) = detail["commentDataMap"].as_object() else {
-        return Vec::new();
-    };
-    let mut earned = Vec::new();
-    for comment in comments.values() {
-        let (Some(id), Some(order)) = (comment["id"].as_str(), comment["sortId"].as_i64()) else {
-            continue;
-        };
-        let Some(params) = comment["paramList"].as_array() else {
-            continue;
-        };
-        let Some(params) = params.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
-            continue;
-        };
-        let extra = stats.and_then(|stats| stats["extraBattleInfo"].as_object());
-        let matched = match (comment["condition"].as_str(), params.as_slice()) {
-            (Some("PassWithDimensionScoreMore"), [dimensions, limit]) => {
-                at_least(dimension_score(score, dimensions), limit)
-            }
-            (Some("PassWithSpecProf"), [kind, limit]) => {
-                at_least(profession_count(package, squad, assist, kind), limit)
-            }
-            (Some("PassWithDeployLess"), [limit]) => at_most(deployments(stats), limit),
-            (Some("PassWithDeployMore"), [limit]) => at_least(deployments(stats), limit),
-            (Some("PassWithEventLess"), [event, limit]) => {
-                at_most(event_count(extra, event), limit)
-            }
-            (Some("PassWithEventMore"), [event, limit]) => {
-                at_least(event_count(extra, event), limit)
-            }
-            (Some("PassWithAttrExistMore"), ["COST", limit]) => {
-                at_least(deploy_cost_max(extra), limit)
-            }
-            (Some("PassWithAttrAllLess"), ["HP_RATIO", limit]) => all_leak_hp_at_most(extra, limit),
-            (Some("KillWithSpecSlot"), [slot, "1", enemy, limit]) => {
-                slots.iter().any(|selected| selected == slot)
-                    && at_least(killed(stats, enemy), limit)
-            }
-            _ => false,
-        };
-        if matched {
-            earned.push((order, id));
-        }
-    }
-    earned.sort_unstable();
-    earned.into_iter().map(|(_, id)| id.to_owned()).collect()
+pub(super) struct Evaluation<'a> {
+    score: &'a [i64; 6],
+    slots: &'a [String],
+    stats: Option<&'a Value>,
+    extra: Option<&'a Map<String, Value>>,
+    professions: Option<BTreeMap<String, i64>>,
+    deployments: Option<i64>,
 }
 
-pub(super) fn left_hp(stats: Option<&Value>) -> Option<i64> {
-    number(stats?.get("leftHp")?).filter(|value| i32::try_from(*value).is_ok())
+impl<'a> Evaluation<'a> {
+    pub fn new(
+        package: Option<&Package>,
+        squad: Squad<'_>,
+        slots: &'a [String],
+        score: &'a [i64; 6],
+        stats: Option<&'a Value>,
+    ) -> Self {
+        Self {
+            score,
+            slots,
+            stats,
+            extra: stats.and_then(|stats| stats["extraBattleInfo"].as_object()),
+            professions: package.map(|package| squad.profession_counts(package)),
+            deployments: deployments(stats),
+        }
+    }
+
+    pub fn earned(&self, detail: &Value) -> Vec<String> {
+        let Some(comments) = detail["commentDataMap"].as_object() else {
+            return Vec::new();
+        };
+        let mut earned = comments
+            .values()
+            .filter_map(|comment| {
+                let id = comment["id"].as_str()?;
+                let order = comment["sortId"].as_i64()?;
+                let condition = comment["condition"].as_str()?;
+                let params = comment["paramList"]
+                    .as_array()?
+                    .iter()
+                    .map(Value::as_str)
+                    .collect::<Option<Vec<_>>>()?;
+                self.matches(condition, &params).then_some((order, id))
+            })
+            .collect::<Vec<_>>();
+        earned.sort_unstable();
+        earned.into_iter().map(|(_, id)| id.to_owned()).collect()
+    }
+
+    fn matches(&self, condition: &str, params: &[&str]) -> bool {
+        match (condition, params) {
+            ("PassWithDimensionScoreMore", [dimensions, limit]) => {
+                at_least(dimension_score(self.score, dimensions), limit)
+            }
+            ("PassWithSpecProf", [kind, limit]) => {
+                let count = self
+                    .professions
+                    .as_ref()
+                    .map(|counts| counts.get(*kind).copied().unwrap_or_default());
+                at_least(count, limit)
+            }
+            ("PassWithDeployLess", [limit]) => at_most(self.deployments, limit),
+            ("PassWithDeployMore", [limit]) => at_least(self.deployments, limit),
+            ("PassWithEventLess", [event, limit]) => at_most(event_count(self.extra, event), limit),
+            ("PassWithEventMore", [event, limit]) => {
+                at_least(event_count(self.extra, event), limit)
+            }
+            ("PassWithAttrExistMore", ["COST", limit]) => {
+                at_least(deploy_cost_max(self.extra), limit)
+            }
+            ("PassWithAttrAllLess", ["HP_RATIO", limit]) => all_leak_hp_at_most(self.extra, limit),
+            ("KillWithSpecSlot", [slot, "1", enemy, limit]) => {
+                self.slots.iter().any(|selected| selected == slot)
+                    && at_least(killed(self.stats, enemy), limit)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn left_hp(&self) -> Option<i64> {
+        number(self.stats?.get("leftHp")?).filter(|value| i32::try_from(*value).is_ok())
+    }
 }
 
 fn number(value: &Value) -> Option<i64> {
@@ -83,23 +108,6 @@ fn dimension_score(score: &[i64; 6], dimensions: &str) -> Option<i64> {
     dimensions.split(';').try_fold(0i64, |sum, index| {
         sum.checked_add(*score.get(index.parse::<usize>().ok()?)?)
     })
-}
-
-fn profession_count(
-    package: Option<&Package>,
-    squad: &[Value],
-    assist: Option<&Value>,
-    kind: &str,
-) -> Option<i64> {
-    let package = package?;
-    let count = squad
-        .iter()
-        .chain(assist)
-        .filter_map(profile_id)
-        .filter_map(|id| dtnext_rules_core::character::char_profession(package, id))
-        .filter(|profession| *profession == kind)
-        .count();
-    i64::try_from(count).ok()
 }
 
 fn deployments(stats: Option<&Value>) -> Option<i64> {
@@ -167,14 +175,13 @@ fn all_leak_hp_at_most(extra: Option<&Map<String, Value>>, limit: &str) -> bool 
         {
             continue;
         }
-        if number(count) == Some(0) {
-            continue;
+        match number(count) {
+            Some(0) => continue,
+            None => return false,
+            Some(_) => {}
         }
         let ratio = parts.next().and_then(|part| part.parse::<f64>().ok());
-        if number(count).is_none()
-            || parts.next().is_some()
-            || !ratio.is_some_and(|ratio| (0.0..=limit).contains(&ratio))
-        {
+        if parts.next().is_some() || !ratio.is_some_and(|ratio| (0.0..=limit).contains(&ratio)) {
             return false;
         }
         leaked = true;

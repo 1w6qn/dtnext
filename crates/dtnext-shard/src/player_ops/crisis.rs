@@ -1,119 +1,87 @@
 use crate::*;
 use dtnext_rules::crisis::shop::{Purchase, ShopVersion};
+use dtnext_rules::crisis::{StageKind, V1BattleRequest, V1Claim, V2BattleRequest};
+use serde_json::to_vec;
 
 player_operation! { |worker, uid, now|
     CrisisGetInfo {} [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_GET_INFO, |player, package| {
             let out = dtnext_rules::crisis::v1_get_info(&mut player.player, package, &tables, now)?;
-            let data = serde_json::to_vec(&out.data)?;
-            Ok(ShardReply::plain(response::crisis_get_info_body(
-                out.ts, &data, player.take_delta_part().as_bytes(),
-            )))
+            let data = to_vec(&out.data)?;
+            Ok(player.delta_reply(|delta| response::crisis_get_info_body(out.ts, &data, delta)))
         })
     }
     CrisisBattleStart {
         stage_id: String,
         rune: Vec<String>,
         used_assist: bool,
-        stage_type: Option<i64>,
+        stage_type: StageKind,
         start_ts: Option<i64>,
     } [Ordinary] => {
         let tables = worker.crisis_tables();
         let battle_id = random_battle_id();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_BATTLE_START, |player, _| {
-            dtnext_rules::crisis::v1_battle_start_live(
-                &mut player.player,
-                &tables,
-                now,
-                &stage_id,
-                &rune,
-                used_assist,
-                &battle_id,
-                stage_type,
-                start_ts,
-            )?;
-            let id = serde_json::to_vec(&battle_id)?;
-            Ok(ShardReply::plain(response::crisis_battle_start_body(
-                0,
-                &id,
-                br#""""#,
-                player.take_delta_part().as_bytes(),
-            )))
+            let request = V1BattleRequest {
+                stage_id: &stage_id, runes: &rune, used_assist, battle_id: &battle_id,
+                stage_type, start_ts,
+            };
+            dtnext_rules::crisis::v1_battle_start_live(&mut player.player, &tables, now, request)?;
+            let id = to_vec(&battle_id)?;
+            Ok(player.delta_reply(|delta| {
+                response::crisis_battle_start_body(0, &id, br#""""#, delta)
+            }))
         })
     }
     CrisisBattleFinish { data: String } [Skip] => {
         let tables = worker.crisis_tables();
-        let season_id = tables.v1_season_id();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_BATTLE_FINISH, |player, package| {
             let out = dtnext_rules::crisis::v1_battle_finish_live(
-                &mut player.player, &tables, now, &data,
+                &mut player.player, package, &tables, now, &data,
             )?;
-            if let Some(package) = package.filter(|_| out.cleared) {
-                dtnext_rules::medal_progress::settle_crisis_v1_medals(&mut player.player, package, now, &season_id)?;
-            }
-            let update = serde_json::to_vec(
-                &serde_json::json!({
-                    "point": {"before": out.before, "after": out.after},
-                    "completeness": {"before": out.completeness_before, "after": out.completeness_after},
-                    "unlocked": out.unlocked,
-                }),
-            )?;
-            Ok(ShardReply::plain(response::crisis_battle_finish_body(
-                0, out.score, &update, out.ts, player.take_delta_part().as_bytes(),
-            )))
+            let update = to_vec(&serde_json::json!({
+                "point": {"before": out.before, "after": out.after},
+                "completeness": {"before": out.completeness_before, "after": out.completeness_after},
+                "unlocked": out.unlocked,
+            }))?;
+            Ok(player.delta_reply(|delta| {
+                response::crisis_battle_finish_body(0, out.score, &update, out.ts, delta)
+            }))
         })
     }
-    CrisisChallengeReward {
-        season_id: String,
-        task_id: Option<String>,
-        point_id: Option<i64>,
-        claim_all: bool,
-        stage_type: i64,
-    } [Ordinary] => {
-        use dtnext_rules::crisis::{StageKind, V1Claim};
-
+    CrisisChallengeReward { season_id: String, stage_type: StageKind, claim: V1Claim } [Ordinary] => {
         let tables = worker.crisis_tables();
-        let kind = StageKind::try_from(stage_type)?;
-        let (op, claim) = match (claim_all, point_id, task_id.as_deref()) {
-            (true, _, _) => (OP_CRISIS_CHALLENGE_REWARD_ALL, V1Claim::All),
-            (_, Some(point), _) => (OP_CRISIS_CHALLENGE_REWARD_POINT, V1Claim::Point(point)),
-            (_, _, Some(task)) => (OP_CRISIS_CHALLENGE_REWARD_TASK, V1Claim::Task(task)),
-            _ => return Err(ShardError::from(dtnext_rules::RuleError::bad_request("缺少危机合约 V1 挑战标识"))),
+        let op = match claim {
+            V1Claim::All => OP_CRISIS_CHALLENGE_REWARD_ALL,
+            V1Claim::Point(_) => OP_CRISIS_CHALLENGE_REWARD_POINT,
+            V1Claim::Task(_) => OP_CRISIS_CHALLENGE_REWARD_TASK,
         };
         worker.commit_event_request(uid, now, op, |player, package| {
-            let out = dtnext_rules::crisis::v1_claim_live(
-                &mut player.player, package, &tables, now, &season_id, kind, claim,
+            let rewards = dtnext_rules::crisis::v1_claim_live(
+                &mut player.player, package, &tables, now, &season_id, stage_type, &claim,
             )?;
-            if let Some(package) = package.filter(|_| !out.is_empty()) {
-                dtnext_rules::medal_progress::settle_crisis_v1_medals(
-                    &mut player.player, package, now, &tables.v1_season_id(),
-                )?;
-            }
-            let items = serde_json::to_vec(&out)?;
+            let items = to_vec(&rewards)?;
             let part = player.take_delta_part();
+            let delta = part.as_bytes();
             Ok(ShardReply::plain(match claim {
-                V1Claim::All => response::crisis_challenge_reward_all_body(&items, part.as_bytes()),
-                V1Claim::Point(point) => response::crisis_challenge_reward_point_body(
-                    point, &items, part.as_bytes(),
-                ),
-                V1Claim::Task(task) => response::crisis_challenge_reward_task_body(
-                    &serde_json::to_vec(task)?, &items, part.as_bytes(),
-                ),
+                V1Claim::All => response::crisis_challenge_reward_all_body(&items, delta),
+                V1Claim::Point(point) => response::crisis_challenge_reward_point_body(point, &items, delta),
+                V1Claim::Task(task) => response::crisis_challenge_reward_task_body(&to_vec(&task)?, &items, delta),
             }))
         })
     }
     CrisisGetAllItems {} [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
-            let (items, shop, boxes) = dtnext_rules::crisis::v1_get_all_items_live(
+            let out = dtnext_rules::crisis::v1_get_all_items_live(
                 &mut player.player, package, &tables, now,
             )?;
-            let shop = serde_json::to_vec(&shop)?;
-            let boxes = serde_json::to_vec(&boxes)?;
-            Ok(ShardReply::plain(response::crisis_get_all_items_body(
-                &serde_json::to_vec(&items)?, &shop, &boxes, player.take_delta_part().as_bytes(),
-            )))
+            let shop = to_vec(&out.shop)?;
+            let boxes = to_vec(&out.boxes)?;
+            let items = to_vec(&out.items)?;
+            Ok(player.delta_reply(|delta| {
+                response::crisis_get_all_items_body(&items, &shop, &boxes, delta)
+            }))
         })
     }
     CrisisUnlockMapRank { map_id: String, level: Option<i64> } [Ordinary] => {
@@ -122,32 +90,26 @@ player_operation! { |worker, uid, now|
             let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
                 &mut player.player, package, &tables, now, &map_id, level,
             )?;
-            Ok(ShardReply::plain(response::crisis_unlock_map_rank_body(
-                &serde_json::to_vec(&items)?, player.take_delta_part().as_bytes(),
-            )))
+            player.json_delta_reply(&items, response::crisis_unlock_map_rank_body)
         })
     }
     CrisisUnlockRune { season_id: String, stage_id: Option<String>, rune_ids: Vec<String> } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_user_request_checked(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, package| {
             dtnext_rules::crisis::v1_unlock_rune_live(
-                &mut player.player, &tables, now, &season_id, stage_id.as_deref(), &rune_ids,
+                &mut player.player, package, &tables, now, &season_id, stage_id.as_deref(), &rune_ids,
             )?;
-            if let Some(package) = package {
-                dtnext_rules::medal_progress::settle_crisis_v1_medals(
-                    &mut player.player, package, now, &tables.v1_season_id(),
-                )?;
-            }
-            Ok(ShardReply::plain(response::crisis_unlock_rune_body(player.take_delta_part().as_bytes())))
+            Ok(player.delta_reply(response::crisis_unlock_rune_body))
         })
     }
+}
+
+player_operation! { |worker, uid, now|
     CrisisV2GetInfo {} [Skip] => {
         worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_GET_INFO, |player, _, tables| {
             let info = dtnext_rules::crisis::v2_get_info(&mut player.player, tables, now)?;
-            let info = serde_json::to_vec(&info)?;
-            Ok(ShardReply::plain(response::crisis_v2_get_info_body(
-                now, &info, player.take_delta_part().as_bytes(),
-            )))
+            let info = to_vec(&info)?;
+            Ok(player.delta_reply(|delta| response::crisis_v2_get_info_body(now, &info, delta)))
         })
     }
     CrisisV2BattleStart {
@@ -158,13 +120,13 @@ player_operation! { |worker, uid, now|
     } [Ordinary] => {
         let battle_id = random_battle_id();
         worker.crisis_v2_rune_request(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _, tables| {
-            dtnext_rules::crisis::v2_battle_start_live(
-                &mut player.player, tables, now, &map_id, &rune_slots, &squad, &assist, &battle_id,
-            )?;
-            let id = serde_json::to_vec(&battle_id)?;
-            Ok(ShardReply::plain(response::crisis_v2_battle_start_body(
-                0, &id, player.take_delta_part().as_bytes(),
-            )))
+            let request = V2BattleRequest {
+                map_id: &map_id, rune_slots: &rune_slots, squad: &squad,
+                assist: &assist, battle_id: &battle_id,
+            };
+            dtnext_rules::crisis::v2_battle_start_live(&mut player.player, tables, now, request)?;
+            let id = to_vec(&battle_id)?;
+            Ok(player.delta_reply(|delta| response::crisis_v2_battle_start_body(0, &id, delta)))
         })
     }
     CrisisV2BattleFinish { encrypted: String, battle_data: serde_json::Value } [Ordinary] => {
@@ -172,17 +134,28 @@ player_operation! { |worker, uid, now|
             let out = dtnext_rules::crisis::v2_battle_finish(
                 &mut player.player, package, tables, now, &encrypted, Some(&battle_data),
             )?;
-            let map = serde_json::to_vec(&out.map_id)?;
-            let runes = serde_json::to_vec(&out.rune_ids)?;
-            let record = serde_json::to_vec(&out.score_record)?;
-            let current = serde_json::to_vec(&out.score_current)?;
-            let count = serde_json::to_vec(&out.rune_count)?;
-            let comment_new = serde_json::to_vec(&out.comment_new)?;
-            let comment_old = serde_json::to_vec(&out.comment_old)?;
             Ok(ShardReply::plain(response::crisis_v2_battle_finish_body(
-                0, &map, &runes, out.is_new_record, &record, &current, &count,
-                &comment_new, &comment_old, out.ts, player.take_delta_part().as_bytes(),
+                0,
+                &to_vec(&out.map_id)?,
+                &to_vec(&out.rune_ids)?,
+                out.is_new_record,
+                &to_vec(&out.score_record)?,
+                &to_vec(&out.score_current)?,
+                &to_vec(&out.rune_count)?,
+                &to_vec(&out.comment_new)?,
+                &to_vec(&out.comment_old)?,
+                out.ts,
+                player.take_delta_part().as_bytes(),
             )))
+        })
+    }
+    CrisisV2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
+        let tables = worker.crisis_tables();
+        worker.commit_event_request(uid, now, OP_CRISIS_V2_CONFIRM_MISSIONS, |player, package| {
+            let out = dtnext_rules::crisis::v2_confirm_missions(
+                &mut player.player, package, &tables, now, map_id.as_deref(), &missions,
+            )?;
+            player.json_delta_reply(&out.items, response::crisis_v2_confirm_missions_body)
         })
     }
 }
@@ -191,12 +164,12 @@ player_operation! {
     CrisisV2GetSnapshot {}
     [Skip] |worker, uid, _now| {
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::crisis::v2_get_snapshot(&mut player.player);
-        let simple = serde_json::to_vec(&body["simple"])?;
-        let detail = serde_json::to_vec(&body["detail"])?;
-        Ok(ShardReply::plain(response::crisis_v2_get_snapshot_body(
-            &simple, &detail, player.take_delta_part().as_bytes(),
-        )))
+        let snapshot = dtnext_rules::crisis::v2_get_snapshot(&mut player.player);
+        let simple = to_vec(&snapshot.simple)?;
+        let detail = to_vec(&snapshot.detail)?;
+        Ok(player.delta_reply(|delta| {
+            response::crisis_v2_get_snapshot_body(&simple, &detail, delta)
+        }))
     }
 }
 
@@ -207,26 +180,6 @@ player_operation! { |uid, now|
         crisis_buy(ShopVersion::V1, Purchase { good_id, count, perm });
     CrisisV2BuyGood { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
         crisis_buy(ShopVersion::V2, Purchase { good_id, count, perm });
-}
-
-player_operation! { |worker, uid, now|
-    CrisisV2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(
-            uid,
-            now,
-            OP_CRISIS_V2_CONFIRM_MISSIONS,
-            |player, package| {
-                let out = dtnext_rules::crisis::v2_confirm_missions(
-                    &mut player.player, package, &tables, now, map_id.as_deref(), &missions,
-                )?;
-                let rewards = serde_json::to_vec(&out.items)?;
-                Ok(ShardReply::plain(response::crisis_v2_confirm_missions_body(
-                    &rewards, player.take_delta_part().as_bytes(),
-                )))
-            },
-        )
-    }
 }
 
 impl ShardWorker {
@@ -249,11 +202,15 @@ impl ShardWorker {
         let tables = self.crisis_tables();
         self.commit_user_request_checked(uid, now, operation, |player, package| {
             let list = dtnext_rules::crisis::shop::list(
-                &mut player.player, package, &tables, now, version,
+                &mut player.player,
+                package,
+                &tables,
+                now,
+                version,
             )?;
-            let permanent = serde_json::to_vec(&list.permanent)?;
-            let season = serde_json::to_vec(&list.season)?;
-            let progress = serde_json::to_vec(&list.progress)?;
+            let permanent = to_vec(&list.permanent)?;
+            let season = to_vec(&list.season)?;
+            let progress = to_vec(&list.progress)?;
             Ok(player.delta_reply(|delta| encode(&permanent, &season, &progress, delta)))
         })
     }
@@ -272,7 +229,12 @@ impl ShardWorker {
         let tables = self.crisis_tables();
         self.commit_event_request(uid, now, operation, |player, package| {
             let items = dtnext_rules::crisis::shop::buy(
-                &mut player.player, package, &tables, now, version, purchase,
+                &mut player.player,
+                package,
+                &tables,
+                now,
+                version,
+                purchase,
             )?;
             player.json_delta_reply(&items, encode)
         })

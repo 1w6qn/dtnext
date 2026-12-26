@@ -1,6 +1,30 @@
-use super::*;
+mod settlement;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::report::{decrypt_battle_data, login_time_of, merge_activity_battle_stats};
+use serde::{Deserialize, Serialize};
+
+use super::super::{V1_PENDING, V2_PENDING};
+use super::graph::RuneGraph;
+use super::squad::{self, Squad};
+use super::{
+    discard_obsolete_pending, json_i64, json_str, refresh_current, CrisisTables, MapKind,
+    ONE_DAY_SECONDS,
+};
+use crate::ext::{ext_get, ext_read, ext_remove, ext_set, ext_write};
+use settlement::Settlement;
+
+const LAST_FINISH: &[&str] = &["crisis", "v2LastFinish"];
+
+pub struct V2BattleRequest<'a> {
+    pub map_id: &'a str,
+    pub rune_slots: &'a [String],
+    pub squad: &'a Value,
+    pub assist: &'a Value,
+    pub battle_id: &'a str,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pending {
     battle_id: String,
@@ -13,22 +37,7 @@ struct Pending {
     assist: Option<Value>,
 }
 
-fn six_array(value: &Value) -> [i64; 6] {
-    std::array::from_fn(|index| value[index].i64_or_zero())
-}
-
-pub(in crate::game_modes::crisis) fn pending_current(tables: &CrisisTables, now: i64, value: &Value) -> bool {
-    Pending::deserialize(value).is_ok_and(|pending| valid_pending(tables, now, &pending))
-}
-
-fn valid_pending(tables: &CrisisTables, now: i64, pending: &Pending) -> bool {
-    pending.season_id == tables.v2_season_id()
-        && pending.ts <= now
-        && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
-        && tables.v2_schedule.battle_open(pending.ts)
-}
-
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrisisV2Finish {
     pub map_id: String,
@@ -46,56 +55,94 @@ pub fn v2_battle_start_live(
     state: &mut PlayerState,
     tables: &CrisisTables,
     now: i64,
-    map_id: &str,
-    rune_slots: &[String],
-    squad: &Value,
-    assist: &Value,
-    battle_id: &str,
+    request: V2BattleRequest<'_>,
 ) -> RuleResult {
-    let info = tables.v2_info().or_bad_request("危机合约 V2 赛季目录缺失")?;
-    let permanent = map_stage_type(info, map_id).or_bad_request("危机合约 V2 地图不属于当前赛季")?
-        == "PERMANENT";
-    let schedule = &tables.v2_schedule;
-    RuleError::reject_if(!schedule.map_open(&info["mapStageDataMap"][map_id], now), "危机合约 V2 地图未开放")?;
+    let info = tables
+        .v2_info()
+        .or_bad_request("危机合约 V2 赛季目录缺失")?;
+    let map_id = request.map_id;
+    let kind = MapKind::lookup(info, map_id).or_bad_request("危机合约 V2 地图不属于当前赛季")?;
+    let stage = &info["mapStageDataMap"][map_id];
+    RuleError::reject_if(
+        !tables.v2_schedule.map_open(stage, now),
+        "危机合约 V2 地图未开放",
+    )?;
 
     state.try_update(|draft| {
         let season = refresh_current(draft, tables, now)?
             .or_bad_request("危机合约 V2 需要先通关主线 2-10")?;
-        discard_obsolete_pending(draft, tables, now)?;
-        RuleError::reject_if(ext_get(draft, &["crisis", "v1Pending"]).is_some(), "已有未结束的经典危机合约战斗")?;
-        let login_time = dtnext_rules_core::report::login_time_of(draft);
-        if let Some(active) = ext_get(draft, &["crisis", "v2Pending"]) {
-            RuleError::reject_if(json_i64(&active, "loginTime") == login_time, "已有未结束的危机合约 V2 战斗")?;
-        }
-
-        let season_id = json_str(info, "seasonId");
-        let record = if permanent { &season["permanent"] } else { &season["temporary"][map_id] };
-        let detail = &info["mapDetailDataMap"][map_id];
-        let rune_slots = graph::selection(detail, record, rune_slots)?;
-        let squad = squad::capture(draft, squad, assist)?;
-        squad::check_restrictions(detail, &rune_slots, &squad, assist, &tables.v2_professions)?;
+        let login_time = check_session(draft, tables, now)?;
+        let graph = RuneGraph::new(&info["mapDetailDataMap"][map_id]);
+        let runes = graph.select(kind.record(&season, map_id), request.rune_slots)?;
+        let squad = squad::capture(draft, request.squad, request.assist)?;
         let pending = Pending {
-            battle_id: battle_id.to_owned(),
-            season_id: season_id.to_owned(),
+            battle_id: request.battle_id.to_owned(),
+            season_id: json_str(info, "seasonId").to_owned(),
             map_id: map_id.to_owned(),
             ts: now,
             login_time,
-            rune_slots,
+            rune_slots: request.rune_slots.to_vec(),
             squad,
-            assist: (!assist.is_null()).then(|| assist.clone()),
+            assist: (!request.assist.is_null()).then(|| request.assist.clone()),
         };
-        let pending = serde_json::to_value(pending)?;
-        ext_set(draft, &["crisis", "v2Pending"], pending)?;
+        pending
+            .squad()
+            .check_restrictions(&runes, &tables.v2_professions)?;
+        ext_write(draft, V2_PENDING, &pending)?;
         Ok(())
     })
 }
 
-fn report(data: &str, battle_id: &str, login_time: i64) -> RuleResult<Value> {
-    let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
-        .map_err(|_| RuleError::bad_request("危机合约 V2 战斗数据解密失败"))?;
-    RuleError::reject_if(report["battleId"].as_str() != Some(battle_id), "危机合约 V2 战斗号不匹配")?;
-    RuleError::reject_if(!matches!(report["completeState"].as_i64(), Some(1..=3)), "危机合约 V2 战斗结果非法")?;
-    Ok(report)
+fn check_session(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult<i64> {
+    discard_obsolete_pending(state, tables, now)?;
+    RuleError::reject_if(
+        ext_get(state, V1_PENDING).is_some(),
+        "已有未结束的经典危机合约战斗",
+    )?;
+    let login_time = login_time_of(state);
+    if let Some(active) = ext_get(state, V2_PENDING) {
+        RuleError::reject_if(
+            json_i64(&active, "loginTime") == login_time,
+            "已有未结束的危机合约 V2 战斗",
+        )?;
+    }
+    Ok(login_time)
+}
+
+pub(in crate::game_modes::crisis) fn pending_current(
+    tables: &CrisisTables,
+    now: i64,
+    value: &Value,
+) -> bool {
+    Pending::deserialize(value).is_ok_and(|pending| pending.current(tables, now))
+}
+
+impl Pending {
+    fn squad(&self) -> Squad<'_> {
+        Squad {
+            operators: &self.squad,
+            assist: self.assist.as_ref(),
+        }
+    }
+
+    fn current(&self, tables: &CrisisTables, now: i64) -> bool {
+        self.season_id == tables.v2_season_id()
+            && self.ts <= now
+            && self.ts.saturating_add(ONE_DAY_SECONDS) > now
+            && tables.v2_schedule.battle_open(self.ts)
+    }
+
+    fn close(&self, state: &mut PlayerState, outcome: &CrisisV2Finish) -> RuleResult {
+        ext_remove(state, V2_PENDING)?;
+        ext_set(
+            state,
+            LAST_FINISH,
+            json!({
+                "battleId": self.battle_id, "loginTime": self.login_time, "outcome": outcome,
+            }),
+        )?;
+        Ok(())
+    }
 }
 
 pub fn v2_battle_finish(
@@ -107,232 +154,52 @@ pub fn v2_battle_finish(
     battle_data: Option<&Value>,
 ) -> RuleResult<CrisisV2Finish> {
     RuleError::reject_if(data.is_empty(), "危机合约 V2 战斗数据缺失")?;
-    let active = crate::ext::ext_read::<Pending>(state, &["crisis", "v2Pending"])?;
-    if let Some(last) = ext_get(state, &["crisis", "v2LastFinish"]) {
-        if active
-            .as_ref()
-            .is_none_or(|p| p.battle_id != json_str(&last, "battleId"))
-            && report(
-                data,
-                json_str(&last, "battleId"),
-                json_i64(&last, "loginTime"),
-            )
-            .is_ok()
-        {
-            return CrisisV2Finish::deserialize(&last["outcome"])
-                .map_err(|error| RuleError::internal(error.to_string()));
-        }
+    let active = ext_read::<Pending>(state, V2_PENDING)?;
+    if let Some(outcome) = previous_finish(state, active.as_ref(), data)? {
+        return Ok(outcome);
     }
     let pending = active
-        .filter(|pending| valid_pending(tables, now, pending))
+        .filter(|pending| pending.current(tables, now))
         .or_bad_request("危机合约 V2 战斗凭证已失效")?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
-    dtnext_rules_core::report::merge_activity_battle_stats(&mut report, battle_data);
-    let stats = report.pointer("/battleData/stats");
+    merge_activity_battle_stats(&mut report, battle_data);
     state.try_update(|draft| {
-        let out = settle(draft, package, tables, now, &pending, &report, stats)?;
-        ext_remove(draft, &["crisis", "v2Pending"])?;
-        ext_set(
-            draft,
-            &["crisis", "v2LastFinish"],
-            json!({
-                "battleId": pending.battle_id, "loginTime": pending.login_time, "outcome": out,
-            }),
-        )?;
-        Ok(out)
+        let battle = Settlement::new(&pending, tables, now, &report)?;
+        let outcome = battle.apply(draft, package)?;
+        pending.close(draft, &outcome)?;
+        Ok(outcome)
     })
 }
 
-fn settle(
+fn previous_finish(
     state: &mut PlayerState,
-    package: Option<&Package>,
-    tables: &CrisisTables,
-    now: i64,
-    pending: &Pending,
-    report: &Value,
-    stats: Option<&Value>,
-) -> RuleResult<CrisisV2Finish> {
-    let info = tables.v2_info().or_internal("危机合约 V2 赛季目录缺失")?;
-    let map_id = &pending.map_id;
-    let detail = child(&info["mapDetailDataMap"], map_id).or_bad_request("危机合约 V2 地图详情缺失")?;
-    let stage = &info["mapStageDataMap"][map_id];
-    if report["stageId"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty() && id != json_str(stage, "stageId"))
-    {
-        return Err(RuleError::bad_request("危机合约 V2 战报关卡不匹配"));
-    }
-    let permanent = json_str(stage, "stageType") == "PERMANENT";
-    let mut season = season_progress(state, &pending.season_id);
-    let record = stage_record(&mut season, map_id, permanent);
-    let scored = graph::score(detail, &pending.rune_slots);
-    let old_count = completed_count(record, detail);
-    let mut out = CrisisV2Finish {
-        map_id: map_id.clone(),
-        rune_ids: scored.rune_ids.clone(),
-        score_record: six_array(&record["scoreTotal"]),
-        rune_count: [old_count, old_count],
-        ts: now,
-        ..Default::default()
+    active: Option<&Pending>,
+    data: &str,
+) -> RuleResult<Option<CrisisV2Finish>> {
+    let Some(last) = ext_get(state, LAST_FINISH) else {
+        return Ok(None);
     };
-    if !matches!(json_i64(report, "completeState"), 2 | 3)
-        || abandoned(report)
+    let id = json_str(&last, "battleId");
+    if active.is_some_and(|pending| pending.battle_id == id)
+        || report(data, id, json_i64(&last, "loginTime")).is_err()
     {
-        return Ok(out);
+        return Ok(None);
     }
-
-    out.score_current = scored.current;
-    record["state"] = json!(true);
-    let total: i64 = scored.current.iter().sum();
-    out.is_new_record = total > out.score_record.iter().sum::<i64>();
-    if out.is_new_record {
-        record["scoreTotal"] = json!(scored.current);
-    }
-    if permanent {
-        let mut peaks = six_array(&record["scoreSingle"]);
-        for (peak, score) in peaks.iter_mut().zip(scored.current) {
-            *peak = (*peak).max(score);
-        }
-        record["scoreSingle"] = json!(peaks);
-    }
-
-    for slot in &pending.rune_slots {
-        let key = if detail["dailyRuneUnlcokDataMap"].get(slot).is_some() {
-            "exRunes"
-        } else {
-            "rune"
-        };
-        ensure_obj_child(record, key)[slot] = json!(RUNE_FINISHED);
-    }
-    out.rune_count[1] = completed_count(record, detail);
-
-    for id in graph::challenges(detail, &scored.current, &pending.rune_slots) {
-        mark_ready(ensure_obj_child(record, "challenge"), id);
-    }
-    if permanent {
-        for id in &scored.packs {
-            if detail["bagDataMap"][id]["slotPackRewards"]
-                .as_array()
-                .is_some_and(|rewards| !rewards.is_empty())
-            {
-                mark_ready(ensure_obj_child(record, "runePack"), id);
-            }
-        }
-        apply_treasures(record, detail, &scored.packs);
-        let earned = comments::evaluate(
-            package,
-            detail,
-            &scored.current,
-            &pending.rune_slots,
-            stats,
-            &pending.squad,
-            pending.assist.as_ref(),
-        );
-        let old_comments = record["comment"].array_items().filter_map(Value::as_str).collect::<Vec<_>>();
-        (out.comment_old, out.comment_new) =
-            earned.into_iter().partition(|id| old_comments.contains(&id.as_str()));
-        let all = old_comments.into_iter().chain(out.comment_new.iter().map(String::as_str)).collect::<Vec<_>>();
-        record["comment"] = json!(all);
-
-        if out.is_new_record {
-            let snapshot = snapshot::build(
-                &out.score_current,
-                &out.score_current,
-                &out.comment_old,
-                &out.comment_new,
-                &out.rune_ids,
-                now,
-                comments::left_hp(stats),
-                &pending.squad,
-                pending.assist.as_ref(),
-            );
-            snapshot::record(state, &pending.season_id, snapshot)?;
-        }
-    } else if let Some(main) = main_map(info) {
-        refresh_runes(
-            &mut season,
-            &info["mapDetailDataMap"],
-            main,
-            &tables.v2_schedule,
-            now,
-        );
-    }
-
-    let social = ensure_obj_child(&mut season, "social");
-    record_social(social, total, pending.assist.as_ref());
-    if pending.assist.is_some() {
-        crate::medal_progress::record_crisis_assist(state, "CrisisV2UseAssist", &pending.season_id);
-    }
-    prepare_root(state, None)?;
-    progress::write(state, &[ROOT, "seasons", &pending.season_id], season)?;
-    if permanent && out.is_new_record {
-        progress::write(state, &[ROOT, "newRecordTs"], json!(now))?;
-    }
-    if let Some(package) = package {
-        crate::medal_progress::settle_crisis_v2_medals(state, package, now, &pending.season_id)?;
-    }
-    Ok(out)
+    CrisisV2Finish::deserialize(&last["outcome"])
+        .map(Some)
+        .map_err(|error| RuleError::internal(error.to_string()))
 }
 
-fn completed_count(record: &Value, detail: &Value) -> i64 {
-    ["rune", "exRunes"]
-        .into_iter()
-        .flat_map(|key| {
-            record[key].object_entries()
-        })
-        .filter(|(slot, entry)| {
-            entry.as_i64() == Some(RUNE_FINISHED)
-                && json_str(&detail["nodeDataMap"][*slot], "nodeType") == "NORMAL"
-        })
-        .count() as i64
-}
-
-fn mark_ready(entries: &mut Value, id: &str) {
-    if json_i64(entries, id) < CRISIS_V2_STATE_READY {
-        entries[id] = json!(CRISIS_V2_STATE_READY);
-    }
-}
-
-fn apply_treasures(record: &mut Value, detail: &Value, packs: &BTreeSet<String>) {
-    let progress = ensure_obj_child(record, "reward");
-    for (id, target) in detail["rewardNodeDataMap"].object_entries()
-    {
-        let current = &progress[id];
-        let need = json_i64(target, "requestBagCnt");
-        if need <= 0 || json_i64(current, "state") >= CRISIS_V2_STATE_READY {
-            continue;
-        }
-        let count = target["requestBagIdList"].array_items()
-            .filter_map(Value::as_str)
-            .filter(|id| packs.contains(*id))
-            .count() as i64;
-        if count > json_i64(current, "progress") {
-            progress[id] = json!({
-                "state": if count >= need { CRISIS_V2_STATE_READY } else { 0 },
-                "progress": count,
-            });
-        }
-    }
-}
-
-fn record_social(social: &mut Value, total: i64, assist: Option<&Value>) {
-    let Some(assist) = assist else { return };
-    let char_id = json_str(assist, "charId");
-    social["assistCnt"] = json!(json_i64(social, "assistCnt").saturating_add(1));
-    let old = json_str(social, "maxPnt")
-        .parse::<i64>()
-        .unwrap_or_default();
-    social["maxPnt"] = json!(old.max(total).to_string());
-    if !social["chars"].is_array() {
-        social["chars"] = json!([]);
-    }
-    let chars = social["chars"].as_array_mut().unwrap();
-    if let Some(record) = chars
-        .iter_mut()
-        .find(|record| json_str(record, "charId") == char_id)
-    {
-        record["cnt"] = json!(json_i64(record, "cnt").saturating_add(1));
-    } else {
-        chars.push(json!({ "charId": char_id, "cnt": 1 }));
-    }
+fn report(data: &str, battle_id: &str, login_time: i64) -> RuleResult<Value> {
+    let report = decrypt_battle_data(data, login_time)
+        .map_err(|_| RuleError::bad_request("危机合约 V2 战斗数据解密失败"))?;
+    RuleError::reject_if(
+        report["battleId"].as_str() != Some(battle_id),
+        "危机合约 V2 战斗号不匹配",
+    )?;
+    RuleError::reject_if(
+        !matches!(report["completeState"].as_i64(), Some(1..=3)),
+        "危机合约 V2 战斗结果非法",
+    )?;
+    Ok(report)
 }

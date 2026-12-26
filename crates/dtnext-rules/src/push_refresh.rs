@@ -221,12 +221,18 @@ fn collect_crisis_unlocks(
     seen: &mut Seen,
     out: &mut Vec<Value>,
 ) {
-    for (season, permanent, temporary, slots) in crate::crisis::v2_extra_rune_unlocks(state, crisis) {
-        let kind = format!("crisis:{season}:{permanent}:{temporary}");
-        let slots = seen.take(&kind, slots);
+    for unlock in crate::crisis::v2_extra_rune_unlocks(state, crisis) {
+        let kind = format!(
+            "crisis:{}:{}:{}",
+            unlock.season_id, unlock.permanent_map, unlock.temporary_map,
+        );
+        let slots = seen.take(&kind, unlock.slots);
         if !slots.is_empty() {
             out.push(message("crisisV2UnlockExRune", json!({
-                "seasonId":season, "pMapId":permanent, "tMapId":temporary, "slotIds":slots,
+                "seasonId": unlock.season_id,
+                "pMapId": unlock.permanent_map,
+                "tMapId": unlock.temporary_map,
+                "slotIds": slots,
             })));
         }
     }
