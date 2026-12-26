@@ -1,4 +1,5 @@
 use super::*;
+use crate::roster::Operator;
 use std::cmp::Reverse;
 
 impl World {
@@ -50,186 +51,29 @@ impl World {
         }
         Ok(())
     }
+
     pub(super) fn attack(&mut self, s: &Stage, b: &Budget) -> Result<()> {
         for j in 0..self.units.len() {
             let u = &self.units[j];
             if u.hp <= 0 || u.ready > self.tick {
                 continue;
             }
-            // The event loop polls once per event. Poll again inside long
-            // enemy lists, not on each of a handful of active operators.
-            let op = &s.ops[u.pick.op];
-            let mask = u.mask;
-            let origin = u.pick.cell;
-            let mut attack = op.attack;
-            let mut cooldown = op.interval;
-            let mut targets = op.hits;
-            let mut times = i32::from(op.traits.hits);
-            let mut kill_dp = 0i32;
-            let mut drone_target = u.drone_target;
-            let mut drone_stacks = u.drone_stacks;
-            let mut next_sp = u.sp;
-            match op.skill {
-                Some(Skill::Window {
-                    attack: bonus,
-                    speed,
-                    ..
-                }) if self.tick < u.until => {
-                    attack = (op.attack as f32 * (1. + bonus)).round() as i32;
-                    cooldown = crate::roster::period(
-                        op.base_attack_time,
-                        (op.attack_speed + speed).max(20.),
-                    )?;
-                }
-                Some(Skill::Strike {
-                    scale,
-                    required,
-                    times: n,
-                    targets: q,
-                    ..
-                }) if u.sp >= required => {
-                    attack = (op.attack as f32 * scale).round() as i32;
-                    targets = targets.max(q);
-                    times = i32::from(n);
-                    next_sp = 0;
-                }
-                Some(Skill::Strike { .. }) => next_sp += 1,
-                _ => {}
-            }
-            let mut acted = false;
-            if op.effect == Effect::Heal {
-                let mut chosen = 0u64;
-                for _ in 0..op.hits {
-                    let mut pick: Option<usize> = None;
-                    for (k, v) in self.units.iter().enumerate() {
-                        let top = s.ops[v.pick.op].hp;
-                        if v.hp == 0
-                            || v.hp == top
-                            || !mask.has(v.pick.cell)
-                            || chosen & (1u64 << k) != 0
-                        {
-                            continue;
-                        }
-                        if pick.is_none_or(|i| {
-                            i64::from(v.hp) * i64::from(s.ops[self.units[i].pick.op].hp)
-                                < i64::from(self.units[i].hp) * i64::from(top)
-                        }) {
-                            pick = Some(k)
-                        }
-                    }
-                    let Some(idx) = pick else { break };
-                    chosen |= 1u64 << idx;
-                    let v = &mut self.units[idx];
-                    let scale = if s.board.distance2(v.pick.cell, origin) > 4 {
-                        op.traits.distant_heal
-                    } else {
-                        1.
-                    };
-                    v.hp =
-                        v.hp.saturating_add((attack as f32 * scale).round() as i32)
-                            .min(s.ops[v.pick.op].hp);
-                    acted = true;
-                }
+            let mut attack = Attack::prepare(j, u, &s.ops[u.pick.op], self.tick)?;
+            let acted = if attack.operator.effect == Effect::Heal {
+                attack.heal(s, &mut self.units)
             } else {
-                let mut picked = [usize::MAX; 16];
-                for k in 0..usize::from(targets).min(picked.len()) {
-                    let mut best = None;
-                    for (i, e) in self.active.iter().enumerate() {
-                        if i != 0 && i & 255 == 0 && b.should_stop() {
-                            bail!("interrupted")
-                        }
-                        if e.hp <= 0 || picked[..k].contains(&i) {
-                            continue;
-                        }
-                        let tr = &s.tracks[e.spawn.track];
-                        let n = &tr.nodes[e.node];
-                        if !mask.has(n.cell) || tr.air && !op.air {
-                            continue;
-                        }
-                        let def = &s.enemies[e.spawn.enemy];
-                        let priority = match op.kind.as_str() {
-                            "longrange" => i64::from(def.defense),
-                            "siegesniper" => -i64::from(def.mass),
-                            _ => 0,
-                        };
-                        let key = (
-                            e.blocked != Some(j),
-                            op.air_first && !tr.air,
-                            priority,
-                            Reverse(def.taunt),
-                            n.remaining,
-                            e.spawn.ordinal,
-                            i,
-                        );
-                        if best.is_none_or(|old| key < old) {
-                            best = Some(key)
-                        }
-                    }
-                    let Some((_, _, _, _, _, _, idx)) = best else {
-                        break;
-                    };
-                    picked[k] = idx;
-                    let center = self.active[idx].cell(s);
-                    let mut hit = |e: &mut Target| {
-                        let d = &s.enemies[e.spawn.enemy];
-                        let scale = if e.blocked == Some(j) {
-                            1.
-                        } else {
-                            op.traits.non_blocked
-                        };
-                        let power = (attack as f32 * scale).round() as i32;
-                        let effect = if op.kind == "artsprotector" && self.tick < u.until {
-                            Effect::Arts
-                        } else {
-                            op.effect
-                        };
-                        let mut value =
-                            damage(power, d.defense, d.res, effect).saturating_mul(times);
-                        if op.traits.aftershock > 0. {
-                            let extra = (power as f32 * op.traits.aftershock).round() as i32;
-                            value = value.saturating_add(damage(extra, d.defense, d.res, effect));
-                        }
-                        if let Some(drone) = op.traits.drone {
-                            if drone_target != Some(e.spawn.ordinal) {
-                                drone_target = Some(e.spawn.ordinal);
-                                drone_stacks = 0;
-                            }
-                            let factor = (drone.initial + f32::from(drone_stacks) * drone.step)
-                                .min(drone.max);
-                            let extra = (power as f32 * factor).round() as i32;
-                            value = value.saturating_add(damage(extra, d.defense, d.res, effect));
-                            drone_stacks = drone_stacks.saturating_add(1).min(drone.stacks);
-                        }
-                        if value >= e.hp {
-                            kill_dp += op.traits.kill_dp
-                        }
-                        e.hp = (e.hp - value).max(0);
-                    };
-                    if op.aoe {
-                        for e in &mut self.active {
-                            if e.hp > 0
-                                && e.cell(s) != HIDDEN
-                                && s.board.distance2(e.cell(s), center) <= 1
-                                && (!s.tracks[e.spawn.track].air || op.air)
-                            {
-                                hit(e)
-                            }
-                        }
-                    } else {
-                        hit(&mut self.active[idx])
-                    }
-                    acted = true;
-                }
-            }
+                attack.strike(s, &mut self.active, b)?
+            };
             if acted {
-                let current = &mut self.units[j];
-                current.ready = self.tick.saturating_add(cooldown);
-                current.sp = next_sp;
-                current.drone_target = drone_target;
-                current.drone_stacks = drone_stacks;
-                self.grant(s, kill_dp);
+                attack.commit(&mut self.units[j], self.tick);
+                self.grant(s, attack.kill_dp);
             }
         }
+        self.finish_kills(s);
+        Ok(())
+    }
+
+    fn finish_kills(&mut self, s: &Stage) {
         for e in &self.active {
             if e.hp != 0 {
                 continue;
@@ -241,8 +85,8 @@ impl World {
             }
         }
         self.active.retain(|e| e.hp > 0);
-        Ok(())
     }
+
     pub(super) fn retaliation(&mut self, s: &Stage, b: &Budget) -> Result<()> {
         for i in 0..self.active.len() {
             if i != 0 && i & 127 == 0 && b.should_stop() {
@@ -296,5 +140,221 @@ impl World {
             self.active[i].ready = self.tick.saturating_add(def.interval);
         }
         Ok(())
+    }
+}
+
+// 未找到目标时不消耗技力和冷却。一次攻击内所有命中共享浮游单元的叠层。
+struct Attack<'a> {
+    operator: &'a Operator,
+    index: usize,
+    mask: Mask,
+    power: i32,
+    cooldown: u32,
+    targets: u8,
+    times: i32,
+    effect: Effect,
+    next_sp: u32,
+    drone_target: Option<usize>,
+    drone_stacks: u8,
+    kill_dp: i32,
+}
+
+impl<'a> Attack<'a> {
+    fn prepare(index: usize, u: &Unit, op: &'a Operator, tick: u32) -> Result<Self> {
+        let mut power = op.attack;
+        let mut cooldown = op.interval;
+        let mut targets = op.hits;
+        let mut times = i32::from(op.traits.hits);
+        let mut next_sp = u.sp;
+        match op.skill {
+            Some(Skill::Window {
+                attack: bonus,
+                speed,
+                ..
+            }) if tick < u.until => {
+                power = (op.attack as f32 * (1. + bonus)).round() as i32;
+                cooldown =
+                    crate::roster::period(op.base_attack_time, (op.attack_speed + speed).max(20.))?;
+            }
+            Some(Skill::Strike {
+                scale,
+                required,
+                times: n,
+                targets: q,
+                ..
+            }) if u.sp >= required => {
+                power = (op.attack as f32 * scale).round() as i32;
+                targets = targets.max(q);
+                times = i32::from(n);
+                next_sp = 0;
+            }
+            Some(Skill::Strike { .. }) => next_sp += 1,
+            _ => {}
+        }
+        let effect = if op.kind == "artsprotector" && tick < u.until {
+            Effect::Arts
+        } else {
+            op.effect
+        };
+        Ok(Self {
+            operator: op,
+            index,
+            mask: u.mask,
+            power,
+            cooldown,
+            targets,
+            times,
+            effect,
+            next_sp,
+            drone_target: u.drone_target,
+            drone_stacks: u.drone_stacks,
+            kill_dp: 0,
+        })
+    }
+
+    fn commit(&self, current: &mut Unit, tick: u32) {
+        current.ready = tick.saturating_add(self.cooldown);
+        current.sp = self.next_sp;
+        current.drone_target = self.drone_target;
+        current.drone_stacks = self.drone_stacks;
+    }
+
+    fn heal(&self, s: &Stage, units: &mut [Unit]) -> bool {
+        let op = self.operator;
+        let origin = units[self.index].pick.cell;
+        let mut chosen = 0u64;
+        for _ in 0..op.hits {
+            let mut pick: Option<usize> = None;
+            for (k, v) in units.iter().enumerate() {
+                let top = s.ops[v.pick.op].hp;
+                if v.hp == 0
+                    || v.hp == top
+                    || !self.mask.has(v.pick.cell)
+                    || chosen & (1u64 << k) != 0
+                {
+                    continue;
+                }
+                if pick.is_none_or(|i| {
+                    i64::from(v.hp) * i64::from(s.ops[units[i].pick.op].hp)
+                        < i64::from(units[i].hp) * i64::from(top)
+                }) {
+                    pick = Some(k)
+                }
+            }
+            let Some(idx) = pick else { break };
+            chosen |= 1u64 << idx;
+            let v = &mut units[idx];
+            let scale = if s.board.distance2(v.pick.cell, origin) > 4 {
+                op.traits.distant_heal
+            } else {
+                1.
+            };
+            v.hp =
+                v.hp.saturating_add((self.power as f32 * scale).round() as i32)
+                    .min(s.ops[v.pick.op].hp);
+        }
+        chosen != 0
+    }
+
+    fn next_target(
+        &self,
+        s: &Stage,
+        active: &[Target],
+        picked: &[usize],
+        b: &Budget,
+    ) -> Result<Option<usize>> {
+        let op = self.operator;
+        let mut best = None;
+        for (i, e) in active.iter().enumerate() {
+            if i != 0 && i & 255 == 0 && b.should_stop() {
+                bail!("interrupted")
+            }
+            if e.hp <= 0 || picked.contains(&i) {
+                continue;
+            }
+            let tr = &s.tracks[e.spawn.track];
+            let n = &tr.nodes[e.node];
+            if !self.mask.has(n.cell) || tr.air && !op.air {
+                continue;
+            }
+            let def = &s.enemies[e.spawn.enemy];
+            let priority = match op.kind.as_str() {
+                "longrange" => i64::from(def.defense),
+                "siegesniper" => -i64::from(def.mass),
+                _ => 0,
+            };
+            let key = (
+                e.blocked != Some(self.index),
+                op.air_first && !tr.air,
+                priority,
+                Reverse(def.taunt),
+                n.remaining,
+                e.spawn.ordinal,
+                i,
+            );
+            if best.is_none_or(|old| key < old) {
+                best = Some(key)
+            }
+        }
+        Ok(best.map(|(_, _, _, _, _, _, index)| index))
+    }
+
+    fn strike(&mut self, s: &Stage, active: &mut [Target], b: &Budget) -> Result<bool> {
+        let op = self.operator;
+        let mut acted = false;
+        let mut picked = [usize::MAX; 16];
+        for k in 0..usize::from(self.targets).min(picked.len()) {
+            let Some(idx) = self.next_target(s, active, &picked[..k], b)? else {
+                break;
+            };
+            picked[k] = idx;
+            let center = active[idx].cell(s);
+            if op.aoe {
+                for e in active.iter_mut() {
+                    if e.hp > 0
+                        && e.cell(s) != HIDDEN
+                        && s.board.distance2(e.cell(s), center) <= 1
+                        && (!s.tracks[e.spawn.track].air || op.air)
+                    {
+                        self.hit(s, e)
+                    }
+                }
+            } else {
+                self.hit(s, &mut active[idx])
+            }
+            acted = true;
+        }
+        Ok(acted)
+    }
+
+    fn hit(&mut self, s: &Stage, e: &mut Target) {
+        let op = self.operator;
+        let effect = self.effect;
+        let d = &s.enemies[e.spawn.enemy];
+        let scale = if e.blocked == Some(self.index) {
+            1.
+        } else {
+            op.traits.non_blocked
+        };
+        let power = (self.power as f32 * scale).round() as i32;
+        let mut value = damage(power, d.defense, d.res, effect).saturating_mul(self.times);
+        if op.traits.aftershock > 0. {
+            let extra = (power as f32 * op.traits.aftershock).round() as i32;
+            value = value.saturating_add(damage(extra, d.defense, d.res, effect));
+        }
+        if let Some(drone) = op.traits.drone {
+            if self.drone_target != Some(e.spawn.ordinal) {
+                self.drone_target = Some(e.spawn.ordinal);
+                self.drone_stacks = 0;
+            }
+            let factor = (drone.initial + f32::from(self.drone_stacks) * drone.step).min(drone.max);
+            let extra = (power as f32 * factor).round() as i32;
+            value = value.saturating_add(damage(extra, d.defense, d.res, effect));
+            self.drone_stacks = self.drone_stacks.saturating_add(1).min(drone.stacks);
+        }
+        if value >= e.hp {
+            self.kill_dp += op.traits.kill_dp
+        }
+        e.hp = (e.hp - value).max(0);
     }
 }
