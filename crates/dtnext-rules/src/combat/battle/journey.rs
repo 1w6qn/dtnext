@@ -278,12 +278,12 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
     }
     out["receipts"] = json!(ext_get(state, RECEIPTS).as_ref().map(receipts).unwrap_or_default());
     let day = crate::reset::game_day_key(now);
-    let check_in = crate::checkin::refresh_day(state);
+    let check_in = crate::checkin::daily_status(state, now);
     out["calendar"] = json!({
         "nextDay": crate::reset::game_day_start_from_key(day + 1),
         "nextWeek": crate::reset::game_day_start_from_key(crate::reset::game_week_start_day(now) + 7),
-        "checkInCurrent": check_in.map(|saved| saved == day),
-        "canCheckIn": state.get_i64(&["checkIn","canCheckIn"]).map(|v| v == 1),
+        "checkInCurrent": check_in.refreshed_today,
+        "canCheckIn": check_in.can_claim(),
         "creditCurrent": ext_get_i64(state, &["shop","socialDay"]).map(|v| v == day),
     });
     let missions = state.get(&["mission","missions"]).unwrap_or_default();

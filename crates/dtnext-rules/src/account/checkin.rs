@@ -55,8 +55,31 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
 
 const REFRESH_DAY: &[&str] = &["checkIn", "refreshDay"];
 
-pub(crate) fn refresh_day(state: &mut PlayerState) -> Option<i64> {
+fn refresh_day(state: &mut PlayerState) -> Option<i64> {
     ext_get_i64(state, REFRESH_DAY)
+}
+
+pub(crate) struct DailyStatus {
+    pub refreshed_today: Option<bool>,
+    claim_flag: Option<i64>,
+}
+
+impl DailyStatus {
+    pub fn can_claim(&self) -> Option<bool> {
+        self.claim_flag.map(|flag| flag == 1)
+    }
+
+    pub fn claimed_today(&self) -> bool {
+        self.refreshed_today == Some(true) && self.claim_flag == Some(0)
+    }
+}
+
+pub(crate) fn daily_status(state: &mut PlayerState, now: i64) -> DailyStatus {
+    let day = crate::reset::game_day_key(now);
+    DailyStatus {
+        refreshed_today: refresh_day(state).map(|saved| saved == day),
+        claim_flag: state.get_i64(&["checkIn", "canCheckIn"]),
+    }
 }
 
 fn commit_day(

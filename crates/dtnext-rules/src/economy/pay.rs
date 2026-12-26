@@ -330,9 +330,7 @@ fn deliver_subscription(
         return Ok(None);
     }
     // 若今天已签到且此前未享受当天月卡，支付确认补发一次当天奖励。
-    let already_signed = crate::ext::ext_get_i64(&mut prepared, &["checkIn", "refreshDay"])
-        == Some(day)
-        && prepared.get_i64(&["checkIn", "canCheckIn"]) == Some(0);
+    let already_signed = crate::checkin::daily_status(&mut prepared, now).claimed_today();
     let was_active_today = old_start > 0 && old_start <= now && old_end >= day_start;
     let check_in_items = if already_signed && !was_active_today {
         let daily = crate::checkin::subscription_rewards(&mut prepared, package, now)?;
