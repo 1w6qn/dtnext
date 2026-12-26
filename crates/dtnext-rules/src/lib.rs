@@ -40,13 +40,7 @@ pub mod system_push;
 pub mod push_refresh;
 
 mod activities;
-pub use activities::{
-    attendance::{activity_checkin, backflow, open_server},
-    events::{act3d0, act5d0, act9d0, act11d0, act12d6, act13d5, act42d0, act_dp, mainline_clue, mainss},
-    shared::template_trap,
-    side_story::*,
-    standalone::{april_fool, arcade, arkodc, default_activity, halfidle},
-};
+pub use activities::{attendance::*, events::*, shared::template_trap, side_story::*, standalone::*};
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD,

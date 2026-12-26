@@ -2,7 +2,26 @@
 
 use crate::persist::*;
 use crate::{anyhow_to_shard, Package, PlayerState, RuleError, ShardError, ShardWorker};
-use dtnext_rules::{self as rules, mission::main_buff};
+use dtnext_rules::{self as rules, act_dp, boss_rush, football, halfidle, mission::main_buff};
+
+type RefreshEntry = fn(&mut PlayerState, &Package, i64) -> Result<Vec<String>, RuleError>;
+type ActivityEntry = (&'static str, u16, RefreshEntry);
+
+const ACTIVITY_ENTRIES: &[ActivityEntry] = &[
+    (football::MAIN_ENTRY, OP_ACT_FOOTBALL, football::refresh),
+    (halfidle::MAIN_ENTRY, OP_HALFIDLE, halfidle::refresh),
+];
+const MODE_ENTRIES: &[ActivityEntry] = &[
+    (boss_rush::MAIN_ENTRY, OP_BOSS_RUSH, boss_rush::refresh),
+    (act_dp::MAIN_ENTRY, OP_ACT_DP, act_dp::refresh),
+];
+
+pub(crate) fn entry_unlocks(stage: Option<&str>) -> impl Iterator<Item = (u16, RefreshEntry)> + '_ {
+    // 通关解锁先处理玩法，最后一次修改决定本次操作码。
+    MODE_ENTRIES.iter().chain(ACTIVITY_ENTRIES).filter_map(move |&(entry, operation, refresh)| {
+        (stage == Some(entry)).then_some((operation, refresh))
+    })
+}
 
 impl ShardWorker {
     pub(crate) fn refresh_online_activities(
@@ -96,8 +115,7 @@ impl ShardWorker {
             rules::story_collection::has_open_rewards, rules::story_collection::refresh,
         )?;
         self.refresh_arcade(uid, now)?;
-        self.commit_activity_refresh(uid, now, OP_ACT_FOOTBALL, rules::football::refresh)?;
-        self.commit_activity_refresh(uid, now, OP_HALFIDLE, rules::halfidle::refresh)?;
+        self.refresh_entry_group(uid, now, ACTIVITY_ENTRIES)?;
         self.refresh_activity_if_needed(
             uid, now, OP_MAINLINE_BP,
             rules::mainline_bp::needs_refresh, rules::mainline_bp::refresh,
@@ -108,8 +126,7 @@ impl ShardWorker {
 
     fn refresh_personal_modes(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_activity_refresh(uid, now, OP_VEC_BREAK, rules::vec_break::refresh)?;
-        self.commit_activity_refresh(uid, now, OP_BOSS_RUSH, rules::boss_rush::refresh)?;
-        self.commit_activity_refresh(uid, now, OP_ACT_DP, rules::act_dp::refresh)?;
+        self.refresh_entry_group(uid, now, MODE_ENTRIES)?;
         self.commit_activity_refresh(uid, now, OP_ACT42D0, rules::act42d0::refresh)?;
         self.commit_activity_refresh(uid, now, OP_ACT12D6, rules::act12d6::refresh)?;
         self.refresh_open_activity(
@@ -121,6 +138,13 @@ impl ShardWorker {
             uid, now, OP_MULTIPLAY_VERIFY2,
             rules::multiplay_verify2::reward_open, rules::multiplay_verify2::refresh,
         )
+    }
+
+    fn refresh_entry_group(&mut self, uid: &str, now: i64, entries: &[ActivityEntry]) -> Result<(), ShardError> {
+        for &(_, operation, refresh) in entries {
+            self.commit_activity_refresh(uid, now, operation, refresh)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn commit_activity_refresh<T>(

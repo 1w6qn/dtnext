@@ -4,17 +4,8 @@ use crate::persist::*;
 use dtnext_rules::{
     act5d0, act9d0, act12side, act19side, act21side, act25side, act27side, act29side, act32side,
     act36side, act38side, act42side, act44side, act45side, act46side, act54side, act55side,
-    act_dp, arkodc, boss_rush, default_activity, football, halfidle, interlock, story_collection,
+    arkodc, default_activity, interlock, story_collection,
 };
-
-type RefreshEntry = fn(&mut PlayerState, &Package, i64) -> Result<Vec<String>, RuleError>;
-
-const ENTRY_UNLOCKS: &[(&str, u16, RefreshEntry)] = &[
-    (boss_rush::MAIN_ENTRY, OP_BOSS_RUSH, boss_rush::refresh),
-    (act_dp::MAIN_ENTRY, OP_ACT_DP, act_dp::refresh),
-    (football::MAIN_ENTRY, OP_ACT_FOOTBALL, football::refresh),
-    (halfidle::MAIN_ENTRY, OP_HALFIDLE, halfidle::refresh),
-];
 
 #[derive(Default)]
 pub(super) struct BattleActivities {
@@ -160,13 +151,11 @@ fn refresh_entries(
     let mut entry_operation = (stage == Some(default_activity::MAIN_ENTRY)
         && default_activity::rewarding(package, now))
     .then_some(OP_DEFAULT_ACTIVITY);
-    for &(entry, operation, refresh) in ENTRY_UNLOCKS {
-        if stage == Some(entry) {
-            let before = state.version();
-            outcome.unlock_stages.extend(refresh(state, package, now)?);
-            if state.version() != before {
-                entry_operation = Some(operation);
-            }
+    for (operation, refresh) in crate::activities::entry_unlocks(stage) {
+        let before = state.version();
+        outcome.unlock_stages.extend(refresh(state, package, now)?);
+        if state.version() != before {
+            entry_operation = Some(operation);
         }
     }
     if stage == Some(dtnext_rules::act42d0::MAIN_ENTRY) {

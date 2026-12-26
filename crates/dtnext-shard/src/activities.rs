@@ -6,6 +6,7 @@ mod default_activity;
 mod mission;
 pub(crate) mod push;
 mod refresh;
+pub(crate) use refresh::entry_unlocks;
 
 pub(crate) fn response_field(body: &Value, activity: &str, field: &str) -> ShardResult<Vec<u8>> {
     let value = body
