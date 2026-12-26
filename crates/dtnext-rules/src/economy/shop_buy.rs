@@ -992,10 +992,10 @@ fn buy_progress_tier(
     let entry = state.get(&["shop", store, "progressInfo", progress_good_id]).unwrap_or_default();
     let mut order = entry.get("order").and_then(value_i64).unwrap_or(1).max(1);
     let bought_times = entry.get("count").and_then(value_i64).unwrap_or(0);
-    let shared =
-        package.and_then(|pkg| crate::crisis::shop::shared_key(pkg, progress_good_id, tiers));
-    if let Some(cc) = shared.as_ref() {
-        order = order.max(crate::crisis::shop::contract_order(state, cc));
+    let shared_order =
+        crate::crisis::shop::shared_contract_order(state, package, progress_good_id, tiers);
+    if let Some(shared) = shared_order {
+        order = order.max(shared);
     }
     let tier = some_or!(
         tiers.get((order - 1) as usize),
@@ -1026,7 +1026,7 @@ fn buy_progress_tier(
             RewardBundle::new(delivery.id, delivery.quantity, delivery.ty),
             false,
         )?;
-        if shared.is_some() {
+        if shared_order.is_some() {
             crate::crisis::shop::refresh_contracts(candidate, package)?;
         }
         record_voucher_mission(candidate, package, now, store, price)?;

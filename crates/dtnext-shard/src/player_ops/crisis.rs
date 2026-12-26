@@ -1,4 +1,5 @@
 use crate::*;
+use dtnext_rules::crisis::shop::{Purchase, ShopVersion};
 
 player_operation! { |worker, uid, now|
     CrisisGetInfo {} [Skip] => {
@@ -102,25 +103,6 @@ player_operation! { |worker, uid, now|
             }))
         })
     }
-    CrisisGetGoodList {} [Ordinary] => {
-        let tables=worker.crisis_tables();
-        worker.commit_user_request_checked(uid,now,crate::persist::OP_CRISIS_GET_GOOD_LIST,|player,package|{
-            dtnext_rules::crisis::shop::refresh(&mut player.player,package,now,false)?;
-            let body=dtnext_rules::crisis::shop::list(&mut player.player,package,&tables,now,false)?;
-            ShardWorker::crisis_good_list_bytes(&body,&player.take_delta_part(),false)
-        })
-    }
-    CrisisBuyGoods { good_id: String, count: i64, perm: Option<i64> } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
-            let items = dtnext_rules::crisis::shop::buy(
-                &mut player.player, package, &tables, now, false, &good_id, count, perm,
-            )?;
-            Ok(ShardReply::plain(response::crisis_buy_goods_body(
-                &serde_json::to_vec(&items)?, player.take_delta_part().as_bytes(),
-            )))
-        })
-    }
     CrisisGetAllItems {} [Skip] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
@@ -218,31 +200,16 @@ player_operation! {
     }
 }
 
+player_operation! { |uid, now|
+    CrisisGetGoodList {} [Ordinary] => crisis_good_list(ShopVersion::V1);
+    CrisisV2GetGoodList {} [Skip] => crisis_good_list(ShopVersion::V2);
+    CrisisBuyGoods { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
+        crisis_buy(ShopVersion::V1, Purchase { good_id, count, perm });
+    CrisisV2BuyGood { good_id: String, count: i64, perm: Option<i64> } [Ordinary] =>
+        crisis_buy(ShopVersion::V2, Purchase { good_id, count, perm });
+}
+
 player_operation! { |worker, uid, now|
-    CrisisV2GetGoodList {} [Skip] => {
-        let tables = worker.crisis_tables();
-        worker.commit_user_request_checked(uid, now, OP_CRISIS_V2_GET_GOOD_LIST, |player, package| {
-            dtnext_rules::crisis::v2_check_entry(&mut player.player)?;
-            dtnext_rules::crisis::shop::refresh(&mut player.player,package,now,true)?;
-            let body = dtnext_rules::crisis::shop::list(
-                &mut player.player, package, &tables, now, true,
-            )?;
-            ShardWorker::crisis_good_list_bytes(&body, &player.take_delta_part(), true)
-        })
-    }
-    CrisisV2BuyGood { good_id: String, count: i64, perm: Option<i64> } [Ordinary] => {
-        let tables = worker.crisis_tables();
-        worker.commit_event_request(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
-            dtnext_rules::crisis::v2_check_entry(&mut player.player)?;
-            let items = dtnext_rules::crisis::shop::buy(
-                &mut player.player, package, &tables, now, true, &good_id, count, perm,
-            )?;
-            let items = serde_json::to_vec(&items)?;
-            Ok(ShardReply::plain(response::crisis_v2_buy_good_body(
-                &items, player.take_delta_part().as_bytes(),
-            )))
-        })
-    }
     CrisisV2ConfirmMissions { map_id: Option<String>, missions: serde_json::Value } [Ordinary] => {
         let tables = worker.crisis_tables();
         worker.commit_event_request(
@@ -268,15 +235,47 @@ impl ShardWorker {
         self.resources.crisis.clone().unwrap_or_default()
     }
 
-    fn crisis_good_list_bytes(body: &serde_json::Value, part: &str, v2: bool) -> ShardResult {
-        let permanent = serde_json::to_vec(&body["permanent"])?;
-        let season = serde_json::to_vec(&body["season"])?;
-        let progress = serde_json::to_vec(&body["progressGoodList"])?;
-        Ok(ShardReply::plain(if v2 {
-            response::crisis_v2_get_good_list_body(&permanent, &season, &progress, part.as_bytes())
-        } else {
-            response::crisis_get_good_list_body(&permanent, &season, &progress, part.as_bytes())
-        }))
+    fn crisis_good_list(&mut self, uid: &str, now: i64, version: ShopVersion) -> ShardResult {
+        let (operation, encode) = match version {
+            ShopVersion::V1 => (
+                persist::OP_CRISIS_GET_GOOD_LIST,
+                response::crisis_get_good_list_body,
+            ),
+            ShopVersion::V2 => (
+                OP_CRISIS_V2_GET_GOOD_LIST,
+                response::crisis_v2_get_good_list_body,
+            ),
+        };
+        let tables = self.crisis_tables();
+        self.commit_user_request_checked(uid, now, operation, |player, package| {
+            let list = dtnext_rules::crisis::shop::list(
+                &mut player.player, package, &tables, now, version,
+            )?;
+            let permanent = serde_json::to_vec(&list.permanent)?;
+            let season = serde_json::to_vec(&list.season)?;
+            let progress = serde_json::to_vec(&list.progress)?;
+            Ok(player.delta_reply(|delta| encode(&permanent, &season, &progress, delta)))
+        })
+    }
+
+    fn crisis_buy(
+        &mut self,
+        uid: &str,
+        now: i64,
+        version: ShopVersion,
+        purchase: Purchase,
+    ) -> ShardResult {
+        let (operation, encode) = match version {
+            ShopVersion::V1 => (OP_CRISIS_BUY_GOODS, response::crisis_buy_goods_body),
+            ShopVersion::V2 => (OP_CRISIS_V2_BUY_GOOD, response::crisis_v2_buy_good_body),
+        };
+        let tables = self.crisis_tables();
+        self.commit_event_request(uid, now, operation, |player, package| {
+            let items = dtnext_rules::crisis::shop::buy(
+                &mut player.player, package, &tables, now, version, purchase,
+            )?;
+            player.json_delta_reply(&items, encode)
+        })
     }
 
     pub(crate) fn refresh_crisis_v2(&mut self, uid: &str, now: i64) -> ShardResult<()> {
