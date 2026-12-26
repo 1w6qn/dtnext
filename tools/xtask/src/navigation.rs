@@ -1,0 +1,210 @@
+mod commit;
+mod coupling;
+mod routes;
+mod source;
+
+use anyhow::{Result, ensure};
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Parser)]
+#[command(bin_name = "cargo xtask", no_binary_name = true)]
+struct Options {
+    #[command(subcommand)]
+    query: Query,
+    /// 每类最多显示多少条，0 表示全部
+    #[arg(long, global = true, default_value_t = 10)]
+    limit: usize,
+    /// 输出结构化定位结果、检查建议和省略计数
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum Query {
+    /// 从端点路径、服务名或 domain::action 查找契约、转发、分片、规则与提交位置
+    Locate { endpoint: String },
+    /// 按符号、文件或包查询影响范围，默认使用工作区改动。引用按 Rust 标识符匹配，可能同名
+    Impact { target: Option<String> },
+    /// 查分区字面量的读写点。动态路径和跨函数别名需结合调用方确认
+    State { partition: String },
+    /// 按路径、服务名、处理器或请求类型查找已实现的相似端点
+    Examples { keyword: String },
+    /// 从本地非合并提交中统计经常一起改动的源文件
+    Coupling {
+        /// 最近的非合并提交数
+        #[arg(long, default_value_t = 100)]
+        commits: usize,
+        /// 至少共同变更几次
+        #[arg(long, default_value_t = 2)]
+        min: usize,
+        /// 超过此源文件数的批量提交不计入统计
+        #[arg(long, default_value_t = 40)]
+        max_files: usize,
+        /// 只看至少一侧符合该仓库相对路径前缀的文件对
+        #[arg(long)]
+        path: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+struct Finding {
+    detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+}
+
+#[derive(Default, Serialize)]
+struct Report {
+    findings: BTreeMap<&'static str, Vec<Finding>>,
+    omitted: BTreeMap<&'static str, usize>,
+    checks: BTreeSet<String>,
+    notes: Vec<String>,
+    #[serde(skip)]
+    limit: usize,
+}
+
+impl Report {
+    fn add(&mut self, kind: &'static str, detail: impl Into<String>, file: &str, line: usize) {
+        let items = self.findings.entry(kind).or_default();
+        if self.limit != 0 && items.len() == self.limit {
+            *self.omitted.entry(kind).or_default() += 1;
+        } else {
+            items.push(Finding {
+                detail: detail.into(),
+                file: (!file.is_empty()).then(|| file.to_owned()),
+                line: (line > 0).then_some(line),
+            });
+        }
+    }
+
+    fn print(self, json: bool) -> Result<()> {
+        if json {
+            serde_json::to_writer(std::io::stdout().lock(), &self)?;
+            println!();
+            return Ok(());
+        }
+        let mut groups: Vec<_> = self.findings.into_iter().collect();
+        let order = [
+            "contract",
+            "handler",
+            "command",
+            "shard",
+            "rule",
+            "branch",
+            "operation",
+            "commit",
+            "related",
+            "shared",
+            "definition",
+            "call",
+            "reference",
+            "package",
+            "dependent",
+        ];
+        groups.sort_by_key(|(kind, _)| order.iter().position(|key| key == kind));
+        for (kind, items) in groups {
+            for item in items {
+                let mut location = item
+                    .file
+                    .map_or_else(String::new, |file| format!("  {file}"));
+                if let Some(line) = item.line {
+                    location.push_str(&format!(":{line}"));
+                }
+                println!("{kind:12} {}{location}", item.detail);
+            }
+            if let Some(n) = self.omitted.get(kind) {
+                println!("{:12} 另有 {n} 条，使用 --limit 0 查看全部", "");
+            }
+        }
+        for command in self.checks {
+            println!("{:12} {command}", "check");
+        }
+        for note in self.notes {
+            println!("{:12} {note}", "note");
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn run(args: &[String]) -> Result<()> {
+    let options = Options::parse_from(args);
+    let mut report = Report {
+        limit: options.limit,
+        ..Report::default()
+    };
+    match options.query {
+        Query::Locate { endpoint } => routes::locate(&endpoint, &mut report)?,
+        Query::Examples { keyword } => routes::examples(&keyword, &mut report)?,
+        Query::Impact { target } => impact(target.as_deref(), &mut report)?,
+        Query::State { partition } => source::state(&partition, &mut report)?,
+        Query::Coupling {
+            commits,
+            min,
+            max_files,
+            path,
+        } => coupling::analyze(commits, min, max_files, path.as_deref(), &mut report)?,
+    }
+    report.print(options.json)
+}
+
+fn impact(target: Option<&str>, report: &mut Report) -> Result<()> {
+    let (files, explicit) = match target {
+        None => (crate::check::changed_files()?, false),
+        Some(name)
+            if Path::new(name).exists()
+                || name.contains('-')
+                || matches!(name, "workspace" | "xtask")
+                || crate::tool(name).is_some() =>
+        {
+            (vec![name.to_owned()], true)
+        }
+        Some(symbol) => (source::references(symbol, report)?, false),
+    };
+    if files.is_empty() {
+        report.notes.push("没有待检查的改动。".into());
+        return Ok(());
+    }
+    let (packages, dependents) = crate::check::package_impact(&files, explicit)?;
+    for package in &packages {
+        report.add("package", package, "", 0);
+    }
+    for package in &dependents {
+        report.add("dependent", package, "", 0);
+    }
+    let scope = if explicit {
+        format!(" {}", files[0])
+    } else if target.is_none() {
+        String::new()
+    } else {
+        let mut targets = packages;
+        for path in &files {
+            if path.starts_with("tools/xtask/") {
+                targets.insert("xtask".into());
+            } else if path.starts_with("tools/gpui/") {
+                targets.insert("gui".into());
+            }
+        }
+        format!(" {}", targets.into_iter().collect::<Vec<_>>().join(" "))
+    };
+    if !scope.trim().is_empty() || target.is_none() {
+        report
+            .checks
+            .insert(format!("cargo xtask check --plan{scope}"));
+        if !dependents.is_empty() {
+            report
+                .checks
+                .insert(format!("cargo xtask check --plan --dependents{scope}"));
+            report
+                .notes
+                .push("仅在共享接口变化时扩展到直接依赖包。".into());
+        }
+    }
+    Ok(())
+}

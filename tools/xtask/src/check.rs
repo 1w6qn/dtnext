@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-fn changed_files() -> Result<Vec<String>> {
+pub(crate) fn changed_files() -> Result<Vec<String>> {
     let mut files = Vec::new();
     // 重命名按删除和新增处理，跨包移动时两端都要检查。
     for args in [
@@ -25,7 +25,16 @@ fn changed_files() -> Result<Vec<String>> {
     Ok(files)
 }
 
-fn workspace_packages() -> Result<HashMap<PathBuf, String>> {
+#[derive(Default)]
+struct WorkspacePackages {
+    members: HashMap<PathBuf, String>,
+    dependents: HashMap<PathBuf, BTreeSet<String>>,
+}
+
+fn workspace_packages(cache: &mut Option<WorkspacePackages>) -> Result<&WorkspacePackages> {
+    if let Some(packages) = cache {
+        return Ok(packages);
+    }
     let output = cargo()?
         .args([
             "metadata",
@@ -44,7 +53,7 @@ fn workspace_packages() -> Result<HashMap<PathBuf, String>> {
     let root = metadata["workspace_root"]
         .as_str()
         .context("缺少工作区路径")?;
-    let mut members = HashMap::new();
+    let mut packages = WorkspacePackages::default();
     for package in metadata["packages"]
         .as_array()
         .context("缺少工作区包列表")?
@@ -54,9 +63,26 @@ fn workspace_packages() -> Result<HashMap<PathBuf, String>> {
             .as_str()
             .context("缺少 Cargo 清单路径")?;
         let relative = Path::new(manifest).strip_prefix(root)?;
-        members.insert(relative.to_owned(), name.to_owned());
+        packages
+            .members
+            .insert(relative.to_owned(), name.to_owned());
+        for dependency in package["dependencies"]
+            .as_array()
+            .context("缺少 Cargo 依赖列表")?
+        {
+            let Some(path) = dependency["path"].as_str() else {
+                continue;
+            };
+            if let Ok(dir) = Path::new(path).strip_prefix(root) {
+                packages
+                    .dependents
+                    .entry(dir.join("Cargo.toml"))
+                    .or_default()
+                    .insert(name.to_owned());
+            }
+        }
     }
-    Ok(members)
+    Ok(cache.insert(packages))
 }
 
 fn target_path(target: &str) -> Result<String> {
@@ -80,17 +106,20 @@ struct Checks {
     gui: bool,
     contracts: bool,
     packages: BTreeSet<String>,
+    dependents: BTreeSet<String>,
     manifests: BTreeSet<String>,
 }
 
 impl Checks {
-    fn select(files: Vec<String>, explicit: bool) -> Result<Self> {
+    fn select(files: &[String], explicit: bool, dependents: bool) -> Result<Self> {
         let mut checks = Checks::default();
-        let mut members = HashMap::new();
-        for mut file in files {
-            if explicit {
-                file = target_path(&file)?;
-            }
+        let mut workspace = None;
+        for target in files {
+            let file = if explicit {
+                target_path(target)?
+            } else {
+                target.clone()
+            };
             let path = Path::new(&file);
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
             if matches!(ext, "md" | "txt" | "rst") {
@@ -101,6 +130,9 @@ impl Checks {
                 || path.starts_with("tools/contract-gen")
             {
                 checks.contracts = true;
+                if dependents && path.starts_with("contracts") {
+                    checks.packages.insert("dtnext-contract".into());
+                }
                 continue;
             }
             if file == "crates/dtnext-contract/src/generated.rs" {
@@ -118,7 +150,8 @@ impl Checks {
                 continue;
             }
             if file == "xtask" || path.starts_with("tools/xtask") {
-                if path.starts_with("tools/xtask/src/shared") || file == "tools/xtask/catalog.json" {
+                if path.starts_with("tools/xtask/src/shared") || file == "tools/xtask/catalog.json"
+                {
                     checks.gui = true;
                 }
                 checks.manifests.insert("tools/xtask/Cargo.toml".into());
@@ -127,9 +160,7 @@ impl Checks {
             if !explicit && !path.starts_with("tools") && !path.starts_with("crates") {
                 continue;
             }
-            if members.is_empty() {
-                members = workspace_packages()?;
-            }
+            let members = &workspace_packages(&mut workspace)?.members;
             if explicit && members.values().any(|name| name == &file) {
                 checks.packages.insert(file);
                 continue;
@@ -153,6 +184,23 @@ impl Checks {
                     !explicit,
                     "无法识别检查目标「{file}」。请指定 Cargo 包、工具 ID 或源码路径。"
                 );
+            }
+        }
+        if dependents && (checks.workspace || !checks.packages.is_empty()) {
+            let workspace = workspace_packages(&mut workspace)?;
+            if checks.workspace {
+                checks.packages.extend(workspace.members.values().cloned());
+            } else {
+                for (manifest, package) in &workspace.members {
+                    if !checks.packages.contains(package) {
+                        continue;
+                    }
+                    if let Some(callers) = workspace.dependents.get(manifest) {
+                        checks
+                            .dependents
+                            .extend(callers.difference(&checks.packages).cloned());
+                    }
+                }
             }
         }
         Ok(checks)
@@ -197,7 +245,7 @@ impl Checks {
             if self.workspace {
                 cmd.arg("--workspace");
             } else {
-                for package in &self.packages {
+                for package in self.packages.union(&self.dependents) {
                     cmd.arg("-p").arg(package);
                 }
             }
@@ -213,19 +261,37 @@ impl Checks {
     }
 }
 
+pub(crate) fn package_impact(
+    files: &[String],
+    explicit: bool,
+) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let checks = Checks::select(files, explicit, true)?;
+    Ok((checks.packages, checks.dependents))
+}
+
+#[derive(clap::Parser)]
+#[command(bin_name = "cargo xtask check", no_binary_name = true)]
+struct Options {
+    /// 只列出检查命令
+    #[arg(long)]
+    plan: bool,
+    /// 离线运行 Cargo
+    #[arg(long)]
+    offline: bool,
+    /// 共享接口变化时额外检查根工作区内直接依赖这些包的调用方，只扩展一层
+    #[arg(long)]
+    dependents: bool,
+    /// 包名、工具 ID 或源码路径。缺省按 HEAD 及未跟踪文件选择
+    targets: Vec<String>,
+}
+
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    let mut targets = Vec::new();
-    let (mut offline, mut plan) = (false, false);
-    for arg in args {
-        match arg.as_str() {
-            "--offline" => offline = true,
-            "--plan" => plan = true,
-            _ => targets.push(arg.clone()),
-        }
-    }
-    let explicit = !targets.is_empty();
+    use clap::Parser;
+    let mut options = Options::parse_from(args);
+    let explicit = !options.targets.is_empty();
     if !explicit {
-        targets = changed_files()?;
+        options.targets = changed_files()?;
     }
-    Checks::select(targets, explicit)?.run(offline, plan)
+    Checks::select(&options.targets, explicit, options.dependents)?
+        .run(options.offline, options.plan)
 }

@@ -44,7 +44,52 @@ pub struct Contracts {
     results_version: u32,
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Route<'a> {
+    pub method: &'static str,
+    pub path: &'a str,
+    pub service: &'a str,
+    pub handler: Option<&'a str>,
+    pub implemented: bool,
+    pub envelope: &'static str,
+    pub request: Option<&'a str>,
+    pub response: &'a str,
+    pub client_surface: bool,
+    #[serde(skip)]
+    pub variant: Option<&'a str>,
+    #[serde(skip)]
+    pub file: &'a Path,
+}
+
 impl Contracts {
+    pub fn from_directory(root: &Path) -> Result<Self> {
+        let codes = root.join("response-codes.json");
+        Self::load(
+            &root.join("endpoints.json"),
+            &root.join("service-codes.json"),
+            &root.join("type-map.json"),
+            &codes,
+            &codes,
+        )
+    }
+
+    pub fn routes(&self) -> impl Iterator<Item = Route<'_>> {
+        self.rows.iter().map(|row| Route {
+            method: row.method.as_str(),
+            path: &row.path,
+            service: &row.service,
+            handler: row.handler.as_ref().map(|handler| handler.name.as_str()),
+            implemented: row.implemented,
+            envelope: row.envelope.as_str(),
+            request: row.request.as_deref(),
+            response: &row.response,
+            client_surface: row.client_surface,
+            variant: row.handler.as_ref().map(|handler| handler.variant.as_str()),
+            file: &row.file,
+        })
+    }
+
     pub fn load(
         manifest_path: &Path,
         surface_path: &Path,
@@ -141,9 +186,9 @@ fn load_endpoints(base: &Path, sources: &[EndpointSource]) -> Result<Vec<Endpoin
     let mut endpoints = Vec::new();
     let mut bundles = BTreeMap::<&Path, BTreeMap<String, Vec<EndpointDef>>>::new();
     for source in sources {
-        match source {
+        let (file, rows) = match source {
             EndpointSource::File(file) => {
-                endpoints.extend(read_json::<Vec<EndpointDef>>(&base.join(file))?);
+                (file, read_json::<Vec<EndpointDef>>(&base.join(file))?)
             }
             EndpointSource::Section(EndpointSection { bundle, section }) => {
                 let sections = match bundles.entry(bundle.as_path()) {
@@ -158,9 +203,14 @@ fn load_endpoints(base: &Path, sources: &[EndpointSource]) -> Result<Vec<Endpoin
                         bundle.display()
                     )
                 })?;
-                endpoints.extend(rows);
+                (bundle, rows)
             }
-        }
+        };
+        let file = base.join(file);
+        endpoints.extend(rows.into_iter().map(|mut row| {
+            row.file.clone_from(&file);
+            row
+        }));
     }
     for (bundle, sections) in bundles {
         if let Some(section) = sections.keys().next() {
@@ -550,6 +600,8 @@ struct FieldRow {
 }
 #[derive(Debug, Clone, Deserialize)]
 struct EndpointDef {
+    #[serde(skip)]
+    file: PathBuf,
     service: String,
     path: String,
     method: String,
@@ -703,6 +755,7 @@ struct ResponseFieldRow {
 }
 
 struct Row {
+    file: PathBuf,
     service: String,
     path: String,
     method: Method,

@@ -9,23 +9,7 @@ mod report {
 
     impl Contracts {
         pub fn write_route_index(&self, mut out: impl Write) -> Result<()> {
-            let endpoints: Vec<_> = self
-                .rows
-                .iter()
-                .map(|row| {
-                    json!({
-                        "method": row.method.as_str(),
-                        "path": row.path,
-                        "service": row.service,
-                        "handler": row.handler.as_ref().map(|handler| &handler.name),
-                        "implemented": row.implemented,
-                        "envelope": row.envelope.as_str(),
-                        "request": row.request,
-                        "response": row.response,
-                        "clientSurface": row.client_surface,
-                    })
-                })
-                .collect();
+            let endpoints: Vec<_> = self.routes().collect();
             serde_json::to_writer(
                 &mut out,
                 &json!({
@@ -520,6 +504,7 @@ mod validate {
                 );
             }
             rows.push(Row {
+                file: e.file.clone(),
                 service: normalize_service(&e.service),
                 path: e.path.clone(),
                 method,

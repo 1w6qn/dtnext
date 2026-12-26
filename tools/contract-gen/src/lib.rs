@@ -1,3 +1,3 @@
 mod contract;
 
-pub use contract::Contracts;
+pub use contract::{Contracts, Route};

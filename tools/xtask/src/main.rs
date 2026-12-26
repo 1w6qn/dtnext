@@ -173,6 +173,7 @@ mod client_restore {
 }
 mod gui;
 mod maintenance;
+mod navigation;
 mod release;
 #[path = "shared/catalog.rs"]
 pub mod tool_catalog;
@@ -190,7 +191,13 @@ use toolchain::Workspace;
 fn help() {
     println!(
         "DoctorateNext · cargo xtask
-  check [--plan] [--offline] [目标 ...]   按改动或指定包、工具、文件选择检查
+  locate <路径或处理器>                    从契约定位处理分支、规则和提交策略
+  examples <关键词>                       查找同类端点及其契约位置
+  impact [符号、文件或包]                 查询引用、受影响包和直接依赖方，默认使用当前改动
+  state <分区>                            查找分区读写位置
+  coupling [--commits N] [--path 路径]     统计经常共同变更的文件
+  以上查询支持 --json、--limit N 和 --help，不构建服务端。
+  check [--plan] [--offline] [--dependents] [目标 ...]  按改动或指定目标检查，可追加一层直接依赖方
   build [工具... | --server-only] [--release]  构建主工作区，另支持 --production
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
   gui [--check | --build-only]           构建或打开桌面窗口
@@ -502,6 +509,7 @@ fn dispatch() -> Result<()> {
             Ok(())
         }
         "build" => build(rest),
+        "locate" | "examples" | "impact" | "state" | "coupling" => navigation::run(&args),
         "check" => check::run(rest),
         "client-bridge" => client_bridge::run(rest),
         "client-restore" => client_restore::run(rest),
