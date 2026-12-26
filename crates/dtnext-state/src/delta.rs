@@ -1,4 +1,7 @@
-use super::slots::{write_i64, DeltaNode, Obj, Val};
+mod tree;
+
+use tree::DeltaNode;
+use super::slots::{write_i64, Obj, Val};
 use super::snapshot::{CHAR_ROTATION, CLIENT_PRESET_RANDOM, STORED_PRESET_RANDOM};
 use super::{DeletedValue, Partition, PendingModification, PlayerState, Replacement, EXT_PARTITION};
 use std::sync::Arc;
