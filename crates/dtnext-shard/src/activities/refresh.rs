@@ -5,13 +5,34 @@ use crate::{anyhow_to_shard, Package, PlayerState, RuleError, ShardError, ShardW
 use dtnext_rules::{self as rules, mission::main_buff};
 
 impl ShardWorker {
-    pub(crate) fn refresh_online_activities(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        // 本组只依赖常驻内容、本玩家和业务秒。共享的组队任务仍在 refresh_online_modes 中逐次读取。
+    pub(crate) fn refresh_online_activities(
+        &mut self, uid: &str, now: i64, login: bool,
+    ) -> Result<(), ShardError> {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let version = player.player.version();
-        if player.checked_activities == Some((now, version)) {
-            return Ok(());
+        let checked = player.checked_activities == Some((now, version));
+        if !checked {
+            self.refresh_personal_activities(uid, now)?;
         }
+        // 登录专属刷新须保留在两组规则之间。它若改写玩家，后续玩法须按新版本重算。
+        if login {
+            self.refresh_fifth_anniv(uid, now)?;
+        }
+        if !checked || self.players[uid].player.version() != version {
+            self.refresh_personal_modes(uid, now)?;
+            let player = self.players.get_mut(uid).expect("activity player was prepared");
+            player.checked_activities = (player.player.version() == version).then_some((now, version));
+        }
+        // 其他队员可以独立推进共享任务，后续结算仍按原顺序执行。
+        self.refresh_team_quest(uid, now)?;
+        self.refresh_activity_if_needed(
+            uid, now, OP_INTERLOCK,
+            rules::interlock::needs_refresh, rules::interlock::refresh,
+        )?;
+        self.refresh_open_activity(uid, now, OP_ARKODC, rules::arkodc::rewarding, rules::arkodc::refresh)
+    }
+
+    fn refresh_personal_activities(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.refresh_crisis_v2(uid, now)?;
         self.refresh_open_activity(
             uid, now, OP_WOLUMONDE_REFRESH,
@@ -82,13 +103,10 @@ impl ShardWorker {
             rules::mainline_bp::needs_refresh, rules::mainline_bp::refresh,
         )?;
         self.refresh_activity_if_needed(uid, now, OP_MAIN_BUFF, main_buff::needs_refresh, main_buff::refresh)?;
-        self.commit_activity_refresh(uid, now, OP_MAINSS, rules::mainss::refresh)?;
-        let player = self.players.get_mut(uid).expect("activity player was prepared");
-        player.checked_activities = (player.player.version() == version).then_some((now, version));
-        Ok(())
+        self.commit_activity_refresh(uid, now, OP_MAINSS, rules::mainss::refresh)
     }
 
-    pub(crate) fn refresh_online_modes(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+    fn refresh_personal_modes(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_activity_refresh(uid, now, OP_VEC_BREAK, rules::vec_break::refresh)?;
         self.commit_activity_refresh(uid, now, OP_BOSS_RUSH, rules::boss_rush::refresh)?;
         self.commit_activity_refresh(uid, now, OP_ACT_DP, rules::act_dp::refresh)?;
@@ -102,14 +120,7 @@ impl ShardWorker {
         self.refresh_open_activity(
             uid, now, OP_MULTIPLAY_VERIFY2,
             rules::multiplay_verify2::reward_open, rules::multiplay_verify2::refresh,
-        )?;
-        self.refresh_team_quest(uid, now)?;
-        self.refresh_activity_if_needed(
-            uid, now, OP_INTERLOCK,
-            rules::interlock::needs_refresh, rules::interlock::refresh,
-        )?;
-        self.refresh_open_activity(uid, now, OP_ARKODC, rules::arkodc::rewarding, rules::arkodc::refresh)?;
-        Ok(())
+        )
     }
 
     pub(crate) fn commit_activity_refresh<T>(

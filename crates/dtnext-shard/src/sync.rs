@@ -19,9 +19,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_sandbox_v2(uid, ts)?;
         self.refresh_sandbox_v3(uid, ts)?;
-        self.refresh_online_activities(uid, ts)?;
-        self.refresh_fifth_anniv(uid, ts)?;
-        self.refresh_online_modes(uid, ts)?;
+        self.refresh_online_activities(uid, ts, true)?;
         self.refresh_autochess(uid, ts, phase_now)?;
         self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
@@ -36,8 +34,7 @@ impl ShardWorker {
         self.refresh_backflow(uid, ts, false)?;
         self.refresh_campaign_return_training(uid, ts)?;
         self.refresh_autochess_verify1(uid, ts)?;
-        self.refresh_online_activities(uid, ts)?;
-        self.refresh_online_modes(uid, ts)?;
+        self.refresh_online_activities(uid, ts, false)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
         self.refresh_float_parade(uid, ts)?;
