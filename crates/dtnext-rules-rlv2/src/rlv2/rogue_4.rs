@@ -12,6 +12,7 @@ pub(super) mod wish;
 
 pub(in crate::rlv2) mod battle_start {
     use crate::rlv2::battle::policy::start::*;
+    use crate::rlv2::event_kind::{DUEL, ENTERTAINMENT};
     use crate::rlv2::rogue_4::{challenge, era, mechanics, refresh, relics, rescue};
 
     pub(in crate::rlv2) struct Rogue4;
@@ -44,7 +45,8 @@ pub(in crate::rlv2) mod battle_start {
             Ok(())
         }
         fn accepts_queued_node(&self, node: &Value) -> bool {
-            node["stage"] == rescue::TERMINAL_STAGE || node["type"].as_i64() == Some(262_144)
+            node["stage"] == rescue::TERMINAL_STAGE
+                || matches!(node["type"].as_i64(), Some(DUEL | ENTERTAINMENT))
         }
         fn queued_authored(&self, p: &mut QueuePhase<'_, '_>, battle: &mut Map<String, Value>) -> RuleResult {
             let node = &p.map["zones"][p.fight.zone.to_string()]["nodes"][p.fight.node];
@@ -58,7 +60,7 @@ pub(in crate::rlv2) mod battle_start {
                 battle.insert("isFailProtect".into(), json!(protect));
             }
             battle.insert("unKeepBuff".into(), json!(runes));
-            if node["type"].as_i64() == Some(262_144) { battle.insert("isFailProtect".into(), json!(true)); }
+            if node["type"].as_i64() == Some(DUEL) { battle.insert("isFailProtect".into(), json!(true)); }
             Ok(())
         }
     }

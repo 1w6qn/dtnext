@@ -309,12 +309,13 @@ pub(in crate::rlv2) mod report {
 
     impl<'a> ReportContext<'a> {
         pub(in crate::rlv2) fn match_active(active: Option<&Value>, report: &Value, snapshot: Option<&'a str>) -> RuleResult<Self> {
-            let active_id_matches = active.and_then(|battle| battle["battleId"].as_str())
-                .filter(|id| !id.is_empty()).is_some_and(|id| report["battleId"].as_str() == Some(id));
+            let reported = report["battleId"].as_str().filter(|id| !id.is_empty());
+            let active_id_matches = reported.is_some()
+                && reported == active.and_then(|battle| battle["battleId"].as_str());
             let sky = active.is_some_and(|battle| {
                 battle["stage"].as_str().is_some_and(|stage| stage.starts_with("ro5_sv_"))
             });
-            RuleError::reject_if(sky && !active_id_matches, "战报与当前祸乱战斗不匹配")?;
+            RuleError::reject_if((sky || reported.is_some()) && !active_id_matches, "战报与当前集成战略战斗不匹配")?;
             Ok(Self { active_id_matches, sky, snapshot })
         }
     }

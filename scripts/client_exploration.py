@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from client_battle_checks import battle_report, require
-from client_game_http import GameHTTP, GameHTTPError
+from client_game_http import GameHTTP
 
 
 def pick(options, priority):
@@ -137,29 +137,17 @@ class Castle(Exploration):
         ranks = self.plan.get("nodeTypes", [32, 128, 1, 2, 4, 8])
         candidates.sort(key=lambda k: (
             ranks.index(nodes[k]["type"]) if nodes[k]["type"] in ranks else len(ranks), k))
-        for key in candidates:
-            node = nodes[key]
-            pos = node["pos"]
-            is_battle = node["type"] & 7
-            if is_battle:
-                squad = [{"charInstId": ch["instId"], "skillIndex": ch["defaultSkillIndex"]}
-                         for ch in current["troop"]["chars"].values()]
-                require(squad, "没有可出战的干员")
-                reply = self.act("moveAndBattleStart", to=pos, squad={"slots": squad})
-                break
-            before = self.save()
-            try:
-                self.act("moveTo", to=pos)
-                break
-            except GameHTTPError as error:
-                if error.status != 400 or "没有这幕的选项归属" not in error.message:
-                    raise
-                self.user = self.game.sync()
-                require(self.save() == before, "节点拒绝后存档已变化，停止改选")
-                self.steps.append({"op": "unavailable", "node": key, "reason": error.message,
-                                   "sameSave": True})
+        key = candidates[0]
+        node = nodes[key]
+        pos = node["pos"]
+        is_battle = node["type"] & 7
+        if is_battle:
+            squad = [{"charInstId": ch["instId"], "skillIndex": ch["defaultSkillIndex"]}
+                     for ch in current["troop"]["chars"].values()]
+            require(squad, "没有可出战的干员")
+            reply = self.act("moveAndBattleStart", to=pos, squad={"slots": squad})
         else:
-            raise ValueError("当前可达节点均缺少场景菜单")
+            self.act("moveTo", to=pos)
         self.steps[-1].update(node=key, candidates=candidates, nodeType=node["type"])
         require(self.current()["player"]["cursor"]["position"] == pos, "到达位置与目标节点不一致")
         if is_battle:

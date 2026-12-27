@@ -469,6 +469,9 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
             }
             continue;
         }
+        if theme == "rogue_4" && (node_type == super::event_kind::ENTERTAINMENT) != key.starts_with("scene_ro4_ent") {
+            continue;
+        }
         all.push(key.to_string());
         if key.starts_with(&short) {
             themed.push(key.to_string());
@@ -571,7 +574,7 @@ pub(super) fn build_scene_content(
         return Ok(offer);
     }
     let mut scenes = scene_pool(detail, theme, node_type);
-    let rest = rules.scene.rest_badges(node_type, current, &mut scenes);
+    let rest = rules.scene.rest_menu(node_type, current, &mut scenes);
 
     if theme == "rogue_6" && node_type == 32 {
         let zone = player["cursor"]["zone"].i64_or_zero();
@@ -596,9 +599,20 @@ pub(super) fn build_scene_content(
     let mut rng = SeededRng::new(super::random::keyed(
         state, current, "scene", &format!("{node_type}|{event_index}"),
     ));
-    let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
-        .or_bad_request("场景池没有启用的候选")?;
-    let scene_id = scenes[index].clone();
+    let all_choices = detail_choices(detail)?;
+    let menus = crate::rlv2::catalog::loaded(pkg)?.menus();
+    // 保留种子已经抽中的可用事件。缺少入口菜单时仅在同类候选中无放回重抽。
+    let (scene_id, exact) = loop {
+        let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
+            .or_bad_request("场景池没有已启用且有菜单的候选")?;
+        let id = scenes.remove(index);
+        let choices = encounter::scene_choices(menus, detail, &id, &all_choices)?;
+        if choices.is_some() || rest.is_some() || pkg.allows_custom_rlv2_rules()
+            || (theme == "rogue_5" && node_type == EV_REST && id.starts_with("scene_ro5_rest"))
+        {
+            break (id, choices);
+        }
+    };
     let stem = scene_id
         .strip_prefix("scene_")
         .unwrap_or(&scene_id)
@@ -606,17 +620,15 @@ pub(super) fn build_scene_content(
         .unwrap_or("")
         .to_string();
     let family_prefix = format!("choice_{stem}_");
-    let all_choices = detail_choices(detail)?;
-    let exact = encounter::scene_choices(crate::rlv2::catalog::loaded(pkg)?.menus(), detail, &scene_id, &all_choices)?;
-    let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
-        let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
+    let selected: Vec<&ChoiceRow> = if let Some(menu) = rest {
+        let ids: Vec<_> = menu.pool.iter().map(|suffix| format!("{family_prefix}{suffix}")).collect();
         let mut selected: Vec<_> = pool_pick_indices(
-            &mut rng, &ids, count, pool_config, PoolKind::SceneChoice,
+            &mut rng, &ids, menu.count, pool_config, PoolKind::SceneChoice,
         )
         .into_iter()
         .filter_map(|i| all_choices.iter().find(|choice| choice.id == ids[i]))
         .collect();
-        for suffix in [11, 12] {
+        for suffix in menu.fixed {
             let id = format!("{family_prefix}{suffix}");
             if pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &id)) != Some(0) {
                 selected.extend(all_choices.iter().find(|choice| choice.id == id));
@@ -640,9 +652,11 @@ pub(super) fn build_scene_content(
             selected.extend(all_choices.iter().find(|choice| choice.id == harvest));
         }
         selected
-    } else if exact.is_none() {
-        RuleError::reject_if(!pkg.allows_custom_rlv2_rules(),
-            "原包和项目配置都没有这幕的选项归属，不会从名称猜测菜单")?;
+    } else if let Some(ids) = exact {
+        ids.iter()
+            .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
+            .collect()
+    } else {
         let cap=crate::rlv2::catalog::loaded(pkg)?.table("sceneSelection")["customFamilyChoiceCap"].as_u64()
             .and_then(|n|usize::try_from(n).ok()).filter(|n|*n>0).or_internal("缺少有效的自定义场景选项上限")?;
         let family: Vec<_> = all_choices
@@ -677,11 +691,6 @@ pub(super) fn build_scene_content(
             selected.extend(all_choices.iter().find(|choice| choice.id == "choice_ro2_exchange_10"));
         }
         selected
-    } else {
-        exact.as_deref().unwrap_or_default()
-            .iter()
-            .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
-            .collect()
     };
     let mut menu = encounter::SceneMenu::default();
     let unlocked = (theme == "rogue_6")
@@ -970,7 +979,11 @@ pub(in crate::rlv2) mod menu {
             .or_else(|| engine::rogue_2_events::choice_available(detail, current, id))
     }
 
-    pub(in crate::rlv2) type BadgeMenu = ([u8; 6], usize, bool);
+    pub(super) struct RestMenu {
+        pub pool: Vec<u8>,
+        pub count: usize,
+        pub fixed: &'static [u8],
+    }
 
     impl SceneStyle {
         pub(in crate::rlv2) fn commissioned(
@@ -983,13 +996,25 @@ pub(in crate::rlv2) mod menu {
                 })
         }
 
-        pub(in crate::rlv2) fn rest_badges(self, node: i64, current: &Value, scenes: &mut Vec<String>) -> Option<BadgeMenu> {
-            if self != Self::BadgeRest || node != engine::EV_REST {
+        pub(super) fn rest_menu(self, node: i64, current: &Value, scenes: &mut Vec<String>) -> Option<RestMenu> {
+            if node != engine::EV_REST {
                 return None;
             }
-            let options = engine::rogue_4_upgrade::rest_options(current);
+            if current["game"]["theme"] == "rogue_3" {
+                scenes.retain(|id| matches!(id.as_str(),
+                    "scene_ro3_rest1_enter" | "scene_ro3_rest2_enter" |
+                    "scene_ro3_rest3_enter" | "scene_ro3_rest4_enter"));
+                return Some(RestMenu { pool: (1..=6).collect(), count: 3, fixed: &[] });
+            }
+            if self == Self::Grid {
+                scenes.retain(|id| id == "scene_ro6_rest_enter");
+                return Some(RestMenu { pool: (2..=6).collect(), count: 2, fixed: &[1] });
+            }
+            if self != Self::BadgeRest {
+                return None;
+            }
+            let (options, count, recruit) = engine::rogue_4_upgrade::rest_options(current);
             let badge = engine::rogue_4_story::has_badge(current);
-            let recruit = options.2;
             scenes.retain(|id| match id.as_str() {
                 "scene_ro4_rest1_enter" | "scene_ro4_rest2_enter" => !badge && !recruit,
                 "scene_ro4_rest3_enter" => !badge && recruit,
@@ -997,7 +1022,7 @@ pub(in crate::rlv2) mod menu {
                 "scene_ro4_rest6_enter" => badge && recruit,
                 _ => false,
             });
-            Some(options)
+            Some(RestMenu { pool: options.into(), count, fixed: &[11, 12] })
         }
 
         pub(in crate::rlv2) fn reserved(self, key: &str) -> bool {

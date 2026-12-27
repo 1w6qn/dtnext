@@ -4286,6 +4286,27 @@
       "scene_treasure2_1": [
         "choice_leave"
       ],
+      "scene_ent3_enter": [
+        "choice_ent3_1",
+        "choice_ent3_2",
+        "choice_ent3_3",
+        "choice_ent3_5"
+      ],
+      "scene_ent3_1": [
+        "choice_ent3_4",
+        "choice_ent3_5"
+      ],
+      "scene_ent3_2": [
+        "choice_ent3_4",
+        "choice_ent3_5"
+      ],
+      "scene_ent3_3": [
+        "choice_ent3_4",
+        "choice_ent3_5"
+      ],
+      "scene_ent3_4": [
+        "choice_leave"
+      ],
       "scene_rest_enter": [
         "choice_rest_1",
         "choice_rest_2",
@@ -4649,6 +4670,15 @@
       "scene_ro5_chest_6": [
         "choice_ro5_chest_6"
       ],
+      "scene_ro5_chest_7": [
+        "choice_leave"
+      ],
+      "scene_ro5_chest_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_chest_10": [
+        "choice_leave"
+      ],
       "scene_ro5_sala1_enter": [
         "choice_ro5_sala1_1",
         "choice_ro5_sala1_3",
@@ -4734,6 +4764,9 @@
       ],
       "scene_ro5_ent1_5": [
         "choice_ro5_ent1_8"
+      ],
+      "scene_ro5_ent1_7": [
+        "choice_leave"
       ],
       "scene_ro5_market_enter": [
         "choice_ro5_market_1",
@@ -4849,6 +4882,15 @@
       "scene_ro5_double4b_4": [
         "choice_ro5_double4b_5"
       ],
+      "scene_ro5_double4b_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_double4b_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_double4b_5": [
+        "choice_leave"
+      ],
       "scene_ro5_double5_enter": [
         "choice_ro5_double5_1",
         "choice_ro5_double5_2",
@@ -4870,6 +4912,15 @@
         "choice_ro5_double5_7",
         "choice_ro5_double5_8"
       ],
+      "scene_ro5_double5_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_double5_5": [
+        "choice_leave"
+      ],
+      "scene_ro5_double5_6": [
+        "choice_leave"
+      ],
       "scene_ro5_double5b_enter": [
         "choice_ro5_double5b_1",
         "choice_ro5_double5b_2",
@@ -4882,6 +4933,15 @@
       "scene_ro5_double5b_3": [
         "choice_ro5_double5b_4",
         "choice_ro5_double5b_6"
+      ],
+      "scene_ro5_double5b_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_double5b_4": [
+        "choice_leave"
+      ],
+      "scene_ro5_double5b_5": [
+        "choice_leave"
       ],
       "scene_ro5_portal2_enter": [
         "choice_ro5_portal2_1",
@@ -5056,6 +5116,12 @@
         "choice_ro5_heaven1_8",
         "choice_ro5_heaven1_9"
       ],
+      "scene_ro5_heaven1_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven1_3": [
+        "choice_leave"
+      ],
       "scene_ro5_heaven3_enter": [
         "choice_ro5_heaven3_1",
         "choice_ro5_heaven3_2",
@@ -5071,6 +5137,12 @@
       "scene_ro5_heaven3_5": [
         "choice_ro5_heaven3_6"
       ],
+      "scene_ro5_heaven3_3": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven3_4": [
+        "choice_leave"
+      ],
       "scene_ro5_heaven4_enter": [
         "choice_ro5_heaven4_1"
       ],
@@ -5082,6 +5154,9 @@
         "choice_ro5_heaven4_6",
         "choice_ro5_heaven4_12",
         "choice_ro5_heaven4_13"
+      ],
+      "scene_ro5_heaven4_5": [
+        "choice_leave"
       ],
       "scene_ro5_heaven5_enter": [
         "choice_ro5_heaven5_1",
@@ -5102,6 +5177,18 @@
       "scene_ro5_heaven5_7": [
         "choice_ro5_heaven5_8"
       ],
+      "scene_ro5_heaven5_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven5_8": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven5_9": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven5_10": [
+        "choice_leave"
+      ],
       "scene_ro5_heaven7_enter": [
         "choice_ro5_heaven7_1",
         "choice_ro5_heaven7_2",
@@ -5112,6 +5199,12 @@
         "choice_ro5_heaven7_3",
         "choice_ro5_heaven7_4"
       ],
+      "scene_ro5_heaven7_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven7_3": [
+        "choice_leave"
+      ],
       "scene_ro5_heaven8_enter": [
         "choice_ro5_heaven8_1",
         "choice_ro5_heaven8_2"
@@ -5120,6 +5213,12 @@
         "choice_ro5_heaven8_3",
         "choice_ro5_heaven8_4",
         "choice_ro5_heaven8_5"
+      ],
+      "scene_ro5_heaven8_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven8_3": [
+        "choice_leave"
       ],
       "scene_ro5_heaven11_enter": [
         "choice_ro5_heaven11_1",
@@ -5130,6 +5229,12 @@
         "choice_ro5_heaven11_2",
         "choice_ro5_heaven11_3",
         "choice_ro5_heaven11_4"
+      ],
+      "scene_ro5_heaven11_2": [
+        "choice_leave"
+      ],
+      "scene_ro5_heaven11_3": [
+        "choice_leave"
       ],
       "scene_ro5_double6b_enter": [
         "choice_ro5_double6b_1",
@@ -5143,10 +5248,16 @@
         "choice_ro5_double6b_5",
         "choice_ro5_double6b_9"
       ],
+      "scene_ro5_double6b_7": [
+        "choice_leave"
+      ],
       "scene_ro5_ent2_enter": [
         "choice_ro5_ent2_1",
         "choice_ro5_ent2_2",
         "choice_ro5_ent2_3"
+      ],
+      "scene_ro5_ent2_1": [
+        "choice_leave"
       ],
       "scene_ro5_ent3_enter": [
         "choice_ro5_ent3_1",
@@ -5187,12 +5298,21 @@
         "choice_ro5_ent3_32",
         "choice_ro5_ent3_33"
       ],
+      "scene_ro5_ent3_1": [
+        "choice_leave"
+      ],
+      "scene_ro5_ent3_7": [
+        "choice_leave"
+      ],
       "scene_ro5_bat9_enter": [
         "choice_ro5_bat9_1",
         "choice_ro5_bat9_2"
       ],
       "scene_ro5_bat9_1": [
         "choice_ro5_bat9_3"
+      ],
+      "scene_ro5_bat9_2": [
+        "choice_leave"
       ],
       "scene_ro5_trash1_enter": [
         "choice_ro5_trash1_1",
@@ -5588,6 +5708,9 @@
         "choice_ro5_res6_17",
         "choice_ro5_res6_18"
       ],
+      "scene_ro5_res6_6": [
+        "choice_leave"
+      ],
       "scene_ro5_portalboss_enter": [
         "choice_ro5_portalboss_1",
         "choice_ro5_portalboss_2",
@@ -5684,6 +5807,15 @@
       ],
       "scene_ro5_ticket_6": [
         "choice_ro5_ticket_8"
+      ],
+      "scene_ro5_ticket_3": [
+        "choice_ro5_ticket_5"
+      ],
+      "scene_ro5_ticket_5": [
+        "choice_ro5_ticket_7"
+      ],
+      "scene_ro5_ticket_7": [
+        "choice_ro5_ticket_9"
       ],
       "scene_ro5_gild1_enter": [
         "choice_ro5_gild1_1",
@@ -6229,10 +6361,70 @@
       "scene_ro6_evacuate_1": [
         "choice_ro6_evacuate_4"
       ],
+      "scene_ro6_res1_enter": [
+        "choice_ro6_res1_1",
+        "choice_ro6_res1_2"
+      ],
+      "scene_ro6_res1_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_res1_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_res2_enter": [
+        "choice_ro6_res2_1",
+        "choice_ro6_res2_2",
+        "choice_ro6_res2_3"
+      ],
+      "scene_ro6_res2_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_res2_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_res2_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_enter": [
+        "choice_ro6_rest_1",
+        "choice_ro6_rest_2",
+        "choice_ro6_rest_3",
+        "choice_ro6_rest_4",
+        "choice_ro6_rest_5",
+        "choice_ro6_rest_6",
+        "choice_ro6_rest_7"
+      ],
+      "scene_ro6_rest_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_4": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_5": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_6": [
+        "choice_leave"
+      ],
+      "scene_ro6_rest_7": [
+        "choice_leave"
+      ],
       "scene_ro6_normal2_enter": [
         "choice_ro6_normal2_1",
         "choice_ro6_normal2_2",
         "choice_ro6_normal2_6"
+      ],
+      "scene_ro6_normal2_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_normal2_2": [
+        "choice_leave"
       ],
       "scene_ro6_normal5_enter": [
         "choice_ro6_normal5_1",
@@ -6240,6 +6432,21 @@
         "choice_ro6_normal5_3",
         "choice_ro6_normal5_4",
         "choice_ro6_normal5_5"
+      ],
+      "scene_ro6_normal5_1": [
+        "choice_leave"
+      ],
+      "scene_ro6_normal5_2": [
+        "choice_leave"
+      ],
+      "scene_ro6_normal5_3": [
+        "choice_leave"
+      ],
+      "scene_ro6_normal5_4": [
+        "choice_leave"
+      ],
+      "scene_ro6_normal5_5": [
+        "choice_leave"
       ],
       "scene_ro6_task1_enter": [
         "choice_ro6_task1_1",
@@ -6902,14 +7109,16 @@
         "choice_ro2_trade3_1",
         "choice_ro2_trade3_2"
       ],
-      "scene_ro2_trade4_enter": [
-        "choice_ro2_trade4_1",
-        "choice_ro2_trade4_2",
-        "choice_ro2_trade4_3",
-        "choice_ro2_trade4_4"
-      ],
       "scene_ro3_ex1_1": [
         "choice_ro3_ex1_3"
+      ],
+      "scene_ro3_chest_enter": [
+        "choice_ro3_chest_1",
+        "choice_ro3_chest_2",
+        "choice_ro3_chest_3"
+      ],
+      "scene_ro3_chest_1": [
+        "choice_leave"
       ],
       "scene_ro3_ex1_enter": [
         "choice_ro3_ex1_1",
@@ -7057,10 +7266,30 @@
       "scene_ro4_bat5_2": [
         "choice_ro4_bat5_5"
       ],
+      "scene_ro4_chest_enter": [
+        "choice_ro4_chest_1",
+        "choice_ro4_chest_2"
+      ],
+      "scene_ro4_chest_1": [
+        "choice_leave"
+      ],
+      "scene_ro4_chest2_enter": [
+        "choice_ro4_chest2_1",
+        "choice_ro4_chest2_2"
+      ],
+      "scene_ro4_chest2_1": [
+        "choice_leave"
+      ],
+      "scene_ro4_chest2_2": [
+        "choice_leave"
+      ],
       "scene_ro4_bat5_enter": [
         "choice_ro4_bat5_1",
         "choice_ro4_bat5_2",
         "choice_ro4_bat5_4"
+      ],
+      "scene_ro4_bat5_3": [
+        "choice_leave"
       ],
       "scene_ro4_end1_enter": [
         "choice_ro4_end1_1",

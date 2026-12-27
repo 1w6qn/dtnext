@@ -199,6 +199,7 @@ pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>
     // Keep the designed leave-only results distinct from a missing menu.
     let leave = match (family, step) {
         ("spring", "1") | ("scout", "1" | "2") | ("normal8", "2" | "3") => true,
+        ("rest1" | "rest2" | "rest3" | "rest4" | "rest5" | "rest6", part) => part != "enter",
         ("normal6" | "ent3" | "fin1" | "fin2" | "fin3" | "fin4" | "fin5" | "fin6"
             | "end1" | "end2" | "sala1" | "sala2" | "sala3", part) => part != "enter",
         (family, part) if family.starts_with("nportal") || family.starts_with("eportal") =>

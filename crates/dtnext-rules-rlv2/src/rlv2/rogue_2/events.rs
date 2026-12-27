@@ -328,6 +328,30 @@ pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>
     let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
     let authored = detail.dict_record("ChoiceScenes", scene)?;
     let established: Option<&[&str]> = match (family, step, authored.str("Title")) {
+        ("wish", "enter", Some("消失的习俗")) => {
+            // 4–7 是「物尽其用」的额外选项，普通许愿只展示前三条鳞鱼。
+            let options = ["choice_ro2_wish_1", "choice_ro2_wish_2", "choice_ro2_wish_3"];
+            return options.into_iter().map(|id| {
+                let row = detail.dict_record("Choices", id)?;
+                (row.str("NextSceneId") == Some("scene_ro2_wish_1")
+                    && row.str("Description") == Some("可能获得这件收藏品")).then(|| id.to_owned())
+            }).collect();
+        }
+        ("task", "1" | "2" | "3" | "4", Some("郁金香的委托"))
+            if detail.dict_record("Choices", &format!("choice_ro2_task_{step}"))?.str("NextSceneId") == Some(scene) =>
+        {
+            Some(&["choice_leave"])
+        }
+        // 委托报酬的额外选择由 continue_reward 按本局分队和事件编号生成。
+        ("taskreward1" | "taskreward2" | "taskreward3", "1" | "2" | "3", Some("郁金香的委托")) =>
+            Some(&["choice_leave"]),
+        ("trade1", "1" | "2" | "3", Some("相逢"))
+        | ("trade2", "1" | "2" | "3", Some("远销海外"))
+        | ("trade3", "1" | "2", Some("海嗣学者"))
+        | ("trade4", "3" | "4", Some("为了生存")) => Some(&["choice_leave"]),
+        ("trade4", "enter", Some("为了生存")) => Some(&["choice_ro2_trade4_1", "choice_ro2_trade4_4"]),
+        ("trade4", "1", Some("为了生存")) => Some(&["choice_ro2_trade4_2", "choice_ro2_trade4_4"]),
+        ("trade4", "2", Some("为了生存")) => Some(&["choice_ro2_trade4_3", "choice_ro2_trade4_4"]),
         ("8", "enter", Some("设身处地")) => Some(&["choice_ro2_8_1", "choice_ro2_8_2"]),
         // These choices have the same authored success destination. A native
         // two-profession offer still needs an actual recorded proposal.
@@ -392,6 +416,8 @@ fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
 
 pub(in crate::rlv2) fn choice_available(detail: &Record<'_>, current: &Value, choice: &str) -> Option<bool> {
     match choice {
+        "choice_ro2_trade2_2" => Some(super::combat::light(current) >= 50),
+        "choice_ro2_trade2_3" => Some(super::combat::light(current) < 50),
         "choice_ro2_liar2_1" => Some(has_relic(current, "rogue_2_relic_grace_60")),
         "choice_ro2_liar2_2" => Some(has_relic(current, "rogue_2_relic_grace_81")),
         EXCHANGE_CHOICE => Some(

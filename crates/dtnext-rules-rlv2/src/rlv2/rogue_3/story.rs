@@ -375,7 +375,9 @@ pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>
         return Some(options.into_iter().map(|(_, id)| id.to_owned()).collect());
     }
     menus.get(scene).or_else(|| {
-        ["story", "ex", "scout", "sacrifice"].iter().any(|prefix| stem.starts_with(prefix))
+        let rest_result = matches!(stem, "rest1" | "rest2" | "rest3" | "rest4")
+            && matches!(step, "1" | "2" | "3" | "4" | "5" | "6");
+        (rest_result || ["story", "ex", "scout", "sacrifice"].iter().any(|prefix| stem.starts_with(prefix)))
             .then(|| vec!["choice_leave".into()])
     })
 }
