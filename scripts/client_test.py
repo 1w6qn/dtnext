@@ -105,6 +105,7 @@ class Admin:
         self.uid = str(args.uid)
         self.headers = {"Authorization": "Bearer " + args.token_file.read_text().strip()}
         self.mail_id = None
+        self.battle_archive = getattr(args, "battle_archive", None)
 
     def api(self, path, data=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -207,7 +208,10 @@ def check_state(snapshot, expected, label):
 
 
 def run_step(client, admin, op, params, deadline, report):
-    if op == "request":
+    if op == "battle":
+        from client_battle import run_battle
+        run_battle(client, admin, params, deadline, report)
+    elif op == "request":
         report["steps"][-1]["path"] = params["path"]
         admin.request(params, report["requests"], deadline)
     elif op in ("ui_wait", "ui_check"):
@@ -411,6 +415,9 @@ def load_plan(path, args):
             (op, params), = step.items()
             if op == "goto":
                 require(params in navigation.scenes, f"未知导航目标 {params}")
+            elif op == "battle":
+                from client_battle import prepare_battle
+                prepare_battle(params, path.parent)
             elif op in ("ui_click", "ui_set_text", "ui_scroll", "ui_wait", "ui_check"):
                 step[op] = navigation.expand(params)
             elif op != "request":
@@ -438,6 +445,14 @@ def run_batch(args, navigation, setup, cases):
         results = report["cases"]
         results.sort(key=lambda c: order[c["name"]])
         evidence = [r["setup"] for r in rows if "setup" in r] + results
+        battles = [s for item in results for s in item.get("steps", []) if s["op"] == "battle"]
+        if battles:
+            report["combat"] = {
+                "battles": len(battles), "ms": sum(s["ms"] for s in battles),
+                "aiCalls": sum(s["aiCalls"] for s in battles),
+                "tokens": sum(s["tokens"] for s in battles),
+                "scope": "本地战斗驱动执行，不含开发与交互排障",
+            }
         report.update(ms=elapsed(start), bridgeCalls=sum(r["bridgeCalls"] for r in rows),
                       caseMs=sum(c["ms"] for c in results), passed=sum(c["pass"] for c in results),
                       repairCount=sum(len(item.get("repairs", [])) for item in evidence),
@@ -543,6 +558,10 @@ def run_batch(args, navigation, setup, cases):
 
 
 def main():
+    adapters = {"activity": "client_activity", "modes": "client_modes", "exploration": "client_exploration"}
+    if sys.argv[1:2] and sys.argv[1] in adapters:
+        import importlib
+        return importlib.import_module(adapters[sys.argv.pop(1)]).main()
     parser = argparse.ArgumentParser(
         description="按 JSON 计划验收本地客户端。每个实例独立串行，失败停止该实例，超时不重发写操作。",
         epilog="""计划为非空场景数组。before/after 是分区字段、client 或 inbox.邮件ID 的点路径期望值，
@@ -553,6 +572,15 @@ delta 是数值增量。UI 步骤使用客户端桥的参数，ui_wait 轮询 ui
 {"request":{"path":"/mail/receiveAllMail","nonempty":["items"]}}],
 "delta":{"status.gold":123}}]
 request 可用 body、response 指定请求和响应的字段期望值。
+普通战斗需本地服务、服务端抓包、pycryptodome、已登录的游戏与 MAA 作业插件。
+示例 [{"name":"1-7","steps":[{"battle":{"stageId":"main_01-07","strategy":"deploy",
+"plan":"1-7.json","apCost":6,"stars":3,"mission":"weekly_701","minRewards":{"inventory.30012":1}}}]}]
+plan 可为 MAA 作业对象或相对文件名，自动编队会覆盖选定编队，次数设为 1。
+strategy 为 deploy、replay（原生代理，无需作业）或 auto（录像匹配时优先代理，否则部署）。
+outcome 默认为 win。loss 等待防线被突破，显式指定 retreat 为 true 可改为开战后撤退。
+失败页自动退出需支持 battle_dismiss_defeat 的客户端桥。周任务 weekly_701 至 weekly_706 需处于进行中。
+replayHash 绑定原生录像摘要。归档 JSON 可在保有匹配录像的账号上作为计划执行。
+独立本机 HTTP 模拟场景请用 activity、modes、exploration 子命令，分别加 --help 查看参数。
 也接受 {"navigation":"ui.json","setup":{"home":"主页","client":{"checkIn.canCheckIn":true}},"cases":[...]}。
 navigation 可内嵌或相对计划文件加载。path/root 可写 $别名/子控件。场景按前景到背景排列。
 {"paths":{"按钮":"页面/邮件"},"scenes":{"主页":{"items":[{"selector":{"path":"$按钮"},"active":true}]},
@@ -582,6 +610,7 @@ navigation.recoveries 可列出与 routes 同格式的恢复路线。导航偏�
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("plan", type=Path, nargs="?", help="本地 JSON 计划路径")
     parser.add_argument("--report", type=Path, help="执行计划时必填，记录准备和执行耗时及失败位置")
+    parser.add_argument("--battle-archive", type=Path, help="按战斗保存已核实的原生录像、作业和重跑计划")
     parser.add_argument("--start-dir", type=Path, default=Path("tmp/client-starts"), help="起点目录，默认 tmp/client-starts")
     parser.add_argument("--fields", nargs="+", help="保存起点时选取的玩家分区字段")
     starts = parser.add_mutually_exclusive_group()
@@ -601,7 +630,7 @@ navigation.recoveries 可列出与 routes 同格式的恢复路线。导航偏�
     parser.add_argument("--game-port", type=int, help="本机游戏服务端口")
     parser.add_argument("--uid", type=int, default=1)
     parser.add_argument("--pipe", help="本地命名管道，默认 dtnext-il2cpp-bridge")
-    parser.add_argument("--timeout", type=float, default=45, help="每步等待秒数，默认 45")
+    parser.add_argument("--timeout", type=float, help="每步等待秒数，含战斗的计划默认 300，其他默认 45")
     args = parser.parse_args()
     require(not args.fields or args.save_start, "--fields 只用于保存测试起点")
     require(not args.reuse or args.history_dir, "--reuse 需要 --history-dir")
@@ -617,6 +646,8 @@ navigation.recoveries 可列出与 routes 同格式的恢复路线。导航偏�
     else:
         require(args.save_start or args.restore_start, "请提供计划或起点操作")
         navigation, setup, cases = Navigation({}), {}, []
+    if args.timeout is None:
+        args.timeout = 300 if any("battle" in step for case in cases for step in case["steps"]) else 45
     return run_batch(args, navigation, setup, cases)
 
 

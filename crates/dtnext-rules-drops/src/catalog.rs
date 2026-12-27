@@ -11,6 +11,8 @@ struct Document {
     schema_version: u32,
     region: String,
     releases: Vec<(String, String)>,
+    #[serde(default)]
+    permanent_stage_releases: Vec<(String, String)>,
     minimum_samples: u64,
     windows: Vec<WindowData>,
     fixed: Vec<Fixed>,
@@ -72,6 +74,7 @@ impl DropPatterns {
         validate_bundles(&data.bundles)?;
         Ok(Self {
             releases,
+            permanent_stage_releases: release_index(data.permanent_stage_releases)?,
             minimum: data.minimum_samples,
             stages,
             fixed,

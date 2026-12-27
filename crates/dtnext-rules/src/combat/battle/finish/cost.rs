@@ -11,8 +11,8 @@ pub(super) struct Cost {
     pub(super) charged: i64,
     pub(super) runs: i64,
     pub(super) total: i64,
-    pub(super) net_ap_favor: Option<bool>,
-    full_failure_refund: Option<bool>,
+    pub(super) net_ap_favor: bool,
+    full_failure_refund: bool,
     continuous: bool,
     multiple: Option<i64>,
 }
@@ -117,27 +117,23 @@ impl Settlement<'_> {
         &self,
         ap_charged: i64,
         continuous: bool,
-    ) -> RuleResult<(Option<bool>, Option<bool>)> {
+    ) -> RuleResult<(bool, bool)> {
         let (pending, package) = (self.pending, self.package);
         let (is_practice, campaign_entry) = (self.outcome.is_practice, self.outcome.campaign);
         let complete_state = self.outcome.complete_state;
         let passed = self.passed();
-        let full_failure_refund = if !passed && !campaign_entry && !is_practice && !continuous {
-            policy::legacy_flag(pending, "fullFailureRefund")?
-        } else {
-            Some(false)
-        };
-        let net_ap_favor = if !is_practice && (passed || campaign_entry) {
-            policy::legacy_flag(pending, "netApFavor")?
-        } else {
-            Some(false)
-        };
+        let full_failure_refund = !passed && !campaign_entry && !is_practice && !continuous
+            && policy::legacy_flag(pending, "fullFailureRefund")?
+                .unwrap_or(self.started_at >= policy::FREE_PRACTICE_AND_REFUND);
+        let net_ap_favor = !is_practice && (passed || campaign_entry)
+            && policy::legacy_flag(pending, "netApFavor")?
+                .unwrap_or(self.started_at >= policy::NET_AP_FAVOR);
         if !is_practice && !campaign_entry {
-            if passed && net_ap_favor != Some(true) {
+            if passed && !net_ap_favor {
                 policy::require_favor(package, complete_state)?;
             } else if !passed
                 && ap_charged > 0
-                && full_failure_refund != Some(true)
+                && !full_failure_refund
                 && pending["apFailReturn"].is_null()
             {
                 policy::require_refund(package)?;
@@ -184,17 +180,7 @@ impl Settlement<'_> {
         let outcome = &mut self.outcome;
         let ap_charged = cost.charged;
         let single = cost.single();
-        let refund_for = |full| {
-            activity
-                .failure_refund(full, ap_charged, !single)
-                .clamp(0, ap_charged)
-        };
-        let mut refund = policy::agreed_value(
-            cost.full_failure_refund,
-            refund_for(false),
-            refund_for(true),
-            "当前原包无法确认作战失败的理智返还",
-        )?;
+        let mut refund = activity.failure_refund(cost.full_failure_refund, ap_charged, !single);
         outcome.record_incomplete_stage(state, &stage.stage_id, single)?;
         if outcome.no_cost_cnt.is_some() {
             refund = stage.ap_cost;

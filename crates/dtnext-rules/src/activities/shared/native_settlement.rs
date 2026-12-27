@@ -134,11 +134,10 @@ fn known(
 
 pub(crate) fn require_native_settlement(pkg: &Package, stage: &str, started_at: i64, first: bool) -> RuleResult {
     if scoped(stage).is_some() {
-        for rank in [2, COMPLETE_STATE] {
-            known(pkg, stage, started_at, rank, Check {
-                include_first: first, strict_first: first, strict_repeat: true,
-            })?;
-        }
+        // DisplayDetailRewards 未分评级。二星仅按实际 PassRewards 或二星配置结算。
+        known(pkg, stage, started_at, COMPLETE_STATE, Check {
+            include_first: first, strict_first: first, strict_repeat: true,
+        })?;
     }
     Ok(())
 }
@@ -149,7 +148,7 @@ pub(crate) fn apply_native_settlement(round: DropRound<'_>, drops: &mut Drops) -
     for (slot, item) in known(round.package, &round.stage.stage_id, round.started_at, round.rank, Check {
         // Only the final settlement's first-clear gate issues this vector.
         // A repeat must not start failing because its unused first reward is unknown.
-        include_first: true, strict_first: false, strict_repeat: paid,
+        include_first: true, strict_first: false, strict_repeat: paid && round.rank == COMPLETE_STATE,
     })? {
         let to = match slot {
             Slot::First => &mut drops.first, Slot::Normal => &mut drops.normal, Slot::Special => &mut drops.unusual,

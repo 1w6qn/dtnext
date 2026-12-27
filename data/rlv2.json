@@ -4384,6 +4384,16 @@
       "scene_t4_2": [
         "choice_leave"
       ],
+      "scene_5_enter": [
+        "choice_5_1",
+        "choice_5_2"
+      ],
+      "scene_5_1": [
+        "choice_leave"
+      ],
+      "scene_5_2": [
+        "choice_leave"
+      ],
       "scene_side1_enter": [
         "choice_side1_1",
         "choice_side1_2"

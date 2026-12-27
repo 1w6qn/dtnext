@@ -377,7 +377,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         view["issue"] = json!("关卡进度数据无效，暂不能估算理智消耗。");
         return view;
     };
-    let fee = super::battle_fee(&progress,package,now,&stage,false,super::ApMode::Standard);
+    let fee = super::battle_fee(&progress, package, now, &stage, false, super::ApMode::Standard, false);
     if let Some(quote) = super::compatibility::quote(state, package, &stage, now) {
         view["compatibility"] = json!({
             "lowerStage": quote.lower.stage_id,
@@ -397,10 +397,10 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     }
     let charged = fee.ap_charged.max(0);
     view["cost"] = json!(charged);
-    if charged == 0 || (super::policy::require_refund(package).is_ok() && fee.ap_fail_return == charged) {
+    if charged == 0 || super::policy::require_refund(package).is_ok() {
         view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
     }
-    let ticket = rule.and_then(|record| super::policy::practice_cost(record).ok());
+    let ticket = rule.and_then(|record| super::policy::practice_cost(record, now).ok());
     let held = dtnext_rules_core::item::practice::balance_at(state, package, now);
     view["practice"] = json!(match (flag("CanPractice"), ticket) {
         (false, _) => "此关不支持演习".to_owned(),

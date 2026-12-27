@@ -265,7 +265,7 @@ impl<'a> Settlement<'a> {
 
         // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
         let ap_spent = cost.total.saturating_sub(self.outcome.ap_fail_return);
-        self.outcome.favor_gain = self.favor_gain(&cost, ap_spent)?;
+        self.outcome.favor_gain = self.favor_gain(&cost, ap_spent);
         activity.apply_favor(state, &mut self.outcome, &rewards)?;
         self.grant_campaign(state)?;
         if self.passed() {

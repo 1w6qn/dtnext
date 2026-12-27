@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def endpoints(case):
     paths = {step["request"]["path"] for step in case["steps"] if "request" in step}
+    for step in case["steps"]:
+        if "battle" in step:
+            spec = step["battle"]
+            paths.update(("/quest/battleStart", "/quest/battleFinish"))
+            if spec["strategy"] != "deploy":
+                paths.add("/quest/getBattleReplay")
+            if spec["strategy"] != "replay" and spec["outcome"] == "win":
+                paths.add("/quest/saveBattleReplay")
     return paths.union(case.get("endpoints", []))
 
 
@@ -145,6 +153,8 @@ def select(cases, base=None):
     evidence["changedFiles"] = list(files)
     affected, shared = defaultdict(list), []
     for name, status in files.items():
+        if name == "data/drop.json" or name.startswith("crates/dtnext-rules-drops/src/"):
+            affected["/quest/battleFinish"].append(name)
         if (fnmatchcase(name, "scripts/client_*.py") or name.startswith("tools/il2cpp/bridge/")
                 or name in ("Cargo.toml", "Cargo.lock") or fnmatchcase(name, "crates/*/Cargo.toml")
                 or name.startswith("contracts/") and not name.startswith("contracts/endpoints/")):

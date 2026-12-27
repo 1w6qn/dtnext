@@ -364,7 +364,7 @@ function T.dispatch(command,p,fn,manual)
   local mutating=commands[command] or command=='plugin_action' or command=='plugin_set_enabled'
     or command=='plugin_set_option' or command=='plugin_reset' or command=='hotkey_set' or command=='hotkey_reset'
     or command=='overlay_set' or command=='maa_action' or command=='maa_import' or command=='client_solver_probe'
-    or command=='ui_click' or command=='ui_set_text' or command=='ui_scroll'
+    or command=='ui_click' or command=='ui_set_text' or command=='ui_scroll' or command=='battle_dismiss_defeat'
   if not mutating then return fn() end
   if T.manual and not manual then error('玩家已接管，外部写入已暂停',0) end
   -- Plugin actions own a second-stage allowlist and route through manager:Action.

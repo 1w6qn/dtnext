@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "overlay_state",
     "overlay_set",
     "battle_state",
+    "battle_dismiss_defeat",
     "client_solver_probe",
     "battle_action",
     "maa_state",

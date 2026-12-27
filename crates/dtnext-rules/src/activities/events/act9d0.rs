@@ -686,10 +686,13 @@ fn drop_edition<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a s
     }
 }
 
-/// A display card has no quantity. Check any attainable rank before a paid run is started.
+/// 展示列表不区分通关评级。二星沿用 PassRewards 和独立的二星配置。
 pub(crate) fn require_battle_coins(
     package: &Package, stage: &StandardBattleStage, now: i64, first: bool, rank: Option<i64>,
 ) -> RuleResult {
+    if rank.is_some_and(|rank| rank != COMPLETE_STATE) {
+        return Ok(());
+    }
     let Some(id) = drop_edition(package, &stage.stage_id, now) else { return Ok(()) };
     let coin = token(package, id).or_internal("当前内容包缺少别传活动代币")?;
     let native = native_zone(package, &stage.stage_id).and_then(|(_, _, row)| row.str("TokenItemId"));
@@ -700,12 +703,10 @@ pub(crate) fn require_battle_coins(
     {
         return Err(RuleError::internal(format!("缺少已核实的别传首通代币数量：{id}/{}", stage.stage_id)));
     }
-    if display.is_none_or(|(_, offered)| offered) || stage.drop_entries.iter().any(|entry| shows(&entry.item_id)) {
-        for required in [2, COMPLETE_STATE] {
-            if rank.is_none_or(|r| r == required) && normal_coin_count(package, id, &stage.stage_id, required).is_none() {
-                return Err(RuleError::internal(format!("缺少已核实的别传 {required} 星代币数量：{id}/{}", stage.stage_id)));
-            }
-        }
+    if (display.is_none_or(|(_, offered)| offered) || stage.drop_entries.iter().any(|entry| shows(&entry.item_id)))
+        && normal_coin_count(package, id, &stage.stage_id, COMPLETE_STATE).is_none()
+    {
+        return Err(RuleError::internal(format!("缺少已核实的别传三星代币数量：{id}/{}", stage.stage_id)));
     }
     Ok(())
 }

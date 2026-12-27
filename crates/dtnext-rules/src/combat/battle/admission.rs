@@ -86,6 +86,10 @@ pub mod stage {
 pub mod policy {
     use dtnext_rules_core::prelude::*;
 
+    // 国服 2025 夏日嘉年华更新（公告 6277）和「未许之地」更新，均按开战时间生效。
+    pub(in super::super) const FREE_PRACTICE_AND_REFUND: i64 = 1_754_121_600;
+    pub(in super::super) const NET_AP_FAVOR: i64 = 1_764_907_200;
+
     fn has_stage_fields(package: &Package, fields: &[&str]) -> bool {
         package.class("clz_Torappu_StageData").is_some_and(|class| {
             fields.iter().all(|name| class.field(name).is_some_and(|field| {
@@ -94,7 +98,10 @@ pub mod policy {
         })
     }
 
-    pub(in super::super) fn practice_cost(stage: Record<'_>) -> RuleResult<i64> {
+    pub(in super::super) fn practice_cost(stage: Record<'_>, now: i64) -> RuleResult<i64> {
+        if now >= FREE_PRACTICE_AND_REFUND {
+            return Ok(0);
+        }
         stage.i64("PracticeTicketCost")
             .filter(|&amount| amount >= 0)
             .or_bad_request("当前原包缺少有效的关卡演习券费用（PracticeTicketCost）")
@@ -133,9 +140,9 @@ pub mod policy {
             "practiceTicketCost": has(&["PracticeTicketCost"]),
             "failureApReturn": has(&["ApFailReturn"]),
             "rankFavor": has(&["PassFavor", "CompleteFavor"]),
-            "globalFreePractice": "notDerived",
-            "globalFullFailureRefund": "notDerived",
-            "netApFavor": "notDerived",
+            "freePracticeSince": FREE_PRACTICE_AND_REFUND,
+            "fullFailureRefundSince": FREE_PRACTICE_AND_REFUND,
+            "netApFavorSince": NET_AP_FAVOR,
             "displayOnlyDrops": "notGrantedWithoutQuantityOrWeight"
         })
     }
@@ -146,14 +153,6 @@ pub mod policy {
             return Ok(None);
         };
         snapshot.get(key).and_then(Value::as_bool).map(Some).or_internal("invalid battle policy snapshot")
-    }
-    pub(in super::super) fn agreed_value(snapshot: Option<bool>, authored: i64, alternative: i64, message: &str) -> RuleResult<i64> {
-        match snapshot {
-            Some(true) => Ok(alternative),
-            Some(false) => Ok(authored),
-            None if authored == alternative => Ok(authored),
-            None => Err(RuleError::bad_request(message)),
-        }
     }
 }
 

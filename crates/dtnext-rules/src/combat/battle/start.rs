@@ -486,6 +486,7 @@ pub(super) fn battle_fee(
     entry: &DungeonStageEntry<'_>, package: &Package, now: i64, stage: &StandardBattleStage,
     use_practice_ticket: bool,
     ap_mode: ApMode,
+    is_interlock: bool,
 ) -> BattleFee {
     let no_cost = entry.get(DungeonStageField::NoCostCount) == 1;
     let protection = activity::ap_protection(package, now, stage, entry);
@@ -496,6 +497,8 @@ pub(super) fn battle_fee(
     let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
     let mut ap_fail_return = if no_cost {
         stage.ap_cost
+    } else if now >= policy::FREE_PRACTICE_AND_REFUND && !stage.is_campaign() && !is_interlock {
+        ap_charged
     } else {
         protection.fail_return
     };
@@ -610,7 +613,7 @@ fn battle_start_checked(
         else {
             return Ok(StandardBattleStartOutcome::rejected());
         };
-        let cost = policy::practice_cost(record)?;
+        let cost = policy::practice_cost(record, now)?;
         if cost > 0 && dtnext_rules_core::item::practice::balance_at(state, package, now) < cost {
             return Ok(StandardBattleStartOutcome::rejected());
         }
@@ -625,23 +628,17 @@ fn battle_start_checked(
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
     let progress = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
     let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
-        battle_fee(&progress, package, now, &stage, use_practice_ticket, ap_mode);
+        battle_fee(&progress, package, now, &stage, use_practice_ticket, ap_mode, is_interlock);
     if ap_charged > 0 && !stage.is_campaign() && ap_mode != ApMode::Multiple {
         policy::require_refund(package)?;
-        if !is_interlock {
-            policy::agreed_value(None, ap_fail_return.clamp(0, ap_charged), ap_charged,
-                "当前原包无法确认作战失败的理智返还，未扣理智")?;
-        }
     }
     if !use_practice_ticket && !stage.is_campaign() && !is_interlock && !is_six_star_run {
         if stage.exp_gain > 0 || stage.gold_gain > 0 {
             super::complete_gain_bonus(package)?;
         }
-        policy::require_favor(package, 2)?;
-        policy::require_favor(package, COMPLETE_STATE)?;
-        for favor in [stage.pass_favor, stage.complete_favor] {
-            policy::agreed_value(None, favor, ap_charged,
-                "当前原包无法确认本关信赖是否按实际消耗理智结算，未扣理智")?;
+        if now < policy::NET_AP_FAVOR {
+            policy::require_favor(package, 2)?;
+            policy::require_favor(package, COMPLETE_STATE)?;
         }
     }
     if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < stage.ap_cost {

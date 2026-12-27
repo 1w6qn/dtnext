@@ -18,6 +18,7 @@ pub struct Window {
 
 pub struct DropPatterns {
     releases: BTreeSet<(String, String)>,
+    permanent_stage_releases: BTreeSet<(String, String)>,
     minimum: u64,
     stages: BTreeMap<String, Vec<Window>>,
     fixed: FixedDrops,
@@ -37,6 +38,10 @@ pub struct DropCoverage {
 
 impl DropPatterns {
     pub fn same_release(&self, pkg: &Package) -> bool {
+        Self::matches(pkg, &self.releases)
+    }
+
+    fn matches(pkg: &Package, releases: &BTreeSet<(String, String)>) -> bool {
         // Custom layouts need their own authored rewards; a standalone FBO has no verified release identity.
         pkg.custom_content_summary().is_none()
             && pkg.release.as_ref().is_some_and(|r| {
@@ -44,7 +49,7 @@ impl DropPatterns {
                     .as_ref()
                     .zip(r.res_version.as_ref())
                     .is_some_and(|(client, res)| {
-                        self.releases.iter().any(|(c, v)| c == client && v == res)
+                        releases.iter().any(|(c, v)| c == client && v == res)
                     })
             })
     }
@@ -120,7 +125,10 @@ impl DropPatterns {
         zone: &str,
         now: i64,
     ) -> Result<&Window, &'static str> {
-        if !self.same_release(pkg) {
+        // 关卡与区域表相同的热更只复用主线与资源关样本，不放行活动定额和其他奖池。
+        let permanent = (stage_id.starts_with("main_") && zone.starts_with("main_"))
+            || (stage_id.starts_with("wk_") && zone.starts_with("weekly_"));
+        if !self.same_release(pkg) && !(permanent && Self::matches(pkg, &self.permanent_stage_releases)) {
             return Err("unmatchedRelease");
         }
         let windows = self.stages.get(stage_id).ok_or("missingSamples")?;

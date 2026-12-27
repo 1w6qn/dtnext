@@ -22,6 +22,13 @@ fn sample_zone<'a>(
             .map(std::borrow::Cow::Owned)
             .ok_or("zoneOrWindowMismatch");
     }
+    if crate::act17side::is_stage(&stage.stage_id)
+        && crate::act17side::medal_group(pkg, now) == Some(crate::act17side::ORIGINAL)
+    {
+        if let Some(zone) = stage.zone_id.strip_prefix(crate::act17side::REISSUE) {
+            return Ok(std::borrow::Cow::Owned(format!("{}{zone}", crate::act17side::ORIGINAL)));
+        }
+    }
     Ok(std::borrow::Cow::Borrowed(&stage.zone_id))
 }
 fn sample_window<'a>(
@@ -243,10 +250,23 @@ impl<'a> Projection<'a> {
                             e.item_id == *id
                         }
                 });
-                let result = matches.next().filter(|e| {
-                    matches.all(|other| {
-                        (&e.item_id, &e.item_type, e.drop_type)
-                            == (&other.item_id, &other.item_type, other.drop_type)
+                let result = matches.next().and_then(|first| {
+                    matches.try_fold(first, |entry, other| {
+                        if entry.item_id != other.item_id || entry.item_type != other.item_type {
+                            return None;
+                        }
+                        if entry.drop_type == other.drop_type {
+                            return Some(entry);
+                        }
+                        // 主线联合样本只记录同一道具的总数。常规与额外同物时合并展示一次，不推算分栏数量。
+                        if stage.stage_id.starts_with("main_") {
+                            match (entry.drop_type, other.drop_type) {
+                                (2, 4) => return Some(entry),
+                                (4, 2) => return Some(other),
+                                _ => {}
+                            }
+                        }
+                        None
                     })
                 });
                 if result.is_none() {
@@ -263,7 +283,7 @@ impl<'a> Projection<'a> {
             if !entries
                 .iter()
                 .flatten()
-                .any(|mapped| mapped.item_id == e.item_id && mapped.drop_type == e.drop_type)
+                .any(|mapped| mapped.item_id == e.item_id && mapped.item_type == e.item_type)
             {
                 missing.insert(e.item_id.clone());
             }

@@ -262,6 +262,20 @@ handlers.client_solver_probe=function(p)
   mgr:RefreshFrames()
   return result
 end
+handlers.battle_dismiss_defeat=function(p)
+  fields(p,{stageId=true,battleId=true})
+  stringValue(p.stageId,'stageId',128); stringValue(p.battleId,'battleId',128)
+  local service=handlers.game_state({}).localService
+  if not service or not service.enabled or not service.synced or service.remote then fail('仅支持本机测试服') end
+  local nav=DTNEXT_MAA_NAVIGATION.new()
+  local ctx=nav:_snapshot(true)
+  if ctx.screen~='result' or ctx.resultPending then return {sent=false,screen=ctx.screen} end
+  if ctx.result~='defeat' or ctx.battleId~=p.battleId or ctx.stageId~=p.stageId then fail('本次失败结算与指定战斗不匹配') end
+  local ticket={resultToken=ctx.resultToken}
+  local status,reason=nav:perform('settle',{},ctx,ticket)
+  if status=='error' then fail(reason) end
+  return {sent=ticket.homeSent==true,screen=ctx.screen,message=reason}
+end
 handlers.battle_action=function(p)
   fields(p,{action=true}); stringValue(p.action,'action',64)
   local allowed={normal=true,single=true,double=true,hold=true,release=true,step=true,speed3=true,speed16=true,speed32=true,['speed-reset']=true}

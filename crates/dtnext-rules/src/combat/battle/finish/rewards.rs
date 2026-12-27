@@ -2,7 +2,7 @@ use dtnext_rules_core::item::grant_ap;
 use dtnext_rules_core::prelude::*;
 
 use super::super::{
-    complete_gain_bonus, grant_player_exp, paradox_meta, policy, ParadoxMeta, CAMPAIGN_DIAMOND_ID,
+    complete_gain_bonus, grant_player_exp, paradox_meta, ParadoxMeta, CAMPAIGN_DIAMOND_ID,
     CAMPAIGN_DIAMOND_TYPE, GOLD_ID, GOLD_TYPE,
 };
 use super::cost::Cost;
@@ -85,10 +85,12 @@ impl Settlement<'_> {
         grant_player_exp(state, package, now, outcome.exp_gain)
     }
 
-    pub(super) fn favor_gain(&self, cost: &Cost, ap_spent: i64) -> RuleResult<i64> {
+    pub(super) fn favor_gain(&self, cost: &Cost, ap_spent: i64) -> i64 {
+        if cost.net_ap_favor {
+            return ap_spent;
+        }
         let stage = self.stage;
-        // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
-        let authored_favor = if let Some((_, gain)) = &self.campaign_gain {
+        if let Some((_, gain)) = &self.campaign_gain {
             gain.favor
         } else {
             match self.outcome.complete_state {
@@ -97,13 +99,7 @@ impl Settlement<'_> {
                 _ => 0,
             }
             .saturating_mul(cost.runs)
-        };
-        policy::agreed_value(
-            cost.net_ap_favor,
-            authored_favor,
-            ap_spent,
-            "当前原包无法确认本关信赖是否按实际消耗理智结算",
-        )
+        }
     }
 
     pub(super) fn grant_campaign(&mut self, state: &mut PlayerState) -> RuleResult {

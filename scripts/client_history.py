@@ -5,6 +5,7 @@ import json
 import subprocess
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 
@@ -49,9 +50,25 @@ class History:
             for case in self.cases:
                 rows = record["cases"][case["name"]]
                 expected = [step["request"]["path"] for step in case["steps"] if "request" in step]
+                optional = Counter()
+                for step in case["steps"]:
+                    if "battle" not in step:
+                        continue
+                    spec = step["battle"]
+                    # 原生录像槽不随字段起点恢复。优选代理或未绑定录像时必须重新检查。
+                    if spec["strategy"] == "auto" or (spec["strategy"] == "replay" and not spec.get("replayHash")):
+                        return None
+                    expected.extend(("/quest/battleStart", "/quest/battleFinish"))
+                    if spec["strategy"] == "replay":
+                        optional["/quest/getBattleReplay"] += 1
+                    elif spec["outcome"] == "win":
+                        optional["/quest/saveBattleReplay"] += 1
                 if (not isinstance(rows, list)
-                        or any(row["checked"] is not True or row["status"] != 200 for row in rows)
-                        or sorted(row["path"] for row in rows) != sorted(expected)):
+                        or any(row["checked"] is not True or row["status"] != 200 for row in rows)):
+                    return None
+                actual = Counter(row["path"] for row in rows)
+                required = Counter(expected)
+                if not required <= actual <= required + optional:
                     return None
                 hits.append({"name": case["name"], "pass": True, "source": "history",
                              "history": {"savedAtMs": saved, "fingerprint": self.context, "requests": rows},

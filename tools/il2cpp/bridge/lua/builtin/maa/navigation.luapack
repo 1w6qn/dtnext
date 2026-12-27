@@ -361,7 +361,7 @@ function A:prepare(plan,options)
   if ok then return result end
   return nil,tostring(result)
 end
-function A:_snapshot()
+function A:_snapshot(allowDefeatExit)
   prepareTypes()
   local now=B.clock(); local probe=now>=self.nextProbe
   if probe then self.nextProbe=now+.5 end
@@ -384,10 +384,12 @@ function A:_snapshot()
     local rank=get(info,'battleRank'); local rankType=CS.Torappu.PlayerBattleRank
     local output=get(io,'output'); local response=get(output,'finishResponse')
     local initialized=get(bean,'isInited')==true and get(model,'isInited')==true
-    if get(output,'isGiveUp')==true then return {clock=now,screen='blocked',message='本场战斗已放弃，停止自动刷关'} end
+    local gaveUp=get(output,'isGiveUp')
+    if gaveUp==true and not allowDefeatExit then return {clock=now,screen='blocked',message='本场战斗已放弃，停止自动刷关'} end
     if get(output,'isServiceSucceed')==false and (initialized or response~=nil) then return {clock=now,screen='blocked',message='原生战斗结算服务失败，停止自动刷关'} end
     local view=get(finish,'m_view'); local host=get(view,'m_host')
-    local ready=initialized and get(output,'isServiceSucceed')==true and get(output,'isGiveUp')==false and response~=nil
+    local ready=initialized and get(output,'isServiceSucceed')==true
+      and (gaveUp==false or (allowDefeatExit==true and gaveUp==true)) and response~=nil
       and host~=nil and get(host,'state')~=nil and get(host,'battleFinishModel')~=nil
     if ready and (not same(get(host,'state'),finish) or not same(get(host,'battleFinishModel'),model)) then return {clock=now,screen='blocked',message='当前结算视图与原生结果模型身份不一致'} end
     local outputRank=get(output,'battleRank')

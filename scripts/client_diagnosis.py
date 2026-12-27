@@ -1,7 +1,7 @@
 """Explain a failed client run from its recorded observations."""
 
 
-_ACTIONS = ("ui_click", "ui_set_text", "ui_scroll")
+_ACTIONS = ("ui_click", "ui_set_text", "ui_scroll", "battle")
 _PHASES = {
     "local": ("local_connection", "本地客户端连接失败", "核对实例的管道、游戏端口和本地服务状态。"),
     "home": ("navigation_failed", "未能返回起始界面", "核对前景弹窗和返回路线。"),
@@ -31,6 +31,14 @@ def _finding(phase, error, step, received):
         return "bridge_failed", "客户端桥通信失败", "核对实例管道和桥任务的完成状态。"
     if "尚未连接指定的本地服务" in error:
         return _PHASES["local"]
+    if step.get("op") == "battle":
+        stage = step["battle"]["phase"]
+        advice = {
+            "prepare": "检查任务起点、录像和客户端作战状态。",
+            "import": "核对作业格式、关卡和干员名称。",
+            "settlement": "核对开战、结算、录像回执与理智、库存、任务增量。",
+        }.get(stage, "根据最后的作业动作、编队和原生提示定位阻塞。")
+        return f"battle_{stage}", f"战斗在 {stage} 阶段失败", advice
     if step.get("op") == "request" or error.startswith("/account/syncStatus "):
         if " HTTP " in error:
             return "request_http", "端点 HTTP 状态异常", "按抓包序号和处理器检查服务端错误。"

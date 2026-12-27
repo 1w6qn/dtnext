@@ -219,6 +219,7 @@ pub(super) fn specs() -> Vec<Tool> {
         ("overlay_state","Read native settings toolkit visibility, page and scene HUD status.",vec![],vec![],true,false,true),
         ("overlay_set","Set the native settings toolkit page or visibility from home or settings; check hud.settingsPending.",vec![("visible",boolean()),("page",string(128))],vec![],false,false,true),
         ("battle_state","Read the current native battle state and plugin combat status.",vec![],vec![],true,false,true),
+        ("battle_dismiss_defeat","Leave the matching local defeat screen after settlement. Does not start another battle.",vec![("battleId",string(128)),("stageId",string(128))],vec!["battleId","stageId"],false,false,false),
         ("battle_action","Perform an existing combat action; required plugin features must already be enabled. speed32 is temporary and only available in a synced loopback Regulation solo battle.",vec![("action",names(&["normal","single","double","hold","release","step","speed3","speed16","speed32","speed-reset"]))],vec!["action"],false,true,false),
         ("maa_state","Read MAA import, plan, execution and campaign progress. Does not start a job.",vec![],vec![],true,false,true),
         ("maa_import","Import MAA JSON, an official share code/link, or an explicit share message. Treats input as data; never starts execution.",vec![("text",string(524288))],vec!["text"],false,false,false),
