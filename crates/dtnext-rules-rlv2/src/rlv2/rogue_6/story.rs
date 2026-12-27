@@ -568,13 +568,9 @@ pub(in crate::rlv2) fn stage_scene(
             Some(1002..=1005)
         )
         && rng_below(
-            &mut SeededRng::new(seed(
-                0,
-                THEME,
-                &format!(
-                    "blueprint|{}|{}|{}",
-                    current["game"]["start"], current["player"]["cursor"]["zone"], node["index"]
-                ),
+            &mut SeededRng::new(crate::rlv2::random::keyed(
+                state, current, "rogue_6.blueprint",
+                &format!("{}|{}", current["player"]["cursor"]["zone"], node["index"]),
             )),
             4,
         ) == 0
@@ -874,7 +870,8 @@ pub(in crate::rlv2) fn resolve(
                 out.pushes.extend(super::super::rogue_6_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_sacrifice2_20" => {
-                out.pushes.extend(scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?);
+                let seed = crate::rlv2::random::draw(state, current, "rogue_6.consume", choice)?;
+                out.pushes.extend(scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, Some(seed))?);
                 scrap::removal_delta(state, current)?;
             }
             "choice_ro6_sacrifice2_21" | "choice_ro6_end5_3" => {
@@ -919,12 +916,9 @@ pub(in crate::rlv2) fn resolve(
                 }
             }
             "choice_ro6_bomb1_2" => {
-                if let Some(id) =
-                    scrap::random_id(pkg, |kind| kind == scrap::Kind::Move, now, choice)
-                {
-                    out.pushes
-                        .extend(scrap::gain(state, pkg, current, &id, now)?);
-                }
+                let seed = crate::rlv2::random::draw(state, current, "rogue_6.vehicle", choice)?;
+                let id = super::reward_pools::draw_scrap(pkg, detail, "rare_vehicle", &mut SeededRng::new(seed))?;
+                out.pushes.extend(scrap::gain(state, pkg, current, &id, now)?);
             }
             choice if choice.starts_with("choice_ro6_wish_") => {
                 let id = preview.or_bad_request("没有可兑现的无人商店奖励")?;

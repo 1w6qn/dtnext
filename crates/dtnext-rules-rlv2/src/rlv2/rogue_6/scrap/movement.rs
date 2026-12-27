@@ -5,10 +5,9 @@ use dtnext_rules_core::prelude::*;
 use super::{
     add_value, broke, effective_buffs, gain, has_relic_buff, inventory, inventory_mut, kind,
     module_definition, move_definition, positive_valuation, remove, scrap_mut, vehicle_change,
-    THEME,
 };
 use crate::rlv2::{
-    add_property_i64, event_kind, rng_below, rogue_6::reward_pools, run_counter_add, seed, shop,
+    add_property_i64, event_kind, rng_below, rogue_6::reward_pools, run_counter_add, shop,
     SeededRng,
 };
 
@@ -78,10 +77,9 @@ impl Movement<'_> {
             .get("trace")
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        let mut rng = SeededRng::new(seed(
-            self.now,
-            THEME,
-            &format!("scrap-move|{distance}|{node_kind}|{trace_len}"),
+        let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+            self.state, self.current, "rogue_6.scrap-move",
+            &format!("{distance}|{node_kind}|{trace_len}"),
         ));
         let Some(items) = inventory_mut(self.current)? else {
             return Ok(());

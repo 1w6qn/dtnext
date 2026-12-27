@@ -49,9 +49,9 @@ pub(in crate::rlv2) fn prosperity(current: &Value) -> bool {
     active(current).is_some_and(|(era, _)| era == 8)
 }
 
-pub(in crate::rlv2) fn alchemy_blocked(current: &Value, now: i64, index: i64) -> bool {
+pub(in crate::rlv2) fn alchemy_blocked(state: &mut PlayerState, current: &Value, index: i64) -> bool {
     philosophy(current).is_some_and(|phase| {
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("philosophy-node|{index}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("philosophy-node|{index}")));
         rng_below(&mut rng, 100) < [5, 10, 15][phase]
     })
 }
@@ -107,7 +107,6 @@ pub(in crate::rlv2) fn on_node_leave(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
     zone: i64,
     node_index: &str,
     roll_natural: bool,
@@ -124,7 +123,7 @@ pub(in crate::rlv2) fn on_node_leave(
         if remaining <= 1 {
             let mut pushes = clear(state, pkg, current)?;
             if terminal {
-                pushes.extend(enter_king(state, pkg, current, now, zone)?);
+                pushes.extend(enter_king(state, pkg, current, zone)?);
             }
             return Ok(pushes);
         }
@@ -132,9 +131,9 @@ pub(in crate::rlv2) fn on_node_leave(
         return Ok(Vec::new());
     }
     if terminal {
-        enter_king(state, pkg, current, now, zone)
+        enter_king(state, pkg, current, zone)
     } else if roll_natural {
-        roll(state, pkg, current, now, zone, node_index, None)
+        roll(state, pkg, current, zone, node_index, None)
     } else {
         Ok(Vec::new())
     }
@@ -144,36 +143,33 @@ pub(in crate::rlv2) fn enter_paradox(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
     zone: i64,
 ) -> RuleResult<Vec<Value>> {
     if current_id(current).is_some() {
         return Ok(Vec::new());
     }
-    roll(state, pkg, current, now, zone, "entry", Some(PARADOX))
+    roll(state, pkg, current, zone, "entry", Some(PARADOX))
 }
 
 pub(in crate::rlv2) fn enter_king(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
     zone: i64,
 ) -> RuleResult<Vec<Value>> {
     if current_id(current).is_some() {
         return Ok(Vec::new());
     }
-    roll(state, pkg, current, now, zone, "entry", Some("rogue_4_disaster_2"))
+    roll(state, pkg, current, zone, "entry", Some("rogue_4_disaster_2"))
 }
 
 pub(in crate::rlv2) fn start_prosperity(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
 ) -> RuleResult<Vec<Value>> {
     let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or(1);
-    roll(state, pkg, current, now, zone, "window", Some(PROSPERITY))
+    roll(state, pkg, current, zone, "window", Some(PROSPERITY))
 }
 
 pub(in crate::rlv2) fn extend(current: &mut Value, steps: i64) {
@@ -187,7 +183,6 @@ fn roll(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
     zone: i64,
     node_index: &str,
     forced: Option<&str>,
@@ -204,7 +199,6 @@ fn roll(
     let mut rate = if forced.is_some() {
         0.0
     } else {
-        if !pkg.allows_custom_rlv2_rules() { return Ok(Vec::new()); }
         let profile = catalog::loaded(pkg)?.table("rogue_4.localDifficultyEra");
         let mut natural = profile["naturalRate"].as_f64().or_internal("缺少时代自然发生概率")?;
         if difficulty.enabled("era.rateUp") {
@@ -242,7 +236,7 @@ fn roll(
             }
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("disaster|{zone}|{node_index}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("disaster|{zone}|{node_index}")));
     if forced.is_none() && (rng_below(&mut rng, 10_000) as f64) >= rate * 10_000.0 {
         return Ok(Vec::new());
     }

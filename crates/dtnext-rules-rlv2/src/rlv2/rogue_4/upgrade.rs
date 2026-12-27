@@ -63,12 +63,12 @@ fn permanent(upgrades: &Value, ty: &str) -> Vec<Value> {
         .collect()
 }
 
-fn roll_temp<'a>(row: Record<'a>, now: i64, ty: &str) -> Option<&'a str> {
+fn roll_temp<'a>(state: &mut PlayerState, current: &Value, row: Record<'a>, ty: &str) -> Option<&'a str> {
     let rows = row.list("TempItemList")?;
     if rows.len() == 0 {
         return None;
     }
-    let mut rng = SeededRng::new(seed(now, THEME, ty));
+    let mut rng = SeededRng::new(random::keyed(state, current, "sarkaz-upgrade", ty));
     rows.table(rng_below(&mut rng, rows.len()))?
         .str("UpgradeId")
 }
@@ -77,7 +77,6 @@ pub(in crate::rlv2) fn initialise(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
 ) -> RuleResult {
     let rows = some_or!(types(pkg), return Ok(()));
     let mut outer = state
@@ -89,7 +88,7 @@ pub(in crate::rlv2) fn initialise(
         let upgrades = permanent(&outer, ty);
         let index = upgrades.len() as i64 - 1;
         let temp = if upgrades.len() == PERMANENT_LEVELS {
-            roll_temp(row, now, ty).unwrap_or_default()
+            roll_temp(state, current, row, ty).unwrap_or_default()
         } else {
             ""
         };
@@ -150,7 +149,7 @@ fn next_node_has_type(current: &Value, ty: &str) -> bool {
 pub fn upgrade_node(
     state: &mut PlayerState,
     pkg: &Package,
-    now: i64,
+    _: i64,
     ty: &str,
 ) -> RuleResult<Vec<Value>> {
     let mut current = rogue_4_mechanics::current(state)?;
@@ -175,7 +174,7 @@ pub fn upgrade_node(
     let temp = snapshot["tempUpgrade"]
         .as_str()
         .filter(|id| !id.is_empty())
-        .or_else(|| roll_temp(row, current["game"]["start"].as_i64().unwrap_or(now), ty))
+        .or_else(|| roll_temp(state, &current, row, ty))
         .map(str::to_owned);
     let list = row
         .list(if is_permanent {
@@ -251,7 +250,7 @@ pub(in crate::rlv2) fn on_enter(
                 "temp_update_8" => rogue_4_mechanics::INSPIRATION,
                 _ => rogue_4_mechanics::IDEA_TYPE,
             };
-            let mut rng = SeededRng::new(seed(now, THEME, id));
+            let mut rng = SeededRng::new(random::draw(state, current, "sarkaz-upgrade-fragment", id)?);
             if let Some(id) = rogue_4_mechanics::random_fragment(pkg, Some(kind), &mut rng) {
                 rogue_4_mechanics::add_fragment(state, pkg, current, &id, now)?;
             }

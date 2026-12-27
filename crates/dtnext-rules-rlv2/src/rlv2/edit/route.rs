@@ -93,7 +93,7 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         if chaos {
             rogue_3_chaos::initial_threshold(pkg, "NORMAL", grade, None)
                 .or_bad_request("缺少目标难度的坍缩等级配置")?;
-            rogue_3_chaos::change(&mut current, pkg, 0)?;
+            rogue_3_chaos::change(state, &mut current, pkg, 0)?;
             state.save_part("module", &current["module"])?;
         }
         return state.save_part("game", &current["game"]);

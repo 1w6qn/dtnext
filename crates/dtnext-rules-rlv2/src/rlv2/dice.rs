@@ -173,7 +173,7 @@ fn apply_dice_choice(
             )?;
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].i64_or_zero();
-                new_result["reward"] = json!(rolls::wish_rewards(state, pkg, &detail, &current, chosen, roll, now, &event_index));
+                new_result["reward"] = json!(rolls::wish_rewards(state, pkg, &detail, &current, chosen, roll, &event_index));
             }
             let left = projected_reroll_count(pkg, &theme, &new_result, reroll_count - 1)?;
             dice["result"] = new_result;
@@ -336,16 +336,33 @@ fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String>
     let rows = some_or!(detail.list("SquadBuffData"), return Vec::new());
     let prefix = format!("{theme}_virtue_");
     let enhanced = rolls::enhanced_dice(current);
+    let owned = &current["buff"]["squadBuff"];
     let mut out = Vec::new();
     for row in rows.records() {
         if let Some(key) = row.str("Key") {
             if key.strip_prefix(&prefix).and_then(|n| n.parse::<u8>().ok())
-                .is_some_and(|n| if enhanced { (8..=14).contains(&n) } else { (1..=7).contains(&n) }) {
+                .is_some_and(|n| if enhanced { (8..=14).contains(&n) } else { (1..=7).contains(&n) })
+                && !owned.array_items().any(|entry| entry.as_str() == Some(key))
+            {
                 out.push(key.to_string());
             }
         }
     }
     out
+}
+
+fn run_mutation(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
+    pool_config: Option<&RunPoolConfig>,
+) -> Option<String> {
+    if let Some(id) = rogue_2_progress::run_mutation(state) {
+        return Some(id);
+    }
+    let pool = difficulty_effects::mutations(pkg, current, detail);
+    pick_pool_n(
+        random::keyed(state, current, "dice", "run-mutation"),
+        &pool, 1, pool_config, PoolKind::DiceMutation,
+    ).pop()
 }
 
 pub(super) fn grant_immediate_mutation(
@@ -356,8 +373,8 @@ pub(super) fn grant_immediate_mutation(
     source: &str,
 ) -> RuleResult {
     let chars = pick_n(super::random::keyed(state, current, "mutation-target", source), &mutation_candidates(current), 1);
-    let ids = pick_n(super::random::keyed(state, current, "mutation", source), &super::difficulty_effects::mutations(pkg,current,detail), 1);
-    if let Some(id) = ids.first() {
+    let config = active_pool_config(state, Topic::Rogue2.id())?;
+    if let Some(id) = run_mutation(state, pkg, detail, current, config.as_ref()) {
         apply_dice_mutation(state, current, &json!({"id": id, "chars": chars}))?;
     }
     Ok(())
@@ -367,14 +384,13 @@ pub(super) fn grant_immediate_virtues(
     state: &mut PlayerState, detail: &Record<'_>, current: &mut Value, source: &str, count: usize,
 ) -> Vec<String> {
     let theme = Topic::Rogue2.id();
-    let mut pool = virtue_pool(detail, theme, current);
+    let pool = virtue_pool(detail, theme, current);
     let roll = super::random::keyed(state, current, "virtue", source);
     let squad = &mut current["buff"]["squadBuff"];
     if !squad.is_array() {
         *squad = json!([]);
     }
     if let Some(owned) = squad.as_array_mut() {
-        pool.retain(|id| !owned.iter().any(|entry| entry.as_str() == Some(id.as_str())));
         let gained = pick_n(roll, &pool, count);
         owned.extend(gained.iter().map(|id| json!(id)));
         return gained;
@@ -457,15 +473,8 @@ pub(super) fn roll_dice_result(
             &candidates,
             count,
         );
-        let pool = super::difficulty_effects::mutations(pkg,current,detail);
-        let mutation = pick_pool_n(
-            super::random::keyed(state, current, "dice", "run-mutation"),
-            &pool,
-            1,
-            pool_config,
-            PoolKind::DiceMutation,
-        );
-        if let (Some(mutation_id), false) = (mutation.first(), chars.is_empty()) {
+        let mutation = run_mutation(state, pkg, detail, current, pool_config);
+        if let (Some(mutation_id), false) = (mutation, chars.is_empty()) {
             result.insert(
                 "mutation".into(),
                 json!({ "id": mutation_id, "chars": chars }),
@@ -565,7 +574,6 @@ pub(in crate::rlv2) mod rolls {
         ) -> RuleResult {
             if self.track_archive() {
                 engine::rogue_2_combat::finish_treasure_roll(state, detail, index, result, pending)?;
-                engine::rogue_2_events::confirm_royal_roll(state, index)?;
                 engine::rogue_2_events::confirm_story_dice(state, index, result)?;
                 crate::ext::ext_remove(state, &["rlv2", "run", "wish", index])?;
             }

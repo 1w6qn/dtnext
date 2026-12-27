@@ -55,7 +55,6 @@ pub(in crate::rlv2) fn scene(
     node: &Value,
     zone: i64,
     node_index: &str,
-    now: i64,
 ) -> Option<&'static str> {
     const BOUNDARY: [&str; 6] = [
         "scene_ro4_nportal1_enter",
@@ -77,8 +76,8 @@ pub(in crate::rlv2) fn scene(
                 _ => None,
             };
         }
-        Some(id) if id.starts_with("zone_portal_revival_")
-            && node["zone_end"].as_bool() == Some(true) =>
+        Some(id) if (id.starts_with("zone_portal_revival_") || id.starts_with("zone_portal_normal_"))
+            && kind == 32 && node["zone_end"].as_bool() == Some(true) =>
         {
             return Some("scene_ro4_spring_enter");
         }
@@ -109,7 +108,7 @@ pub(in crate::rlv2) fn scene(
     if kind != 32 {
         return None;
     }
-    let roll = seed(now, THEME, &format!("story|{zone}|{node_index}")) % 4;
+    let roll = random::keyed(state, current, THEME, &format!("story|{zone}|{node_index}")) % 4;
     if roll != 0 {
         return None;
     }
@@ -141,14 +140,14 @@ pub(in crate::rlv2) fn scene(
     None
 }
 
-pub(in crate::rlv2) fn auction_result(choice: &str, now: i64, event: &str) -> Option<String> {
+pub(in crate::rlv2) fn auction_result(choice: &str, scene_seed: i64, event: &str) -> Option<String> {
     let branches = match choice {
         "choice_ro4_ent3_2" => [2, 3],
         "choice_ro4_ent3_3" => [6, 10],
         _ => return None,
     };
     // 「价高者得」的两轮竞价各有加价和成交两种结果，未公开权重。
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("auction|{event}|{choice}")));
+    let mut rng = SeededRng::new(seed(scene_seed, THEME, &format!("auction|{event}|{choice}")));
     Some(format!("scene_ro4_ent3_{}", branches[rng_below(&mut rng, 2)]))
 }
 
@@ -501,14 +500,13 @@ pub(in crate::rlv2) fn enter_travel(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    now: i64,
     zone: i64,
 ) -> RuleResult<Vec<Value>> {
     let key = zone.to_string();
     let mut map_zone = current["map"]["zones"][&key].take();
     configure_nodes(state, pkg, current, 4, &mut map_zone);
     current["map"]["zones"][key] = map_zone;
-    super::super::rogue_4_era::enter_paradox(state, pkg, current, now, zone)
+    super::super::rogue_4_era::enter_paradox(state, pkg, current, zone)
 }
 
 pub(in crate::rlv2) fn next_floor(current: &Value, zone: i64) -> i64 {

@@ -74,6 +74,8 @@ mod inventory;
 mod opening;
 mod starting_character;
 mod random;
+mod seed_mode;
+pub use seed_mode::{expire_preset, preset_expired, set_seed};
 use buffs::runes;
 mod scene;
 

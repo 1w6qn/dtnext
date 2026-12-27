@@ -4,25 +4,49 @@ use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 const ROOT: &[&str] = &["rlv2", "run", "seed"];
 
+fn counter(game: &Value) -> [&str; 4] {
+    ["rlv2", "runSequence", game["theme"].str_or_empty(), game["mode"].str_or_empty()]
+}
+
 fn derive(state: &mut PlayerState, game: &Value) -> u64 {
     let uid = state.get(&["status", "uid"]).unwrap_or_default();
     super::seed(
-        game["start"].i64_or_zero(),
+        crate::ext::ext_get_i64(state, &counter(game)).unwrap_or_default(),
         game["theme"].str_or_empty(),
         &format!("run|{uid}|{}|{}|{}", game["mode"], game["modeGrade"], game["predefined"]),
     )
 }
 
-pub(super) fn begin(state: &mut PlayerState, game: &Value) -> RuleResult {
-    let seed = derive(state, game);
+pub(super) fn begin(
+    state: &mut PlayerState, detail: &Record<'_>, game: &Value, preset: Option<super::seed_mode::Preset>,
+) -> RuleResult {
+    let seed = match preset {
+        Some(preset) => preset.activate(state, game)?,
+        None => {
+            let path = counter(game);
+            let next = crate::ext::ext_get_i64(state, &path).unwrap_or_default() + 1;
+            crate::ext::ext_set_i64(state, &path, next)?;
+            let entropy = derive(state, game);
+            super::seed_mode::ordinary(state, detail, game, entropy)?
+        }
+    };
     crate::ext::ext_set(state, ROOT, json!(format!("{seed:016x}")))?;
     Ok(())
 }
 
+fn stored(state: &mut PlayerState) -> Option<u64> {
+    crate::ext::ext_get_str(state, ROOT).and_then(|s| u64::from_str_radix(&s, 16).ok())
+}
+
 pub(super) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
-    crate::ext::ext_get_str(state, ROOT)
-        .and_then(|s| u64::from_str_radix(&s, 16).ok())
-        .unwrap_or_else(|| derive(state, &current["game"]))
+    stored(state).unwrap_or_else(|| derive(state, &current["game"]))
+}
+
+pub(super) fn active_seed(state: &mut PlayerState) -> u64 {
+    stored(state).unwrap_or_else(|| {
+        let game = state.get(&["rlv2", "current", "game"]).unwrap_or_default();
+        derive(state, &game)
+    })
 }
 
 pub(super) fn keyed(state: &mut PlayerState, current: &Value, domain: &str, key: &str) -> u64 {

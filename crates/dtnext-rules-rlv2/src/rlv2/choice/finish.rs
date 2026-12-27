@@ -162,7 +162,6 @@ impl SceneChoice<'_> {
                 &mut draft.player,
                 mission_before,
                 events,
-                self.now,
             );
         }
         if let Some(coin) = self.rules.coin {

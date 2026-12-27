@@ -340,11 +340,10 @@ pub(in crate::rlv2) fn choose_support(
     }
     pending.remove_at(0);
     pending.install(&mut player);
-    let start = current["game"]["start"].as_i64().unwrap_or(now);
-    let draw = || {
+    let mut draw = || {
         let pool = item_pool(detail, THEME, "relic");
         pick_pool_n(
-            seed(start, THEME, choice),
+            random::keyed(state, &current, "castle-support", choice),
             &pool,
             1,
             pool_config,

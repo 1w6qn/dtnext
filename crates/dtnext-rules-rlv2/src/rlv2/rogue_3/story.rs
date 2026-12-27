@@ -275,7 +275,6 @@ pub(in crate::rlv2) fn scene(
     node: &str,
     target: &Value,
     ty: i64,
-    now: i64,
 ) -> Option<String> {
     if target["attach"]
         .as_array()
@@ -303,7 +302,7 @@ pub(in crate::rlv2) fn scene(
             "scene_ro3_sacrifice1a_enter",
             "scene_ro3_sacrifice2_enter",
         ];
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice|{zone}|{node}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, "sami-sacrifice", &format!("{zone}|{node}")));
         return Some(scenes[rng_below(&mut rng, scenes.len())].into());
     }
     if ty == EV_PORTAL {
@@ -316,7 +315,7 @@ pub(in crate::rlv2) fn scene(
         .filter(|id| detail.dict_record("ChoiceScenes", id).is_some())
         .collect();
         if !options.is_empty() {
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("portal|{zone}|{node}")));
+            let mut rng = SeededRng::new(random::keyed(state, current, "sami-portal", &format!("{zone}|{node}")));
             return Some(options[rng_below(&mut rng, options.len())].clone());
         }
     }
@@ -412,9 +411,8 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
             .filter(|id| scene["choices"].get(id).is_some())
             .collect();
         if candidates.len() > 1 {
-            let start = current["game"]["start"].i64_or_zero();
-            let key = format!("portal|{family}|{}", current["player"]["cursor"]);
-            let mut rng = SeededRng::new(seed(start, THEME, &key));
+            let key = format!("{family}|{}", current["player"]["cursor"]);
+            let mut rng = SeededRng::new(random::keyed(state, current, "sami-portal-choice", &key));
             let selected = rng_below(&mut rng, candidates.len());
             for (index, id) in candidates.iter().enumerate() {
                 if index != selected {
@@ -485,6 +483,7 @@ pub(in crate::rlv2) fn enter_portal(
     {
         return Ok(Vec::new());
     }
+    prepare_expedition_return(state, pkg, current, zone)?;
     let mut pushes = Vec::new();
     for (_, buff) in super::super::content::slot_effects(pkg, current, THEME, &["secret_into_reward"]) {
         let Some(id) = buff.label_value("id") else { continue };
@@ -634,8 +633,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-    zone: i64,
-    now: i64,
+    zone: &str,
 ) -> RuleResult {
     if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
         return Ok(());
@@ -654,7 +652,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     let mut rewards = vec![json!({"id":"rogue_3_vision","count":1,"instId":inst})];
     let learned = crate::rlv2::development::run_nodes(state, THEME);
     if let Some((low, high)) = crate::rlv2::development::effects::scout_gold(pkg, learned.as_ref(), &current["game"]) {
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("scout|{zone}|{inst}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, "sami-scout", &format!("{zone}|{inst}")));
         let range=high.saturating_sub(low).saturating_add(1);
         rewards.push(json!({"id":"rogue_3_gold","count":low+rng_below(&mut rng,range as usize) as i64,"instId":inst}));
     }
@@ -915,7 +913,8 @@ pub(in crate::rlv2) mod exchange {
         now: i64,
     ) -> Option<Vec<(String, i64)>> {
         let (family, step) = exchange_step(choice, "choice_")?;
-        let mut rng = SeededRng::new(seed(now, THEME, choice));
+        let key = format!("{choice}|{}", current["player"]["cursor"]);
+        let mut rng = SeededRng::new(random::keyed(state, current, "sami-exchange", &key));
         if family == "ro3_sacrifice1a" {
             if matches!(step, "3" | "7" | "10") {
                 let pair = hp_pair(detail, choice)?;
@@ -955,7 +954,9 @@ pub(in crate::rlv2) mod exchange {
         })
     }
 
-    pub(in crate::rlv2) fn battle_stage(detail: &Record<'_>, choice: &str, now: i64) -> Option<String> {
+    pub(in crate::rlv2) fn battle_stage(
+        state: &mut PlayerState, detail: &Record<'_>, current: &Value, choice: &str, event: &str,
+    ) -> Option<String> {
         let (_, step) = exchange_step(choice, "choice_")?;
         let floor = match step {
             "15" => 4,
@@ -970,7 +971,7 @@ pub(in crate::rlv2) mod exchange {
         if pool.is_empty() {
             return None;
         }
-        let mut rng = SeededRng::new(seed(now, THEME, choice));
+        let mut rng = SeededRng::new(random::keyed(state, current, "sami-exchange-stage", &format!("{event}|{choice}")));
         Some(pool[rng_below(&mut rng, pool.len())].to_owned())
     }
 }

@@ -155,7 +155,7 @@ mod rogue_5 {
 
     impl SettlementHooks for Rogue5 {
         fn record(&self, p: RecordPhase<'_, '_, '_>) -> RuleResult {
-            if p.normal { progress::settle_normal(p.state, p.pkg, p.outer, p.brief, p.success, p.now)?; }
+            if p.normal { progress::settle_normal(crate::rlv2::seed_mode::enabled(&p.current["game"]), p.state, p.pkg, p.outer, p.brief, p.success, p.now)?; }
             Ok(())
         }
         fn after_medals(&self, state: &mut PlayerState, brief: &Value, ordinary_win: bool) -> RuleResult {

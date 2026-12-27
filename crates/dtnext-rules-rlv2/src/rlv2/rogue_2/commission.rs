@@ -113,10 +113,10 @@ fn native_objective(detail: &Record<'_>, id: &str) -> Option<Objective> {
     objective(task_number(id)?, row.str("TaskDesc")?)
 }
 
-pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq: i64) -> Value {
+pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, roll: u64) -> Value {
     let mut choices = Map::new();
     let mut additional = Map::new();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("commission|{seq}")));
+    let mut rng = SeededRng::new(roll);
     let busy = matches!(player["nodeMission"]["state"].as_i64(), Some(0 | 1));
     for (choice, rarity) in [(1, 2), (2, 1), (3, 0)] {
         let mut eligible = tasks(detail)
@@ -347,11 +347,10 @@ pub(in crate::rlv2) fn battle_dice(
     spent
 }
 
-fn reward_scene(scene: &str, now: i64, seq: i64, extra: bool) -> Option<Value> {
+fn reward_scene(scene: &str, rng_seed: u64, extra: bool) -> Option<Value> {
     let (tier, branch) = scene
         .strip_prefix("scene_ro2_taskreward")?
         .split_once('_')?;
-    let rng_seed = seed(now, THEME, &format!("commission-reward|{seq}"));
     let ids = match (tier, branch) {
         ("1" | "2" | "3", "enter") => pick_n(
             rng_seed,
@@ -397,7 +396,7 @@ pub(in crate::rlv2) fn reward_items(
     detail: &Record<'_>,
     current: &Value,
     choice: &str,
-    now: i64,
+    event: &str,
     items: &mut Vec<(String, i64)>,
 ) {
     let Some((tier, option)) = choice
@@ -413,7 +412,7 @@ pub(in crate::rlv2) fn reward_items(
                 .into_iter()
                 .filter(|id| id.starts_with("rogue_2_recruit_ticket_double_"))
                 .collect::<Vec<_>>();
-            let mut rng = SeededRng::new(seed(now, THEME, choice));
+            let mut rng = SeededRng::new(random::keyed(state, current, "commission-item", &format!("{event}|{choice}")));
             if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
                 items.push((id.clone(), 1));
             }
@@ -440,7 +439,7 @@ pub(in crate::rlv2) fn reward_items(
                 })
                 .collect();
             pool.retain(|id| rare.contains(id.as_str()));
-            let mut rng = SeededRng::new(seed(now, THEME, choice));
+            let mut rng = SeededRng::new(random::keyed(state, current, "commission-item", &format!("{event}|{choice}")));
             if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
                 *items = vec![(id.clone(), 1)];
             }
@@ -454,13 +453,8 @@ pub(in crate::rlv2) fn continue_reward(
     pkg: &Package,
     current: &Value,
     event: &mut Value,
-    now: i64,
 ) {
-    let seq = event["index"]
-        .as_str()
-        .and_then(|id| id.strip_prefix("e_"))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_default();
+    let seq = event["index"].str_or_empty().to_owned();
     let scene = some_or!(event.pointer_mut("/content/scene"), return);
     if !scene["id"]
         .as_str()
@@ -479,7 +473,7 @@ pub(in crate::rlv2) fn continue_reward(
         });
     if let Some(reward) = scene["id"]
         .as_str()
-        .and_then(|id| reward_scene(id, now, seq, extra))
+        .and_then(|id| reward_scene(id, random::keyed(state, current, "commission-menu", &seq), extra))
     {
         *scene = reward;
     }
@@ -488,7 +482,6 @@ pub(in crate::rlv2) fn continue_reward(
 pub fn node_mission(
     state: &mut PlayerState,
     pkg: &Package,
-    now: i64,
     action: NodeMissionAction,
 ) -> RuleResult<bool> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有水月与深蓝之树对局")?;
@@ -520,9 +513,11 @@ pub fn node_mission(
             let row = tasks(&detail)
                 .find(|row| row.str("TaskId") == Some(id)).or_internal("地区委托配置缺失")?;
             let seq = next_event_index(state)?;
+            let current = common::require_current(state)?;
+            let roll = random::keyed(state, &current, "commission-menu", &format!("e_{seq}"));
             let reward = row
                 .str("RewardSceneId")
-                .and_then(|id| reward_scene(id, now, seq, false)).or_internal("地区委托缺少领奖场景")?;
+                .and_then(|id| reward_scene(id, roll, false)).or_internal("地区委托缺少领奖场景")?;
             player["nodeMission"]["state"] = json!(2);
             let mut pending = PendingQueue::take(&mut player);
             pending.prepend(pending_event("SCENE", seq, json!({ "scene": reward })));

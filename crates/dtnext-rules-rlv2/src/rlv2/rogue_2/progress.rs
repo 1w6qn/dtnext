@@ -34,6 +34,11 @@ pub(in crate::rlv2) fn note_roll(state: &mut PlayerState, result: &Value) -> Rul
     Ok(())
 }
 
+pub(in crate::rlv2) fn run_mutation(state: &mut PlayerState) -> Option<String> {
+    let history = crate::ext::ext_get(state, MUTATION)?;
+    history.field_str("id").filter(|id| !id.is_empty()).map(str::to_owned)
+}
+
 pub(in crate::rlv2) fn note_mutation(
     state: &mut PlayerState,
     id: &str,

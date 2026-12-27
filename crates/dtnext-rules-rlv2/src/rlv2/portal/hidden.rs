@@ -136,12 +136,11 @@ mod rogue_4 {
             crate::rlv2::rogue_4_rescue::TERMINAL_ZONE => 5,
             "zone_portal_end_1" | "zone_portal_end_2" => 4,
             id if id.starts_with("zone_portal_revival_") => 0,
-            _ => (seed(now, "rogue_4", &format!("hidden|{choice}")) % 4) as usize,
+            _ => (random::keyed(state, current, "rogue_4", &format!("hidden|{target}|{choice}")) % 4) as usize,
         };
         let source_floor = crate::rlv2::rogue_4_challenge::hidden_stage_floor(current, source_floor);
-        let rng_seed = seed(
-            now,
-            "rogue_4",
+        let rng_seed = random::keyed(
+            state, current, "rogue_4",
             &format!("hidden-layout|{target}|{layout_index}"),
         );
         let generated = crate::rlv2::map::generate_rogue_4_hidden_zone(&crate::rlv2::catalog::loaded(pkg)?.columns,
@@ -158,9 +157,9 @@ mod rogue_4 {
         let mut pushes = Vec::new();
         let key = target_key.to_string();
         if target == "zone_portal_travel_1" {
-            pushes.extend(crate::rlv2::rogue_4_story::enter_travel(state, pkg, current, now, target_key)?);
+            pushes.extend(crate::rlv2::rogue_4_story::enter_travel(state, pkg, current, target_key)?);
         } else if target == crate::rlv2::rogue_4_rescue::TERMINAL_ZONE {
-            pushes.extend(crate::rlv2::rogue_4_era::enter_king(state, pkg, current, now, target_key)?);
+            pushes.extend(crate::rlv2::rogue_4_era::enter_king(state, pkg, current, target_key)?);
         } else {
             crate::ext::ext_set(
                 state,
@@ -183,7 +182,8 @@ mod rogue_4 {
         if relics.is_empty() {
             return Ok(pushes);
         }
-        let id = relics[(rng_seed as usize) % relics.len()];
+        let roll = random::keyed(state, current, "sarkaz-hidden-relic", target);
+        let id = relics[(roll % relics.len() as u64) as usize];
         pushes.extend(RunRewards::new(pkg, "rogue_4", detail, now).give(state, player, current, &id, 1)?);
         if !player["zoneReward"].is_object() {
             player["zoneReward"] = json!({});

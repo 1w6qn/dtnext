@@ -314,7 +314,6 @@ fn apply_choice_cost(
     current: &mut Value,
     player: &mut Value,
     choice: &ChoiceRow,
-    now: i64,
     pushes: &mut Vec<Value>,
     receipt: &mut ChoiceCostReceipt,
 ) -> RuleResult {
@@ -363,26 +362,10 @@ fn apply_choice_cost(
             pushes.extend(scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?);
             return Ok(());
         }
-        if resource.contains("加工品") && choice.description.contains("消耗随机") {
-            pushes.extend(scrap::consume_by_kind(
-                pkg,
-                current,
-                scrap::Kind::Move,
-                amount.max(1) as usize,
-                now,
-                Some(&choice.description),
-            )?);
-            return Ok(());
-        }
-        if resource.contains("自然物") && choice.description.contains("消耗随机") {
-            pushes.extend(scrap::consume_by_kind(
-                pkg,
-                current,
-                scrap::Kind::Goods,
-                amount.max(1) as usize,
-                now,
-                Some(&choice.description),
-            )?);
+        if choice.description.contains("消耗随机") && (resource.contains("加工品") || resource.contains("自然物")) {
+            let kind = if resource.contains("加工品") { scrap::Kind::Move } else { scrap::Kind::Goods };
+            let seed = crate::rlv2::random::draw(state, current, "rogue_6.consume", &choice.id)?;
+            pushes.extend(scrap::consume_by_kind(pkg, current, kind, amount.max(1) as usize, Some(seed))?);
             return Ok(());
         }
     }
@@ -1166,7 +1149,6 @@ impl SceneChoice<'_> {
                 &mut self.row,
                 position,
                 self.event_index,
-                self.now,
             )? {
                 coin::CoinPrompt::Completed => return Ok(draft.outcome),
                 coin::CoinPrompt::Continue(continuation) => continuation,

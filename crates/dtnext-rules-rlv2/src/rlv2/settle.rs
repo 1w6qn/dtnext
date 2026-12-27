@@ -129,6 +129,7 @@ fn game_settle_inner(
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
     let rules = policy.rules();
+    let seeded = super::seed_mode::enabled(&current["game"]);
     rules.hooks.record(RecordPhase {
         state, pkg, current: &current, outer: &mut outer, brief: &brief, record: &record,
         normal: policy.normal(), success: success == 1, grade: mode_grade, now,
@@ -191,12 +192,17 @@ fn game_settle_inner(
     if let Some(buff) = outer.get_mut("buff").and_then(Value::as_object_mut) {
         buff.insert("score".into(), json!(buff_score_after));
     }
+    if let Some(detail) = pkg.rogue_detail(&theme) {
+        super::seed_mode::sync(&mut outer, &detail, now, Some(&current["game"]));
+    }
     state.set_value(&["rlv2", "outer", &theme], &outer)?;
     let settlement = crate::Settlement {
         theme: &theme, mode: &mode, success: success == 1, score: score_i64, record: &record,
     };
-    (pkg.services.medals)(state, pkg, now, &settlement)?;
-    rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
+    if !seeded {
+        (pkg.services.medals)(state, pkg, now, &settlement)?;
+        rules.hooks.after_medals(state, &brief, policy.normal() && success == 1)?;
+    }
     crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
     let sp_operator_info = (pkg.services.progress)(state, pkg, now, &settlement)?;
     crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
@@ -679,6 +685,7 @@ impl SettleSummary {
 
     /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。
     pub(crate) fn save_brief(self, state: &mut PlayerState) -> RuleResult {
+        super::seed_mode::finish(state)?;
         crate::ext::ext_write(state, PENDING_SCORE, &self.score)?;
         state.save_part("record", json!({"brief": self.brief}))?;
         Ok(())
@@ -809,9 +816,12 @@ pub fn build_summary(
     brief.insert("startTs".into(), json!(start_ts));
     brief.insert("endTs".into(), json!(now));
     brief.insert("endZoneId".into(), json!(end_zone_id));
+    if let Some(code) = super::seed_mode::share_code(state) {
+        brief.insert("seed".into(), json!(code));
+    } else if theme == "rogue_6" {
+        brief.insert("seed".into(), crate::ext::ext_get(state, &["rlv2", "run", "seed"]).unwrap_or_default());
+    }
     if rules.summary.seed_and_failure {
-        let seed = crate::ext::ext_get(state, &["rlv2","run","seed"]).unwrap_or_else(|| json!(""));
-        brief.insert("seed".into(), seed);
         let fail_ending = if success == 0 { rules.hooks.failure_ending(state) } else { "" };
         brief.insert("failEnding".into(), json!(fail_ending));
     }

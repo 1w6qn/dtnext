@@ -21,7 +21,7 @@ fn normal_cleared(outer: &Value) -> bool {
 }
 
 pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    common::best_grade_with_history(outer, "ro4_ending_")
+    common::completed_grade(outer, "ro4_ending_")
 }
 
 fn has_explored(outer: &Value) -> bool {
@@ -159,6 +159,7 @@ fn next_unlock_change(pkg: &Package, detail: &Record<'_>, now: i64) -> Option<i6
     dtnext_data::record::key_values(detail.list("Enrolls"))
         .filter_map(|(_, row)| row.i64("EnrollTime"))
         .chain(teams)
+        .chain(seed_mode::changes(detail))
         .chain(stored)
         .filter(|&time| time > now)
         .min()
@@ -219,6 +220,7 @@ pub(in crate::rlv2) fn initialise_outer(
         }
     }
     sync_unlocks(&mut outer, pkg, detail, now);
+    seed_mode::sync(&mut outer, detail, now, None);
     // Old successful results can repair missing gallery keys. A previously
     // stored picture is neither evidence of a clear nor something to revoke.
     for (ending, _) in dtnext_data::record::key_values(detail.list("Endings")) {
@@ -268,10 +270,13 @@ pub(crate) fn settle(
         }
     }
     if success && detail.dict_record("Endings", ending).is_some() {
-        increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
+        let ranked = !seed_mode::enabled(&current["game"]);
+        if ranked {
+            increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
+        }
         crate::rlv2::endbook::project_clear(pkg, &detail, THEME, outer, current, ending, now);
         crate::rlv2::endbook::project_battle_conditions(state, pkg, &detail, outer, ending, now);
-        if mode == "NORMAL" && !band.is_empty() {
+        if ranked && mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
             common::record_band(outer, root, ending, grade, 0);
         }

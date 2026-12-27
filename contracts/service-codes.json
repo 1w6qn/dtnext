@@ -4287,6 +4287,14 @@
    "refs": 0
   },
   {
+   "code": "ROGUELIKE_TOPIC_SET_SEED",
+   "path": "/rlv2/setSeed",
+   "raw_path": "/rlv2/setSeed",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.RoguelikeTopic/RoguelikeTopicService.cs 的 SET_SEED。"
+  },
+  {
    "code": "ROGUELIKE_TOPIC_PIN",
    "path": "/rlv2/setPinned",
    "raw_path": "/rlv2/setPinned",

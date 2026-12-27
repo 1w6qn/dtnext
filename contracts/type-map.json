@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 693,
-    "both": 552,
+    "paths": 695,
+    "both": 553,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 136,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 415
+    "manual_overrides": 416
   },
   "ground_truth": [
     {
@@ -15114,6 +15114,45 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 客户端 Torappu/RoguelikePinTopicRequest.cs 的 id:string，RoguelikePinTopicResponse.cs 继承 PlayerDeltaResponse；路径 setPinned 与类名 PinTopic 不一致，启发式未命中。"
+    },
+    {
+      "path": "/rlv2/setSeed",
+      "request": {
+        "class": "RoguelikeTopicSetSeedRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "theme",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "seed",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeTopicSetSeedResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "RoguelikeTopicSetSeedResponse.ResultCode"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic/RoguelikeTopicSetSeedRequest.cs、RoguelikeTopicSetSeedResponse.cs 和 SeedInputDialogConfig，2.7.91 同名请求和结果枚举复核。"
     },
     {
       "path": "/rlv2/setTroopCarry",

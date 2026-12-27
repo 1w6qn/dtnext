@@ -475,16 +475,13 @@ pub(super) fn curse_pool(pkg: &Package) -> RuleResult<&[CurseSlot]> {
     Ok(&super::catalog::loaded(pkg)?.difficulty.curses)
 }
 
-pub(super) fn custom_runes(
+pub(super) fn conditional_runes(
     pkg: &Package,
     theme: &str,
     effects: &Effects,
     stage: &str,
     runes: &mut super::runes::Runes,
 ) -> RuleResult {
-    if !pkg.allows_custom_rlv2_rules() {
-        return Ok(());
-    }
     let tables = &super::catalog::loaded(pkg)?.difficulty;
     for row in &tables.runes {
         if row.theme == theme

@@ -66,7 +66,7 @@ pub(in crate::rlv2) mod battle_finish {
             let mut v = Verdict { final_battle: ending.is_some(), ending, island, ..Verdict::default() };
             if b.stage.starts_with("ro6_duel_") {
                 v.special = Encounter::PerfectDuel;
-                v.rule = VictoryRule::Perfect;
+                v.rule = VictoryRule::Duel { accept_unreported_perfect: true, require_reported_victory: true };
             }
             Ok(v)
         }
@@ -173,7 +173,7 @@ pub(in crate::rlv2) mod battle_finish {
         if let Some(mut current) = r.vehicle_run.take() {
             let b = p.battle;
             if matches!(b.kind, EV_BATTLE_SHOP | EV_SHOP) && map::shop_stages(&crate::rlv2::catalog::loaded(p.pkg)?.columns, b.theme).is_some_and(|stages| stages.contains(&b.stage)) {
-                battle::settle_shop_loot(p.state, &current, p.player, b.outcome, b.snapshot["battleId"].str_or_empty())?;
+                battle::settle_shop_loot(p.state, p.pkg, &current, p.player, b.outcome, b.snapshot["battleId"].str_or_empty())?;
                 battle::close_shop(p.state, &current, &b.zone.to_string(), b.node_index, r.victory)?;
             }
             if b.outcome.played_out() {

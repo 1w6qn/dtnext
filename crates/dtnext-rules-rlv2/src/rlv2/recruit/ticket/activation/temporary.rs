@@ -92,8 +92,7 @@ impl RecruitTicket<'_> {
             .filter(|_| !self.initial)
             .map_or_else(BTreeSet::new, |pick| pick(pkg, current));
         if rarities.is_empty() {
-            let start = current["game"]["start"].as_i64().unwrap_or(run_seed);
-            let mut rng = SeededRng::new(seed(start, theme, &format!("temporary|{id}")));
+            let mut rng = SeededRng::new(seed(run_seed, theme, &format!("temporary|{id}")));
             if rng_chance(&mut rng, temporary_chance(pkg, current, theme)) {
                 rarities.extend(3..=5);
             }

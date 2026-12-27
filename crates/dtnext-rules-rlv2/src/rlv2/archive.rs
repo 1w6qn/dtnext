@@ -159,7 +159,9 @@ pub(in crate::rlv2) mod endbook {
         pkg: &Package, detail: &Record<'_>, theme: &str, outer: &mut Value, current: &Value,
         ending: &str, now: i64,
     ) {
-        project_ending_picture(pkg, detail, theme, outer, ending, now);
+        if !crate::rlv2::seed_mode::enabled(&current["game"]) {
+            project_ending_picture(pkg, detail, theme, outer, ending, now);
+        }
         let Some(book) = book(detail, ending) else { return; };
         let name = detail.dict_record("Endings", ending).and_then(|row| row.nonempty_str("Name"));
         for row in book.records("ClientEndbookItemDatas") {

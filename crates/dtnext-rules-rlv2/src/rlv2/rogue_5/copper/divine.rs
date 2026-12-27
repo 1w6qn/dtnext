@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{document, draw_count, draw_event, drawable, records, CopperDraw, THEME};
 use crate::rlv2::{
-    next_event_index, pending_event, pick_n, rogue_5_mechanics, scene_choice_available_id, seed,
+    next_event_index, pending_event, pick_n, random, rogue_5_mechanics, scene_choice_available_id,
     RogueTables,
 };
 
@@ -100,7 +100,6 @@ pub(in crate::rlv2) fn begin(
     scene: &Value,
     choice: &str,
     next_scene: &str,
-    now: i64,
 ) -> RuleResult<Option<Value>> {
     let (family, id) = some_or!(resolution::selector(choice), return Ok(None));
     if let Some((flower, minimum)) = choices::held_suit_limit(detail, choice) {
@@ -116,7 +115,7 @@ pub(in crate::rlv2) fn begin(
         .filter(|bag| !bag.is_empty())
         .or_bad_request("钱盒里没有通宝")?;
     let seq = next_event_index(state)?;
-    let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
+    let random_seed = random::keyed(state, current, "copper-divine", &format!("{choice}|{seq}"));
     let indexes = drawable_indexes(pkg, detail, &coins, bag, family, id)?;
     let copper = pick_n(random_seed, &indexes, draw_count(&module, current)?);
     let counts = coin_counts(pkg, &coins, bag, &copper)?;
@@ -157,7 +156,7 @@ pub(in crate::rlv2) fn begin(
         divine_event_id,
         exchange_info: Vec::new(),
     };
-    let event = draw_event(state, &result)?;
+    let event = draw_event(seq, &result);
     let index = event["index"].as_str().or_internal("投钱检定编号缺失")?;
     crate::ext::ext_set(state, &[PATH, &[index]].concat(), json!(outcome))?;
     Ok(Some(event))
@@ -199,13 +198,9 @@ fn coin_counts<'a>(
             .as_str()
             .and_then(|id| coins.get(id))
             .or_internal("钱盒记录了未知通宝")?;
-        let suit = coin
-            .i64("LuckyLevel")
-            .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", v));
-        let all = coin.bool("IsAllLuckyLevel") == Some(true);
-        counts.flower += usize::from(all || suit == Some("HIGH"));
-        counts.balance += usize::from(all || suit == Some("MID"));
-        counts.hazard += usize::from(all || suit == Some("LOW"));
+        counts.flower += usize::from(super::has_lucky_level(pkg, coin, "HIGH"));
+        counts.balance += usize::from(super::has_lucky_level(pkg, coin, "MID"));
+        counts.hazard += usize::from(super::has_lucky_level(pkg, coin, "LOW"));
     }
     Ok(counts)
 }

@@ -72,11 +72,10 @@ fn paradigms<'a>(chaos: &Record<'a>) -> RuleResult<Vec<Paradigm<'a>>> {
     }).collect()
 }
 
-fn rng_for(current: &Value, salt: &str) -> SeededRng {
-    let ts = current["game"]["start"].i64_or_zero();
+fn rng_for(state: &mut PlayerState, current: &Value, salt: &str) -> SeededRng {
     let zone = &current["player"]["cursor"]["zone"];
     let position = &current["player"]["cursor"]["position"];
-    SeededRng::new(seed(ts, THEME, &format!("{zone}|{position}|{salt}")))
+    SeededRng::new(random::keyed(state, current, THEME, &format!("{zone}|{position}|{salt}")))
 }
 
 /// Captured once from the active paradigm at the start of the selected option.
@@ -85,7 +84,7 @@ pub(in crate::rlv2) struct ChoiceDequantization {
     extra: i64,
     before_value: i64,
     before_level: i64,
-    rng: SeededRng,
+    key: String,
 }
 
 pub(in crate::rlv2) fn prepare_choice_dequantization(
@@ -114,7 +113,7 @@ pub(in crate::rlv2) fn prepare_choice_dequantization(
         extra,
         before_value: chaos["value"].i64_or_zero(),
         before_level: chaos["level"].i64_or_zero(),
-        rng: rng_for(current, &format!("choice-dequantize|{event}|{choice}")),
+        key: format!("{event}|{choice}"),
     })
 }
 
@@ -122,18 +121,18 @@ impl ChoiceDequantization {
     /// One attempt for the whole option. A payment and a rise together are one
     /// trigger, and the increment from this very effect cannot trigger itself.
     pub(in crate::rlv2) fn finish(
-        mut self, state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value,
+        self, state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value,
         paid: bool, collapse_growth_already_rewarded: bool,
     ) -> RuleResult {
         let before_bonus = current["module"]["chaos"]["value"].i64_or_zero();
         let grew_during_choice = before_bonus > self.before_value;
         if (!paid && !grew_during_choice) || before_bonus == i64::MAX
-            || !rng_chance(&mut self.rng, self.chance)
+            || !rng_chance(&mut SeededRng::new(random::draw(state, current, "sami-dequantize", &self.key)?), self.chance)
         {
             return Ok(());
         }
         let prior_delta = grew_during_choice.then(|| current["module"]["chaos"]["deltaChaos"].clone());
-        change(current, pkg, self.extra)?;
+        change(state, current, pkg, self.extra)?;
         let after = current["module"]["chaos"]["value"].i64_or_zero();
         if after <= before_bonus {
             return Ok(());
@@ -192,15 +191,25 @@ fn next_paradigm<'a>(
         .copied()
 }
 
-pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
+pub(in crate::rlv2) fn change(state: &mut PlayerState, current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
+    apply_change(state, current, pkg, delta, true).map(drop)
+}
+
+// 宣告通过 rlv2ChaosChange 单独通知范式消退，保留此前的 deltaChaos（抓包 1815、2011）。
+pub(super) fn declare_totem(state: &mut PlayerState, current: &mut Value, pkg: &Package, reduction: i64) -> RuleResult<Vec<String>> {
+    apply_change(state, current, pkg, -reduction, false)
+}
+
+fn apply_change(
+    state: &mut PlayerState, current: &mut Value, pkg: &Package, delta: i64, update_delta: bool,
+) -> RuleResult<Vec<String>> {
     let data = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
     let mode = current["game"]["mode"].str_or_empty();
     let ranges = chaos_ranges(pkg, &data, mode, grade(current), current["game"]["predefined"].as_str())
         .or_internal("坍缩等级配置无效")?;
     let slots = max_chaos_slots(&data)?;
     let data = paradigms(&data)?;
-    let mut rng = rng_for(current, &format!("chaos|{delta}"));
-    let chaos = current.pointer_mut("/module/chaos").filter(|c| c.is_object()).or_internal("缺少本局坍缩状态")?;
+    let chaos = current.pointer("/module/chaos").filter(|c| c.is_object()).or_internal("缺少本局坍缩状态")?;
     let before = chaos["value"].i64_or_zero().max(0);
     let value = before.saturating_add(delta).max(0);
     let previous_level = chaos["level"].i64_or_zero()
@@ -217,7 +226,8 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) ->
         .collect();
     let mut predict = chaos["predict"].str_or_empty().to_owned();
     let mut changed = Vec::new();
-    for _ in previous_level..level {
+    for step in previous_level..level {
+        let mut rng = SeededRng::new(random::draw(state, current, "sami-chaos", &format!("gain|{step}"))?);
         let (index, id) = some_or!(next_paradigm(&data, &list, slots, &predict, &mut rng), break);
         match index {
             Some(index) => list[index] = id.to_owned(),
@@ -240,6 +250,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) ->
                     .then_some((index, entry))
             })
             .collect();
+        let mut rng = SeededRng::new(random::draw(state, current, "sami-chaos", &format!("lose|{remaining_level}"))?);
         let Some(&(index, entry)) = pick(&choices, &mut rng) else {
             break;
         };
@@ -256,7 +267,8 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) ->
             changed.push(id);
         }
     }
-    if delta != 0 {
+    let chaos = &mut current["module"]["chaos"];
+    if update_delta && delta != 0 {
         chaos["deltaChaos"] = json!({"dValue":value-before,"preLevel":previous_level,"afterLevel":level,"dChaos":changed});
     }
     chaos["value"] = json!(value);
@@ -264,7 +276,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) ->
     chaos["curMaxValue"] = json!(end);
     chaos["chaosList"] = json!(list);
     chaos["predict"] = json!(predict);
-    Ok(())
+    Ok(changed)
 }
 
 pub(in crate::rlv2) fn growth_reward(
@@ -284,7 +296,7 @@ pub(in crate::rlv2) fn growth_reward(
     }
 }
 
-pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
+pub(in crate::rlv2) fn change_level(state: &mut PlayerState, current: &mut Value, pkg: &Package, delta: i64) -> RuleResult {
     let chaos = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
     let mode = current["game"]["mode"].str_or_empty();
     let ranges = chaos_ranges(pkg, &chaos, mode, grade(current), current["game"]["predefined"].as_str())
@@ -298,7 +310,7 @@ pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i
     if target != level {
         let (_, start, end) = ranges[target as usize];
         let new_value = if delta > 0 { start } else { end - 1 };
-        change(current, pkg, new_value.saturating_sub(value))?;
+        change(state, current, pkg, new_value.saturating_sub(value))?;
     }
     Ok(())
 }
@@ -403,25 +415,35 @@ fn totem_options(pkg: &Package) -> Option<Vec<&str>> {
     Some(options)
 }
 
-pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) -> Option<String> {
-    pick_totem(pkg, &mut rng_for(current, salt))
+pub(in crate::rlv2) fn random_totem(state: &mut PlayerState, current: &Value, pkg: &Package, salt: &str) -> Option<String> {
+    pick_totem(pkg, &mut rng_for(state, current, salt))
 }
 
-fn pick_totem(pkg: &Package, rng: &mut SeededRng) -> Option<String> {
+pub(in crate::rlv2) fn pick_totem(pkg: &Package, rng: &mut SeededRng) -> Option<String> {
     pick(&totem_options(pkg)?, rng).map(|id| (*id).to_owned())
 }
 
-pub(in crate::rlv2) fn totem_affix(current: &Value, pkg: &Package, index: &str) -> Option<String> {
+pub(in crate::rlv2) fn totem_affix(
+    state: &mut PlayerState, current: &Value, pkg: &Package, piece: &str, index: &str,
+) -> Option<String> {
     let chance = difficulty_effects::current(pkg, current).totem_chance();
     if chance <= 0.0 { return None; }
-    let mut rng = rng_for(current, &format!("totem-affix|{index}"));
+    let mut rng = rng_for(state, current, &format!("totem-affix|{index}"));
     if rng.next_f64() >= chance {
         return None;
     }
-    let data = pkg.rogue_module(THEME)?.table("TotemBuff")?.list("SubBuffs")?;
-    let ids: Vec<_> = (0..data.len())
-        .filter_map(|i| data.table(i)?.str("Key"))
-        .collect();
+    let module = pkg.rogue_module(THEME)?.table("TotemBuff")?;
+    let board = module.dict_record("TotemBuffDatas", piece)?;
+    if board.str("CombineGroupName") != Some("normal") {
+        return None;
+    }
+    let allowed = match board.enum_name("Pos", "enum__Torappu_RoguelikeTotemPosType")? {
+        "LOCATION" => ["rogue_3_totem_enchant_1", "rogue_3_totem_enchant_4"],
+        "EFFECT" => ["rogue_3_totem_enchant_2", "rogue_3_totem_enchant_3"],
+        _ => return None,
+    };
+    let ids = module.records("SubBuffs").filter_map(|entry| entry.str("Key"))
+        .filter(|id| allowed.contains(id)).collect::<Vec<_>>();
     pick(&ids, &mut rng).map(|id| (*id).to_owned())
 }
 
@@ -440,7 +462,7 @@ pub(in crate::rlv2) fn take_prediction(current: &mut Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64) -> RuleResult {
+pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, current: &mut Value, pkg: &Package, zone: i64) -> RuleResult {
     if current["game"]["theme"].as_str() != Some(THEME) || !(1..=7).contains(&zone) {
         return Ok(());
     }
@@ -458,10 +480,10 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     } else {
         0
     };
-    change(current, pkg, added)?;
+    change(state, current, pkg, added)?;
     match rogue_3_modes::investigation(current) {
         Some(11) => change_vision(current, pkg, -2),
-        Some(13) if zone == 1 => change(current, pkg, 12)?,
+        Some(13) if zone == 1 => change(state, current, pkg, 12)?,
         _ => {}
     }
     let view = View::new(THEME).with_package(pkg).with_current(current);
@@ -473,7 +495,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
     if division.is_some_and(|threshold| current["module"]["chaos"]["level"].i64_or_zero() < threshold) {
         current["module"]["chaos"]["predict"] = json!("");
         current["module"]["totem"]["predictTotemId"] =
-            json!(random_totem(current, pkg, &format!("predict|{zone}")).unwrap_or_default());
+            json!(random_totem(state, current, pkg, &format!("predict|{zone}")).unwrap_or_default());
     } else {
         let data = chaos_data(pkg).or_internal("缺少坍缩模块配置")?;
         let slots = max_chaos_slots(&data)?;
@@ -487,7 +509,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
             &list,
             slots,
             old,
-            &mut rng_for(current, &format!("predict|{zone}")),
+            &mut rng_for(state, current, &format!("predict|{zone}")),
         )
         .map(|(_, id)| id)
         .unwrap_or_default();
@@ -504,14 +526,14 @@ fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
         .sum()
 }
 
-pub(in crate::rlv2) fn battle_result(current: &mut Value, pkg: &Package, perfect: bool) -> RuleResult {
+pub(in crate::rlv2) fn battle_result(state: &mut PlayerState, current: &mut Value, pkg: &Package, perfect: bool) -> RuleResult {
     let extra = difficulty_effects::current(pkg, current).count("chaos.imperfect");
     let delta = if perfect {
         -count_buff(pkg, current, "gain_on_perfect")
     } else {
         1 + extra + count_buff(pkg, current, "cost_on_imperfect")
     };
-    change(current, pkg, delta)?;
+    change(state, current, pkg, delta)?;
     current["module"]["chaos"]["lastBattleGain"] = json!(delta.max(0));
     Ok(())
 }
@@ -728,13 +750,13 @@ fn effects(pkg: &Package, current: &Value, keys: &[&str]) -> Vec<(String, RelicB
 }
 
 fn move_reward(
-    pkg: &Package, current: &Value, buff: &RelicBuff, salt: &str,
+    state: &mut PlayerState, pkg: &Package, current: &Value, buff: &RelicBuff, salt: &str,
 ) -> Option<(String, i64)> {
     let weights = buff.text("weights")?.split(',')
         .map(|text| text.parse::<usize>().ok()).collect::<Option<Vec<_>>>()?;
     let total = weights.iter().sum::<usize>();
     if total == 0 { return None; }
-    let mut roll = rng_below(&mut rng_for(current, salt), total);
+    let mut roll = rng_below(&mut rng_for(state, current, salt), total);
     let index = weights.iter().position(|weight| {
         if roll < *weight { return true; }
         roll -= *weight;
@@ -743,7 +765,7 @@ fn move_reward(
     let count = buff.text("counts")?.split(',').nth(index)?.parse().ok()?;
     let id = match buff.text("rewards")?.split(',').nth(index)? {
         "EMPTY" => return None,
-        "pool_all_totem" => random_totem(current, pkg, &format!("totem|{salt}"))?,
+        "pool_all_totem" => random_totem(state, current, pkg, &format!("totem|{salt}"))?,
         id => id.to_owned(),
     };
     Some((id, count))
@@ -775,7 +797,7 @@ pub(in crate::rlv2) fn node_rewards(
         if buff.key == "move_reward" {
             if direction.is_some() && buff.text("move_type").as_deref() == direction {
                 let salt = format!("move|{event}|{slot}");
-                grants.extend(move_reward(pkg, current, &buff, &salt));
+                grants.extend(move_reward(state, pkg, current, &buff, &salt));
             }
         } else if buff.text("node").is_some_and(|types| types.split(',').any(|ty| {
             Some(ty) == node || (ty == "NOBAT" && node_type != 0 && node_type & (7 | EV_BATTLE_SHOP | 134_217_728) == 0)

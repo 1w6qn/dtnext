@@ -6,17 +6,7 @@ pub(in crate::rlv2) const THEME: &str = "rogue_5";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 
 fn highest_clear(outer: &Value) -> Option<i64> {
-    let medals = outer["record"]["bandGrade"].as_object().into_iter().flat_map(|bands| {
-        bands.values().filter_map(Value::as_object).flat_map(|grades| {
-            grades.iter().filter_map(|(id, grade)| {
-                id.starts_with("ro5_ending_").then(|| grade.as_i64()).flatten()
-            })
-        })
-    });
-    let history = outer["record"]["history"].array_items()
-        .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
-        .filter_map(|row| row["modeGrade"].as_i64());
-    medals.chain(history).filter(|grade| *grade >= 0).max()
+    common::completed_grade(outer, "ro5_ending_").filter(|grade| *grade >= 0)
 }
 
 fn played_normal(outer: &Value) -> bool {
@@ -113,13 +103,13 @@ pub(in crate::rlv2) fn opening_relics(
 }
 
 pub(in crate::rlv2) fn monthly_tickets(
-    theme: &str, select: &str, now: i64, pool: Option<&RunPoolConfig>,
+    theme: &str, select: &str, group_seed: i64, pool: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     let melee = ["pioneer", "warrior", "tank", "special"];
     let ranged = ["sniper", "caster", "support", "medic"];
     [ranged, melee].into_iter().enumerate().flat_map(|(slot, professions)| {
         let tickets: Vec<_> = professions.into_iter().map(|p| format!("{theme}_recruit_ticket_{p}")).collect();
-        pick_pool_n(seed(now, theme, &format!("{select}|{slot}")), &tickets, 1, pool, PoolKind::RecruitTicket)
+        pick_pool_n(seed(group_seed, theme, &format!("{select}|{slot}")), &tickets, 1, pool, PoolKind::RecruitTicket)
     }).collect()
 }
 
@@ -192,6 +182,7 @@ pub(in crate::rlv2) fn sync_challenges(detail: &Record<'_>, outer: &mut Value) -
 }
 
 pub(crate) fn settle_normal(
+    seeded: bool,
     state: &mut PlayerState,
     pkg: &Package,
     outer: &mut Value,
@@ -204,7 +195,7 @@ pub(crate) fn settle_normal(
     let band = brief["band"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
-    if success && !ending.is_empty() && !band.is_empty() {
+    if success && !ending.is_empty() && !band.is_empty() && !seeded {
         let root = content::normal_band_id(&detail, band);
         common::record_band(outer, root, ending, grade, grade);
     }
@@ -256,10 +247,14 @@ pub(crate) fn settle_normal(
 pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
     let Some(mut outer) = state.get(OUTER).filter(Value::is_object) else { return Ok(()) };
+    let before = outer.clone();
+    seed_mode::sync(&mut outer, &detail, now, None);
     if !played_normal(&outer) {
+        if outer != before {
+            state.set_value(OUTER, outer)?;
+        }
         return Ok(());
     }
-    let before = outer.clone();
     sync_modes(&mut outer, &detail, now)?;
     super::super::growth_bands::for_package(pkg).sync_outer(THEME, &detail, &mut outer, now);
     if outer != before {

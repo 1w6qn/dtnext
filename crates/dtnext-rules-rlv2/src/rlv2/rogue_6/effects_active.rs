@@ -9,7 +9,6 @@ pub(in crate::rlv2) mod bands {
     use crate::rlv2::recruit_effects::HopeProfession;
     use crate::rlv2::{
         RelicBuff, add_property_i64, pick_n, recruit,
-        seed,
     };
     use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
@@ -310,7 +309,6 @@ pub(in crate::rlv2) mod bands {
         player: &mut Value,
         zone: i64,
         recalled: bool,
-        now: i64,
     ) -> RuleResult<bool> {
         if !is_rogue_6(current)
             || !(1000..=1005).contains(&zone)
@@ -335,7 +333,7 @@ pub(in crate::rlv2) mod bands {
             pkg,
             current,
             effects.mercenary_count,
-            seed(now, THEME, &format!("band-employ|{key}|{zone_id}")),
+            crate::rlv2::random::keyed(state, current, "rogue_6.band-employ", &format!("{key}|{zone_id}")),
         );
         let mut chars = None;
         if !ids.is_empty() {
@@ -693,7 +691,7 @@ pub(in crate::rlv2) mod difficulty {
                 &[("selector.enemy_level_type", "BOSS")],
             );
         }
-        crate::rlv2::difficulty_effects::custom_runes(pkg, THEME, &effects, "", &mut runes)?;
+        crate::rlv2::difficulty_effects::conditional_runes(pkg, THEME, &effects, "", &mut runes)?;
         if effects.count("dog.exit") < 0 {
             if let Some(hound) = hound_proto(pkg) {
                 runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", hound)]);

@@ -30,7 +30,7 @@ pub(in crate::rlv2) mod battle_start {
                 battle["isFailProtect"] = json!(true);
             }
             if p.sky_battle {
-                sky_battle::prepare(p.state, &p.fight.zone.to_string(), p.fight.node, p.fight.stage, p.fight.now, battle)?;
+                sky_battle::prepare(p.state, p.current, &p.fight.zone.to_string(), p.fight.node, p.fight.stage, battle)?;
             } else {
                 battle["enemyHpInfo"] = mechanics::enemy_hp_info(p.state);
             }

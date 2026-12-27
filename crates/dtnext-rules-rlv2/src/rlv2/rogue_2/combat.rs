@@ -126,7 +126,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
             let mut candidates = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
             candidates.retain(|id| !has_relic(current, id));
             if let Some(id) = pick_n(
-                seed(now, THEME, &format!("echo-wish|{zone}")),
+                random::keyed(state, current, "echo-wish", &zone.to_string()),
                 &candidates,
                 1,
             )
@@ -140,6 +140,45 @@ pub(in crate::rlv2) fn enter_nonbattle(
         }
     }
     Ok(())
+}
+
+pub(in crate::rlv2) fn virtue_buffs(detail: &Record<'_>, id: &str) -> RuleResult<Vec<RelicBuff>> {
+    let rows = detail.dict_record("SquadBuffData", id)
+        .and_then(|row| row.list("Buffs"))
+        .ok_or_else(|| RuleError::internal(format!("启示 {id} 缺少效果定义")))?;
+    rows.records().map(RelicBuff::from_record).collect::<Option<_>>()
+        .or_internal("启示效果配置无效")
+}
+
+pub(super) fn virtue_runes(detail: &Record<'_>, current: &Value, runes: &mut Vec<Value>) -> RuleResult {
+    // 抓包 294、622 的 unKeepBuff 按启示顺序保留所有条目，包括已发放的即时奖励。
+    for id in current["buff"]["squadBuff"].array_items().filter_map(Value::as_str) {
+        for buff in virtue_buffs(detail, id)? {
+            let board = buff.entries.into_iter().map(|(key, value, text)| match text {
+                Some(label) => json!({"key":key, "valueStr":label}),
+                None => json!({"key":key, "value":value}),
+            }).collect::<Vec<_>>();
+            runes.push(json!({"key":buff.key, "blackboard":board}));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn virtue_exp(state: &mut PlayerState, detail: &Record<'_>, current: &Value) -> RuleResult<i64> {
+    let mut extra = 0;
+    for id in current["buff"]["squadBuff"].array_items().filter_map(Value::as_str) {
+        for buff in virtue_buffs(detail, id)?.into_iter().filter(|buff| buff.key == "battle_extra_exp") {
+            let limit = buff.num("limit").or_internal("启示缺少经验奖励次数")? as i64;
+            let count = buff.num("count").or_internal("启示缺少经验奖励数量")? as i64;
+            let path = &["rlv2", "run", "caerulaVirtueUses", id];
+            let used = crate::ext::ext_get_i64(state, path).unwrap_or(0);
+            if used < limit {
+                extra += count;
+                crate::ext::ext_set_i64(state, path, used + 1)?;
+            }
+        }
+    }
+    Ok(extra)
 }
 
 pub(in crate::rlv2) fn start_values(
@@ -517,7 +556,6 @@ pub(in crate::rlv2) fn wish_rewards(
     current: &Value,
     chosen: &[Value],
     roll: i64,
-    now: i64,
     event: &str,
 ) -> Vec<Value> {
     let mut rewards = if roll >= 2 {
@@ -533,7 +571,7 @@ pub(in crate::rlv2) fn wish_rewards(
                     .iter()
                     .any(|reward| reward["id"].as_str() == Some(id))
         });
-        if let Some(id) = pick_n(seed(now, THEME, &format!("wish|{event}")), &pool, 1).pop() {
+        if let Some(id) = pick_n(random::keyed(state, current, "wish", event), &pool, 1).pop() {
             rewards.push(json!({"id":id,"type":"ITEM","count":1}));
         }
     }
@@ -690,19 +728,19 @@ pub(in crate::rlv2) fn purify_candidates(current: &Value) -> Vec<Value> {
         .collect()
 }
 
-pub(in crate::rlv2) fn evolve(current: &mut Value, together: bool, now: i64) {
-    let chars = some_or!(current["troop"]["chars"].as_object_mut(), return);
+pub(in crate::rlv2) fn evolve(state: &mut PlayerState, current: &mut Value, together: bool) -> RuleResult {
+    let chars = some_or!(current["troop"]["chars"].as_object(), return Ok(()));
     let mut candidates = chars
         .iter()
         .filter(|(_, character)| mutation(&character["charBuff"]).is_some())
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
     candidates.sort_unstable();
-    if !together {
-        candidates = pick_n(seed(now, THEME, "evolution"), &candidates, 1);
+    if !together && candidates.len() > 1 {
+        candidates = pick_n(random::draw(state, current, "caerula-evolution", "mutation")?, &candidates, 1);
     }
     for id in candidates {
-        if let Some(character) = chars.get_mut(&id) {
+        if let Some(character) = current["troop"]["chars"].get_mut(&id) {
             if let Some(buff) = character["charBuff"].as_array_mut() {
                 buff.retain(|entry| {
                     !entry
@@ -713,6 +751,7 @@ pub(in crate::rlv2) fn evolve(current: &mut Value, together: bool, now: i64) {
             }
         }
     }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn upgrade_dice(pkg: &Package, current: &mut Value) {

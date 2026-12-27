@@ -85,7 +85,7 @@ pub(in crate::rlv2) mod agent {
         };
         let phase = "enterNode";
         let held = View::new(THEME).with_package(pkg).with_current(current).phase(phase);
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-node|{event}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("agent-node|{event}")));
         let mut rewards = Vec::new();
         for buff in held.iter(phase, "node_into_reward") {
             let applies = buff.text(field).is_some_and(|masks| masks.split(',').map(str::trim).any(|mask| {
@@ -165,11 +165,12 @@ pub(in crate::rlv2) mod agent {
     }
 
     pub(in crate::rlv2) fn box_outcome<'p>(
+        state: &mut PlayerState,
         pkg: &'p Package,
         detail: &Record<'_>,
+        current: &Value,
         choice: &str,
         event: &str,
-        now: i64,
     ) -> RuleResult<Option<BoxOutcome<'p>>> {
         let Some(rows) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.boxes.get(choice) else {return Ok(None);};
         let is_random = detail.dict_record("Choices", choice).and_then(|r| r.i64("Type"))
@@ -184,7 +185,7 @@ pub(in crate::rlv2) mod agent {
         }
         let scene_id = target.filter(|id| detail.dict_record("ChoiceScenes", id).is_some())
             .or_bad_request("当前内容包缺少代理人宝盒结果场景")?;
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-box|{event}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("agent-box|{event}")));
         let choice_id = weighted(rows, &mut rng).or_internal("代理人宝盒缺少有效自定义候选")?;
         Ok(Some(BoxOutcome {scene_id:scene_id.to_owned(),choice_id}))
     }
@@ -250,7 +251,6 @@ pub(in crate::rlv2) mod agent {
         choice: &str,
         position: usize,
         event: &str,
-        now: i64,
     ) -> RuleResult<bool> {
         let Some(menu) = crate::rlv2::catalog::loaded(pkg)?.agent_menus.menus.get(choice) else {return Ok(false);};
         let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
@@ -261,7 +261,7 @@ pub(in crate::rlv2) mod agent {
             .any(|id|detail.dict_record("Choices",id).is_none()) {
             return Err(RuleError::bad_request("当前内容包缺少代理人额外菜单选项"));
         }
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("agent|{event}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("agent|{event}")));
         let extra = weighted(&menu.extra, &mut rng).or_internal("代理人额外菜单缺少有效自定义候选")?;
         let mut scene = json!({
             "id": menu.scene,
@@ -417,7 +417,9 @@ pub(in crate::rlv2) mod relic_exchange {
                     .filter(|item| common::sacrifice_rarity(&detail, item, 9) == Some(tier))
                     .cloned().collect::<Vec<_>>();
                 let count = if id == CUP { 2 } else { 1 };
-                let random = seed(now, THEME, &format!("relic-exchange|{}|{instance}", event["index"]));
+                let random = random::keyed(
+                    &mut candidate, &current, "relic-exchange", &format!("{}|{instance}", event["index"]),
+                );
                 let picked = pick_pool_n(random, &same_tier, count, config.as_ref(), PoolKind::ItemRelic);
                 RuleError::reject_if(picked.len() < count, "该收藏品的交换池没有足够可用奖励")?;
                 picked
@@ -431,7 +433,9 @@ pub(in crate::rlv2) mod relic_exchange {
             if extra > 0 {
                 // 备用梁的额外随机池与原交换档位独立，奖励随同一场景落盘。
                 let pool = pool.into_iter().filter(|item| !ids.contains(item)).collect::<Vec<_>>();
-                let random = seed(now, THEME, &format!("sacrifice-gift|{}|{instance}", event["index"]));
+                let random = random::keyed(
+                    &mut candidate, &current, "sacrifice-gift", &format!("{}|{instance}", event["index"]),
+                );
                 ids.extend(pick_pool_n(random, &pool, extra, config.as_ref(), PoolKind::ItemRelic));
             }
             rogue_5_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");

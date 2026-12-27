@@ -6,16 +6,18 @@ use std::collections::BTreeSet;
 const THEME: &str = "rogue_5";
 
 pub(in crate::rlv2) fn random_item_multipliers(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
     relic_id: &str,
-    now: i64,
 ) -> Vec<(String, i64, i64)> {
     let property = &player["property"];
     let slots = current["inventory"]["relic"].as_object().map_or(0, serde_json::Map::len);
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("item-multiplier|{relic_id}|{slots}")));
+    let mut rng = SeededRng::new(random::keyed(
+        state, current, THEME, &format!("item-multiplier|{relic_id}|{slots}"),
+    ));
     relic_buffs(pkg, THEME, relic_id)
         .into_iter()
         .flatten()
@@ -408,10 +410,10 @@ pub(in crate::rlv2) fn story_choice_rewards(choice: &str) -> Option<Vec<(String,
 }
 
 pub(in crate::rlv2) fn choice_stage(
+    state: &mut PlayerState,
     pkg: &Package,
     choice: &str,
     current: &Value,
-    now: i64,
     event: &str,
 ) -> RuleResult<Option<String>> {
     match choice {
@@ -432,7 +434,7 @@ pub(in crate::rlv2) fn choice_stage(
                 .filter(|id| id.ends_with("_b") == double)
                 .collect();
             RuleError::internal_if(stages.is_empty(), "明烛试炼关卡池为空")?;
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("candleTrial|{event}")));
+            let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("candleTrial|{event}")));
             Ok(Some(stages[rng_below(&mut rng, stages.len())].to_owned()))
         }
         _ => Ok(None),
@@ -827,7 +829,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
         goods.push(good("g_relic", item, 3));
     }
     let stock_seed = format!("sky-shop|{zone}|{node}|{}", round + 1);
-    let mut rng = SeededRng::new(seed(now, THEME, &stock_seed));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &stock_seed));
     let tickets = recruit::profession_tickets(detail, THEME);
     if let Some(index) = pool_index(&mut rng, &tickets, pool_config.as_ref(), item_pool_kind("ticket")) {
         let ticket = super::super::battle_reward::recruit_ticket_variant(
@@ -835,7 +837,8 @@ pub(in crate::rlv2) fn sky_shop_stock(
         );
         goods.push(good("g_ticket", &ticket, 2));
     }
-    if let Some((coin, _)) = super::super::rogue_5_copper::stock_coin(detail, now, &stock_seed, false) {
+    let coin_seed = random::keyed(state, current, "shop-copper", &stock_seed);
+    if let Some((coin, _)) = super::super::rogue_5_copper::stock_coin(detail, coin_seed, false) {
         goods.push(good("g_copper", &coin, 3));
     }
     // PRTS《岁的界园志异》只注明易与概率出售票券，690cf020 未提供概率。
@@ -1059,6 +1062,7 @@ pub(in crate::rlv2) fn on_new_floor(
         if !matches!(ty.as_i64(), Some(0 | 2)) && !(zone == 8 && ty.as_i64() == Some(NON_GUIDED)) {
             continue;
         }
+        let roll = random::keyed(state, current, THEME, &format!("expedition|{zone}|{inst}"));
         let op = some_or!(current["troop"]["chars"].get_mut(&inst), continue);
         let mut upgraded = false;
         if matches!(ty.as_i64(), Some(0 | 2)) {
@@ -1066,7 +1070,7 @@ pub(in crate::rlv2) fn on_new_floor(
             // PRTS《岁的界园志异》先行一步仅列奖励种类，690cf020 未给基础数量，暂估每人 5 锭、2 票。
             let mut tickets = 2i64;
             let kind = if ty == 2 { "CANDLE" } else { "NORMAL" };
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("expedition|{zone}|{inst}")));
+            let mut rng = SeededRng::new(roll);
             for buff in &bonuses {
                 if buff.text("exped_type").as_deref() != Some(kind) {
                     continue;

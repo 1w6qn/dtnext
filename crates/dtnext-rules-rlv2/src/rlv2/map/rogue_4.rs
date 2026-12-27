@@ -124,6 +124,24 @@ fn grid_rogue_4_zone_inner(
     }
     Some(grid)
 }
+
+pub(in crate::rlv2) fn battle_pool(
+    detail: &Record<'_>, floor: i64, kind: i64, include_adjacent: bool,
+) -> Vec<String> {
+    let tier = match kind {
+        BATTLE_NORMAL => "n",
+        BATTLE_ELITE => "e",
+        _ => return Vec::new(),
+    };
+    let stages = |floor| stage_pool(detail, &format!("ro4_{tier}_{floor}_"));
+    let mut pool = stages(floor);
+    if include_adjacent {
+        // 诡谲断章在第六层借用第五层的战斗，其余楼层借用下一层。
+        pool.extend(stages(if floor == 6 { 5 } else { floor + 1 }));
+    }
+    pool
+}
+
 pub(in crate::rlv2) fn generate_rogue_4_hidden_zone(
     cols: &ColumnMaps,
     detail: &Record<'_>,
@@ -142,27 +160,11 @@ pub(in crate::rlv2) fn generate_rogue_4_hidden_zone(
     let layout = cols.rogue_4_hidden.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
     let mut grid = Grid::new(seed, zone_index, heights);
-    let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
-    let elite_floor = if layout_index == 4 { 4 } else { source_floor };
-    let mut elite = stage_pool(detail, &format!("ro4_e_{elite_floor}_"));
+    let floor = if layout_index == 4 { 4 } else { source_floor };
+    let normal = battle_pool(detail, floor, BATTLE_NORMAL, layout_index < 4);
+    let elite = battle_pool(detail, floor, BATTLE_ELITE, layout_index < 4);
     let mut duel = stage_pool(detail, "ro4_duel_");
     duel.retain(|id| id != "ro4_duel_b");
-    let boss = stage_pool(detail, &format!("ro4_b_{source_floor}"));
-    if normal.is_empty() {
-        normal = stage_pool(detail, "ro4_n_");
-    }
-    if elite.is_empty() {
-        elite = stage_pool(detail, "ro4_e_");
-    }
-    let mut boss = boss;
-    if boss.is_empty() {
-        boss = stage_pool(detail, "ro4_b_");
-    }
-    let ed3_boss = if layout_index == 4 {
-        stage_pool(detail, "ro4_t_7").into_iter().next()
-    } else {
-        None
-    };
     for (x, column) in layout.iter().enumerate() {
         for (y, ty) in column.iter().enumerate() {
             grid.set_type(x, y, *ty);
@@ -177,19 +179,16 @@ pub(in crate::rlv2) fn generate_rogue_4_hidden_zone(
                 &BATTLE_NORMAL => &normal,
                 &BATTLE_ELITE => &elite,
                 &DUEL => &duel,
-                &BATTLE_BOSS => &boss,
-                _ => continue,
-            };
-            if *ty == BATTLE_BOSS {
-                if let Some(stage) = ed3_boss.as_ref() {
-                    grid.set_stage(x, y, stage.clone());
+                &BATTLE_BOSS if layout_index == 4 => {
+                    detail.dict_record("Stages", "ro4_t_7")?;
+                    grid.set_stage(x, y, "ro4_t_7".to_owned());
                     continue;
                 }
-            }
+                &BATTLE_BOSS => return None,
+                _ => continue,
+            };
             let mut rng = Rng::new(seed, &format!("hidden-stage|{x}|{y}"));
-            if let Some(stage) = pick_stage(&mut rng, pool) {
-                grid.set_stage(x, y, stage);
-            }
+            grid.set_stage(x, y, pick_stage(&mut rng, pool)?);
         }
     }
     grid.build_edges(cols, true, Vertical::None, &FloorConfig::default());

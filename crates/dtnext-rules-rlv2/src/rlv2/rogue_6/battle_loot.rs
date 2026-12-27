@@ -78,6 +78,60 @@ pub(super) fn tickets(p: &mut RewardPhase<'_, '_, '_>, groups: &mut Vec<Value>) 
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DuelTier { Easy, Normal, Hard }
+
+// PRTS 搏杀、共斗各自的敌方情报。绯红歌伶和匪帮轰击者头目在两关的档位不同。
+fn opponent_tier(stage: &str, id: &str) -> Option<DuelTier> {
+    use DuelTier::*;
+    Some(match (stage, id) {
+        ("ro6_duel_1", "enemy_1191_krgrg_2" | "enemy_1206_msfpin_2" | "enemy_10114_ymgsld" |
+            "enemy_10104_mjcbln_2" | "enemy_10126_rkbomb_2" | "enemy_10146_nscola_2" |
+            "enemy_2134_shrshep" | "enemy_2030_symon2") => Easy,
+        ("ro6_duel_1", "enemy_1063_rageth" | "enemy_1114_rgrdmn_2" | "enemy_1194_krgmtr" |
+            "enemy_1273_stmgun" | "enemy_1350_mgcshp_2" | "enemy_1356_egun_2" | "enemy_1412_mmjump_2" |
+            "enemy_10054_cjhot" | "enemy_10116_ymgtop_2" | "enemy_2034_sythef" | "enemy_2034_sythef_2" |
+            "enemy_2010_csdcr" | "enemy_2023_sypult") => Normal,
+        ("ro6_duel_1", "enemy_1001_bigbo_2" | "enemy_1005_yokai_3" | "enemy_1089_ltlntc_2" |
+            "enemy_1152_dsurch_2" | "enemy_1235_dsbskr_2" | "enemy_1283_sgkill_2" | "enemy_1309_mhboar_2" |
+            "enemy_1320_wdrrl_2" | "enemy_1359_ekulsr_2" | "enemy_1362_dfat_2" | "enemy_10019_sgmum_2" |
+            "enemy_10086_hltigr_2" | "enemy_10118_ymgprc" | "enemy_10108_mjclun_2" |
+            "enemy_10123_uareap_2" | "enemy_10144_xdelk_2") => Hard,
+        ("ro6_duel_2", "enemy_1022_dmage" | "enemy_10079_mpmage" | "enemy_10065_ftzlc_2" |
+            "enemy_10067_ftsjc" | "enemy_10077_mpbarr_2" | "enemy_1103_wdkght_2" | "enemy_10164_tjgxb_2" |
+            "enemy_10165_tjggb_2" | "enemy_2010_csdcr" | "enemy_2009_csaudc" | "enemy_2012_csbln" |
+            "enemy_2017_csphts" | "enemy_2101_dyspll" | "enemy_2104_dycast" | "enemy_2134_shrshep" |
+            "enemy_10089_hlsprt_2") => Easy,
+        ("ro6_duel_2", "enemy_1134_diamd_2" | "enemy_1507_mephi" | "enemy_1311_mhkryk_2" |
+            "enemy_1306_mhtrtl_2" | "enemy_1359_ekulsr_2" | "enemy_1356_egun_2" | "enemy_10098_crhro_2" |
+            "enemy_1385_winbom_2" | "enemy_1388_wingnt_2" | "enemy_1402_tgshd_2" | "enemy_1404_msnip_2" |
+            "enemy_10035_cnvdnc_2" | "enemy_10034_cnvsax_2" | "enemy_10151_nspace" | "enemy_10150_nsheat" |
+            "enemy_2023_sypult" | "enemy_2025_syufo" | "enemy_2135_shkrbt" | "enemy_1073_dscout_2") => Normal,
+        ("ro6_duel_2", "enemy_1092_mdgint" | "enemy_1511_mdrock" | "enemy_1322_wdgyht" |
+            "enemy_1419_mmcike" | "enemy_1415_mmkabi" | "enemy_2051_smsha2" | "enemy_2004_balloon" |
+            "enemy_1427_lrnazg_2" | "enemy_1430_lrrook_2" | "enemy_10086_hltigr_2" | "enemy_10085_hllevi_2" |
+            "enemy_10123_uareap_2" | "enemy_10125_uacomd_2" | "enemy_10162_mnctpt_2" | "enemy_10163_mnctur_2" |
+            "enemy_2015_csicem" | "enemy_2014_csicer" | "enemy_2031_syboy" | "enemy_2032_syboy2" |
+            "enemy_2137_shsdgo" | "enemy_2136_shcolo") => Hard,
+        ("ro6_duel_1" | "ro6_duel_2", "enemy_2001_duckmi" | "enemy_2001_duckmi_2" |
+            "enemy_2002_bearmi" | "enemy_2002_bearmi_2") => Hard,
+        _ => return None,
+    })
+}
+
+fn duel_tier(b: &FinishInput<'_>) -> RuleResult<Option<DuelTier>> {
+    if !b.stage.starts_with("ro6_duel_") { return Ok(None); }
+    let tier = b.outcome.enemy_kills.keys().find_map(|id| opponent_tier(b.stage, id))
+        .or(match b.outcome.duel.group {
+            1 => Some(DuelTier::Easy),
+            2 => Some(DuelTier::Normal),
+            3 => Some(DuelTier::Hard),
+            _ => None,
+        })
+        .or_bad_request("狭路相逢战报缺少可识别的对手")?;
+    Ok(Some(tier))
+}
+
 pub(super) fn append(p: &mut RewardPhase<'_, '_, '_>, groups: &mut Vec<Value>) -> RuleResult {
     let b = p.battle;
     let stage = b.stage;
@@ -85,21 +139,30 @@ pub(super) fn append(p: &mut RewardPhase<'_, '_, '_>, groups: &mut Vec<Value>) -
     let normal = stage.starts_with("ro6_n_") && b.kind != 2;
     let elite = stage.starts_with("ro6_e_") || b.kind == 2;
     let boss = stage.starts_with("ro6_b_");
+    let duel = duel_tier(b)?;
 
     // PRTS 只确认“大概率”与紧急作战奖励更多。本服让三类零件等权，普通战另含空签。
     let scrap_pools = ["pool_scrap_3", "battle_goods", "battle_passive"];
-    let base_scrap = if normal || elite || boss {
-        scrap_pools.get(rng_below(&mut rng, scrap_pools.len() + usize::from(normal))).copied()
-    } else {
-        None
+    let base_scrap = match duel {
+        Some(DuelTier::Easy) => Some("duel_easy"),
+        Some(DuelTier::Normal) => Some("duel_normal"),
+        Some(DuelTier::Hard) => None,
+        None if boss => Some("road_end"),
+        None if normal || elite => scrap_pools.get(rng_below(&mut rng, scrap_pools.len() + usize::from(normal))).copied(),
+        None => None,
     };
     let weather = (b.snapshot["fertileHope"] == true).then(|| scrap_pools[rng_below(&mut rng, scrap_pools.len())]);
     for pool in base_scrap.into_iter().chain(weather) {
         let id = reward_pools::draw_scrap(p.pkg, p.detail, pool, &mut rng)?;
         groups.push(json!({"index":groups.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
     }
+    if matches!(stage, "ro6_b_2" | "ro6_b_2_dlc1")
+        && b.outcome.enemy_exits.get("enemy_2142_shsggd").is_some_and(|&count| count > 0)
+    {
+        groups.push(json!({"index":groups.len(),"done":0,"items":[{"id":"rogue_6_scrap_G_11","count":1,"sub":0}]}));
+    }
 
-    let guaranteed = elite || boss || stage.starts_with("ro6_duel_") || matches!(stage,
+    let guaranteed = elite || boss || duel == Some(DuelTier::Hard) || matches!(stage,
         "ro6_t_5" | "ro6_t_8" | "ro6_t_8_b" | "ro6_t_8_c" | "ro6_t_9" | "ro6_t_9_b" |
         "ro6_t_9_c" | "ro6_t_10" | "ro6_t_11");
     let layers = bands::geology_stacks(p.state, p.pkg, &p.current);

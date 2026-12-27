@@ -653,7 +653,6 @@ pub(in crate::rlv2) fn enter_shop(
     current: &mut Value,
     detail: &Record<'_>,
     shop: &mut Value,
-    now: i64,
     event: i64,
 ) -> RuleResult {
     let event_id = format!("e_{event}");
@@ -662,13 +661,13 @@ pub(in crate::rlv2) fn enter_shop(
         current["buff"]["capsule"]["active"] = json!(true);
         crate::ext::ext_set(state, SHOP_DRAMA, json!({"event": event_id, "bought": 0}))?;
     }
-    reprice(pkg, detail, current, shop, capsule, now, &event_id, 0);
+    reprice(state, pkg, detail, current, shop, capsule, &event_id, 0);
     Ok(())
 }
 
 fn reprice(
-    pkg: &Package, detail: &Record<'_>, current: &Value, shop: &mut Value,
-    capsule: i64, now: i64, event: &str, bought: i64,
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value, shop: &mut Value,
+    capsule: i64, event: &str, bought: i64,
 ) {
     let gold = super::super::shop::shop_gold_id(detail, THEME);
     let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
@@ -677,7 +676,7 @@ fn reprice(
     if discount.is_empty() && surcharge == 0 && !matches!(capsule, 11 | 24) {
         return;
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-prices|{event}|{bought}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "castle-prices", &format!("{event}|{bought}")));
     for good in shop["goods"].as_array_mut().into_iter().flatten() {
         let percent = match capsule {
             11 => 50,
@@ -711,7 +710,7 @@ pub(in crate::rlv2) fn shop_purchase(
     let Some(mut status) = crate::ext::ext_get(state, SHOP_DRAMA)
         .filter(|status| status["event"].as_str() == Some(event))
     else {
-        reprice(pkg, detail, current, shop, 0, now, event, 0);
+        reprice(state, pkg, detail, current, shop, 0, event, 0);
         return Ok(());
     };
     let bought = status["bought"].i64_or_zero() + 1;
@@ -719,13 +718,13 @@ pub(in crate::rlv2) fn shop_purchase(
     crate::ext::ext_set(state, SHOP_DRAMA, status)?;
     let capsule = drama_id(current);
     if capsule == 4 && bought == 1 || capsule == 17 && bought == 2 {
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-shop-gift|{event}")));
+        let mut rng = SeededRng::new(random::keyed(state, current, "castle-shop-gift", event));
         if let Some(id) = random_relic(state, detail, current, &mut rng, capsule == 17) {
             RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &id, 1)?;
         }
         leave_shop(state, current, event)?;
     }
-    reprice(pkg, detail, current, shop, capsule, now, event, bought);
+    reprice(state, pkg, detail, current, shop, capsule, event, bought);
     Ok(())
 }
 
@@ -781,7 +780,7 @@ pub(in crate::rlv2) fn node_enter(
         (32, 9) => more.push(("rogue_1_hp".to_owned(), 1)),
         (32, 10) => more.push((GOLD.to_owned(), 3)),
         (32, 22 | 23) => {
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-incident|{event}")));
+            let mut rng = SeededRng::new(random::keyed(state, current, "castle-incident", &event.to_string()));
             if rng_chance(&mut rng, 0.5) {
                 if capsule == 22 {
                     if let Some(id) = random_relic(state, detail, current, &mut rng, false) {
@@ -858,7 +857,7 @@ pub(in crate::rlv2) fn grant_scarlet_rest_ticket(
     if kind != EV_REST || drama_id(current) != 18 || current["buff"]["capsule"]["active"] != true {
         return Ok(());
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-rest|{event}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "castle-rest", event));
     let id = draw(&mut rng, scarlet_rest_tickets(detail))
         .or_internal("原包缺少猩红梦中奇缘的高级招募券")?;
     let mut player = current["player"].clone();
@@ -869,12 +868,12 @@ pub(in crate::rlv2) fn grant_scarlet_rest_ticket(
 }
 
 pub(in crate::rlv2) fn scene_rewards(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &mut Value,
     node_type: i64,
     deterministic: &mut Vec<(String, i64)>,
     additional: &mut [Value],
-    now: i64,
     event: &str,
 ) {
     let capsule = drama_id(current);
@@ -883,7 +882,7 @@ pub(in crate::rlv2) fn scene_rewards(
     }
     match (node_type, capsule) {
         (16, 5 | 18) => {
-            let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-rest|{event}")));
+            let mut rng = SeededRng::new(random::keyed(state, current, "castle-rest", event));
             let tickets = if capsule == 18 {
                 // Existing pending rest scenes may already have paid the HP.
                 scarlet_rest_tickets(detail)

@@ -40,11 +40,11 @@ pub(super) fn in_troop(current: &Value, char_id: &str, mercenary_only: bool) -> 
 }
 
 pub(super) fn goods(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     gold_id: &str,
-    now: i64,
     event: i64,
     generation: i64,
     discounted_slots: bool,
@@ -76,7 +76,7 @@ pub(super) fn goods(
         };
         pools[group].push(id);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("employ|{event}|{generation}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "employ", &format!("{event}|{generation}")));
     let free = terms.free_range[0] + rng_below(&mut rng, terms.free_range[1] - terms.free_range[0] + 1);
     let mut selection = Vec::new();
     for (group, pool) in pools.iter_mut().enumerate() {

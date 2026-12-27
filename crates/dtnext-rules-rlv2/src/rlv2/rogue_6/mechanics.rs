@@ -162,16 +162,12 @@ pub(in crate::rlv2) fn start_hunt(
     let zone = hunt["zone"].i64_or_zero();
     let node_id = hunt["node"]
         .as_str().and_then(|id| id.parse::<i64>().ok()).or_internal("追猎节点状态无效")?;
-    let id = id_override.map(str::to_owned).unwrap_or_else(|| {
-        let salt = format!("hunt|{zone}|{node_id}|{}", hunt["event"]);
-        battle_id_for(
-            now,
-            &format!("{THEME}|{salt}"),
-            zone,
-            node_id / 100,
-            node_id % 100,
-        )
-    });
+    let id = if let Some(id) = id_override {
+        id.to_owned()
+    } else {
+        let current = crate::rlv2::common::require_current(state)?;
+        battle_id_for(state, &current, THEME, zone, node_id / 100, node_id % 100)?
+    };
     event["content"]["battle"] = json!({
         "state":1,"chestCnt":0,"goldTrapCnt":0,"diceRoll":[],"boxInfo":{},"tmpChar":[],"sanity":0,"unKeepBuff":[]
     });
@@ -374,7 +370,6 @@ pub(in crate::rlv2) fn enter_floor(
     pkg: &Package,
     current: &mut Value,
     floor: i64,
-    now: i64,
     map_seed: u64,
     extra_ap: i64,
     recalled: bool,
@@ -510,7 +505,7 @@ pub(in crate::rlv2) fn enter_floor(
     module["gridZone"]["stepRemain"] = json!(layout.initial_ap.saturating_add(extra_ap).max(1));
     module["gridZone"]["needConfirmStepZero"] = json!(false);
     merge_generated_zones(&mut current["map"], &layout.map);
-    super::super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, now, recalled)?;
+    super::super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, recalled)?;
     let cursor = json!({"zone":zone,"position":{"x":start.0,"y":start.1}});
     super::super::portal::reveal_walkable_from_cursor(state, current, &cursor);
     if floor == 6 && route == Rogue6Route::Reconcile {

@@ -9,15 +9,15 @@ pub(in crate::rlv2) mod surprise {
     //! 小八界的地图外奇遇。内容包提供选项与结果幕，未提供概率表。
     use super::*;
 
-    pub(in crate::rlv2) fn roll(pkg: &Package, now: i64, zone: i64, origin: &str, instance: &str) -> bool {
+    pub(in crate::rlv2) fn roll(state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64, origin: &str, instance: &str) -> bool {
         let Some(one_in) = pkg.rule_input::<crate::rlv2::catalog::Catalog>().and_then(|catalog| catalog.table("rogue_6.surprise")["oneIn"].as_u64())
             .and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0) else { return false; };
+        let used = &current["module"]["scrap"]["inventory"][instance]["useCnt"];
         (1000..=1003).contains(&zone)
             && rng_below(
-                &mut SeededRng::new(seed(
-                    now,
-                    THEME,
-                    &format!("quiet-room|{zone}|{origin}|{instance}"),
+                &mut SeededRng::new(crate::rlv2::random::keyed(
+                    state, current, "rogue_6.quiet-room",
+                    &format!("{zone}|{origin}|{instance}|{used}"),
                 )),
                 one_in,
             ) == 0
@@ -65,26 +65,12 @@ pub(in crate::rlv2) mod surprise {
         Ok(pushes)
     }
 
-    pub(in crate::rlv2) fn next_scene<'a>(pkg: &'a Package, choice: &str, now: i64, event: &str) -> RuleResult<Option<&'a str>> {
+    pub(in crate::rlv2) fn next_scene<'a>(pkg: &'a Package, choice: &str, seed: u64) -> RuleResult<Option<&'a str>> {
         let Some(branches) = crate::rlv2::catalog::loaded(pkg)?.table("rogue_6.surprise")["branches"].get(choice) else { return Ok(None); };
         let scenes = branches.as_array().filter(|choices| !choices.is_empty())
             .or_internal("小八界分支不能为空")?;
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("quiet-room|{event}|{choice}")));
+        let mut rng = SeededRng::new(seed);
         Ok(Some(scenes[rng_below(&mut rng, scenes.len())].as_str().or_internal("小八界分支必须是场景 ID")?))
-    }
-
-    pub(in crate::rlv2) fn rare_vehicle(
-        pkg: &Package,
-        detail: &Record<'_>,
-        now: i64,
-        event: &str,
-    ) -> Option<String> {
-        let mut pool = scrap::candidates(pkg, |kind| kind == scrap::Kind::Move);
-        pool.retain(|id| rarity(detail, id).is_some_and(|tier| tier >= 3));
-        pool.sort_unstable();
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("quiet-room|vehicle|{event}")));
-        let index = rng_below(&mut rng, pool.len());
-        pool.get(index).cloned()
     }
 }
 
@@ -290,7 +276,7 @@ pub(in crate::rlv2) fn apply_effect(
             candidates.sort_unstable();
             let count = effect.num("count").unwrap_or(0.) as usize;
             let assigned: Vec<_> = pick_n(
-                seed(now, THEME, &format!("relic-bind|{id}")),
+                crate::rlv2::random::draw(state, current, "rogue_6.relic-bind", id)?,
                 &candidates,
                 count,
             )

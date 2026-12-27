@@ -6,7 +6,7 @@ use super::super::{document, drawable, records, THEME};
 use super::{coin_counts, resolution::selector};
 use crate::rlv2::economy::{ResourceQuote, SpendKind};
 use crate::rlv2::{
-    has_relic, pick_pool_n, recruit, rng_below, rng_chance, rogue_5_mechanics, seed, PoolKind,
+    has_relic, pick_pool_n, random, recruit, rng_below, rng_chance, rogue_5_mechanics, PoolKind,
     RogueTables, RunPoolConfig, SeededRng,
 };
 
@@ -161,8 +161,7 @@ pub(in crate::rlv2) fn project_options(
         .filter(|id| options.get(id).and_then(Value::as_i64) == Some(1))
         .collect();
     let pool = rogue_5_mechanics::relic_pool(state, detail, current, false);
-    let start = current["game"]["start"].i64_or_zero();
-    let random_seed = seed(start, THEME, &format!("chest|{}", player["cursor"]));
+    let random_seed = random::keyed(state, current, "copper-chest", &player["cursor"].to_string());
     for (id, relic) in active.into_iter().zip(pick_pool_n(
         random_seed,
         &pool,
@@ -212,8 +211,10 @@ pub(super) fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
         >= 4
 }
 
-pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option<&'static str> {
-    let draw = seed(now, THEME, &format!("divine-scene|{choice}|{event}"));
+pub(in crate::rlv2) fn next_scene(
+    state: &mut PlayerState, current: &Value, choice: &str, event: &str,
+) -> Option<&'static str> {
+    let draw = random::keyed(state, current, "divine-scene", &format!("{choice}|{event}"));
     let succeeds = rng_chance(&mut SeededRng::new(draw), 0.5);
     Some(match choice {
         "choice_ro5_chest_3" if succeeds => "scene_ro5_chest_2",
@@ -226,7 +227,9 @@ pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option
     })
 }
 
-pub(in crate::rlv2) fn battle_stage(choice: &str, now: i64, event: &str) -> Option<String> {
+pub(in crate::rlv2) fn battle_stage(
+    state: &mut PlayerState, current: &Value, choice: &str, event: &str,
+) -> Option<String> {
     let id = match choice {
         "choice_ro5_bat9_4" => "ro5_t_9_a",
         "choice_ro5_bat9_6" => "ro5_t_9_b",
@@ -236,7 +239,7 @@ pub(in crate::rlv2) fn battle_stage(choice: &str, now: i64, event: &str) -> Opti
         "choice_ro5_bat9_5" => {
             return Some(format!(
                 "ro5_n_4_{}",
-                1 + rng_below(&mut SeededRng::new(seed(now, THEME, event)), 6)
+                1 + rng_below(&mut SeededRng::new(random::keyed(state, current, "divine-battle", event)), 6)
             ));
         }
         _ => return None,

@@ -128,8 +128,7 @@ fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> RuleResult {
     Ok(())
 }
 
-fn local_copper(pkg: &Package) -> Option<&Value> {
-    pkg.allows_custom_rlv2_rules().then_some(())?;
+fn copper_rules(pkg: &Package) -> Option<&Value> {
     Some(catalog::loaded(pkg).ok()?.table("rogue_5.localDifficultyCopper"))
 }
 
@@ -154,7 +153,7 @@ fn initial_bag(
         base
     });
     if difficulty.enabled("copper.extra") && challenge.is_empty() {
-        let n = local_copper(pkg).and_then(|v|v["additionalBlank"].as_u64())
+        let n = copper_rules(pkg).and_then(|v|v["additionalBlank"].as_u64())
             .or_bad_request("当前内容未提供初始钱盒新增通宝的数量")?;
         ids.extend(std::iter::repeat_n(BLANK.to_owned(),n as usize));
     }
@@ -387,9 +386,9 @@ pub(in crate::rlv2) fn reroll_node(
     ).is_err() {
         return Ok(false);
     }
-    let coin = &current["module"]["copper"]["bag"][&slot];
-    let mut rng = SeededRng::new(seed(coin["ts"].i64_or_zero(), THEME,
-        &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
+    let mut rng = SeededRng::new(random::draw(
+        &mut candidate, &current, "copper-refresh", &format!("{zone}|{node}|{slot}"),
+    )?);
     let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
     let (kind, stage) = if kind == 0 {
         use super::super::event_kind::*;
@@ -455,6 +454,13 @@ fn drawn(coin: &Value) -> bool {
     coin["isDrawn"].as_bool() == Some(true) || coin["isDrawn"].as_i64() == Some(1)
 }
 
+fn has_lucky_level(pkg: &Package, coin: &Record<'_>, level: &str) -> bool {
+    coin.bool("IsAllLuckyLevel") == Some(true)
+        || coin.i64("LuckyLevel").and_then(|value| {
+            pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", value)
+        }) == Some(level)
+}
+
 fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
     content::inventory_buffs(pkg, current, THEME, true).collect()
 }
@@ -471,7 +477,7 @@ fn redraw_cost(pkg: &Package,current: &Value, used: i64) -> Option<i64> {
     if used == 0 { return Some(0); }
     let difficulty = difficulty_effects::current(pkg,current);
     let stage = usize::try_from(difficulty.count("copper.redrawSurcharge")).ok()?;
-    let costs = local_copper(pkg)?["redraw"].get(stage)?.as_array()?;
+    let costs = copper_rules(pkg)?["redraw"].get(stage)?.as_array()?;
     let index = usize::try_from(used.checked_sub(1)?).ok()?.min(costs.len().checked_sub(1)?);
     costs.get(index)?.as_i64().filter(|cost|*cost>=0)
 }
@@ -654,19 +660,11 @@ fn draw(
         }
     }
     let all_lucky = |lucky| {
-        let enum_name = "enum__Torappu_RoguelikeCopperLuckyLevel";
-        let matches = |item: &Value| {
-            item["id"]
-                .as_str()
-                .and_then(|id| coins.get(id))
-                .is_some_and(|coin| {
-                    coin.bool("IsAllLuckyLevel").is_some_and(|all| {
-                        all || coin.enum_name("LuckyLevel", enum_name) == Some(lucky)
-                    })
-                })
-        };
         result.copper.len() >= 3
-            && result.copper.iter().all(|index| matches(&bag[index]))
+            && result.copper.iter().all(|index| {
+                bag[index]["id"].as_str().and_then(|id| coins.get(id))
+                    .is_some_and(|coin| has_lucky_level(pkg, coin, lucky))
+            })
     };
     let result_kind = if all_lucky("HIGH") {
         "GOOD"
@@ -715,24 +713,15 @@ fn random_coin<'a>(
                         | "rogue_5_copper_B_04_a"
                         | "rogue_5_copper_B_05_a"
                 )
-                && lucky.is_none_or(|want| {
-                    coin.i64("LuckyLevel")
-                        .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", v))
-                        == Some(want)
-                })
+                && lucky.is_none_or(|want| has_lucky_level(pkg, coin, want))
         })
         .map(|(&id, _)| id)
         .collect::<Vec<_>>();
     candidates.get(rng_below(rng, candidates.len())).copied()
 }
 
-fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> RuleResult<Value> {
-    let seq = next_event_index(state)?;
-    Ok(pending_event(
-        "DRAW_COPPER",
-        seq,
-        json!({"drawCopper": result}),
-    ))
+fn draw_event(seq: i64, result: &CopperDraw) -> Value {
+    pending_event("DRAW_COPPER", seq, json!({"drawCopper": result}))
 }
 
 pub(in crate::rlv2) fn enter_floor(
@@ -750,7 +739,7 @@ pub(in crate::rlv2) fn enter_floor(
     current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
     let freeze = native_growth::run(state, pkg, THEME, Growth::KeepCopper) > 0;
     current["module"]["copper"]["redrawFreeze"] = json!(freeze);
-    gain_floor_wrath(state, pkg, current, floor, now)?;
+    gain_floor_wrath(state, pkg, current, floor)?;
     draw_for_transition(state, pkg, current, now, &format!("floor|{floor}"))
 }
 
@@ -766,6 +755,7 @@ pub(in crate::rlv2) fn draw_for_transition(
     initial_bag(state, pkg, current, &coins, now)?;
     current["module"]["copper"]["redrawFreezeCnt"] = json!(0);
     let seq = next_event_index(state)?;
+    let roll = random::keyed(state, current, "copper-draw", &format!("{transition}|{seq}"));
     let result = draw(
         pkg,
         &module,
@@ -773,7 +763,7 @@ pub(in crate::rlv2) fn draw_for_transition(
         current,
         &BTreeSet::new(),
         transition == "sky-enter",
-        seed(now, THEME, &format!("{transition}|{seq}")),
+        roll,
     )?;
     for exchange in &result.exchange_info {
         if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
@@ -781,7 +771,7 @@ pub(in crate::rlv2) fn draw_for_transition(
             record_noninitial_coin(state, pkg, coin);
         }
     }
-    draw_event(state, &result)
+    Ok(draw_event(seq, &result))
 }
 
 fn gain_floor_wrath(
@@ -789,13 +779,12 @@ fn gain_floor_wrath(
     pkg: &Package,
     current: &mut Value,
     floor: i64,
-    now: i64,
 ) -> RuleResult {
     let difficulty = difficulty_effects::current(pkg,current);
     let wrath_count = current["module"]["wrath"]["wraths"].as_array()
         .map_or(0, Vec::len);
     current["module"]["wrath"]["newWrath"] = json!(-1);
-    let floors = local_copper(pkg).and_then(|v|v["wrathFloors"].get(usize::from(difficulty.enabled("wrath.strong"))))
+    let floors = copper_rules(pkg).and_then(|v|v["wrathFloors"].get(usize::from(difficulty.enabled("wrath.strong"))))
         .and_then(Value::as_array);
     if !floors.is_some_and(|values|wrath_count < values.len() && values.iter().any(|f|f.as_i64()==Some(floor))) {
         return Ok(());
@@ -821,7 +810,7 @@ fn gain_floor_wrath(
             groups.entry(group).or_default().push(id);
         }
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("wrath|{floor}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("wrath|{floor}")));
     if let Some(entries) = groups.values().nth(rng_below(&mut rng, groups.len())) {
         gain_wrath(
             state,
@@ -909,7 +898,7 @@ pub(in crate::rlv2) fn offer_coin(
         state, current, "copper-gain", &format!("{id}|{seq}"),
     ));
     let difficulty = difficulty_effects::current(pkg,current);
-    let rate = match (difficulty.gild_grade(), local_copper(pkg)) {
+    let rate = match (difficulty.gild_grade(), copper_rules(pkg)) {
         (Some(label), Some(profile)) => Some(profile["gildChance"].get(label).and_then(Value::as_f64)
             .or_internal("缺少当前难度的通宝鎏金概率")?),
         _ => None,
@@ -1049,6 +1038,7 @@ fn prepare_redraw(
     let seq = next_event_index(state)?;
     let zone = current["player"]["cursor"]["zone"].i64_or_zero().to_string();
     let sky = current["map"]["zones"][zone]["type"] == "SP";
+    let roll = random::keyed(state, current, "copper-draw", &format!("redraw|{seq}|{used}"));
     let result = draw(
         pkg,
         module,
@@ -1056,7 +1046,7 @@ fn prepare_redraw(
         current,
         &frozen,
         sky,
-        seed(now, THEME, &format!("redraw|{seq}|{used}")),
+        roll,
     )?;
     for exchange in &result.exchange_info {
         if let Some(coin) = exchange["gain"].as_str().and_then(|id| coins.get(id)) {
@@ -1077,7 +1067,7 @@ fn prepare_redraw(
     run_counter_add(state, &["bandProgress", "redraws"], 1);
     current["module"]["copper"]["redrawCost"] = json!(next_cost);
     current["module"]["copper"]["redrawFreezeCnt"] = json!(frozen.len());
-    let event = draw_event(state, &result)?;
+    let event = draw_event(seq, &result);
     let mut pending = PendingQueue::take(&mut current["player"]);
     pending.prepend(event);
     pending.install(&mut current["player"]);
@@ -1187,7 +1177,7 @@ pub fn copper_command(
                 let cost = gild["cost"].i64_or_zero().max(0);
                 RuleError::reject_if(current["player"]["property"]["gold"].i64_or_zero() < cost, "源石锭不足")?;
                 let id = gild["type"].as_str();
-                let mut rng = SeededRng::new(seed(now, THEME, &format!("gild|{index}")));
+                let mut rng = SeededRng::new(random::keyed(&mut candidate, &current, "copper-gild", index));
                 let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("通宝钱盒缺失")?;
                 let change_all = action["all"].as_bool() == Some(true);
                 let indexes = if change_all {
@@ -1310,7 +1300,7 @@ enum CoinReceipt {
 }
 
 fn record_noninitial_coin(state: &mut PlayerState, pkg: &Package, coin: &Record<'_>) {
-    if coin.i64("LuckyLevel").and_then(|n| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", n)) == Some("LOW") {
+    if has_lucky_level(pkg, coin, "LOW") {
         run_counter_add(state, &["bandProgress", "lowCoins"], 1);
     }
 }
@@ -1333,8 +1323,6 @@ fn coin_gained(
     } else {
         Vec::new()
     };
-    let lucky = coin.i64("LuckyLevel")
-        .and_then(|level| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", level));
     let mut player = current["player"].take();
     let sky = player["cursor"]["zone"].as_i64().is_some_and(|zone| {
         current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
@@ -1364,7 +1352,7 @@ fn coin_gained(
     }
     let rewards = RunRewards::new(pkg, THEME, &detail, now);
     for buff in gain_buffs.into_iter().filter(|buff| buff.key == "copper_gain_reward") {
-        if lucky.is_none() || buff.label_value("lucky_level") != lucky {
+        if !buff.label_value("lucky_level").is_some_and(|level| has_lucky_level(pkg, coin, level)) {
             continue;
         }
         let id = buff.label_value("id").or_internal("原包通宝入盒奖励缺少物品编号")?;
@@ -1452,10 +1440,7 @@ fn paired_draw_gold(
         (Some((cost_index, kind, gross, extra)), Some((reward_index, reward_kind, rebate)))
             if matches!(kind, "LOW" | "MID" | "HIGH") && kind == reward_kind && extra == rebate =>
         {
-            let units = fresh.iter().filter(|coin| {
-                coin.bool("IsAllLuckyLevel") == Some(true)
-                    || coin.i64("LuckyLevel").and_then(|value| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", value)) == Some(kind)
-            }).count() as i64;
+            let units = fresh.iter().filter(|coin| has_lucky_level(pkg, coin, kind)).count() as i64;
             Ok(Some((cost_index, reward_index, gross, rebate.saturating_mul(units))))
         }
         _ => Err(RuleError::internal("原包通宝费用和返还条件不配对")),
@@ -1516,8 +1501,7 @@ pub(in crate::rlv2) fn lucky_counts(
         }
         let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
         for kind in ["LOW", "MID", "HIGH"] {
-            if coin.i64("LuckyLevel").and_then(|level| pkg.enum_name("enum__Torappu_RoguelikeCopperLuckyLevel", level)) == Some(kind)
-                || coin.bool("IsAllLuckyLevel") == Some(true) {
+            if has_lucky_level(pkg, coin, kind) {
                 *counts.entry(kind).or_insert(0) += 1;
             }
         }
@@ -1754,11 +1738,10 @@ pub(in crate::rlv2) fn battle_drops(
 
 pub(in crate::rlv2) fn stock_coin(
     detail: &Record<'_>,
-    now: i64,
-    key: &str,
+    roll: u64,
     normal_only: bool,
 ) -> Option<(String, i64)> {
-    stock_coin_options(detail, seed(now, THEME, key), normal_only, 1).pop()
+    stock_coin_options(detail, roll, normal_only, 1).pop()
 }
 
 pub(in crate::rlv2) fn stock_coin_options(

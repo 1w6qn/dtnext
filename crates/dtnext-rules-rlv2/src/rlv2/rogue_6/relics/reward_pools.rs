@@ -46,18 +46,38 @@ pub(in crate::rlv2) fn draw_scrap(
     pkg: &Package, detail: &Record<'_>, pool: &str, rng: &mut SeededRng,
 ) -> RuleResult<String> {
     use scrap::Kind::{Goods, Move, Passive};
-    let (kind, tier): (fn(scrap::Kind) -> bool, _) = match pool {
-        "pool_scrap_3" => (|k| k == Move, None),
-        "pool_scrap_6" => (|k| matches!(k, Move | Passive), None),
-        "pool_scrap_7" | "battle_goods" => (|k| k == Goods, None),
-        "battle_passive" => (|k| k == Passive, None),
-        "pool_scrap_8" => (|k| k == Move, Some(2)),
-        "pool_scrap_9" => (|k| k == Goods, Some(2)),
-        "pool_scrap_18" => (|k| k == Move, Some(3)),
+    let kind: fn(scrap::Kind) -> bool = match pool {
+        "pool_scrap_3" | "pool_scrap_8" | "pool_scrap_18" | "road_end" | "road_path" | "rare_vehicle" => |k| k == Move,
+        "pool_scrap_6" => |k| matches!(k, Move | Passive),
+        "pool_scrap_7" | "pool_scrap_9" | "battle_goods" => |k| k == Goods,
+        "battle_passive" => |k| k == Passive,
+        "duel_easy" | "duel_normal" => |_| true,
         _ => return Err(RuleError::internal(format!("未知黑流树海零件池：{pool}"))),
     };
     let mut items = scrap::candidates(pkg, kind);
-    items.retain(|id| rarity(detail, id).is_some_and(|r| tier.is_none_or(|tier| r == tier) && (pool != "pool_scrap_7" || r >= 3)));
+    items.retain(|id| {
+        let Some(tier) = rarity(detail, id) else { return false };
+        match pool {
+            "pool_scrap_7" => matches!(id.as_str(),
+                "rogue_6_scrap_G_09" | "rogue_6_scrap_G_10" | "rogue_6_scrap_G_11" |
+                "rogue_6_scrap_G_16" | "rogue_6_scrap_G_18"),
+            "road_end" => matches!(id.as_str(),
+                "rogue_6_scrap_M_01" | "rogue_6_scrap_M_02" | "rogue_6_scrap_M_03" |
+                "rogue_6_scrap_M_05" | "rogue_6_scrap_M_06"),
+            "road_path" => matches!(id.as_str(),
+                "rogue_6_scrap_M_08" | "rogue_6_scrap_M_09" | "rogue_6_scrap_M_10" |
+                "rogue_6_scrap_M_11" | "rogue_6_scrap_M_12" | "rogue_6_scrap_M_13" |
+                "rogue_6_scrap_M_14" | "rogue_6_scrap_M_16"),
+            _ if !scrap::ordinary_drop(id) => false,
+            "pool_scrap_8" | "pool_scrap_9" => tier == 2,
+            "pool_scrap_18" => tier == 3,
+            "rare_vehicle" => tier >= 3,
+            "duel_easy" => matches!(tier, 2 | 3),
+            "duel_normal" => matches!(tier, 3 | 4) || matches!(id.as_str(),
+                "rogue_6_scrap_G_03" | "rogue_6_scrap_G_05" | "rogue_6_scrap_M_07"),
+            _ => true,
+        }
+    });
     items.sort_unstable();
     let index = rng_below(rng, items.len());
     items.get(index).cloned().or_internal("黑流树海零件池缺少符合条件的零件")

@@ -472,7 +472,7 @@ pub(in crate::rlv2) fn battle_layers(
         let delta = match effect.text("suffix").as_deref() {
             Some("rogue6Relic60KillCnt") => kills,
             None => i64::from(
-                SeededRng::new(seed(now, THEME, &salt)).next_f64()
+                reward_pools::rng(state, current, &salt).next_f64()
                     < effect.num("prob").unwrap_or(1.),
             ),
             _ => 0,

@@ -142,14 +142,41 @@ pub(in crate::rlv2) fn candidates(pkg: &Package, filter: impl Fn(Kind) -> bool) 
         .collect()
 }
 
+// PRTS《引擎配件目录》标注了各来源的候选，实际可用性仍以本版 Scrap 模块为准。
+pub(in crate::rlv2) fn shop_candidates(pkg: &Package) -> Vec<String> {
+    candidates(pkg, |_| true).into_iter()
+        .filter(|id| !matches!(id.as_str(),
+            "rogue_6_scrap_M_11" | "rogue_6_scrap_M_12" | "rogue_6_scrap_G_08" |
+            "rogue_6_scrap_G_09" | "rogue_6_scrap_G_10" | "rogue_6_scrap_G_11" |
+            "rogue_6_scrap_G_12" | "rogue_6_scrap_G_16" | "rogue_6_scrap_G_18"
+        ))
+        .collect()
+}
+
+fn cultivated(id: &str) -> bool {
+    matches!(id,
+        "rogue_6_scrap_G_03" | "rogue_6_scrap_G_04" | "rogue_6_scrap_G_05" |
+        "rogue_6_scrap_G_06" | "rogue_6_scrap_G_09" | "rogue_6_scrap_G_10" |
+        "rogue_6_scrap_G_16" | "rogue_6_scrap_G_17" | "rogue_6_scrap_G_18" |
+        "rogue_6_scrap_M_04" | "rogue_6_scrap_M_07" | "rogue_6_scrap_M_08" |
+        "rogue_6_scrap_M_09" | "rogue_6_scrap_M_10" | "rogue_6_scrap_M_11" |
+        "rogue_6_scrap_M_12" | "rogue_6_scrap_M_13" | "rogue_6_scrap_M_14" |
+        "rogue_6_scrap_M_16"
+    )
+}
+
+pub(super) fn ordinary_drop(id: &str) -> bool {
+    !matches!(id, "rogue_6_scrap_G_08" | "rogue_6_scrap_G_11" | "rogue_6_scrap_G_12" | "rogue_6_scrap_G_16")
+}
+
 pub(in crate::rlv2) fn random_id(
     pkg: &Package,
     filter: impl Fn(Kind) -> bool,
-    now: i64,
-    salt: &str,
+    seed: u64,
 ) -> Option<String> {
-    let ids = candidates(pkg, filter);
-    let mut rng = SeededRng::new(seed(now, THEME, salt));
+    let mut ids = candidates(pkg, filter);
+    ids.retain(|id| ordinary_drop(id));
+    let mut rng = SeededRng::new(seed);
     ids.get(rng_below(&mut rng, ids.len())).cloned()
 }
 
@@ -419,7 +446,8 @@ pub(in crate::rlv2) fn sell(
                 .filter(|id| families.insert(base_id(id).to_owned()))
                 .collect::<Vec<_>>();
             if pool.len() >= 2 {
-                let selected = pick_n(seed(now, THEME, &format!("premium-sale|{inst_id}")), &pool, 2);
+                let seed = crate::rlv2::random::keyed(state, current, "rogue_6.premium-sale", inst_id);
+                let selected = pick_n(seed, &pool, 2);
                 remove(current, &passive)?;
                 pushes.push(broke("rogue_6_scrap_P_08"));
                 for id in selected {
@@ -569,19 +597,14 @@ pub fn scrap_identify(
         .into_iter()
         .flat_map(|items| items.iter())
         .filter(|(_, item)| item.field_str("id") == Some(seed_item))
-        .map(|(inst, item)| {
-            (
-                item.field_i64("ts").unwrap_or(0),
-                inst.clone(),
-            )
-        })
+        .map(|(inst, _)| inst.clone())
         .collect::<Vec<_>>();
-    seeds.sort_unstable();
+    seeds.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
     RuleError::reject_if(seeds.len() < count as usize, "种子不足")?;
     let detail = pkg.rogue_detail(THEME).or_internal("黑流树海内容缺失")?;
     let mut pool = candidates(pkg, |_| true)
         .into_iter()
-        .filter(|id| id != seed_item)
+        .filter(|id| cultivated(id))
         .map(|id| (id, false))
         .collect::<Vec<_>>();
     if let Some(rows) = detail.list("LegacyItems") {
@@ -599,12 +622,8 @@ pub fn scrap_identify(
     let mut player = current["player"].clone();
     let unlocked = crate::rlv2::development::run_nodes(state, THEME);
     let gold = native_growth::amount(pkg, THEME, unlocked.as_ref(), Growth::LegacyGold, None);
-    let mut rng = SeededRng::new(seed(
-        now,
-        THEME,
-        &format!("scrap-identify|{:?}", &seeds[..count as usize]),
-    ));
-    for (_, inst_id) in seeds.into_iter().take(count as usize) {
+    for inst_id in seeds.into_iter().take(count as usize) {
+        let mut rng = SeededRng::new(crate::rlv2::random::keyed(state, &current, "rogue_6.identify", &inst_id));
         remove(&mut current, &inst_id)?;
         let (id, is_legacy) = &pool[rng_below(&mut rng, pool.len())];
         if *is_legacy {
@@ -646,8 +665,7 @@ pub(in crate::rlv2) fn consume_by_kind(
     current: &mut Value,
     required: Kind,
     count: usize,
-    now: i64,
-    salt: Option<&str>,
+    seed: Option<u64>,
 ) -> RuleResult<Option<Value>> {
     let mut ids = inventory(current)
         .into_iter()
@@ -666,8 +684,8 @@ pub(in crate::rlv2) fn consume_by_kind(
         .collect::<Vec<_>>();
     RuleError::reject_if(ids.len() < count, "可用零件不足")?;
     ids.sort_unstable();
-    if let Some(salt) = salt {
-        let mut rng = SeededRng::new(seed(now, THEME, salt));
+    if let Some(seed) = seed {
+        let mut rng = SeededRng::new(seed);
         for i in 0..count {
             let j = i + rng_below(&mut rng, ids.len() - i);
             ids.swap(i, j);
@@ -901,7 +919,7 @@ pub fn scrap_sacrifice_choice(
     match current_theme(state).as_deref() {
         Some(super::super::rogue_4_mechanics::THEME) => return super::super::rogue_4_mechanics::resolve_exchange(state, pkg, now, choice, leave),
         Some("rogue_5") => return super::super::rogue_5_copper::relic_exchange::resolve(state, pkg, now, choice, leave),
-        Some("rogue_2") => return super::super::rogue_2_events::resolve_exchange(state, pkg, now, choice, leave),
+        Some("rogue_2") => return super::super::rogue_2_events::resolve_exchange(state, pkg, choice, leave),
         Some(super::super::rogue_3_story::THEME) => return super::super::rogue_3_exchange::resolve(state, pkg, now, choice, leave),
         _ => {}
     }
@@ -962,7 +980,7 @@ pub fn scrap_sacrifice_choice(
             _ => detail.dict_record("Items", id).and_then(|v| v.i64("Rarity")) == Some(rarity),
         })
         .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("sacrifice-scrap|{inst}")));
+    let mut rng = SeededRng::new(crate::rlv2::random::keyed(state, &current, "rogue_6.sacrifice", inst));
     let reward = pool.get(rng_below(&mut rng, pool.len())).or_bad_request("本稀有度没有可交换的零件")?;
     let (_, active) = remove(&mut current, inst)?;
     let mut pushes = gain(state, pkg, &mut current, reward, now)?;

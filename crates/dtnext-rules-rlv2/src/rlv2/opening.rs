@@ -555,7 +555,7 @@ pub(super) fn pick_band_grant(
     pkg: &Package,
     theme: &str,
     relic_id: &str,
-    now: i64,
+    run_seed: i64,
     select: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> String {
@@ -574,7 +574,7 @@ pub(super) fn pick_band_grant(
         return relic_id.to_string();
     }
     variants.sort();
-    let mut rng = SeededRng::new(seed(now, theme, select));
+    let mut rng = SeededRng::new(seed(run_seed, theme, select));
     let Some(picked) = pool_index(&mut rng, &variants, pool_config, PoolKind::BandVariant) else {
         return relic_id.to_string();
     };
@@ -759,7 +759,7 @@ pub(super) fn startbuff_choices(
     pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
-    now: i64,
+    run_seed: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Value> {
     let scene = startbuff_scene(theme);
@@ -782,7 +782,7 @@ pub(super) fn startbuff_choices(
             && !reserved.contains(*key))
         .map(|(id, _)| id.to_owned()).collect();
     candidates.sort();
-    let picked = pick_pool_n(seed(now, theme, "startbuff"), &candidates, count, pool_config, PoolKind::StartBuff);
+    let picked = pick_pool_n(seed(run_seed, theme, "startbuff"), &candidates, count, pool_config, PoolKind::StartBuff);
     RuleError::reject_if(picked.is_empty(), "该开局支援场景没有可抽的基础选项")?;
     Ok(Value::Object(picked.into_iter().map(|id| (id, json!(1))).collect()))
 }

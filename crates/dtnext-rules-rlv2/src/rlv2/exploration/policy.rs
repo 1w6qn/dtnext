@@ -68,7 +68,7 @@ mod rogue_6 {
             super::rogue_6_relic_archive::record_floor_clear(state, pkg, current, zone);
             pushes.extend(super::expedition::on_new_floor(state, pkg, current, player, now)?);
         }
-        player["cursor"] = super::rogue_6_mechanics::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased, &mut pushes)?;
+        player["cursor"] = super::rogue_6_mechanics::enter_floor(state, pkg, current, next_zone, map_seed, extra, recalled, chased, &mut pushes)?;
         let entered = player["cursor"]["zone"].i64_or_zero();
         let id = current["map"]["zones"][entered.to_string()]["id"].str_or_empty();
         let id = if recalled && id == "zone_4" { "zone_4_1" } else { id }.to_owned();
@@ -77,7 +77,7 @@ mod rogue_6 {
             state, pkg, current, player, &id, same_region, now,
         )?);
         state.save_part("inventory", &current["inventory"])?;
-        if super::rogue_6_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
+        if super::rogue_6_bands::on_enter_floor(state, pkg, current, player, entered, recalled)? {
             state.save_part("troop", &current["troop"])?;
         }
         if !recalled {
@@ -100,7 +100,7 @@ mod rogue_6 {
         if v.landing.kind != mercenary::NODE {
             return Ok(previous);
         }
-        shop::build_employ_shop(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.now, v.index, previous).map(Some)
+        shop::build_employ_shop(v.state, v.pkg, v.detail, v.current, v.landing.zone, v.index, previous).map(Some)
     }
     fn duel_scene(v: &NodeVisit<'_, '_, '_>) -> Option<&'static str> {
         if v.landing.kind != event_kind::DUEL {

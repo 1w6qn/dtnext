@@ -378,9 +378,9 @@ pub(in crate::rlv2) fn node(state: &mut PlayerState, kind: i64, scene: &Value) -
 
 pub(in crate::rlv2) fn printer_roll(
     state: &mut PlayerState,
+    current: &Value,
     choice: &str,
     event: &str,
-    now: i64,
 ) -> RuleResult<Option<&'static str>> {
     if !matches!(choice, "choice_ro2_ent1_1" | "choice_ro2_ent1_9") {
         return Ok(None);
@@ -391,7 +391,7 @@ pub(in crate::rlv2) fn printer_roll(
         .saturating_add(1);
     crate::ext::ext_set_i64(state, path, coins)?;
     max(state, "maxCoins", coins)?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("printer|{event}|{coins}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "caerula-printer", &format!("{event}|{coins}")));
     let results = [
         "scene_ro2_ent1_2",
         "scene_ro2_ent1_3",

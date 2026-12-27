@@ -47,22 +47,20 @@ pub(in crate::rlv2) mod activation {
     pub fn active_recruit_ticket(
         state: &mut PlayerState,
         pkg: &Package,
-        now: i64,
         id: &str,
     ) -> RuleResult<bool> {
         change_ticket(state, |state, current| {
-            activate_and_save(state, pkg, now, id, current)
+            activate_and_save(state, pkg, id, current)
         })
     }
 
     pub(in crate::rlv2) fn activate_and_save(
         state: &mut PlayerState,
         pkg: &Package,
-        now: i64,
         id: &str,
         current: &mut Value,
     ) -> RuleResult<bool> {
-        if !activate_recruit_ticket_in_current(state, pkg, now, id, current)? {
+        if !activate_recruit_ticket_in_current(state, pkg, id, current)? {
             return Ok(false);
         }
         state.save_part("player", current["player"].take())?;
@@ -83,7 +81,6 @@ pub(in crate::rlv2) mod activation {
     struct RecruitTicket<'a> {
         pkg: &'a Package,
         current: &'a Value,
-        now: i64,
         theme: &'a str,
         id: &'a str,
         ticket_id: &'a str,
@@ -115,7 +112,6 @@ pub(in crate::rlv2) mod activation {
     pub(in crate::rlv2) fn activate_recruit_ticket_in_current(
         state: &mut PlayerState,
         pkg: &Package,
-        now: i64,
         id: &str,
         current: &mut Value,
     ) -> RuleResult<bool> {
@@ -162,7 +158,6 @@ pub(in crate::rlv2) mod activation {
         let options = RecruitTicket {
             pkg,
             current,
-            now,
             theme,
             id,
             ticket_id,
@@ -243,7 +238,7 @@ pub(in crate::rlv2) mod activation {
         }
     }
 
-    /// 补齐已有战后招募待办里尚未冻结的候选，沿用原发券时间。
+    /// 补齐已有战后招募待办里尚未冻结的候选。
     pub fn repair_pending_reward_tickets(
         state: &PlayerState,
         pkg: &Package,
@@ -255,7 +250,7 @@ pub(in crate::rlv2) mod activation {
             .filter_map(|id| {
                 let ticket = &current["inventory"]["recruit"][id];
                 if ticket["state"] == 0 && ticket["from"] == "battle" {
-                    Some((id.to_owned(), ticket["ts"].as_i64()?))
+                    Some(id.to_owned())
                 } else {
                     None
                 }
@@ -266,8 +261,8 @@ pub(in crate::rlv2) mod activation {
         }
         let mut candidate = state.fork();
         let mut changed = false;
-        for (id, now) in tickets {
-            changed |= activate_recruit_ticket_in_current(&mut candidate, pkg, now, &id, current)?;
+        for id in tickets {
+            changed |= activate_recruit_ticket_in_current(&mut candidate, pkg, &id, current)?;
         }
         Ok(if changed { candidate.get(&["dnExt"]) } else { None })
     }
@@ -297,7 +292,6 @@ pub(in crate::rlv2) mod stash {
         detail: &Record<'_>,
         current: &mut Value,
         zone: i64,
-        now: i64,
     ) -> RuleResult<bool> {
         let theme = some_or!(current["game"]["theme"].as_str(), return Ok(false));
         if theme != "rogue_5" {
@@ -338,10 +332,8 @@ pub(in crate::rlv2) mod stash {
                         break;
                     }
                     let Some(ticket_id) = pick_pool_n(
-                        seed(
-                            now,
-                            theme,
-                            &format!("floor-stash|{zone}|{slot}|{buff_index}|{draw}"),
+                        crate::rlv2::random::keyed(
+                            state, current, "floor-stash", &format!("{zone}|{slot}|{buff_index}|{draw}"),
                         ),
                         &pool,
                         1,
@@ -475,7 +467,7 @@ pub(in crate::rlv2) mod stash {
             }
             current["player"] = player;
             let index = add_recruit_ticket_entry(state, current, stored_id, now, TicketSource::Stash)?;
-            activation::activate_and_save(state, pkg, now, &index, current)
+            activation::activate_and_save(state, pkg, &index, current)
         })
     }
 }

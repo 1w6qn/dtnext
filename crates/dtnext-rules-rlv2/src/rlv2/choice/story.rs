@@ -19,11 +19,13 @@ pub(in crate::rlv2) mod grid {
 
     impl GridChoices {
         pub(in crate::rlv2) fn prepare_quiet_room(
-            self, pkg: &Package, scene: &Value, row: &mut ChoiceRow, now: i64, event: &str,
+            self, state: &mut PlayerState, pkg: &Package, current: &Value, scene: &Value,
+            row: &mut ChoiceRow, event: &str,
         ) -> RuleResult<bool> {
             let quiet = scene["id"].as_str().is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
             if quiet {
-                if let Some(next) = relics::surprise::next_scene(pkg, &row.id, now, event)? {
+                let seed = engine::random::keyed(state, current, "rogue_6.quiet-branch", &format!("{event}|{}", row.id));
+                if let Some(next) = relics::surprise::next_scene(pkg, &row.id, seed)? {
                     row.next_scene = next.to_owned();
                 } else if row.id == "choice_ro6_surprise_1" {
                     row.item_id = relics::SOURCE_KEY.into();
@@ -105,7 +107,6 @@ pub(in crate::rlv2) mod grid {
     pub(in crate::rlv2) use exchange::is_relic as is_relic_exchange;
     pub(in crate::rlv2) use difficulty::exit_scrap_disabled;
     pub(in crate::rlv2) use relics::{grant_effect as grant_encounter_effect, instances as relic_instances, SOURCE_KEY};
-    pub(in crate::rlv2) use relics::surprise::rare_vehicle as rare_room_vehicle;
 
     pub(in crate::rlv2) fn queue_marked_hunt(
         state: &mut PlayerState, current: &mut Value, detail: &Record<'_>, stage: &str, seq: i64,
@@ -172,7 +173,7 @@ pub(in crate::rlv2) mod routes {
             a.state, a.pkg, a.detail, a.current, a.player, &a.choice.id, a.now, a.pushes,
         )?;
         if matches!(a.choice.id.as_str(), "choice_ro4_normal6_1" | "choice_ro4_normal6_2") {
-            a.pushes.extend(engine::rogue_4_era::start_prosperity(a.state, a.pkg, a.current, a.now)?);
+            a.pushes.extend(engine::rogue_4_era::start_prosperity(a.state, a.pkg, a.current)?);
         }
         Ok(changed)
     }
@@ -310,10 +311,10 @@ pub(in crate::rlv2) mod routes {
 
     pub(in crate::rlv2) fn authored_chance_destination(
         menus: crate::rlv2::catalog::SceneMenus<'_>,
-        detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, now: i64, index: &str,
+        detail: &Record<'_>, theme: &str, scene: &Value, row: &ChoiceRow, roll: u64,
     ) -> RuleResult<Option<String>> {
         if theme == "rogue_2" {
-            return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, now, index);
+            return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, roll);
         }
         if theme != "rogue_1" || !matches!(row.id.as_str(),
             "choice_3_1" | "choice_3_2" | "choice_3_3" | "choice_3_4" | "choice_3_5") {
@@ -322,18 +323,18 @@ pub(in crate::rlv2) mod routes {
         let (round, chance) = music_round(row).or_bad_request("原包缺少音乐挑战本轮的明确概率")?;
         let origin = if round == 1 { "scene_3_enter".to_owned() } else { format!("scene_3_{}", round - 1) };
         RuleError::reject_if(scene["id"].as_str() != Some(origin.as_str()), "音乐挑战选项不属于当前轮")?;
-        let mut rng = engine::SeededRng::new(engine::seed(now, theme, &format!("music|{index}|{round}")));
+        let mut rng = engine::SeededRng::new(roll);
         let next = if engine::rng_below(&mut rng, 100) < chance { 5 } else { round };
         let next = format!("scene_3_{next}");
         RuleError::reject_if(castle_music_menu(detail, &next).is_none(), "原包缺少音乐挑战对应的续幕")?;
         Ok(Some(next))
     }
 
-    pub(in crate::rlv2) fn project_destination(theme: &str, now: i64, index: &str, row: &mut ChoiceRow) {
+    pub(in crate::rlv2) fn project_destination(theme: &str, scene_seed: i64, index: &str, row: &mut ChoiceRow) {
         if row.id == "choice_ro3_ex3_1" {
-            let mut rng = engine::SeededRng::new(engine::seed(now, theme, index));
+            let mut rng = engine::SeededRng::new(engine::seed(scene_seed, theme, index));
             row.next_scene = format!("scene_ro3_ex3_{}", 1 + engine::rng_below(&mut rng, 5));
-        } else if let Some(scene) = engine::rogue_4_story::auction_result(&row.id, now, index) {
+        } else if let Some(scene) = engine::rogue_4_story::auction_result(&row.id, scene_seed, index) {
             row.next_scene = scene;
         }
     }
@@ -357,7 +358,7 @@ pub(in crate::rlv2) mod routes {
         state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &mut Value, amount: i64,
     ) -> RuleResult {
         let before = current["module"]["chaos"]["value"].i64_or_zero();
-        engine::rogue_3_chaos::change(current, pkg, amount)?;
+        engine::rogue_3_chaos::change(state, current, pkg, amount)?;
         engine::rogue_3_chaos::growth_reward(state, pkg, current, player, before);
         Ok(())
     }
@@ -379,14 +380,14 @@ pub(in crate::rlv2) mod routes {
 
     pub(in crate::rlv2) fn project_commission_followups(
         state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value,
-        before: Option<i64>, events: &mut [Value], now: i64,
+        before: Option<i64>, events: &mut [Value],
     ) {
         engine::rogue_2_commission::resources(player, current, before);
         for event in events {
-            engine::rogue_2_commission::continue_reward(state, pkg, current, event, now);
+            engine::rogue_2_commission::continue_reward(state, pkg, current, event);
             let seq = event["index"].str_or_empty().to_owned();
             if let Some(scene) = event.pointer_mut("/content/scene") {
-                engine::rogue_2_events::project_terminal(state, current, scene, &seq, now);
+                engine::rogue_2_events::project_terminal(state, current, scene, &seq);
             }
         }
     }

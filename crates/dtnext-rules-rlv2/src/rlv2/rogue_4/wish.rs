@@ -136,12 +136,12 @@ fn random_reward(
 }
 
 pub(in crate::rlv2) fn configure(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
     scene: &mut Value,
-    now: i64,
     event: i64,
 ) -> RuleResult {
     if !matches!(
@@ -161,7 +161,7 @@ pub(in crate::rlv2) fn configure(
     let mut extra = Map::new();
     let mut all = Vec::new();
     let mut offered = std::collections::BTreeSet::new();
-    let mut rng = SeededRng::new(seed(now, super::super::rogue_4_mechanics::THEME, &format!("wish|{event}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "sarkaz-wish", &event.to_string()));
 
     let specific = yearning
         .then(|| specific_reward(pkg, current, player))

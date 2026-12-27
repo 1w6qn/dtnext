@@ -264,7 +264,7 @@ pub(in crate::rlv2) mod claim {
         let index = format!("t_{index}");
         let mut piece = json!({"id": id, "index": index, "used": false, "ts": now});
         progress::mark_collected(state, pkg, "totem", id, now)?;
-        if let Some(affix) = chaos::totem_affix(current, pkg, &index) {
+        if let Some(affix) = chaos::totem_affix(state, current, pkg, id, &index) {
             progress::mark_collected(state, pkg, "affix", &affix, now)?;
             piece["affix"] = json!(affix);
         }

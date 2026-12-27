@@ -172,10 +172,9 @@ impl GridRoute<'_> {
                 draft.state,
                 self.pkg,
                 map,
-                &mut current["module"],
+                current,
                 map_key,
                 landing,
-                self.now,
                 &mut draft.changed,
             )?;
             if !self.ordinary_zone {
@@ -188,8 +187,7 @@ impl GridRoute<'_> {
                     &detail,
                     plan,
                     map,
-                    &mut current["module"],
-                    self.now,
+                    current,
                     &mut draft.changed,
                 )?;
             }
@@ -206,11 +204,10 @@ impl GridRoute<'_> {
             let nodes = map["zones"][map_key]["nodes"]
                 .as_object_mut()
                 .expect("validated map nodes");
-            let move_seed = seed(
-                self.now,
-                "rogue_6",
-                &format!("band-vehicle|{zone}|{}|{landing}", plan.origin),
-            );
+            let move_seed = draw(
+                draft.state, current, "rogue_6.vehicle-reveal",
+                &format!("{zone}|{}|{landing}", plan.origin),
+            )?;
             for id in bands::vehicle_reveals(self.pkg, current, nodes, move_seed) {
                 nodes[&id]["visibility"] = json!(0);
                 draft.changed.insert(id);

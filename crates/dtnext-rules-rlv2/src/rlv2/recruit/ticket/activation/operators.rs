@@ -157,7 +157,6 @@ impl<'a> RecruitTicket<'a> {
             &operator.alternative_professions,
             operator.best_profession_only,
             upgrading,
-            self.now,
             self.id,
             &key,
         );

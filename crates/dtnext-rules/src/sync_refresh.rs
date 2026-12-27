@@ -146,6 +146,7 @@ pub fn refresh_sync(
     cache: &mut SyncCache,
 ) -> RuleResult<SyncRefresh> {
     crate::progression::favor::reconcile_import(state, pkg)?;
+    crate::rlv2::expire_preset(state, pkg, now)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
     crate::checkin::refresh_daily(state, pkg, now)?;
     crate::open_server::refresh_daily(state, pkg, now)?;

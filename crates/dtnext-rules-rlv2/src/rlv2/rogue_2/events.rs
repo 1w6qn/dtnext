@@ -7,7 +7,6 @@ const EXCHANGE: &[&str] = &["rlv2", "run", "caerulaExchange"];
 const DISPATCH: &[&str] = &["rlv2", "run", "caerulaDispatch"];
 const EXCHANGE_CHOICE: &str = "choice_ro2_sacrifice_1";
 const DISPATCH_CHOICE: &str = "choice_ro2_expedition_1";
-const KING_REWARD: &[&str] = &["rlv2", "run", "royalReward"];
 
 pub(in crate::rlv2) fn royal_choice(choice: &str) -> bool {
     matches!(choice, "choice_ro2_king_1" | "choice_ro2_king_3")
@@ -23,7 +22,7 @@ fn royal_relic(pkg: &Package, id: &str) -> bool {
 pub(in crate::rlv2) fn royal_roll(
     state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
     choice: &str, event: &str, result: &mut Value, preview: &[Value],
-    advertised_next: &str, now: i64, config: Option<&RunPoolConfig>,
+    advertised_next: &str, config: Option<&RunPoolConfig>,
 ) -> RuleResult<String> {
     let dice = pkg.rogue_module(THEME).and_then(|module| module.table("Dice"))
         .or_bad_request("原包缺少诸王不再的骰子资料")?;
@@ -55,31 +54,20 @@ pub(in crate::rlv2) fn royal_roll(
             let next = scene.str("Id").filter(|id| *id == advertised_next)
                 .or_bad_request("诸王不再的成功场景编号不符")?;
             let mut royal = super::super::rogue_2_archive::pool(state, pkg, detail, current, "relic");
-            royal.retain(|id| royal_relic(pkg, id));
-            if let Some(config) = config.filter(|_| pkg.allows_custom_rlv2_rules()) {
-                royal.retain(|id| config.weight(PoolKind::ItemRelic, id) != Some(0));
-            }
+            let config = config.filter(|_| pkg.allows_custom_rlv2_rules());
+            royal.retain(|id| royal_relic(pkg, id)
+                && config.and_then(|cfg| cfg.weight(PoolKind::ItemRelic, id)) != Some(0));
             let persisted = match preview {
                 [item] if item["count"].as_i64() == Some(1) => item["id"].as_str()
                     .filter(|id| royal.iter().any(|entry| entry == id)).map(str::to_owned),
                 _ => None,
             };
-            let reward = persisted.or_else(|| match royal.as_slice() {
-                [unique] => Some(unique.clone()),
-                _ => config.filter(|config| pkg.allows_custom_rlv2_rules() && !royal.is_empty()
-                    && royal.iter().all(|id| config.weight(PoolKind::ItemRelic, id).is_some()))
-                    .and_then(|config| pick_pool_n(
-                        seed(now, THEME, &format!("king|{event}")), &royal, 1, Some(config), PoolKind::ItemRelic,
-                    ).pop()),
-            });
+            let reward = persisted.or_else(|| pick_pool_n(
+                random::keyed(state, current, "caerula-king", event),
+                &royal, 1, config, PoolKind::ItemRelic,
+            ).pop());
             if let Some(id) = reward {
                 result["reward"] = json!([{"id":id,"count":1}]);
-            } else {
-                // The package supplies category membership, not allocation
-                // weights. Preserve the successful outcome without fabricating
-                // the item. The receipt becomes earned only on DICE confirmation.
-                ext_set(state, &[KING_REWARD, &[event]].concat(),
-                    json!({"status":"projected","choice":choice,"candidates":royal}))?;
             }
             Ok(next.to_owned())
         }
@@ -87,22 +75,13 @@ pub(in crate::rlv2) fn royal_roll(
     }
 }
 
-pub(in crate::rlv2) fn confirm_royal_roll(state: &mut PlayerState, event: &str) -> RuleResult {
-    let path = &[KING_REWARD, &[event]].concat();
-    if let Some(mut receipt) = ext_get(state, path) {
-        if receipt["status"] == "projected" {
-            receipt["status"] = json!("unresolved");
-            ext_set(state, path, receipt)?;
-        }
-    }
-    Ok(())
-}
-
-pub(in crate::rlv2) fn encounter_relic(choice: &str, now: i64, event: &str) -> Option<&'static str> {
+pub(in crate::rlv2) fn encounter_relic(
+    state: &mut PlayerState, current: &Value, choice: &str, event: &str,
+) -> Option<&'static str> {
     if choice != "choice_ro2_1_1" {
         return None;
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("tidewatcher|{event}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "tidewatcher", event));
     Some(["rogue_2_relic_fight_38", "rogue_2_relic_fight_39"][rng_below(&mut rng, 2)])
 }
 
@@ -111,13 +90,12 @@ pub(in crate::rlv2) fn project_terminal(
     current: &Value,
     scene: &mut Value,
     event: &str,
-    now: i64,
 ) {
     if scene["id"].as_str() != Some("scene_ro2_6_1") {
         return;
     }
     let cleared = super::super::rogue_2_archive::has_cleared(state, current);
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("terminal|{event}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "caerula-terminal", event));
     let hidden = ["choice_ro2_6_2", "choice_ro2_6_3", "choice_ro2_6_4", "choice_ro2_6_5"]
         [rng_below(&mut rng, 4)];
     for branch in ["choices", "choiceAdditional"] {
@@ -195,7 +173,7 @@ pub(in crate::rlv2) fn confirm_story_dice(state: &mut PlayerState, index: &str, 
 
 pub(in crate::rlv2) fn feeding_branch(
     menus: crate::rlv2::catalog::SceneMenus<'_>,
-    detail: &Record<'_>, scene: &Value, row: &scene::ChoiceRow, now: i64, index: &str,
+    detail: &Record<'_>, scene: &Value, row: &scene::ChoiceRow, roll: u64,
 ) -> RuleResult<Option<String>> {
     if row.id != "choice_ro2_8_3" { return Ok(None); }
     RuleError::reject_if(row.ty != 3 || scene["id"] != "scene_ro2_8_2", "当前不在设身处地的继续喂食阶段")?;
@@ -203,7 +181,7 @@ pub(in crate::rlv2) fn feeding_branch(
         .and_then(|copy| copy.strip_suffix("%</>概率喂食成功"))
         .and_then(|text| text.parse().ok()).filter(|n| (1..=100).contains(n))
         .or_bad_request("原包缺少继续喂食的概率")?;
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("feed|{index}")));
+    let mut rng = SeededRng::new(roll);
     let next = if rng_below(&mut rng, 100) < chance { "scene_ro2_8_1" } else { "scene_ro2_8_4" };
     scene_options(menus, detail, next).or_bad_request("原包缺少喂食所需续幕")?;
     Ok(Some(next.into()))
@@ -455,7 +433,6 @@ pub(in crate::rlv2) fn begin_exchange(
 pub(in crate::rlv2) fn resolve_exchange(
     state: &mut PlayerState,
     pkg: &Package,
-    now: i64,
     choice: Option<&str>,
     leave: bool,
 ) -> RuleResult<Vec<Value>> {
@@ -490,11 +467,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             })
             .collect();
         let rewards = pick_pool_n(
-            seed(
-                now,
-                THEME,
-                &format!("exchange|{}|{inst}", pending[0]["index"]),
-            ),
+            random::keyed(&mut candidate, &current, "caerula-exchange", &format!("{}|{inst}", pending[0]["index"])),
             &pool,
             1,
             pool_config.as_ref(),

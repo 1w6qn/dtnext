@@ -87,7 +87,7 @@ impl Grant<'_, '_> {
             ) => consumable_add(self.current, id, count),
             ("SAN_POINT", "rogue_2") => rogue_2_combat::add_light(self.current, count),
             ("PILL" | "BIGPILL", "rogue_2") if count > 0 => {
-                rogue_2_combat::evolve(self.current, kind == "BIGPILL", now)
+                rogue_2_combat::evolve(self.state, self.current, kind == "BIGPILL")?
             }
             _ => consumable_add(self.current, id, count),
         }
@@ -119,9 +119,9 @@ impl Grant<'_, '_> {
         let RunRewards { pkg, now, .. } = self.run;
         let before = self.current["module"]["chaos"]["value"].i64_or_zero();
         match kind {
-            "CHAOS" => rogue_3_chaos::change(self.current, pkg, count),
-            "CHAOS_PURIFY" => rogue_3_chaos::change(self.current, pkg, count.saturating_neg()),
-            _ => rogue_3_chaos::change_level(self.current, pkg, count),
+            "CHAOS" => rogue_3_chaos::change(self.state, self.current, pkg, count),
+            "CHAOS_PURIFY" => rogue_3_chaos::change(self.state, self.current, pkg, count.saturating_neg()),
+            _ => rogue_3_chaos::change_level(self.state, self.current, pkg, count),
         }?;
         rogue_3_chaos::growth_reward(self.state, pkg, self.current, self.player, before);
         rogue_3_chaos::record_changes(self.state, pkg, self.current, now)

@@ -28,17 +28,30 @@ macro_rules! rogue_action {
 
 player_commands! {
     Rlv2Command [Ordinary] |worker, uid, now|
+    prepare {
+        if rogue::preset_expired(&mut worker.player_mut(uid).map_err(crate::anyhow_to_shard)?.player, now) {
+            return worker.commit_rogue_request(uid, now, OP_RLV2_GIVE_UP_GAME, |player, pkg| {
+                rogue::expire_preset(&mut player.player, pkg, now)?;
+                Ok(player.delta_reply(|delta| response::rlv2_finish_event_body(None, delta)))
+            });
+        }
+    }
     {
         Copper(command: dtnext_rules::rlv2::CopperCommand) => rlv2_copper(command);
         NodeMission(action: NodeMissionAction) =>
             commit_user_request_checked(OP_RLV2_NODE_MISSION, |worker, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-                rogue::node_mission(&mut worker.player, package, now, action)?;
+                rogue::node_mission(&mut worker.player, package, action)?;
                 Ok(worker.delta_reply(response::rlv2_node_mission_confirm_body))
             });
         ExpeditionChoice { choice: Option<String>, leave: bool } =>
             rlv2_expedition_choice(choice.as_deref(), leave);
         ConfirmExpeditionReturn => rlv2_confirm_expedition_return();
+        SetSeed { theme: String, activity_id: String, seed: String } =>
+            commit_rogue_request(OP_RLV2_SET_SEED, |player, package| {
+                let code = rogue::set_seed(&mut player.player, package, now, &theme, &activity_id, &seed)?;
+                Ok(player.delta_reply(|delta| response::rlv2_set_seed_body(code, delta)))
+            });
         CreateGame {
             theme: String,
             mode: String,
@@ -121,7 +134,7 @@ player_commands! {
             });
         ActiveRecruitTicket { id: String } =>
             commit_rogue_request(OP_RLV2_ACTIVE_RECRUIT_TICKET, rogue_action! {
-                |package| changed = active_recruit_ticket(package, now, &id)
+                |package| changed = active_recruit_ticket(package, &id)
                 log(id, changed, "rlv2 activeRecruitTicket")
                 => rlv2_active_recruit_ticket_body
             });

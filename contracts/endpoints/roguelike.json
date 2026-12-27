@@ -2640,6 +2640,65 @@
     "surface": "generic"
   },
   {
+    "service": "rlv2/setSeed",
+    "path": "/rlv2/setSeed",
+    "method": "POST",
+    "request": "RoguelikeTopicSetSeedRequest",
+    "response": "RoguelikeTopicSetSeedResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "theme",
+          "wire": [
+            "theme"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "activity_id",
+          "wire": [
+            "activityId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "seed",
+          "wire": [
+            "seed"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "rlv2::set_seed",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
     "service": "rlv2/setTroopCarry",
     "path": "/rlv2/setTroopCarry",
     "method": "POST",

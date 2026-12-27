@@ -208,7 +208,6 @@ impl SceneChoice<'_> {
                     &mut draft.current,
                     scrap::Kind::Move,
                     1,
-                    self.now,
                     None,
                 )?);
             } else if !matches!(portal, Some(Portal::GridEntry))
@@ -235,7 +234,7 @@ impl SceneChoice<'_> {
                     .is_some_and(|id| id.starts_with("scene_ro2_ent1_"))
                 {
                     if let Some(next) =
-                        routes::printer_followup(draft.state, self.id, self.event_index, self.now)?
+                        routes::printer_followup(draft.state, &draft.current, self.id, self.event_index)?
                     {
                         self.row.next_scene = next.to_owned();
                     }
@@ -292,7 +291,6 @@ impl SceneChoice<'_> {
             &mut draft.current,
             &mut draft.player,
             &self.row,
-            self.now,
             &mut draft.outcome.push_messages,
             receipt,
         )

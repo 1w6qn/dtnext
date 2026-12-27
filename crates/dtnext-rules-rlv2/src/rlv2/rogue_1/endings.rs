@@ -32,16 +32,16 @@ pub(in crate::rlv2) fn route_scene(id: &str) -> bool {
 
 
 /// 原包直接指定关卡时优先采用该关卡，绑定表中的多个候选等权抽取。
-pub(in crate::rlv2) fn event_battle<'a>(pkg:&Package,detail:&Record<'a>,choice:&str,now:i64,event_index:&str)
-    -> RuleResult<Option<String>> {
+pub(in crate::rlv2) fn event_battle(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value, choice: &str, event_index: &str,
+) -> RuleResult<Option<String>> {
     if let Some(id)=detail.dict_record("Choices",choice).and_then(|c|c.table("DisplayData")?.nonempty_str("InstId"))
         .filter(|id|detail.dict_record("Stages",id).is_some()) { return Ok(Some(id.to_owned())); }
     let Some(pool)=crate::rlv2::catalog::loaded(pkg)?.table("sceneSelection")["eventBattles"].get(choice) else {return Ok(None);};
     let rows=pool.as_array().filter(|v| !v.is_empty()).or_internal("事件作战候选不能为空")?;
     let i=if rows.len()==1 {0} else {
-        let (theme,salt)=if choice.starts_with("choice_ro6_") {("rogue_6",format!("{choice}|{event_index}"))}
-            else {(THEME,format!("sleeping-statue|{event_index}"))};
-        rng_below(&mut SeededRng::new(seed(now,theme,&salt)),rows.len())
+        let roll = random::keyed(state, current, "event-battle", &format!("{choice}|{event_index}"));
+        rng_below(&mut SeededRng::new(roll), rows.len())
     };
     let id=rows[i].as_str().filter(|id|detail.dict_record("Stages",id).is_some()).or_bad_request("本地绑定的事件关卡不在当前原包中")?;
     Ok(Some(id.to_owned()))
@@ -106,8 +106,7 @@ pub(in crate::rlv2) fn scene(
     if candidates.is_empty() {
         return Ok(None);
     }
-    let start = current["game"]["start"].i64_or_zero();
-    let mut rng = SeededRng::new(seed(start, THEME, &format!("route|{zone}|{node_index}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, "castle-route", &format!("{zone}|{node_index}")));
     let ordinary = profile["baseIncidentWeight"].as_u64().or_internal("缺少古堡普通事件权重")?;
     let ordinary=usize::try_from(ordinary).map_err(|_|RuleError::internal("古堡普通事件权重过大"))?;
     let pick = rng_below(&mut rng, cumulative.checked_add(ordinary).or_internal("古堡事件总权重溢出")?);

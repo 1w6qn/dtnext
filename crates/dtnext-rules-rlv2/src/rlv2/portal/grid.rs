@@ -1,7 +1,7 @@
 use crate::rlv2::content::RogueTables;
 use crate::rlv2::{cursor_node, CursorNode, push};
 use crate::rlv2::rogue_6_bands as bands;
-use crate::rlv2::common::seed;
+use crate::rlv2::random::{draw, keyed};
 use crate::rlv2::event_kind::{
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID,
     EMPTY_GLADE, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, SACRIFICE, SECRET_SHOP, SHOP,
@@ -541,7 +541,6 @@ pub(in crate::rlv2) fn enter(
     player: &mut Value,
     choice: &str,
     zone_key: i64,
-    now: i64,
 ) -> RuleResult {
     RuleError::reject_if(current["game"]["theme"].as_str() != Some("rogue_6"), "黑潭仅适用于 rogue_6")?;
     let (zone_id, family) = resolve_target(detail, choice).or_bad_request("该选项不是黑潭入口")?;
@@ -582,11 +581,7 @@ pub(in crate::rlv2) fn enter(
         .or_internal("当前内容包没有该黑潭区域的唯一步数奖励")?;
     let return_step_remain = grid.field_i64("stepRemain").unwrap_or(20);
 
-    let random_seed = seed(
-        now,
-        "rogue_6",
-        &format!("gridZone|portal|{choice}|{zone_key}"),
-    );
+    let random_seed = keyed(state, current, "rogue_6.portal", &format!("{choice}|{zone_key}"));
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
     let template = pick_template(pkg, family, &mut rng)?;
@@ -623,7 +618,7 @@ pub(in crate::rlv2) fn enter(
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     current_candidate["map"]["zones"][&zone_key_str] = map_zone;
     if family == 6 {
-        dynamics::initialize_zone_dynamics(state, pkg, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
+        dynamics::initialize_zone_dynamics(state, pkg, detail, &mut current_candidate, zone_key, (start_x, start_y), false)?;
     }
     let return_id = current["map"]["zones"][return_zone.to_string()]["id"].as_str()
         .or_internal("黑潭返回区域缺少 ID")?;
@@ -785,8 +780,7 @@ fn refresh_blind_spot(
     detail: &Record<'_>,
     plan: &MovePlan,
     map: &mut Value,
-    module: &mut Value,
-    now: i64,
+    current: &mut Value,
     changed: &mut BTreeSet<String>,
 ) -> RuleResult {
     let zone = &mut map["zones"][&plan.map_key];
@@ -803,7 +797,8 @@ fn refresh_blind_spot(
     let stages = stage_ids(detail, return_zone);
     let step_path = ["rlv2", "run", "gridPortal", "steps"];
     let step = crate::ext::ext_get_i64(state, &step_path).unwrap_or(0).saturating_add(1);
-    let mut rng = SeededRng::new(seed(now, "rogue_6", &format!("blind-spot|{}|{step}", plan.zone)));
+    let mut rng = SeededRng::new(keyed(state, current, "rogue_6.blind-spot", &format!("{}|{step}", plan.zone)));
+    let module = &mut current["module"];
     let nodes = zone["nodes"].as_object_mut().or_internal("黑潭网格缺失")?;
     let grid = module["gridZone"]["zones"][&plan.module_key]["nodes"]
         .as_object_mut().or_internal("黑潭节点缺失")?;
@@ -898,9 +893,9 @@ fn accepts_vehicle_node(filter: &str, kind: i64) -> bool {
 }
 
 fn plan_vehicle(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-    now: i64,
     map_key: &str,
     origin: &str,
     position: &Value,
@@ -992,10 +987,9 @@ fn plan_vehicle(
             .collect::<Vec<_>>();
         RuleError::reject_if(candidates.is_empty(), "当前加工品没有可到达的节点")?;
         candidates.sort_unstable();
-        let mut rng = SeededRng::new(seed(
-            now,
-            "rogue_6",
-            &format!("gridZone|vehicle|{map_key}|{origin}|{inst_id}|{used}"),
+        let mut rng = SeededRng::new(keyed(
+            state, current, "rogue_6.vehicle-target",
+            &format!("{map_key}|{origin}|{inst_id}|{used}"),
         ));
         candidates[random_index(&mut rng, candidates.len())].clone()
     } else {
@@ -1023,7 +1017,6 @@ fn prepare_route(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-    now: i64,
     route: &Value,
 ) -> RuleResult<MovePlan> {
     let ids = route_nodes(route)?;
@@ -1063,7 +1056,7 @@ fn prepare_route(
     RuleError::reject_if(!can_land(&grid_nodes[requested], requested_kind), "不能再次进入已解决的网格节点")?;
 
     let mut vehicle = plan_vehicle(
-        pkg, current, now, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
+        state, pkg, current, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
     )?;
     let (route, cost) = if let Some(vehicle) = &vehicle {
         (vec![vehicle.destination.clone()], vehicle.cost)
@@ -1415,7 +1408,7 @@ fn execute_route(
     terminal: Terminal<'_>,
 ) -> RuleResult<Vec<Value>> {
     let current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
-    let plan = prepare_route(state, pkg, &current, now, route)?;
+    let plan = prepare_route(state, pkg, &current, route)?;
     terminal.validate(&plan)?;
 
     if matches!(terminal, Terminal::Move) {
@@ -1423,7 +1416,7 @@ fn execute_route(
         if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
             current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
                 == Some("rogue_6_scrap_M_07")
-                && surprise::roll(pkg, now, plan.zone, &plan.origin, &vehicle.inst_id)
+                && surprise::roll(state, pkg, &current, plan.zone, &plan.origin, &vehicle.inst_id)
         }) {
             let pushes = surprise::enter(state, pkg, current, &vehicle.inst_id, now)?;
             return Ok(pushes);

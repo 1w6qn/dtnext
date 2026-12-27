@@ -361,7 +361,7 @@ pub(in crate::rlv2) mod report {
         fn read(&self, _state: &mut PlayerState, pkg: &Package, report: &Value, common: &BattleFacts, context: ReportContext<'_>) -> ThemeFacts {
             ThemeFacts::Rogue6(Rogue6Facts {
                 dog_exits: difficulty::dog_exit_count(pkg, report, &common.enemy_exits),
-                shop: grid::shop_battle_facts(report, context.active_id_matches, &common.enemy_exits, &common.enemy_kills),
+                shop: grid::shop_battle_facts(report, context.active_id_matches, &common.enemy_exits),
                 ending: story::battle_facts(pkg, report),
                 artifact_kills: relics::triggers::artifact_kills(report),
             })

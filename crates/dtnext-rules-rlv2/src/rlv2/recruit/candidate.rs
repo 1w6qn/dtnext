@@ -213,7 +213,6 @@ pub(super) fn candidate_effects(
     alternative_professions: &[crate::rlv2::recruit_effects::HopeProfession<'_>],
     best_profession_only: bool,
     upgrading: bool,
-    now: i64,
     ticket_index: &str,
     candidate_key: &str,
 ) -> crate::rlv2::recruit_effects::CandidateEffects {
@@ -235,11 +234,7 @@ pub(super) fn candidate_effects(
         best_profession_only,
         upgrading,
         recruit_zone_id(current).as_deref(),
-        seed(
-            now,
-            theme,
-            &format!("recruit-effect|{ticket_index}|{candidate_key}"),
-        ),
+        crate::rlv2::random::keyed(state, current, "recruit-effect", &format!("{ticket_index}|{candidate_key}")),
         limited_direct_used,
         &excluded_once_slots,
     )
@@ -632,7 +627,6 @@ pub(in crate::rlv2) mod assist {
                         &alternative_professions,
                         best_profession_only,
                         false,
-                        0,
                         ticket_index,
                         &format!("assist:{profession}:{uid}:{char_id}"),
                     );

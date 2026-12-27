@@ -182,7 +182,7 @@ pub(in crate::rlv2) mod battle_finish {
             }
             if p.result.victory {
                 if b.outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
-                    p.pushes.extend(era::start_prosperity(p.state, p.pkg, &mut p.current, b.now)?);
+                    p.pushes.extend(era::start_prosperity(p.state, p.pkg, &mut p.current)?);
                 }
                 p.pushes.extend(story::battle_story(p.state, p.pkg, &mut p.current, p.detail, p.player, b.stage, b.outcome, b.now)?);
             }

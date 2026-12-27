@@ -198,7 +198,6 @@ pub(in crate::rlv2) mod dynamics {
         current: &mut Value,
         zone: i64,
         start: (usize, usize),
-        now: i64,
         recalled: bool,
     ) -> RuleResult {
         let zone_key = zone.to_string();
@@ -213,9 +212,7 @@ pub(in crate::rlv2) mod dynamics {
                 && crate::rlv2::rogue_6_difficulty::DifficultyEffects::for_run(pkg, current)
                     .resident_camps();
         let radius = view_radius(state, pkg, current,false)?;
-        let run_start = current["game"]["start"].as_i64()
-            .unwrap_or(0);
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));
+        let mut rng = SeededRng::new(keyed(state, current, "rogue_6.spawn", &zone_key));
         let current = current.as_object_mut().or_internal("当前对局状态无效")?;
         let mut map = current.get("map").cloned().or_internal("当前地图缺失")?;
         let (nodes, grid) = nodes_mut(
@@ -289,25 +286,21 @@ pub(in crate::rlv2) mod dynamics {
         state: &mut PlayerState,
         pkg: &Package,
         map: &mut Value,
-        module: &mut Value,
+        current: &mut Value,
         zone_key: &str,
         player_id: &str,
-        now: i64,
         changed: &mut BTreeSet<String>,
     ) -> RuleResult {
         let before = bandits(state, zone_key);
         if before.is_empty() {
             return Ok(());
         }
+        let mut rng = SeededRng::new(draw(state, current, "rogue_6.wander", &format!("{zone_key}|{player_id}"))?);
+        let module = &mut current["module"];
         let eye = module["weather"]["eye"].as_str().map(str::to_owned);
         let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
         let module_key = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
         let (nodes, grid) = nodes_mut(map, module, zone_key)?;
-        let mut rng = SeededRng::new(seed(
-            now,
-            THEME,
-            &format!("grid|wander|{zone_key}|{player_id}"),
-        ));
         let mut occupied = before.clone();
         let marker = savage_buoy(pkg);
         for (from, stage) in &before {

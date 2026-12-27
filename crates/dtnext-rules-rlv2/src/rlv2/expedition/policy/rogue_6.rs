@@ -104,8 +104,7 @@ pub(super) fn on_new_floor(
         if let Some(id) = scrap::random_id(
             pkg,
             |kind| kind == scrap::Kind::Move,
-            now,
-            &format!("scout|{inst}"),
+            crate::rlv2::random::draw(state, current, "rogue_6.scout", &inst)?,
         ) {
             pushes.extend(scrap::gain(state, pkg, current, &id, now)?.into_iter()
                 .filter(|message| message["path"] == push::SCRAP_LIMIT));

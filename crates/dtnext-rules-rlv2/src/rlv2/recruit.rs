@@ -326,11 +326,9 @@ fn next_buff_ticket(current: &Value) -> Option<&str> {
 
 fn activate_next_buff_ticket(state: &mut PlayerState, pkg: &Package, current: &mut Value) -> RuleResult {
     let Some(index) = next_buff_ticket(current).map(str::to_owned) else { return Ok(()); };
-    let ts = current["inventory"]["recruit"][&index]["ts"].as_i64()
-        .or_internal("效果招募券缺少发放时间")?;
     ensure_recruit_pending(state, &mut current["player"], &index)?;
     RuleError::internal_if(
-        !activate_recruit_ticket_in_current(state, pkg, ts, &index, current)?,
+        !activate_recruit_ticket_in_current(state, pkg, &index, current)?,
         "效果招募券缺少候选配置",
     )
 }
@@ -373,7 +371,7 @@ pub(super) fn gain_recruit_ticket(
     let index = add_recruit_ticket_entry(state, current, ticket_id, now, TicketSource::Battle)?;
     ensure_recruit_pending(state, player, &index)?;
     let activated = super::runtime::with_player(current, player, |current| {
-        activate_recruit_ticket_in_current(state, pkg, now, &index, current)
+        activate_recruit_ticket_in_current(state, pkg, &index, current)
     })?;
     RuleError::internal_if(!activated, "奖励招募券缺少候选配置")?;
     Ok(())

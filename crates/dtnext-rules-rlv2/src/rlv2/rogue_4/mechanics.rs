@@ -490,7 +490,9 @@ pub(in crate::rlv2) fn resolve_exchange(
             .filter(|row| row.bool("CanSacrifice") == Some(true) && row.i64("Type") == Some(9))
             .and_then(|row| row.i64("Rarity")).filter(|tier| (2..=4).contains(tier))
             .or_bad_request("该收藏品不可交换")?;
-        let mut rng = SeededRng::new(seed(now, THEME, &format!("exchange|{instance}|{}", head["index"])));
+        let mut rng = SeededRng::new(random::keyed(
+            state, &current, THEME, &format!("exchange|{instance}|{}", head["index"]),
+        ));
         let reward = reward_candidates(pkg, &current, tier, 1, &mut rng)?
             .into_iter().next().or_bad_request("当前没有可交换的同档收藏品")?;
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
@@ -867,7 +869,7 @@ pub(in crate::rlv2) fn initialise(
     unlocked: Option<&Value>,
     now: i64,
 ) -> RuleResult {
-    super::super::rogue_4_upgrade::initialise(state, pkg, current, now)?;
+    super::super::rogue_4_upgrade::initialise(state, pkg, current)?;
     let mode = current["game"]["mode"].str_or_empty();
     if mode != "NORMAL" {
         return Ok(());

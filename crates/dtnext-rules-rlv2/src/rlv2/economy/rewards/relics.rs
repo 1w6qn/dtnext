@@ -63,7 +63,6 @@ impl Grant<'_, '_> {
             pkg,
             theme,
             detail,
-            now,
             ..
         } = self.run;
         let base = content::base_relic_id(pkg, theme, id);
@@ -105,7 +104,7 @@ impl Grant<'_, '_> {
             }
             "rogue_5" => {
                 rogue_5_mechanics::on_story_relic(self.current, self.player, id);
-                self.multiply_items(id, now)?;
+                self.multiply_items(id)?;
             }
             "rogue_6" => rogue_6_relics::triggers::dynamic_layers(self.state, pkg, self.current),
             _ => {}
@@ -115,7 +114,7 @@ impl Grant<'_, '_> {
     }
 
     fn prepare_rogue_5(&mut self, id: &str, slot: &str, buffs: &[RelicBuff]) -> RuleResult {
-        let RunRewards { pkg, now, .. } = self.run;
+        let pkg = self.run.pkg;
         let initial = buffs.iter().find_map(|buff| {
             if !matches!(
                 buff.key.as_str(),
@@ -139,7 +138,6 @@ impl Grant<'_, '_> {
                 pkg,
                 self.current,
                 self.player,
-                now,
             )?;
         }
         Ok(())

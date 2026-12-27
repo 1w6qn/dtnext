@@ -41,6 +41,7 @@ pub(in crate::rlv2) mod battle_start {
                 modes::progress(p.pkg, p.current, p.player, "NODE_ENTER", name, 1);
             }
             commission::enter(p.player, p.kind, p.key_edge);
+            combat::virtue_runes(p.detail, p.current, &mut loadout.runes)?;
             commission::runes(p.pkg, p.player, &mut loadout.runes)?;
             combat::variation_runes(p.current, p.fight.zone, &mut loadout.runes);
             (loadout.dice, loadout.boxes) = combat::start_values(
@@ -59,6 +60,7 @@ pub(in crate::rlv2) mod battle_start {
             }
             let (dice, boxes) = combat::start_values(p.state, p.pkg, p.detail, &current, p.player, p.fight)?;
             let mut runes = training_effects::battle_runes(p.state, p.pkg, p.theme, p.fight.zone);
+            combat::virtue_runes(p.detail, &current, &mut runes)?;
             commission::runes(p.pkg, p.player, &mut runes)?;
             combat::variation_runes(&current, p.fight.zone, &mut runes);
             battle.insert("diceRoll".into(), dice);
@@ -140,7 +142,9 @@ pub(in crate::rlv2) mod battle_finish {
                 .filter(|buff| query.matches(buff)).filter_map(|buff| buff.num("up"))
                 .map(|value| (value * 100.0).round() as i64).sum();
             bonuses.push(band);
-            Ok(Experience { base: Some(combat::battle_exp(b.stage)), bonuses })
+            let regular = crate::rlv2::buffs::experience(combat::battle_exp(b.stage), bonuses);
+            let extra = combat::virtue_exp(p.state, p.detail, &p.current)?;
+            Ok(Experience { base: Some(regular + extra), bonuses: Vec::new() })
         }
         fn record_gain(&self, p: &mut RewardPhase<'_, '_, '_>, property: &Value, earn: &Value) -> RuleResult {
             run_counter_add(p.state, &["expEarned"], earn["exp"].i64_or_zero());

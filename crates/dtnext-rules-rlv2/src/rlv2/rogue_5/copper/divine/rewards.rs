@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 
 use super::super::{document, offer_coin, random_coin, records, THEME};
 use super::{Outcome, Settlement};
-use crate::rlv2::{portal, rng_below, seed, RunRewards, SeededRng};
+use crate::rlv2::{portal, random, rng_below, RunRewards, SeededRng};
 
 impl Settlement<'_> {
     pub(super) fn grant_draw(&mut self, outcome: &Outcome) -> RuleResult {
@@ -12,8 +12,7 @@ impl Settlement<'_> {
         if outcome.coins > 0 {
             let module = document(self.pkg, "Copper").or_internal("通宝内容缺失")?;
             let coins = records(&module, "CopperData");
-            let index = self.event;
-            let mut rng = SeededRng::new(seed(self.now, THEME, &format!("divine-coin|{index}")));
+            let mut rng = SeededRng::new(random::keyed(self.state, self.current, "divine-coin", self.event));
             for _ in 0..outcome.coins {
                 let id = random_coin(self.pkg, &coins, "", "", &mut rng)
                     .or_internal("投钱检定的随机通宝内容缺失")?;
@@ -56,10 +55,8 @@ impl Settlement<'_> {
                 "pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special",
             ]
         };
-        let suffix = suffixes[rng_below(
-            &mut SeededRng::new(seed(self.now, THEME, self.event)),
-            suffixes.len(),
-        )];
+        let roll = random::keyed(self.state, self.current, "divine-ticket", self.event);
+        let suffix = suffixes[rng_below(&mut SeededRng::new(roll), suffixes.len())];
         let id = format!("rogue_5_recruit_ticket_{suffix}");
         self.grant(&id, 1)
     }

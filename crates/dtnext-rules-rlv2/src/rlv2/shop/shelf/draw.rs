@@ -44,7 +44,7 @@ impl Draw<'_, '_> {
 
     // 原包未列出零件进货权重。普通行商加一格，秘境行商将整架（含票位）用于零件。
     pub(super) fn scraps(&mut self, count: usize) {
-        let mut pool = scrap::candidates(self.shelf.pkg, |_| true);
+        let mut pool = scrap::shop_candidates(self.shelf.pkg);
         pool.sort_unstable();
         for _ in 0..count.min(pool.len()) {
             let index = rng_below(&mut self.rng, pool.len());

@@ -5,7 +5,7 @@ use crate::rlv2::{
     add_inventory_relic, content, push,
     random::{active_pool_config, pool_index},
     rng_below, rogue_2_archive, rogue_2_modes, rogue_3_chaos, rogue_4_mechanics, rogue_6,
-    rogue_6_relics, roguelike_item_type, PoolKind, RandomSource, SeededRng,
+    rogue_6_relics, roguelike_item_type, PoolKind, SeededRng,
 };
 
 // 原包没有给出池成员和权重。沿用黑流树海档案 2026-10-25 的观测名单，
@@ -82,12 +82,8 @@ impl Grant<'_, '_> {
                 ("rogue_6", _) => {
                     rogue_6::reward_pools::draw(self.state, pkg, detail, self.current, pool, rng)?
                 }
-                ("rogue_3", "pool_all_totem") => rogue_3_chaos::random_totem(
-                    self.current,
-                    pkg,
-                    &format!("reward|{}", rng.next_f64()),
-                )
-                .or_internal("密文板奖励池为空")?,
+                ("rogue_3", "pool_all_totem") => rogue_3_chaos::pick_totem(pkg, rng)
+                    .or_internal("密文板奖励池为空")?,
                 ("rogue_4", "pool_sacrifice_n" | "pool_sacrifice_r") => {
                     let rarity = if pool.ends_with("_r") { 3 } else { 2 };
                     let items =

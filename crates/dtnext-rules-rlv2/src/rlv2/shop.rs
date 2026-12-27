@@ -62,7 +62,7 @@ impl MerchantRules {
 struct ExtraStock<'a,'p> {
     state:&'a mut PlayerState,pkg:&'a Package,detail:&'a Record<'p>,current:&'a Value,node:&'a Value,
     rules:&'a ShelfRules,relic_pool:&'a [String],pool_config:Option<&'a RunPoolConfig>,
-    zone:i64,now:i64,event_index:i64,refresh_generation:i64,fixed_candle:bool,discs:Vec<String>,
+    zone:i64,event_index:i64,refresh_generation:i64,fixed_candle:bool,discs:Vec<String>,
 }
 type ExtendStock=fn(ExtraStock<'_, '_>,&mut Vec<(String,i64)>,&std::collections::BTreeSet<&str>,&mut SeededRng);
 type PresentStock=fn(&Package,&Record<'_>,&Value,&Value,&ShelfRules,&dyn Fn(&str)->bool,&mut [Value],&mut SeededRng);
@@ -357,7 +357,6 @@ pub(super) fn build_employ_shop(
     detail: &Record<'_>,
     current: &Value,
     zone: i64,
-    now: i64,
     event: i64,
     previous: Option<Value>,
 ) -> RuleResult<Value> {
@@ -373,7 +372,7 @@ pub(super) fn build_employ_shop(
         })
     });
     // 每次进店换名单；同一地图节点的限购与付费刷新余额保持不变。
-    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, event, 0)?);
+    shop["goods"] = json!(employ_goods(state, pkg, detail, current, event, 0)?);
     Ok(shop)
 }
 
@@ -382,13 +381,12 @@ fn employ_goods(
     pkg: &Package,
     detail: &Record<'_>,
     current: &Value,
-    now: i64,
     event: i64,
     generation: i64,
 ) -> RuleResult<Vec<Value>> {
     let gold = shop_gold_id(detail, "rogue_6");
     let discounted = native_growth::run(state, pkg, "rogue_6", Growth::DiscountEmploy) > 0;
-    super::mercenary::goods(pkg, detail, current, &gold, now, event, generation, discounted)
+    super::mercenary::goods(state, pkg, detail, current, &gold, event, generation, discounted)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -527,7 +525,7 @@ pub(in crate::rlv2) fn decode_shelf(row: &serde_json::Value) -> RuleResult<Shelf
 
 
 fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,locked:&std::collections::BTreeSet<&str>,rng:&mut SeededRng){
-    let ExtraStock{state,pkg,detail,current,node,rules,relic_pool,pool_config,zone,now,event_index,refresh_generation,fixed_candle,discs}=stock;
+    let ExtraStock{state,pkg,detail,current,node,rules,relic_pool,pool_config,zone,event_index,refresh_generation,fixed_candle,discs}=stock;
     super::rogue_5_mechanics::upgrade_shop_relics(
         pkg, detail, current, specs, relic_pool, pool_config, rng,
     );
@@ -556,7 +554,8 @@ fn supplement_copper_stock(stock:ExtraStock<'_,'_>,specs:&mut Vec<(String,i64)>,
         if fixed_candle && detail.dict_record("Items", &rules.rogue_5_candle).is_some() && !has_relic(current, &rules.rogue_5_candle) {
             specs.push((rules.rogue_5_candle.clone(), rules.relic_price));
         }
-        if let Some(coin) = super::rogue_5_copper::stock_coin(detail, now, &format!("shop-copper|{zone}|{event_index}|{refresh_generation}"), false) {
+        let roll = super::random::keyed(state, current, "shop-copper", &format!("{zone}|{event_index}|{refresh_generation}"));
+        if let Some(coin) = super::rogue_5_copper::stock_coin(detail, roll, false) {
             specs.push(coin);
         }
     }
@@ -1527,7 +1526,7 @@ fn apply_shop_action(
                 .as_ref().and_then(Value::as_str) == Some(event_index.as_str())
         });
         let advance = if let Some(item) = portal_item {
-            super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, item, now)?;
+            super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, item)?;
             crate::ext::ext_remove(state, &["rlv2", "run", "whistleShop"])?;
             super::choice::advance_after_sky_entry(
                 state, pkg, now, &detail, &mut current, &mut player, &event_index,
@@ -1564,7 +1563,7 @@ fn apply_shop_action(
     for ticket_index in ticket_indexes {
         RuleError::internal_if(
             !super::runtime::with_player(&mut current, &mut player, |run| {
-                super::recruit::activate_recruit_ticket_in_current(state, pkg, now, &ticket_index, run)
+                super::recruit::activate_recruit_ticket_in_current(state, pkg, &ticket_index, run)
             })?,
             "所购招募券无法生成原包候选；未完成购买",
         )?;
@@ -1664,7 +1663,7 @@ pub(super) fn refresh_rogue_6_shelf(
         0
     };
     shop["goods"] = if node_type == super::mercenary::NODE {
-        json!(employ_goods(state, pkg, detail, current, now, seq, generation)?)
+        json!(employ_goods(state, pkg, detail, current, seq, generation)?)
     } else {
         let pool = active_pool_config(state, "rogue_6")?;
         let mut rebuilt = rebuild_shop_for_event(
@@ -1916,7 +1915,7 @@ fn apply_shop_battle_start(state:&mut PlayerState,now:i64)->RuleResult<bool>{
     }
 
     let event_index = next_event_index(state)?;
-    let battle_id = battle_id_for(now, &theme, zone, x, y);
+    let battle_id = battle_id_for(state, &current, &theme, zone, x, y)?;
     if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
         for good in goods {
             good["priceCount"] = json!(0);

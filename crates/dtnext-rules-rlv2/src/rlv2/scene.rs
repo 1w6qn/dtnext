@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
-use super::{has_relic, development, portal, recruit, scrap, seed, training_effects};
+use super::{has_relic, development, portal, recruit, scrap, training_effects};
 use super::runtime::profile::choice::{self as selection, rewards, routes, SceneStyle};
 
 pub(super) use super::event_kind::{
@@ -567,7 +567,7 @@ pub(super) fn build_scene_content(
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Value> {
     let rules = selection::for_theme(theme);
-    if let Some(offer) = rules.scene.commissioned(node_type, detail, player, now, event_index) {
+    if let Some(offer) = rules.scene.commissioned(state, current, node_type, detail, player, event_index) {
         return Ok(offer);
     }
     let mut scenes = scene_pool(detail, theme, node_type);
@@ -593,10 +593,8 @@ pub(super) fn build_scene_content(
         });
     }
     RuleError::reject_if(scenes.is_empty(), "该主题没有可用的场景事件")?;
-    let mut rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("scene|{node_type}|{event_index}"),
+    let mut rng = SeededRng::new(super::random::keyed(
+        state, current, "scene", &format!("{node_type}|{event_index}"),
     ));
     let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
         .or_bad_request("场景池没有启用的候选")?;
@@ -773,7 +771,7 @@ fn roll_choice_rewards(
     if stem.contains("task") || (theme == "rogue_2" && !choice.item_id.is_empty()) {
         return Vec::new();
     }
-    if let Some(id) = rewards::encounter_relic(&choice.id, now, &event_index.to_string()) {
+    if let Some(id) = rewards::encounter_relic(state, current, &choice.id, &format!("e_{event_index}")) {
         return vec![json!({"id":id,"type":"ITEM","count":1})];
     }
     let kind = match choice.func_icon.as_str() {
@@ -804,10 +802,8 @@ fn roll_choice_rewards(
     if pool.is_empty() {
         return Vec::new();
     }
-    let mut rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("reward|{event_index}|{}", choice.id),
+    let mut rng = SeededRng::new(super::random::keyed(
+        state, current, "scene-reward", &format!("{event_index}|{}", choice.id),
     ));
     let count = if kind == "relic" {
         relic_reward_count(&choice.description)
@@ -978,10 +974,13 @@ pub(in crate::rlv2) mod menu {
 
     impl SceneStyle {
         pub(in crate::rlv2) fn commissioned(
-            self, node: i64, detail: &Record<'_>, player: &Value, now: i64, index: i64,
+            self, state: &mut PlayerState, current: &Value, node: i64, detail: &Record<'_>, player: &Value, index: i64,
         ) -> Option<Value> {
             (self == Self::Commission && node == engine::rogue_2_commission::NODE)
-                .then(|| engine::rogue_2_commission::offer(detail, player, now, index))
+                .then(|| {
+                    let roll = engine::random::keyed(state, current, "commission-offer", &index.to_string());
+                    engine::rogue_2_commission::offer(detail, player, roll)
+                })
         }
 
         pub(in crate::rlv2) fn rest_badges(self, node: i64, current: &Value, scenes: &mut Vec<String>) -> Option<BadgeMenu> {

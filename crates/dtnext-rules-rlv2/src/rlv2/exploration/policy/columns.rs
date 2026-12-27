@@ -111,7 +111,7 @@ pub(in crate::rlv2) mod rogue_1 {
     }
     fn after_stock(v: &mut NodeVisit<'_, '_, '_>, shop: &mut Value) -> RuleResult {
         trader::open_rogue_1_bank(v.state, v.pkg, v.current, v.detail, shop, v.index)?;
-        rogue_1_battle::enter_shop(v.state, v.pkg, v.current, v.detail, shop, v.now, v.index)
+        rogue_1_battle::enter_shop(v.state, v.pkg, v.current, v.detail, shop, v.index)
     }
 
     fn paint_fog(zone: &mut Value, truth: &Value) -> bool {
@@ -308,7 +308,7 @@ pub(in crate::rlv2) mod rogue_3 {
     };
     fn prepare_first(f: &mut FirstFloor<'_, '_>) -> RuleResult {
         f.current["player"] = f.player.take();
-        rogue_3_chaos::enter_zone(f.current, f.pkg, 1)?;
+        rogue_3_chaos::enter_zone(f.state, f.current, f.pkg, 1)?;
         rogue_3_progress::enter_zone(f.state, f.pkg, f.current, 1);
         rogue_3_chaos::record_changes(f.state, f.pkg, f.current, f.now)?;
         *f.player = f.current["player"].take();
@@ -345,10 +345,10 @@ pub(in crate::rlv2) mod rogue_3 {
         let before = f.current["module"]["chaos"]["value"].i64_or_zero();
         let zone = f.entry.next_zone;
         crate::rlv2::runtime::with_player(f.current, f.player, |current| -> RuleResult {
-            rogue_3_chaos::enter_zone(current, f.pkg, zone)?;
+            rogue_3_chaos::enter_zone(f.state, current, f.pkg, zone)?;
             rogue_3_progress::enter_zone(f.state, f.pkg, current, zone);
             rogue_3_chaos::record_changes(f.state, f.pkg, current, f.now)?;
-            rogue_3_story::prepare_expedition_return(f.state, f.pkg, current, zone, f.now)
+            rogue_3_story::prepare_expedition_return(f.state, f.pkg, current, &zone.to_string())
         })?;
         rogue_3_chaos::growth_reward(f.state, f.pkg, f.current, f.player, before);
         f.state.save_part("module", &f.current["module"])?;
@@ -389,7 +389,7 @@ pub(in crate::rlv2) mod rogue_3 {
     }
     fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
         Ok(rogue_3_story::scene(v.state, v.detail, v.current, &v.landing.zone_key, &v.landing.index,
-            &v.landing.node, v.landing.kind, v.now))
+            &v.landing.node, v.landing.kind))
     }
     fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
         rogue_3_story::filter_scene(v.state, v.current, scene);
@@ -468,7 +468,7 @@ pub(in crate::rlv2) mod rogue_4 {
         if let Some(pushes) = rogue_4_rescue::enter_after_node(state, pkg, detail, current, player, zone, index, now)? {
             return Ok(BeforeZoneFlow { redirected: true, pushes });
         }
-        let pushes = rogue_4_era::on_node_leave(state, pkg, current, now, zone, index, true)?;
+        let pushes = rogue_4_era::on_node_leave(state, pkg, current, zone, index, true)?;
         Ok(BeforeZoneFlow { redirected: false, pushes })
     }
     fn prepare_columns(f: &mut NextFloor<'_, '_, '_>, generated: &mut Value, _: Option<&mut Value>) -> RuleResult {
@@ -529,22 +529,22 @@ pub(in crate::rlv2) mod rogue_4 {
         Ok(Some(Some(RouteKeySpend::Vision)))
     }
 
-    fn reroll(state: &mut PlayerState, pkg: &Package, now: i64, index: &str, theme: &str) -> RuleResult<bool> {
+    fn reroll(state: &mut PlayerState, pkg: &Package, _: i64, index: &str, theme: &str) -> RuleResult<bool> {
         RunTxn::decide(state, |candidate| {
-            reroll_candidate(candidate, pkg, now, index, theme).map(|changed| {
+            reroll_candidate(candidate, pkg, index, theme).map(|changed| {
                 if changed { Decision::Commit(true) } else { Decision::Unchanged(false) }
             })
         })
     }
 
-    fn reroll_stage(cols: &crate::rlv2::map::ColumnMaps, detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
-        let prefix = match ty {
-            EV_BATTLE_SHOP => return map::shop_stage(cols, detail, "rogue_4", zone),
-            1 => format!("ro4_n_{zone}_"),
-            2 => format!("ro4_e_{zone}_"),
-            _ => return None,
-        };
-        let pool = map::stage_pool(detail, &prefix);
+    fn reroll_stage(
+        cols: &crate::rlv2::map::ColumnMaps, detail: &Record<'_>, floor: i64, include_adjacent: bool,
+        ty: i64, rng: &mut SeededRng,
+    ) -> Option<String> {
+        if ty == EV_BATTLE_SHOP {
+            return map::shop_stage(cols, detail, "rogue_4", floor);
+        }
+        let pool = map::rogue_4_battle_pool(detail, floor, ty, include_adjacent);
         if pool.is_empty() {
             None
         } else {
@@ -553,7 +553,7 @@ pub(in crate::rlv2) mod rogue_4 {
     }
 
     fn reroll_candidate(
-        state: &mut PlayerState, pkg: &Package, now: i64, node_index: &str, theme: &str,
+        state: &mut PlayerState, pkg: &Package, node_index: &str, theme: &str,
     ) -> RuleResult<bool> {
         let detail = some_or!(pkg.rogue_detail(theme), return Ok(false));
         let current = some_or!(state.get(&["rlv2", "current"]), return Ok(false));
@@ -627,9 +627,8 @@ pub(in crate::rlv2) mod rogue_4 {
             }
         }
 
-        let mut rng = SeededRng::new(seed(
-            now,
-            theme,
+        let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+            state, &current, theme,
             &format!("reroll-node|{zone_id}|{node_index}|{used_count}"),
         ));
         let Some(mut next_type) = shop.map(|_| EV_BATTLE_SHOP)
@@ -638,11 +637,17 @@ pub(in crate::rlv2) mod rogue_4 {
         else {
             return Ok(false);
         };
-        let floor = rogue_4_story::stage_pool_floor(&current, zone);
-        let mut next_stage = reroll_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, floor, next_type, &mut rng);
+        let mut floor = rogue_4_story::stage_pool_floor(&current, zone);
+        let hidden = zone_id.starts_with("zone_portal_normal_") || zone_id.starts_with("zone_portal_revival_");
+        if hidden {
+            floor = rogue_4_challenge::hidden_stage_floor(&current, floor);
+        }
+        let adjacent = hidden || matches!(zone_id, "zone_portal_end_1" | "zone_portal_end_2");
+        let columns = &crate::rlv2::catalog::loaded(pkg)?.columns;
+        let mut next_stage = reroll_stage(columns, &detail, floor, adjacent, next_type, &mut rng);
         if matches!(next_type, 1 | 2) && next_stage.is_none() && current_type != 1 {
             next_type = 1;
-            next_stage = reroll_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, floor, next_type, &mut rng);
+            next_stage = reroll_stage(columns, &detail, floor, adjacent, next_type, &mut rng);
         }
         if matches!(next_type, 1 | 2) && next_stage.is_none() {
             return Ok(false);
@@ -727,7 +732,7 @@ pub(in crate::rlv2) mod rogue_4 {
         }
         let mut event = rogue_4_mechanics::open_alchemy(v.current, v.index);
         event["content"]["alchemy"]["isEnd"] = json!(v.landing.node["zone_end"].as_bool().unwrap_or(false));
-        if rogue_4_era::alchemy_blocked(v.current, v.now, v.index) {
+        if rogue_4_era::alchemy_blocked(v.state, v.current, v.index) {
             event["content"]["alchemy"]["canAlchemy"] = json!(false);
             crate::ext::ext_set(
                 v.state, &["rlv2", "run", "sarkaz", "philosophyBlocked"], event["index"].clone(),
@@ -736,13 +741,13 @@ pub(in crate::rlv2) mod rogue_4 {
         Ok(Some(event))
     }
     fn scene_id(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult<Option<String>> {
-        Ok(rogue_4_story::scene(v.state, v.current, &v.landing.node, v.landing.zone, &v.landing.index, v.now)
+        Ok(rogue_4_story::scene(v.state, v.current, &v.landing.node, v.landing.zone, &v.landing.index)
             .map(str::to_owned))
     }
     fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
         rogue_4_story::filter_options(v.state, v.current, scene);
         if v.landing.kind == EV_WISH {
-            rogue_4_wish::configure(v.pkg, v.detail, v.current, &v.current["player"], scene, v.now, v.index)?;
+            rogue_4_wish::configure(v.state, v.pkg, v.detail, v.current, &v.current["player"], scene, v.index)?;
         }
         Ok(())
     }
@@ -812,7 +817,7 @@ pub(in crate::rlv2) mod rogue_5 {
         current["player"]["state"] = json!("PENDING");
         f.state.save_part("player", current["player"].take())?;
         f.state.save_part("module", current["module"].take())?;
-        recruit::reward_stashed_recruit_on_floor(f.state, f.pkg, &detail, &mut current, 1, f.now)?;
+        recruit::reward_stashed_recruit_on_floor(f.state, f.pkg, &detail, &mut current, 1)?;
         f.state.save_part("inventory", current["inventory"].take())?;
         Ok(())
     }
@@ -828,7 +833,7 @@ pub(in crate::rlv2) mod rogue_5 {
     }
     fn continuation(f: &mut NextFloor<'_, '_, '_>) -> RuleResult<FloorContinuation> {
         let zone = f.entry.next_zone;
-        recruit::reward_stashed_recruit_on_floor(f.state, f.pkg, f.detail, f.current, zone, f.now)?;
+        recruit::reward_stashed_recruit_on_floor(f.state, f.pkg, f.detail, f.current, zone)?;
         let event = rogue_5_copper::enter_floor(f.state, f.pkg, f.current, f.now, zone)?;
         Ok(FloorContinuation { events: vec![event], pushes: Vec::new() })
     }
@@ -848,7 +853,7 @@ pub(in crate::rlv2) mod rogue_5 {
     }
 
     fn enter(v: &mut NodeVisit<'_, '_, '_>) -> RuleResult {
-        crate::rlv2::rogue_5_combat::wrath_on_nonbattle_entry(v.pkg, v.current, v.now, v.index);
+        crate::rlv2::rogue_5_combat::wrath_on_nonbattle_entry(v.state, v.pkg, v.current, v.index);
         rogue_5_mechanics::on_enter(v.state, v.pkg, v.current, v.landing.zone, v.landing.kind)?;
         if v.first_visit() {
             rogue_5_copper::grant_nonbattle_rewards(v.state, v.pkg, v.detail, v.current, v.now)?;

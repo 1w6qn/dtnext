@@ -107,7 +107,7 @@ pub fn normalize(state: &mut PlayerState, pkg: &Package, old: &Value, current: &
             }
             "/chaos/value" => {
                 current["module"]["chaos"]["value"] = json!(initial);
-                rogue_3_chaos::change(current, pkg, value.saturating_sub(initial))?;
+                rogue_3_chaos::change(state, current, pkg, value.saturating_sub(initial))?;
                 RuleError::reject_if(current["module"]["chaos"]["value"] != value, "无法计算当前难度的坍缩值")?;
             }
             "/fragment/limitWeight" => rogue_4_mechanics::limit_bonus(current, 0),

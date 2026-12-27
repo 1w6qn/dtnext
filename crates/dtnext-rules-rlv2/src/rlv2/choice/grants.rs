@@ -54,11 +54,11 @@ impl SceneChoice<'_> {
                 self.detail,
                 &draft.current,
                 self.id,
-                self.now,
+                self.event_index,
                 &mut deterministic_items,
             );
             if !previewed_rewards {
-                if let Some(relic) = rewards::encounter_relic(self.id, self.now, self.event_index) {
+                if let Some(relic) = rewards::encounter_relic(draft.state, &draft.current, self.id, self.event_index) {
                     deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
                     add_choice_reward(&mut deterministic_items, relic.into(), 1);
                 }
@@ -68,16 +68,16 @@ impl SceneChoice<'_> {
             self.garden_rewards(draft, &mut deterministic_items, &mut additional_rewards)?;
         }
         if self.theme == Topic::Rogue6.id() {
-            self.grid_rewards(draft, route.quiet_room, &mut deterministic_items);
+            self.grid_rewards(draft, route.quiet_room, &mut deterministic_items)?;
         }
         if self.theme == "rogue_1" && !redeemed {
             rewards::theater_rewards(
+                draft.state,
                 self.detail,
                 &mut draft.current,
                 rogue_1_node,
                 &mut deterministic_items,
                 &mut additional_rewards,
-                self.now,
                 self.event_index,
             );
         }
@@ -167,10 +167,10 @@ impl SceneChoice<'_> {
 
     fn grid_rewards(
         &self,
-        draft: &ChoiceDraft<'_>,
+        draft: &mut ChoiceDraft<'_>,
         quiet_room: bool,
         deterministic_items: &mut Vec<(String, i64)>,
-    ) {
+    ) -> RuleResult {
         if matches!(self.id, "choice_ro6_normal3_1" | "choice_ro6_normal3_2")
             && !deterministic_items
                 .iter()
@@ -178,25 +178,28 @@ impl SceneChoice<'_> {
         {
             add_choice_reward(deterministic_items, "rogue_6_next_weather_1".into(), 1);
         }
-        let no_exit_scrap = grid::exit_scrap_disabled(self.pkg, &draft.current);
+        let road_end = self.id.starts_with("choice_ro6_final");
+        let road_path = self.id.starts_with("choice_ro6_evacuate");
         for (count, effect) in description_get_effects(&self.row.description) {
-            if no_exit_scrap && self.id.starts_with("choice_ro6_final") && effect.contains("加工品")
-            {
-                continue;
-            }
-            let kind = if effect.contains("加工品") || effect.contains("珍贵的加工品") {
+            let kind = if effect.contains("加工品") {
                 Some(scrap::Kind::Move)
             } else if effect.contains("自然物") {
                 Some(scrap::Kind::Goods)
             } else {
                 None
             };
-            if quiet_room && effect.contains("珍贵的加工品") {
-                if let Some(item) =
-                    grid::rare_room_vehicle(self.pkg, self.detail, self.now, self.event_index)
-                {
-                    add_choice_reward(deterministic_items, item, 1);
-                }
+            let pool = match kind {
+                Some(scrap::Kind::Move) if road_end && grid::exit_scrap_disabled(self.pkg, &draft.current) => continue,
+                Some(scrap::Kind::Move) if road_end => Some("road_end"),
+                Some(scrap::Kind::Move) if road_path => Some("road_path"),
+                Some(scrap::Kind::Move) if quiet_room && effect.contains("珍贵的加工品") => Some("rare_vehicle"),
+                _ => None,
+            };
+            if let Some(pool) = pool {
+                use crate::rlv2::rogue_6::reward_pools;
+                let mut rng = reward_pools::rng(draft.state, &draft.current, &format!("{pool}|{}", self.event_index));
+                let item = reward_pools::draw_scrap(self.pkg, self.detail, pool, &mut rng)?;
+                add_choice_reward(deterministic_items, item, 1);
             } else if let Some(kind) = kind {
                 let count = count
                     .trim_end_matches('件')
@@ -204,16 +207,16 @@ impl SceneChoice<'_> {
                     .unwrap_or(1)
                     .clamp(1, 8);
                 for n in 0..count {
-                    if let Some(item) = scrap::random_id(
-                        self.pkg,
-                        |ty| ty == kind,
-                        self.now,
+                    let seed = crate::rlv2::random::keyed(
+                        draft.state, &draft.current, "rogue_6.choice-scrap",
                         &format!("{}|{}|{n}", self.id, self.event_index),
-                    ) {
+                    );
+                    if let Some(item) = scrap::random_id(self.pkg, |ty| ty == kind, seed) {
                         add_choice_reward(deterministic_items, item, 1);
                     }
                 }
             }
         }
+        Ok(())
     }
 }

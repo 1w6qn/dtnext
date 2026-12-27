@@ -152,9 +152,9 @@ fn start_battle_for_landing(
     let event_index = next_event_index(state)?;
     let sky_battle = hooks.sky_visit(sky_zone, &stage_id);
     let battle_id = if sky_battle {
-        battle_id_for(now, &format!("{theme}|{event_index}"), zone, x, y)
+        battle_id_for(state, &current, &format!("{theme}|{event_index}"), zone, x, y)?
     } else {
-        battle_id_for(now, theme, zone, x, y)
+        battle_id_for(state, &current, theme, zone, x, y)?
     };
     let fight = setup::Start { id: &battle_id, stage: &stage_id, zone, node: node_index, x, y, now };
     {
@@ -287,7 +287,8 @@ fn start_queued_battle_inner(
     }
 
     RuleError::internal_if(marker.story && stage_missing, "命运节点缺少已选关卡")?;
-    let battle_id = battle_id_for(now, &theme, zone, x, y);
+    let game = state.run_part("game").ok_or_else(common::no_run)?;
+    let battle_id = battle_id_for(state, &json!({"game":game}), &theme, zone, x, y)?;
     let battle = pending.as_mut_slice()[event_index]
         .get_mut("content")
         .and_then(|content| content.get_mut("battle"))
@@ -641,7 +642,7 @@ fn pick_battle_stage(
     x: i64,
     y: i64,
     node_type: i64,
-    now: i64,
+    stage_seed: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<String> {
     let Some(num) = theme.strip_prefix("rogue_") else {
@@ -657,7 +658,7 @@ fn pick_battle_stage(
     let prefix = format!("ro{num}_{kind}_{zone}_");
     let pool = stage_pool(detail, &prefix);
     RuleError::reject_if(pool.is_empty(), "该节点没有可用的战斗关卡")?;
-    let rng_seed = seed(now, theme, &format!("battle-stage|{zone}|{x}|{y}"));
+    let rng_seed = seed(stage_seed, theme, &format!("battle-stage|{zone}|{x}|{y}"));
     let mut rng = SeededRng::new(rng_seed);
     let kind = match kind {
         "b" => PoolKind::StageBoss,
@@ -669,10 +670,11 @@ fn pick_battle_stage(
     Ok(pool[index].clone())
 }
 
-/// 官服使用 UUID，客户端将其视为不透明字符串。这里按时间、主题、层与坐标生成。
-pub(super) fn battle_id_for(now: i64, theme: &str, zone: i64, x: i64, y: i64) -> String {
-    let high = seed(now, theme, &format!("battleId|{zone}|{x}|{y}"));
-    let low = seed(now, theme, &format!("battleId2|{zone}|{x}|{y}"));
+pub(super) fn battle_id_for(
+    state: &mut PlayerState, current: &Value, theme: &str, zone: i64, x: i64, y: i64,
+) -> RuleResult<String> {
+    let high = super::random::draw(state, current, "battle-id", &format!("{theme}|{zone}|{x}|{y}"))?;
+    let low = seed(high as i64, theme, "battle-id-low");
     let hex = format!("{high:016x}{low:016x}");
-    format!("{}-{}-11ee-ae17-{}", &hex[0..8], &hex[8..12], &hex[20..32])
+    Ok(format!("{}-{}-11ee-ae17-{}", &hex[0..8], &hex[8..12], &hex[20..32]))
 }

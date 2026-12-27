@@ -540,7 +540,7 @@ fn enter_first_floor(
         + i64::from(current["game"]["mode"].as_str() == Some("MONTH_TEAM"));
     let mut pushes = Vec::new();
     let cursor = rogue_6_mechanics::enter_floor(
-        state, pkg, current, 1, now, map_seed, extra_ap, false, false, &mut pushes,
+        state, pkg, current, 1, map_seed, extra_ap, false, false, &mut pushes,
     )?;
     let zone = cursor["zone"].as_i64().ok_or_else(out_of_order)?;
     PendingQueue::default().resume(&mut player);
@@ -550,7 +550,7 @@ fn enter_first_floor(
     pushes.extend(
         rogue_6_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", false, now)?,
     );
-    rogue_6_bands::on_enter_floor(state, pkg, current, &mut player, zone, false, now)?;
+    rogue_6_bands::on_enter_floor(state, pkg, current, &mut player, zone, false)?;
     crate::ext::ext_remove(state, OPENING_LEGACY)?;
     crate::rlv2::statistics::begin_exploration(state)?;
 

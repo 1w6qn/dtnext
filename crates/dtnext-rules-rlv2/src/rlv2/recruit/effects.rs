@@ -313,8 +313,8 @@ pub(in crate::rlv2) mod rules {
             .into_iter()
             .map(|(class, ids)| (class, ids.into_iter().collect()))
             .collect();
-        let start = state.get_i64_or_zero(&["rlv2", "current", "game", "start"]);
-        let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
+        let root = crate::rlv2::random::active_seed(state);
+        let mut rng = SeededRng::new(seed(root as i64, "rogue_2", &format!("tactical-upgrade|{band}")));
         let mut upgraded = BTreeSet::new();
         // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
         let operations = View::new("rogue_2").with_package(pkg).with_band(band).selected(Phase::Recruit);

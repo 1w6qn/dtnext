@@ -20,25 +20,26 @@ impl SceneChoice<'_> {
             && (finale_scene
                 || cursor_node(&draft.current)
                     .is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
-        routes::project_destination(self.theme, self.now, self.event_index, &mut self.row);
+        let scene_seed = crate::rlv2::random::keyed(draft.state, &draft.current, "destination", self.event_index);
+        routes::project_destination(self.theme, scene_seed as i64, self.event_index, &mut self.row);
         let authored_chance = routes::authored_chance_destination(
             crate::rlv2::catalog::loaded(self.pkg)?.menus(),
             self.detail,
             self.theme,
             self.scene,
             &self.row,
-            self.now,
-            self.event_index,
+            crate::rlv2::random::keyed(draft.state, &draft.current, "choice-chance", &format!("{}|{}", self.event_index, self.id)),
         )?;
         if let Some(next) = &authored_chance {
             self.row.next_scene.clone_from(next);
         }
         let quiet_room = if let Some(grid) = self.rules.grid {
             grid.prepare_quiet_room(
+                draft.state,
                 self.pkg,
+                &draft.current,
                 self.scene,
                 &mut self.row,
-                self.now,
                 self.event_index,
             )?
         } else {

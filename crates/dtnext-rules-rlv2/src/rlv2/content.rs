@@ -274,7 +274,7 @@ pub(in crate::rlv2) fn run_relic_buffs(pkg: &Package, current: &Value, theme: &s
 }
 
 // 同一阶段按获得先后派发，不能让 r_10 排在 r_2 前。
-fn ordered_relics(current: &Value) -> impl Iterator<Item = (&String, &Value)> {
+pub(super) fn ordered_relics(current: &Value) -> impl Iterator<Item = (&String, &Value)> {
     let mut slots: Vec<_> = current["inventory"]["relic"].object_entries().collect();
     slots.sort_by_key(|(index, _)| index.strip_prefix("r_").and_then(|n| n.parse::<u64>().ok()));
     slots.into_iter()

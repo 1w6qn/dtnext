@@ -14,17 +14,7 @@ impl Grant<'_, '_> {
         virtues: Vec<String>,
     ) -> RuleResult {
         for id in virtues {
-            let rows = self
-                .run
-                .detail
-                .dict_record("SquadBuffData", &id)
-                .and_then(|row| row.list("Buffs"))
-                .ok_or_else(|| RuleError::internal(format!("启示 {id} 缺少效果定义")))?;
-            let buffs = rows
-                .records()
-                .map(RelicBuff::from_record)
-                .collect::<Option<Vec<_>>>()
-                .or_internal("启示效果配置无效")?;
+            let buffs = rogue_2_combat::virtue_buffs(self.run.detail, &id)?;
             self.execute_effects(&id, "squad", &buffs)?;
             // 新建探索没有前一帧快照，按原包顺序在所有衍生奖励之后提示本条启示。
             if self.player["state"] == "INIT" {
@@ -157,15 +147,15 @@ impl Grant<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn multiply_items(&mut self, id: &str, now: i64) -> RuleResult {
+    pub(super) fn multiply_items(&mut self, id: &str) -> RuleResult {
         let RunRewards { pkg, detail, .. } = self.run;
         for (resource, extra, multiplier) in rogue_5_mechanics::random_item_multipliers(
+            self.state,
             pkg,
             detail,
             self.current,
             self.player,
             id,
-            now,
         ) {
             self.secondary(&resource, extra)?;
             self.pushes.push(push::message(

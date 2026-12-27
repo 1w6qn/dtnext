@@ -183,7 +183,7 @@ mod hooks {
             0
         };
         for slot in 0..grant.deferred_count.saturating_add(extra) {
-            if let Some(id) = rogue_3_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
+            if let Some(id) = rogue_3_chaos::random_totem(state, &current, pkg, &format!("open-band-{slot}")) {
                 battle_reward::gain_rogue_3_totem(state, pkg, &mut current, &id, now)?;
             }
         }
@@ -352,7 +352,7 @@ pub(in crate::rlv2) fn choose_band(
     else {
         return Ok(Vec::new());
     };
-    let id = pick_band_grant(pkg, &theme, &item, now, &choice_key, pool.as_ref());
+    let id = pick_band_grant(pkg, &theme, &item, crate::rlv2::random::active_seed(state) as i64, &choice_key, pool.as_ref());
     let mut inventory = state
         .run_part("inventory")
         .unwrap_or_else(|| json!({"relic": {}, "recruit": {}}));

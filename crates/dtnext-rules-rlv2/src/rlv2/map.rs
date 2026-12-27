@@ -78,7 +78,7 @@ mod rogue_2;
 mod rogue_3;
 mod rogue_4;
 pub(super) use rogue_3::generate_rogue_3_portal_zone;
-pub(super) use rogue_4::generate_rogue_4_hidden_zone;
+pub(super) use rogue_4::{battle_pool as rogue_4_battle_pool, generate_rogue_4_hidden_zone};
 pub(super) use rogue_2::{generate_rogue_2_hidden_zone, generate_rogue_2_run_zone};
 mod config;
 mod rogue_5;

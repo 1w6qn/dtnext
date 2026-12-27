@@ -49,11 +49,9 @@ pub(in crate::rlv2) fn protection(
     if zone_id == TERMINAL_ZONE {
         return None;
     }
-    current["inventory"]["relic"]
-        .as_object()?
-        .iter()
+    content::ordered_relics(current)
         .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
-        .filter_map(|(slot, relic)| {
+        .find_map(|(slot, relic)| {
             let id = relic["id"].as_str()?;
             let buff = relic_buffs(pkg, rogue_4_mechanics::THEME, id)?
                 .into_iter()
@@ -77,21 +75,8 @@ pub(in crate::rlv2) fn protection(
                 }
                 Some(target.to_owned())
             };
-            let slot_order = slot
-                .strip_prefix("r_")
-                .and_then(|value| value.parse::<u64>().ok());
-            let time = relic["ts"].i64_or_zero();
-            Some((
-                (time, slot_order.unwrap_or(u64::MAX), slot.as_str()),
-                Protection {
-                    slot: slot.clone(),
-                    hp,
-                    target,
-                },
-            ))
+            Some(Protection { slot: slot.clone(), hp, target })
         })
-        .min_by(|(a, _), (b, _)| a.cmp(b))
-        .map(|(_, protection)| protection)
 }
 
 impl Protection {
@@ -144,7 +129,6 @@ pub(in crate::rlv2) fn enter_after_node(
         state,
         pkg,
         current,
-        now,
         zone,
         node,
         target != TERMINAL_ZONE,

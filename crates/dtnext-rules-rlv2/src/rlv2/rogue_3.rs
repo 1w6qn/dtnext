@@ -118,7 +118,7 @@ pub(in crate::rlv2) mod battle_finish {
             perfect &= r.victory;
             r.perfect_override = Some(perfect);
             let before = current["module"]["chaos"]["value"].i64_or_zero();
-            chaos::battle_result(&mut current, p.pkg, perfect)?;
+            chaos::battle_result(p.state, &mut current, p.pkg, perfect)?;
             chaos::growth_reward(p.state, p.pkg, &current, p.player, before);
             chaos::record_changes(p.state, p.pkg, &current, b.now)?;
             p.state.save_part("module", &current["module"])?;

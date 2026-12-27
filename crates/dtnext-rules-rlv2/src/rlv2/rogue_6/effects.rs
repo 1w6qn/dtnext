@@ -40,7 +40,6 @@ pub(crate) enum PractopiaRoll<'a> {
 }
 
 fn practopia_chance(pkg: &Package, floor: i64, phase: i64) -> Option<f64> {
-    if !pkg.allows_custom_rlv2_rules() { return None; }
     let phase = match phase {1 => "early", 2 => "middle",3 => "late",_ => return None};
     let floor = usize::try_from(floor).ok()?.checked_sub(1)?;
     crate::rlv2::catalog::loaded(pkg).ok()?.table("rogue_6.localDifficultyWeatherByPhase")[phase].get(floor)?.as_f64()

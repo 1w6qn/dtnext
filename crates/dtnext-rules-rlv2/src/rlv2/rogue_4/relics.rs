@@ -138,7 +138,7 @@ pub(in crate::rlv2) fn node_rewards(
     now: i64,
     event: i64,
 ) -> RuleResult {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("node|{event}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("node|{event}")));
     let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     let node_matches = |buff: &RelicBuff| {
         buff.text("node").is_some_and(|types| {
@@ -174,7 +174,7 @@ pub(in crate::rlv2) fn floor_rewards(
     now: i64,
 ) -> RuleResult {
     let zone = format!("zone_{floor}");
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("floor|{floor}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("floor|{floor}")));
     let (returns, ordinary): (Vec<_>, Vec<_>) = effects(pkg, current, "zone_into_reward")
         .into_iter()
         .filter(|(_, buff)| buff.text("zone").as_deref() == Some(zone.as_str()))
@@ -224,7 +224,7 @@ pub(in crate::rlv2) fn hidden_rewards(
 ) -> RuleResult {
     project_layers(pkg, detail, current, player);
     let zone = player["cursor"]["zone"].i64_or_zero();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("hidden|{zone}")));
+    let mut rng = SeededRng::new(random::keyed(state, current, THEME, &format!("hidden-reward|{zone}")));
     let buffs = effects(pkg, current, "secret_into_reward")
         .into_iter()
         .map(|(_, buff)| buff);
@@ -708,9 +708,10 @@ pub(in crate::rlv2) fn trade_rewards(
     } else {
         "gift_on_sacrifice"
     };
-    let buffs = effects(pkg, current, trigger)
-        .into_iter()
-        .map(|(_, buff)| buff);
-    let mut rng = SeededRng::new(seed(now, THEME, trigger));
-    grant_effects(state, pkg, detail, current, player, buffs, now, &mut rng)
+    let buffs = effects(pkg, current, trigger);
+    if buffs.is_empty() {
+        return Ok(());
+    }
+    let mut rng = SeededRng::new(random::draw(state, current, trigger, THEME)?);
+    grant_effects(state, pkg, detail, current, player, buffs.into_iter().map(|(_, buff)| buff), now, &mut rng)
 }

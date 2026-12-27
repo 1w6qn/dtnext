@@ -2,12 +2,12 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::random::{RandomSource, SeededRng};
 
 use super::super::{
-    agent, copper_replacement, document, gain_wrath, offer_coin, records, GOLD, THEME, TICKET,
+    agent, copper_replacement, document, gain_wrath, offer_coin, records, GOLD, TICKET,
 };
 use super::choices::{qualifies_for_yan_gate, shield_trade, trial_choice, trial_payment};
 use super::Settlement;
 use crate::rlv2::economy::{ResourceQuote, SpendKind};
-use crate::rlv2::{difficulty_effects, rogue_5_combat, rogue_5_mechanics, run_counter_add, seed};
+use crate::rlv2::{difficulty_effects, random, rogue_5_combat, rogue_5_mechanics, run_counter_add};
 
 pub(in crate::rlv2) fn followup(
     state: &mut PlayerState,
@@ -36,7 +36,9 @@ pub(in crate::rlv2) fn followup(
     if settlement.replace_coin(choice)? {
         return Ok(true);
     }
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-reward|{choice}|{event}")));
+    let mut rng = SeededRng::new(random::keyed(
+        settlement.state, settlement.current, "divine-reward", &format!("{choice}|{event}"),
+    ));
     let relics = relic_count(choice);
     if relics > 0 {
         if matches!(

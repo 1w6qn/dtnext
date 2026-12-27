@@ -18,47 +18,55 @@ pub(in crate::rlv2) fn check_stage(pkg: &Package, stage: &str) -> RuleResult {
 #[derive(Debug, Clone, Copy)]
 pub(in crate::rlv2) struct ShopBattleFacts {
     escaped: bool,
-    safes: i64,
+    picked: i64,
+    recovered: i64,
 }
 
 pub(in crate::rlv2) fn shop_battle_facts(
     report: &Value,
     matched_battle: bool,
     exits: &BTreeMap<String, i64>,
-    kills: &BTreeMap<String, i64>,
 ) -> ShopBattleFacts {
     use super::super::battle::simple_counter;
     let counter = |unit, key| matched_battle.then(|| simple_counter(report, unit, key)).flatten();
     let escaped = counter(TRADER, "enemy_shcan_exit").is_some_and(|n| n > 0)
         || exits.get(TRADER).is_some_and(|n| *n > 0);
+    // 保险柜的 Aura.cnt 按等级为 1 或 2，SIMPLE 未携带等级，仅采用回执给出的数量。
     let picked = counter("trap_327_shchst", "trap_shchst_get").unwrap_or(0);
-    let recovered = counter(TRADER, "trap_shchst_get");
-    let defeated = !escaped && (recovered.is_some() || kills.get(TRADER).is_some_and(|n| *n > 0));
-    ShopBattleFacts {
-        escaped,
-        safes: picked + if defeated { recovered.unwrap_or(0) } else { 0 },
-    }
+    let recovered = counter(TRADER, "trap_shchst_get").unwrap_or(0);
+    ShopBattleFacts { escaped, picked, recovered }
+}
+
+fn recovery_limit(pkg: &Package) -> Option<i64> {
+    let trader = pkg.list("enemy_database", "Enemies", TRADER)?.table(0)?.table("EnemyData")?;
+    let skill = trader.list("Skills")?.find_by_str("PrefabKey", "Skill")?;
+    let limit = skill.list("Blackboard")?.find_by_str("Key", "cnt_max")?.f32("Value")?;
+    (limit > 0. && limit.fract() == 0.).then_some(limit as i64)
 }
 
 pub(in crate::rlv2) fn settle_shop_loot(
-    state: &mut PlayerState, current: &Value, player: &mut Value, outcome: &BattleOutcome, battle_id: &str,
+    state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, outcome: &BattleOutcome, battle_id: &str,
 ) -> RuleResult {
-    let Some(facts) = outcome.rogue_6().filter(|_| outcome.played_out()).map(|facts| facts.shop) else {
-        return Ok(());
-    };
-    if facts.escaped {
+    let facts = outcome.rogue_6().or_internal("商店战缺少结算记录")?.shop;
+    let free_slots = if !outcome.played_out() {
+        0
+    } else if facts.escaped {
         let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
         add_property_i64(player, "gold", -gold);
-    }
+        facts.picked
+    } else if facts.recovered > 0 {
+        facts.picked + facts.recovered.min(recovery_limit(pkg).or_internal("坎诺特缺少保险柜回收上限")?)
+    } else {
+        facts.picked
+    };
     let mut pending = PendingQueue::take(player);
     if let Some((pos, _)) = pending.find_kind("BATTLE_SHOP") {
         let goods = pending.as_mut_slice()[pos]["content"]["battleShop"]["goods"].as_array_mut()
             .or_internal("商店战缺少商品货架")?;
         let mut available: Vec<_> = goods.iter().enumerate()
             .filter_map(|(index, item)| (item["count"].i64_or_zero() > 0).then_some(index)).collect();
-        // sktok_shchst 每柜可取 1–2 件。战报未给等级与货位时按每柜一件、不放回等权抽取。
         let mut rng = super::reward_pools::rng(state, current, &format!("trader|{battle_id}"));
-        let keep = (facts.safes as usize).min(available.len());
+        let keep = (free_slots as usize).min(available.len());
         for start in 0..keep {
             let selected = start + rng_below(&mut rng, available.len() - start);
             available.swap(start, selected);

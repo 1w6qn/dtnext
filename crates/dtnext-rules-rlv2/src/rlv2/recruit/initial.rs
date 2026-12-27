@@ -110,7 +110,7 @@ fn pick_recruit_tickets(
     detail: &Record<'_>,
     select: &str,
     game_mode: &str,
-    now: i64,
+    group_seed: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     if theme == crate::rlv2::rogue_4_mechanics::THEME {
@@ -128,7 +128,7 @@ fn pick_recruit_tickets(
         base.sort();
         base
     };
-    let rng_seed = seed(now, theme, select);
+    let rng_seed = seed(group_seed, theme, select);
     if theme == "rogue_1" {
         let challenge_professions = match select {
             "recruit_group_c4" => Some(["sniper", "caster"]),
@@ -147,7 +147,7 @@ fn pick_recruit_tickets(
             let mut out = pick_pool_n(rng_seed, &advanced, 1, pool_config, PoolKind::RecruitTicket);
             for (kind, professions) in [("melee", melee), ("ranged", ranged)] {
                 let ids = professions.into_iter().map(|profession| ticket_id(theme, profession)).collect::<Vec<_>>();
-                out.extend(pick_pool_n(seed(now, theme, kind), &ids, 1, pool_config, PoolKind::RecruitTicket));
+                out.extend(pick_pool_n(seed(group_seed, theme, kind), &ids, 1, pool_config, PoolKind::RecruitTicket));
             }
             return out;
         }
@@ -237,7 +237,7 @@ fn initial_recruit_bonus_tickets(
     theme: &str,
     detail: &Record<'_>,
     current: &Value,
-    now: i64,
+    group_seed: i64,
     group: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
@@ -279,7 +279,7 @@ fn initial_recruit_bonus_tickets(
                 pool.sort();
                 out.extend(pick_pool_n(
                     seed(
-                        now,
+                        group_seed,
                         theme,
                         &format!("initial-recruit|{group}|{slot}|{reward}"),
                     ),

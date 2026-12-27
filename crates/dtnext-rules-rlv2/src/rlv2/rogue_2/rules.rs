@@ -40,7 +40,7 @@ pub(in crate::rlv2) mod difficulty {
         let draws = floor_buffs.numbers(EffectQuery::new("zone_into_random_relic", "count", Stack::Sum)
             .with_label("zone", &zone_id).with_label("sub_type", "CURSE"))
             .map(|n| n as i64).sum();
-        let gifts=curse_rewards(pkg,current,detail.as_ref(),draws,now)?;
+        let gifts = curse_rewards(state, pkg, current, detail.as_ref(), draws, zone, now)?;
         crate::rlv2::rogue_2_progress::note_zone(state, current, zone)?;
         let mut module = current["module"].take();
         grant_floor_dice(pkg, current, &mut module);
@@ -75,13 +75,33 @@ pub(in crate::rlv2) mod difficulty {
         Ok(pushes)
     }
 
-    /// Only the mandatory grant is native. Local pool membership, roll weights and
-    /// entry dates are opt-in, and an exhausted pool never duplicates an owned item.
-    fn curse_rewards(pkg:&Package,current:&Value,detail:Option<&Record<'_>>,count:i64,now:i64)->RuleResult<Vec<String>> {
-        if count<=0 {return Ok(Vec::new());}
-        let missing=|| RuleError::bad_request("当前内容包未列出本层必获遭诅古物的候选和抽取权重，进层未执行");
-        if !pkg.allows_custom_rlv2_rules() {return Err(missing());}
-        let detail=detail.ok_or_else(missing)?;
+    fn curse_rewards(
+        state: &mut PlayerState, pkg: &Package, current: &Value, detail: Option<&Record<'_>>, count: i64, zone: i64, now: i64,
+    ) -> RuleResult<Vec<String>> {
+        if count <= 0 {
+            return Ok(Vec::new());
+        }
+        let detail = detail.or_bad_request("原包缺少水月与深蓝之树的主题资料")?;
+        let seed = random::keyed(state, current, "pure-curse-gift", &zone.to_string());
+        if !pkg.allows_custom_rlv2_rules() {
+            let rows = rogue_2_archive::archive_rows(detail, "Relic")
+                .or_bad_request("原包缺少水月与深蓝之树的收藏品图鉴")?;
+            let mut candidates = Vec::new();
+            for (id, row) in dtnext_data::record::key_values(Some(rows)) {
+                if detail.dict_record("Items", id)
+                    .and_then(|item| item.enum_name("SubType", "enum__Torappu_RoguelikeGameItemSubType")) != Some("CURSE")
+                    || rogue_2_story::quest_relic(detail, id)
+                    || !common::enrollment_open(detail, row.str("EnrollId"), now)
+                    || has_relic(current, id)
+                {
+                    continue;
+                }
+                detail.dict_record("Relics", id).or_bad_request("原包缺少遭诅古物效果")?;
+                candidates.push(id.to_owned());
+            }
+            return Ok(pick_n(seed, &candidates, count as usize));
+        }
+        let missing = || RuleError::bad_request("自定义遭诅古物池的候选或权重无效");
         let pool=difficulty_effects::curse_pool(pkg)?;
         if pool.is_empty() {return Err(missing());}
         let mut candidates=Vec::new();
@@ -99,7 +119,7 @@ pub(in crate::rlv2) mod difficulty {
             if !has_relic(current,id) {candidates.push((id,weight));}
         }
         let mut result=Vec::new();
-        let mut rng=SeededRng::new(seed(now,THEME,"pure_curse_gift"));
+        let mut rng = SeededRng::new(seed);
         while (result.len() as i64)<count && !candidates.is_empty() {
             let total=candidates.iter().try_fold(0u64,|n,(_,w)|n.checked_add(*w)).ok_or_else(missing)?;
             let mut roll=(rng.next_f64()*total as f64) as u64;
@@ -422,7 +442,7 @@ pub(crate) mod modes {
     pub(in crate::rlv2) fn monthly_tickets(
         theme: &str,
         group: &str,
-        now: i64,
+        group_seed: i64,
         pool: Option<&RunPoolConfig>,
     ) -> Vec<String> {
         let ranged = ["sniper", "caster", "support", "medic"];
@@ -439,7 +459,7 @@ pub(crate) mod modes {
         (0..2)
             .flat_map(|slot| {
                 pick_pool_n(
-                    seed(now, theme, &format!("{group}|{slot}")),
+                    seed(group_seed, theme, &format!("{group}|{slot}")),
                     &ids,
                     1,
                     pool,

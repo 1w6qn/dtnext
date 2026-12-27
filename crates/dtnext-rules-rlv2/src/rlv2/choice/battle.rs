@@ -10,19 +10,16 @@ impl SceneChoice<'_> {
         let terminal_battle = self.theme == Topic::Rogue4.id() && self.id == "choice_ro4_end3_1";
         let duel_stage = self.duel_stage();
         let rogue_5_stage = if self.theme == "rogue_5" {
-            coin::trial_battle(self.id, self.now, self.event_index).or(coin::trial_choice_stage(
-                self.pkg,
-                self.id,
-                &draft.current,
-                self.now,
-                self.event_index,
-            )?)
+            coin::trial_battle(draft.state, &draft.current, self.id, self.event_index)
+                .or(coin::trial_choice_stage(
+                    draft.state, self.pkg, self.id, &draft.current, self.event_index,
+                )?)
         } else {
             None
         };
         let rogue_3_stage = routes::omen_battle(self.id)
             .map(str::to_owned)
-            .or_else(|| routes::exchange_battle(self.detail, self.id, self.now));
+            .or_else(|| routes::exchange_battle(draft.state, self.detail, &draft.current, self.id, self.event_index));
         let event_stage = match self.id {
             "choice_ro2_liar2_3" => Some("ro2_ev_1"),
             "choice_ro2_san1_4" => Some("ro2_ev_2"),
@@ -94,7 +91,7 @@ impl SceneChoice<'_> {
         let seq = next_event_index(draft.state)?;
         if self.theme == "rogue_6" && self.id == "choice_ro6_normal2_2" {
             let stage =
-                routes::route_battle(self.pkg, self.detail, self.id, self.now, self.event_index)?
+                routes::route_battle(draft.state, self.pkg, self.detail, &draft.current, self.id, self.event_index)?
                     .or_bad_request("当前狩猎事件没有可用关卡")?;
             let event =
                 grid::queue_marked_hunt(draft.state, &mut draft.current, self.detail, &stage, seq)?;
@@ -148,7 +145,7 @@ impl SceneChoice<'_> {
     ) -> RuleResult {
         if let Some(stage) = (self.theme == "rogue_1")
             .then(|| {
-                routes::route_battle(self.pkg, self.detail, self.id, self.now, self.event_index)
+                routes::route_battle(draft.state, self.pkg, self.detail, &draft.current, self.id, self.event_index)
             })
             .transpose()?
             .flatten()

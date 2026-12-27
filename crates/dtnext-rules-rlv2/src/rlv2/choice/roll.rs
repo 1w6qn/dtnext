@@ -33,7 +33,6 @@ impl SceneChoice<'_> {
                 &draft.current,
                 &dice_rewards,
                 roll,
-                self.now,
                 &id,
             );
             result["reward"] = json!(rewards);
@@ -92,7 +91,6 @@ impl SceneChoice<'_> {
                 &mut dice["dice"]["result"],
                 &royal_preview,
                 &self.row.next_scene,
-                self.now,
                 self.pool,
             )?)
         } else {

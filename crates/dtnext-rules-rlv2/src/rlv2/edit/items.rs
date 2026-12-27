@@ -99,7 +99,7 @@ fn add_ticket(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut Va
         current["player"]["state"] = json!("PENDING");
     }
     RuleError::reject_if(
-        !recruit::activate_recruit_ticket_in_current(state, pkg, now, &slot, current)?,
+        !recruit::activate_recruit_ticket_in_current(state, pkg, &slot, current)?,
         "当前主题缺少该招募券的候选配置",
     )?;
     state.save_part("player", &current["player"])

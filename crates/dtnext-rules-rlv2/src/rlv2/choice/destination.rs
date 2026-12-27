@@ -160,7 +160,6 @@ impl SceneChoice<'_> {
                     &mut draft.player,
                     self.id,
                     zone_key,
-                    self.now,
                 )?;
                 crate::ext::ext_set_i64(draft.state, &seq, zone_key + 1)?;
                 next.map_changed = true;
@@ -209,7 +208,6 @@ impl SceneChoice<'_> {
                         draft.state,
                         self.pkg,
                         &mut draft.current,
-                        self.now,
                         zone,
                         &index,
                         target != "zone_portal_travel_1",
@@ -238,7 +236,6 @@ impl SceneChoice<'_> {
                     &mut draft.current,
                     &mut draft.player,
                     self.id,
-                    self.now,
                 )?;
                 next.map_changed = true;
             }

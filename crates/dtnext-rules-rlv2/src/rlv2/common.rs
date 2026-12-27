@@ -153,6 +153,15 @@ pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
         .filter_map(|(ending, grade)| Some((ending.as_str(), grade.as_i64()?)))
 }
 
+// 预设局也进入最近探索列表，难度权限只认普通通关和已解锁的等级。
+pub(super) fn completed_grade(outer: &Value, ending_prefix: &str) -> Option<i64> {
+    let bands = band_grades(outer).filter(|(id, _)| id.starts_with(ending_prefix)).map(|(_, n)| n);
+    let cleared = outer["collect"]["modeGrade"]["NORMAL"].object_entries()
+        .filter(|(_, status)| status["state"] == 2)
+        .filter_map(|(key, _)| key.parse::<i64>().ok());
+    bands.chain(cleared).max()
+}
+
 pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Option<i64> {
     let bands = band_grades(outer)
         .filter(|(ending, _)| ending.starts_with(ending_prefix))
@@ -181,7 +190,7 @@ pub(super) fn record_history(
     let count = constants.i64("HistoricalRecordsCount");
     let start = constants.i64("HistoricalRecordsStartTime");
     let mode = brief["mode"].as_str().unwrap_or("NORMAL");
-    if constants.i64("HistoricalRecordsMode").is_some_and(|expected| expected != mode_id(mode)) {
+    if constants.enum_value("HistoricalRecordsMode").is_some_and(|expected| expected != mode_id(mode)) {
         return;
     }
     let limit = match (count, start) {
@@ -189,6 +198,7 @@ pub(super) fn record_history(
         _ => None,
     };
     let Some(limit) = limit.filter(|&n| n > 0) else { return };
+    if start.is_some_and(|ts| brief["startTs"].i64_or_zero() < ts) { return; }
     let mut row = json!({
         "seed":brief["seed"], "bandId":brief["band"].str_or_empty(), "mode":mode,
         "modeGrade":brief["modeGrade"].i64_or_zero(), "ending":brief["ending"].str_or_empty(),
@@ -374,10 +384,10 @@ pub(super) fn reserve_opening_events(state: &mut PlayerState, count: i64) -> Rul
     Ok(())
 }
 
-pub(super) fn seed(now: i64, theme: &str, key: &str) -> u64 {
+pub(super) fn seed(root: i64, theme: &str, key: &str) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     for bytes in [
-        now.to_le_bytes().as_slice(),
+        root.to_le_bytes().as_slice(),
         theme.as_bytes(),
         key.as_bytes(),
     ] {

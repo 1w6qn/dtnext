@@ -20,18 +20,18 @@ impl CoinChoices {
     pub(in crate::rlv2) fn before_choice<'p>(
         self, state: &mut PlayerState, pkg: &'p crate::Context<'_>, detail: &Record<'_>,
         current: &Value, player: &Value, scene: &Value, event: &Value, choice: &mut ChoiceRow,
-        slot: usize, index: &str, now: i64,
+        slot: usize, index: &str,
     ) -> RuleResult<CoinPrompt<'p>> {
-        if copper::agent::jump(state, pkg, detail, current, player, &choice.id, slot, index, now)? {
+        if copper::agent::jump(state, pkg, detail, current, player, &choice.id, slot, index)? {
             return Ok(CoinPrompt::Completed);
         }
-        let result = copper::agent::box_outcome(pkg, detail, &choice.id, index, now)?;
+        let result = copper::agent::box_outcome(state, pkg, detail, current, &choice.id, index)?;
         if let Some(outcome) = &result {
             choice.next_scene.clone_from(&outcome.scene_id);
-        } else if let Some(next) = copper::divine_next_scene(&choice.id, now, index) {
+        } else if let Some(next) = copper::divine_next_scene(state, current, &choice.id, index) {
             choice.next_scene = next.to_owned();
         }
-        if let Some(draw) = copper::begin_divine(state, pkg, detail, current, scene, &choice.id, &choice.next_scene, now)? {
+        if let Some(draw) = copper::begin_divine(state, pkg, detail, current, scene, &choice.id, &choice.next_scene)? {
             return Ok(CoinPrompt::Draw(draw));
         }
         let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", choice.ty);

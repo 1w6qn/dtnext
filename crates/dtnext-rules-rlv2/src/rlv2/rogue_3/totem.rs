@@ -271,8 +271,6 @@ pub fn use_totem(
     let layout_color = layout.3.require_enum("Color", COLOR)?;
     let cause_color = cause.3.require_enum("Color", COLOR)?;
     let synergy = boss || layout_color == "ALL" || (layout_color != "NONE" && layout_color == cause_color);
-    let affixes = [layout.2, cause.2];
-    let has_affix = |id| affixes.contains(&id);
     let (layout_slot, cause_slot, cause_id) = (layout.0, cause.0, cause.1.to_owned());
     let zone = current["player"]["cursor"]["zone"].as_i64().or_bad_request("当前没有进行中的探索区域")?;
     let zone_key = zone.to_string();
@@ -282,11 +280,11 @@ pub fn use_totem(
     let origin =
         position(&current["player"]["cursor"]["position"]).or_else(|| portal.then_some((0, 0)));
     let mut shadow = super::super::exploration::truth_zone(state, &zone_key);
-    let rng_seed = seed(now, THEME, &format!("totem|{zone}|{first}|{second}"));
-    let wide = has_affix("rogue_3_totem_enchant_4");
-    let continuity = has_affix("rogue_3_totem_enchant_1");
-    let heal_affix = synergy && has_affix("rogue_3_totem_enchant_2");
-    let cycle = synergy && has_affix("rogue_3_totem_enchant_3");
+    let rng_seed = random::keyed(state, &current, "sami-totem", &format!("{zone}|{layout_slot}|{cause_slot}"));
+    let wide = layout.2 == "rogue_3_totem_enchant_4";
+    let continuity = layout.2 == "rogue_3_totem_enchant_1";
+    let heal_affix = synergy && cause.2 == "rogue_3_totem_enchant_2";
+    let cycle = synergy && cause.2 == "rogue_3_totem_enchant_3";
     let targets = select_nodes(
         pkg,
         &layout.3,
@@ -313,7 +311,7 @@ pub fn use_totem(
             .unwrap_or(&Value::Null);
         let previous_type = real_type(node, truth);
         let stage = match transformation {
-            Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), seed(now, THEME, id)),
+            Some(ELITE) => elite_stage(&detail, stage_floor(&zone_id, zone), seed(rng_seed as i64, "elite", id)),
             Some(EV_BATTLE_SHOP) => map::shop_stage(&crate::rlv2::catalog::loaded(pkg)?.columns, &detail, THEME, stage_floor(&zone_id, zone)),
             _ => None,
         };
@@ -349,11 +347,9 @@ pub fn use_totem(
         .as_array_mut()
         .expect("密文板库存已校验");
     for slot in [layout_slot, cause_slot] {
-        if !continuity {
-            inventory[slot]["used"] = json!(true);
-        }
-        if inventory[slot].get("affix").is_some() {
-            inventory[slot]["affix"] = json!("");
+        inventory[slot]["used"] = json!(slot != layout_slot || !continuity);
+        if let Some(piece) = inventory[slot].as_object_mut() {
+            piece.remove("affix");
         }
     }
     let reduction = match cause_id.as_str() {
@@ -367,14 +363,12 @@ pub fn use_totem(
         "G_E4" if synergy => 2,
         _ => 1,
     } + i64::from(cycle);
-    super::super::rogue_3_chaos::change(&mut current, pkg, -reduction)?;
-    let changes = &current["module"]["chaos"]["deltaChaos"]["dChaos"];
-    let pushes = changes
-        .as_array()
-        .filter(|changes| !changes.is_empty())
-        .map_or_else(Vec::new, |changes| {
-            vec![push::message("rlv2ChaosChange", json!({"upgrade":false,"changeList":changes}))]
-        });
+    let changes = super::chaos::declare_totem(state, &mut current, pkg, reduction)?;
+    let pushes = if changes.is_empty() {
+        Vec::new()
+    } else {
+        vec![push::message("rlv2ChaosChange", json!({"upgrade":false,"changeList":changes}))]
+    };
     let player = &mut current["player"];
     if synergy && matches!(cause_id.as_str(), "R_E3" | "B_E2" | "B_E7") {
         add_hp(player, "max", 2);
@@ -544,7 +538,9 @@ pub(in crate::rlv2) fn grant_node_rewards(
     node: &Value,
     now: i64,
 ) -> RuleResult<bool> {
-    let rewards = node_effect_rewards(pkg, node, seed(now, THEME, node["index"].str_or_empty()));
+    let zone = &current["player"]["cursor"]["zone"];
+    let roll = random::keyed(state, current, "sami-node", &format!("{zone}|{}", node["index"]));
+    let rewards = node_effect_rewards(pkg, node, roll);
     if rewards.is_empty() {
         return Ok(false);
     }

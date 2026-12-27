@@ -7202,6 +7202,21 @@
       "evidence": "2.7.71 客户端 Torappu/RoguelikeReadEndingChangeRequest.cs 为空请求类，RoguelikeReadEndingChangeResponse.cs 继承 PlayerDeltaResponse；服务码路径与客户端类可精确对应但旧扫描未绑定。"
     },
     {
+      "path": "/rlv2/setSeed",
+      "request": "RoguelikeTopicSetSeedRequest",
+      "response": "RoguelikeTopicSetSeedResponse",
+      "request_fields": [
+        { "name": "theme", "ty": "string" },
+        { "name": "activityId", "ty": "string" },
+        { "name": "seed", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "RoguelikeTopicSetSeedResponse.ResultCode" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic/RoguelikeTopicSetSeedRequest.cs、RoguelikeTopicSetSeedResponse.cs 和 SeedInputDialogConfig，2.7.91 同名请求和结果枚举复核。"
+    },
+    {
       "path": "/rlv2/setPinned",
       "request": "RoguelikePinTopicRequest",
       "response": "RoguelikePinTopicResponse",

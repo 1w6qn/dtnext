@@ -110,7 +110,13 @@ fn initial_missions(detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> R
     Ok(json!({"updateId":update,"refresh":0,"list":list}))
 }
 
+fn mission_seed(state: &mut PlayerState, theme: &str, update: &str, key: &str) -> u64 {
+    let uid = state.get(&["status", "uid"]).unwrap_or_default();
+    seed(0, "monthly", &format!("{uid}|{theme}|{update}|{key}"))
+}
+
 fn current_period(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     now: i64,
@@ -125,7 +131,7 @@ fn current_period(
     {
         return Ok(Some(mission.clone()));
     }
-    let mut rng = SeededRng::new(seed(now, theme, update));
+    let mut rng = SeededRng::new(mission_seed(state, theme, update, "initial"));
     initial_missions(detail, update, &mut rng).map(Some)
 }
 
@@ -139,7 +145,7 @@ pub(super) fn initialise_theme_missions(
     let detail = some_or!(detail(pkg, theme), return Ok(()));
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
-    let updated = current_period(pkg, &detail, now, theme, &mission)?;
+    let updated = current_period(state, pkg, &detail, now, theme, &mission)?;
     if let Some(updated) = updated.or_else(|| (theme != ROGUE_4).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
         if updated != mission {
             state.set_value(&path, updated)?;
@@ -164,12 +170,13 @@ pub fn refresh_month_mission(
     let detail = some_or!(detail(pkg, theme), return Ok(false));
     let path = ["rlv2", "outer", theme, "mission"];
     let original = state.get(&path).unwrap_or(Value::Null);
-    let mut mission = some_or!(current_period(pkg, &detail, now, theme, &original)?, return Ok(false));
+    let mut mission = some_or!(current_period(state, pkg, &detail, now, theme, &original)?, return Ok(false));
     if original != mission {
         state.set_value(&path, mission)?;
         return Ok(true);
     }
     let refresh = mission["refresh"].i64_or_zero();
+    let update = mission["updateId"].str_or_empty().to_owned();
     let rows = some_or!(mission["list"].as_array_mut(), return Ok(false));
     let i = some_or!(usize::try_from(index).ok().filter(|&i| i < rows.len()), return Ok(false));
     let Some(refresh_limit) = pkg.rogue_root()
@@ -192,7 +199,7 @@ pub fn refresh_month_mission(
         .iter()
         .filter_map(|row| row["mission"]["id"].as_str().map(str::to_owned))
         .collect();
-    let mut rng = SeededRng::new(seed(now, theme, &format!("mission|{index}|{refresh}")));
+    let mut rng = SeededRng::new(mission_seed(state, theme, &update, &format!("{index}|{refresh}")));
     let slot = some_or!(draw_task(&detail, class, &excluded, &mut rng), return Ok(false));
     rows[i] = slot;
     mission["refresh"] = json!(refresh + 1);
@@ -316,7 +323,7 @@ pub(crate) fn settle_missions(
     available: i64,
 ) -> RuleResult<i64> {
     let detail = some_or!(detail(pkg, theme), return Ok(0));
-    let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
+    let Some(mut mission) = current_period(state, pkg, &detail, now, theme, &outer["mission"])? else {
         if theme != ROGUE_4 {
             outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
         }
