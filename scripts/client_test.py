@@ -5,10 +5,13 @@ import asyncio
 import http.client
 import json
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from client_batch import Coverage, choose, distribute, history_context, history_for, instances, setup_for
 from client_navigation import Navigation
 from client_starts import StartPoints, field
 
@@ -347,12 +350,114 @@ def load_plan(path):
                 step[op] = navigation.expand(params)
             elif op != "request":
                 raise ValueError(f"无效步骤 {op}")
+    if "mailFor" in setup:
+        names = {c["name"] for c in cases}
+        require(isinstance(setup["mailFor"], list) and set(setup["mailFor"]) <= names,
+                "setup.mailFor 必须是计划内的场景名称数组")
     return navigation, setup, cases
+
+
+def run_batch(args, navigation, setup, cases):
+    start = time.monotonic()
+    report = {"startedAtMs": time.time_ns() // 1000000}
+    selected, selection = choose(cases, args.changed)
+    coverage = Coverage(cases, selected, selection)
+    report.update(selection=selection, planned=len(selected), cases=[], instances=[])
+    lock = threading.Lock()
+    order = {case["name"]: i for i, case in enumerate(selected)}
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+
+    def record():
+        rows = report["instances"]
+        results = report["cases"]
+        results.sort(key=lambda c: order[c["name"]])
+        report.update(ms=elapsed(start), bridgeCalls=sum(r["bridgeCalls"] for r in rows),
+                      caseMs=sum(c["ms"] for c in results), passed=sum(c["pass"] for c in results),
+                      coverage=coverage.summarize(results))
+        if len(rows) == 1 and "setup" in rows[0]:
+            report["setup"] = rows[0]["setup"]
+        body = json.dumps(report, ensure_ascii=False, indent=2)
+        if args.report:
+            args.report.write_text(body, encoding="utf-8")
+        else:
+            print(body)
+
+    if args.select_only or (cases and not selected):
+        report["selectionOnly"] = args.select_only
+        record()
+        return 0
+    workers = instances(args)
+    jobs = list(distribute(workers, selected))
+    context = history_context(args, navigation, jobs) if args.history_dir else None
+    for worker, batch in jobs:
+        report["instances"].append({"name": worker.name, "assigned": [c["name"] for c in batch],
+                                    "bridgeCalls": 0, "pass": False})
+
+    def execute(job, output):
+        worker, batch = job
+        client = Client(worker)
+        begin = time.monotonic()
+        row = dict(output, offsetMs=elapsed(start))
+        results = []
+        history = None
+
+        def publish(entries=()):
+            with lock:
+                output.update(row, ms=elapsed(begin), bridgeCalls=client.calls)
+                for result in entries:
+                    result.update(instance=worker.name)
+                    result.setdefault("source", "live")
+                    report["cases"].append(result)
+                record()
+
+        try:
+            admin = Admin(worker)
+            config = setup_for(worker, setup, batch)
+            if context:
+                history = history_for(context, worker, StartPoints(admin, args.start_dir), config, batch)
+                row["context"] = history.context
+                # 同实例的后续场景可能依赖前面的写入，不能跳过一半。
+                if args.reuse and (hits := history.lookup()):
+                    row["pass"] = True
+                    publish(hits)
+                    return
+                history.invalidate()
+            if config or worker.save_start or worker.restore_start:
+                prepare(client, admin, navigation, config, worker, row)
+                if not row["setup"]["pass"]:
+                    row["error"] = row["setup"]["error"]
+                    return
+                if batch:
+                    publish()
+            for case in batch:
+                result = run_case(client, admin, navigation, case, args.timeout)
+                results.append(result)
+                publish([result])
+                if not result["pass"]:
+                    row["error"] = result["error"]
+                    return
+            if history:
+                history.store(results)
+            row["pass"] = True
+        except Exception as error:
+            row["error"] = str(error)
+        finally:
+            publish()
+
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        list(pool.map(execute, jobs, report["instances"]))
+    for result in report["cases"]:
+        print("PASS" if result["pass"] else "FAIL", result["name"], result["source"], result["ms"], "ms")
+    for row in report["instances"]:
+        if not row["pass"]:
+            print("FAIL", row["name"], row["error"])
+    return int(not all(row["pass"] for row in report["instances"]))
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="按 JSON 计划串行验收本地客户端。失败立即停止，超时不重发写操作。",
+        description="按 JSON 计划验收本地客户端。每个实例独立串行，失败停止该实例，超时不重发写操作。",
         epilog="""计划为非空场景数组。before/after 是分区字段、client 或 inbox.邮件ID 的点路径期望值，
 delta 是数值增量。UI 步骤使用客户端桥的参数，ui_wait 轮询 ui_check。
 示例 [{"name":"领取","before":{"status.gold":100},"steps":[
@@ -371,7 +476,15 @@ navigation 可内嵌或相对计划文件加载。path/root 可写 $别名/子�
 用 --save-start NAME --fields status.gold inventory.3303 保存起点，或在 setup.fields 中列出字段。
 仅对独立本地测试档使用起点。恢复只改选定字段，逐分区校验并提交，失败时查看 setup.start.applied。
 已登录时先回 setup.home，恢复后等待客户端同步和 setup.client 字段。未登录时由计划进入游戏。
-邮件回执不随玩家恢复。可给 setup.mail 提供管理面邮件草稿，用 inbox.$mail.received 核对本轮邮件。""",
+邮件回执不随玩家恢复。给 setup.mail 提供管理面邮件草稿，用 inbox.$mail.received 核对领取。
+setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例发信。
+--changed 根据 request.path、可选 endpoints 数组和 sources 仓库相对路径通配符选择场景。
+同一 group 的场景一起选择并在同一实例按原顺序运行。其余场景须能独立从起点执行。
+--instances 接受独立存档、管理面和管道的实例数组，路径相对清单。例如
+[{"name":"A","gamePort":18080,"adminPort":18081,"tokenFile":"a/token","pipe":"\\\\\\\\.\\\\pipe\\\\a"}]
+实例可用 restoreStart 覆盖默认起点名，用 client 覆盖 setup.client 中对应的同步条件。
+--history-dir 记录真实通过的实例批次。--reuse 仅整组复用匹配的起点、构建、工作区和计划，
+仍会只读核对管理面的账号和内容包。历史命中不执行 UI、不恢复存档、不发信。""",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("plan", type=Path, nargs="?", help="本地 JSON 计划路径")
     parser.add_argument("--report", type=Path, help="执行计划时必填，记录准备和执行耗时及失败位置")
@@ -381,56 +494,35 @@ navigation 可内嵌或相对计划文件加载。path/root 可写 $别名/子�
     starts.add_argument("--list-starts", action="store_true", help="列出起点、字段及当前账号和版本兼容性")
     starts.add_argument("--save-start", metavar="NAME", help="以唯一名称保存执行前的测试起点")
     starts.add_argument("--restore-start", metavar="NAME", help="按名称恢复测试起点；同步在线客户端")
-    parser.add_argument("--token-file", type=Path, required=True, help="本机管理面的 token_file")
-    parser.add_argument("--admin-port", type=int, required=True, help="本机管理端口")
-    parser.add_argument("--game-port", type=int, required=True, help="本机游戏服务端口")
+    parser.add_argument("--changed", nargs="?", const="HEAD", metavar="BASE", help="按基线到工作区的改动选测，默认 HEAD，A..B 比较两个提交")
+    parser.add_argument("--select-only", action="store_true", help="只列选测原因、未匹配端点和覆盖范围，无需客户端")
+    parser.add_argument("--instances", type=Path, help="并行实例 JSON 清单，替代单实例连接参数")
+    parser.add_argument("--history-dir", type=Path, help="保存通过记录的本地目录，需要 --restore-start 和 --build-id")
+    parser.add_argument("--build-id", help="客户端、桥、服务端与测试环境的联合版本，任一变化需更新")
+    parser.add_argument("--reuse", action="store_true", help="优先复用 --history-dir 中未过期的成功记录")
+    parser.add_argument("--history-ttl", type=float, default=3600, help="历史有效秒数，默认 3600，同一游戏日内有效")
+    parser.add_argument("--token-file", type=Path, help="本机管理面的 token_file")
+    parser.add_argument("--admin-port", type=int, help="本机管理端口")
+    parser.add_argument("--game-port", type=int, help="本机游戏服务端口")
     parser.add_argument("--uid", type=int, default=1)
-    parser.add_argument("--pipe", default=r"\\.\pipe\dtnext-il2cpp-bridge", help="Windows 客户端桥本地命名管道")
+    parser.add_argument("--pipe", help="本地命名管道，默认 dtnext-il2cpp-bridge")
     parser.add_argument("--timeout", type=float, default=45, help="每步等待秒数，默认 45")
     args = parser.parse_args()
     require(not args.fields or args.save_start, "--fields 只用于保存测试起点")
-    require(args.pipe.startswith("\\\\.\\pipe\\"), "仅支持本地命名管道")
+    require(not args.reuse or args.history_dir, "--reuse 需要 --history-dir")
+    require(args.plan or not (args.changed or args.select_only or args.history_dir or args.instances),
+            "选测、并行和历史结果需要执行计划")
     if args.list_starts:
         require(not args.plan, "列出起点时不执行计划")
-        print(json.dumps(StartPoints(Admin(args), args.start_dir).list(), ensure_ascii=False, indent=2))
+        print(json.dumps(StartPoints(Admin(instances(args)[0]), args.start_dir).list(), ensure_ascii=False, indent=2))
         return 0
     if args.plan:
-        require(args.report, "执行计划需要 --report")
+        require(args.report or args.select_only, "执行计划需要 --report")
         navigation, setup, cases = load_plan(args.plan)
     else:
         require(args.save_start or args.restore_start, "请提供计划或起点操作")
         navigation, setup, cases = Navigation({}), {}, []
-    client, admin = Client(args), Admin(args)
-    start = time.monotonic()
-    report = {"startedAtMs": time.time_ns() // 1000000, "cases": [], "planned": len(cases)}
-    if args.report:
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-
-    def record():
-        report.update(ms=elapsed(start), bridgeCalls=client.calls,
-                      caseMs=sum(c["ms"] for c in report["cases"]),
-                      passed=sum(c["pass"] for c in report["cases"]))
-        body = json.dumps(report, ensure_ascii=False, indent=2)
-        if args.report:
-            args.report.write_text(body, encoding="utf-8")
-        else:
-            print(body)
-
-    if setup or args.save_start or args.restore_start:
-        prepare(client, admin, navigation, setup, args, report)
-        record()
-        if not report["setup"]["pass"]:
-            print("FAIL 起点准备", report["setup"]["error"])
-            return 1
-    for case in cases:
-        result = run_case(client, admin, navigation, case, args.timeout)
-        report["cases"].append(result)
-        record()
-        print("PASS" if result["pass"] else "FAIL", result["name"], result["ms"], "ms",
-              result.get("error", ""))
-        if not result["pass"]:
-            return 1
-    return 0
+    return run_batch(args, navigation, setup, cases)
 
 
 if __name__ == "__main__":
