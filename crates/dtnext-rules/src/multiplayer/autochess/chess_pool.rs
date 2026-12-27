@@ -414,7 +414,7 @@ pub fn assist_candidate(
     } else {
         Some(rows.get(chess_id).filter(|row| available(row)).or_bad_request("该棋位不提供助战")?)
     };
-    let social = crate::social_profile::social_profile(state, uid);
+    let social = crate::social_profile::social_profile_with_package(state, uid, Some(package));
     let units = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
     for unit in units {
         let char_id = text(unit, "charId");
@@ -691,8 +691,14 @@ fn sync_inner(
     defaults: Option<&Squad>,
 ) -> RuleResult<(Vec<String>, Vec<String>)> {
     let (season, mut squad) = context(state, data, act_id, version)?;
-    let rows = season.field_object("charShopChessDatas");
-    let candidates: HashSet<_> = rows.into_iter().flat_map(|rows| rows.values())
+    let rows = season.field_object("charShopChessDatas").or_internal("missing AutoChess chess catalogue")?;
+    // 版本更新会把普通棋位改为策略专属棋位，旧阵容不能占用局内奖励的位置。
+    for (id, row) in rows {
+        if row["isHidden"] == true && squad.remove(id).is_some() {
+            remove_slot(state, act_id, id)?;
+        }
+    }
+    let candidates: HashSet<_> = rows.values()
         .chain(squad.values())
         .filter_map(|row| row.get("charId")?.as_str())
         .collect();
@@ -740,7 +746,7 @@ fn deploy(
     Ok(())
 }
 
-fn remove_diy_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> RuleResult {
+fn remove_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> RuleResult {
     // modified is deep-merged by the client: absent map entries are not deletions.
     state.remove_value_with_delta(&super::season::state_path(activity, &["chessSquad", chess_id]))?;
     Ok(())
@@ -801,7 +807,7 @@ pub fn execute(
             let chess_id = text(args, "chessId");
             let row = rows.get(chess_id).or_bad_request("unknown chess slot")?;
             if chess_type(package, row)? == "DIY" {
-                remove_diy_slot(state, act_id, chess_id)?;
+                remove_slot(state, act_id, chess_id)?;
                 squad.remove(chess_id);
             } else if matches!(squad.get(chess_id).and_then(|slot| slot.field_i64("type")), Some(ASSIST | BACK_UP)) {
                 squad.insert(

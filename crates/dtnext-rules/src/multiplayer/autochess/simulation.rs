@@ -857,7 +857,7 @@ fn compose_run(
         battle_id: identity.battle_id,
         address: address.to_owned(),
         uid: uid.to_owned(),
-        profile: crate::social_profile::social_profile(state, uid),
+        profile: crate::social_profile::social_profile_with_package(state, uid, Some(package)),
         skin_id,
         stage_id,
         stage_seed,

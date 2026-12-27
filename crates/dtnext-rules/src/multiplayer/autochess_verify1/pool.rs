@@ -370,7 +370,7 @@ pub(super) fn assist_candidate(
             .get(chess_id).filter(|row| row["canBeRented"] == true).or_bad_request("该棋位无法借用助战")?;
         (chess_id, row)
     };
-    let social = crate::social_profile::social_profile(state, uid);
+    let social = crate::social_profile::social_profile_with_package(state, uid, Some(package));
     let id = text(row, "charId");
     let template = text(row, "tmplId");
     let assists = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
