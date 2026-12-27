@@ -88,7 +88,7 @@ def history_context(args, navigation, jobs):
     # 与 dtnext-rules-core 的 game_day_key 同步，东八区凌晨四点换日。
     return {"revision": workspace_revision(), "build": args.build_id,
             "gameDay": (int(time.time()) + 4 * 3600) // 86400,
-            "scenes": navigation.scenes, "routes": navigation.routes, "timeout": args.timeout}
+            "navigation": navigation.config, "timeout": args.timeout}
 
 
 def history_for(context, worker, starts, setup, cases):
@@ -105,7 +105,8 @@ class Coverage:
     def __init__(self, cases, selected, selection):
         self.plan = {c["name"] for c in cases}
         self.selected = {c["name"] for c in selected}
-        self.contracts = set(contracts())
+        self.routes = contracts()
+        self.contracts = set(self.routes)
         self.affected = set(selection["affectedEndpoints"])
         self.declared = {path for case in cases for path in endpoints(case)}
         self.targets = {path for case in selected for path in endpoints(case)}

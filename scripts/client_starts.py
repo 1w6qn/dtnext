@@ -6,9 +6,18 @@ from pathlib import Path
 
 
 def field(value, path):
-    for key in path.split("."):
-        value = value[int(key)] if isinstance(value, list) else value[key]
-    return value
+    try:
+        for key in path.split("."):
+            value = value[int(key)] if isinstance(value, list) else value[key]
+        return value
+    except (KeyError, TypeError, IndexError, ValueError) as error:
+        raise ValueError(f"无法读取字段 {path}") from error
+
+
+def start_path(directory, name):
+    if not name.strip() or Path(name).name != name or ":" in name:
+        raise ValueError("起点名称需要是单个文件名")
+    return directory / f"{name}.start.json"
 
 
 class StartPoints:
@@ -31,9 +40,7 @@ class StartPoints:
         return entries
 
     def path(self, name):
-        if not name.strip() or Path(name).name != name or ":" in name:
-            raise ValueError("起点名称需要是单个文件名")
-        return self.directory / f"{name}.start.json"
+        return start_path(self.directory, name)
 
     def read(self, keys):
         parts = {}
@@ -81,7 +88,10 @@ class StartPoints:
                 reply = self.admin.api(f"{self.base}/save/{section}", {**draft, "apply": apply})
                 if apply and reply["applied"]:
                     receipt["applied"].append(section)
-        if self.read(values)[1] != values:
+        restored = self.read(values)[1]
+        if restored != values:
+            receipt["diff"] = {key: {"expected": wanted, "actual": restored[key]}
+                               for key, wanted in values.items() if restored[key] != wanted}
             raise ValueError("恢复后字段与起点不一致")
 
     def mail(self, draft):

@@ -12,7 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from client_batch import Coverage, choose, distribute, history_context, history_for, instances, setup_for
-from client_navigation import Navigation
+from client_diagnosis import diagnose
+from client_navigation import Navigation, resolve_click
+from client_regression import save_regression, validate_regression
 from client_starts import StartPoints, field
 
 
@@ -164,20 +166,25 @@ class Admin:
         require(response.get("result", 0) == 0, f"{path} result={response.get('result')!r}")
         if "body" in spec:
             require(not item["reqTruncated"], f"{path} 请求被截断")
-            row["body"] = select_fields(json.loads(item["reqBody"]), spec["body"])
+            row["body"] = select_fields(json.loads(item["reqBody"]), spec["body"], "请求")
             check_state(row["body"], spec["body"], "请求")
         for key in spec.get("nonempty", []):
             value = field(response, key)
             row.setdefault("counts", {})[key] = len(value)
             require(value, f"{path} {key} 为空")
         if "response" in spec:
-            row["response"] = select_fields(response, spec["response"])
+            row["response"] = select_fields(response, spec["response"], "响应")
             check_state(row["response"], spec["response"], "响应")
         row["checked"] = True
 
 
-def select_fields(source, keys):
-    return {key: field(source, key) for key in sorted(keys)}
+def select_fields(source, keys, label=None):
+    try:
+        return {key: field(source, key) for key in sorted(keys)}
+    except ValueError as error:
+        if label:
+            raise ValueError(f"{label} {error}") from error
+        raise
 
 
 def check_state(snapshot, expected, label):
@@ -210,9 +217,26 @@ def run_step(client, admin, op, params, deadline, report):
             remaining = stable - (time.monotonic() - since) if since else 0.1
             time.sleep(max(0, min(0.4, remaining)))
     elif op in ("ui_click", "ui_scroll", "ui_set_text"):
+        record = report["steps"][-1]
+        record.update(path=params.get("path", params.get("selector", {}).get("path")), attempted=False)
+        repair = None
+        if op == "ui_click" and ("fallback_paths" in params or "ready_ms" in params):
+            mark = time.monotonic()
+            params = resolve_click(params, lambda query: client.call("ui_find", query, deadline),
+                                   deadline, record)
+            if params["path"] != record["path"]:
+                repair = {"code": "alternate_path", "step": len(report["steps"]),
+                          "from": record["path"], "to": params["path"], "ms": elapsed(mark)}
+                record["originalPath"] = record["path"]
+                record["path"] = params["path"]
         client.local(deadline)
+        record["attempted"] = True
         result = client.call(op, params, deadline)
-        report["steps"][-1]["path"] = result["path"]
+        if result.get("selectedPath") and result["selectedPath"] != result["path"]:
+            record["selectedPath"] = result["selectedPath"]
+        record["path"] = result["path"]
+        if repair:
+            report.setdefault("repairs", []).append(repair)
     else:
         raise ValueError(f"未知操作 {op}")
 
@@ -224,6 +248,9 @@ def execute_steps(client, admin, navigation, steps, timeout, entry):
         entry["steps"].append(record)
         try:
             run_step(client, admin, op, params, mark + timeout, entry)
+        except Exception as error:
+            record["error"] = str(error)
+            raise
         finally:
             record["ms"] = elapsed(mark)
 
@@ -236,31 +263,53 @@ def execute_steps(client, admin, navigation, steps, timeout, entry):
         nav = {"target": params}
         entry.setdefault("navigation", []).append(nav)
         try:
-            nav["route"] = navigation.goto(
-                params, lambda query: client.call("ui_check", query, mark + timeout), perform)
+            navigation.goto(params, lambda query: client.call("ui_check", query, mark + timeout),
+                            perform, nav, entry, mark + timeout)
+        except Exception as error:
+            nav["error"] = str(error)
+            raise
         finally:
             nav["ms"] = elapsed(mark)
 
 
-def prepare(client, admin, navigation, config, args, report):
+def failure(client, navigation, entry, config, phase, error, routes):
+    entry.update({"pass": False, "phase": phase, "error": str(error)})
+    if phase != "local":
+        deadline = time.monotonic() + 3
+        try:
+            entry["scene"] = client.local(deadline).get("scene")
+            if navigation.scenes:
+                entry["uiScene"] = navigation.current(lambda q: client.call("ui_check", q, deadline))
+        except Exception as observation_error:
+            entry["uiSceneError" if "scene" in entry else "sceneError"] = str(observation_error)
+    entry["diagnosis"] = diagnose(entry, config, phase=phase, routes=routes)
+
+
+def prepare(client, admin, navigation, config, args, report, routes):
     start = time.monotonic()
     entry = report["setup"] = {"steps": [], "requests": []}
+    phase = "local"
     try:
         state = client.local(start + args.timeout)
         synced = state["localService"]["synced"]
         entry["reusedSession"] = synced
         if synced and config.get("home"):
+            phase = "home"
             execute_steps(client, admin, navigation, [{"goto": config["home"]}], args.timeout, entry)
         starts = StartPoints(admin, args.start_dir)
         if args.save_start:
+            phase = "save"
             entry["start"] = starts.save(args.save_start, args.fields or config.get("fields"))
         elif args.restore_start:
+            phase = "restore"
             entry["start"] = {}
             starts.restore(args.restore_start, entry["start"])
         if "mail" in config:
+            phase = "mail"
             admin.mail_id = starts.mail(config["mail"])
             entry["mailId"] = admin.mail_id
         if synced and args.restore_start:
+            phase = "sync"
             admin.start()
             deadline = time.monotonic() + args.timeout
             result = client.call("sync_player_save", {"uid": admin.uid, "port": client.port}, deadline)
@@ -277,25 +326,32 @@ def prepare(client, admin, navigation, config, args, report):
                 time.sleep(0.1)
         entry["pass"] = True
     except Exception as error:
-        entry.update({"pass": False, "error": str(error)})
+        failure(client, navigation, entry, config, phase, error, routes)
     finally:
         entry.update(ms=elapsed(start), bridgeCalls=client.calls)
 
 
-def run_case(client, admin, navigation, case, timeout):
+def run_case(client, admin, navigation, case, timeout, routes):
     start, calls = time.monotonic(), client.calls
     entry = {"name": case["name"], "pass": False, "steps": [], "requests": []}
     before, after, delta = (case.get(k, {}) for k in ("before", "after", "delta"))
+    phase = "local"
     try:
         client.local(start + timeout)
+        phase = "before"
         entry["before"] = admin.snapshot(before.keys() | delta.keys(), client, start + timeout)
         check_state(entry["before"], before, "初始状态")
+        phase = "capture"
         admin.start()
+        phase = "steps"
         execute_steps(client, admin, navigation, case["steps"], timeout, entry)
+        phase = "after"
         entry["after"] = admin.snapshot(after.keys() | delta.keys(), client, time.monotonic() + timeout)
-        entry["delta"] = {k: entry["after"][k] - entry["before"][k] for k in delta}
         check_state(entry["after"], after, "结束状态")
+        phase = "delta"
+        entry["delta"] = {k: entry["after"][k] - entry["before"][k] for k in delta}
         check_state(entry["delta"], delta, "状态增量")
+        phase = "capture"
         admin.collect(entry["requests"])
         paths = {r["path"] for r in entry["requests"] if r.get("checked")}
         for row in entry["requests"]:
@@ -303,7 +359,6 @@ def run_case(client, admin, navigation, case, timeout):
                 raise ValueError(f"检测到额外请求 {row['path']}")
         entry["pass"] = True
     except Exception as error:
-        entry["error"] = str(error)
         if entry["steps"] or entry.get("navigation"):
             try:
                 admin.collect(entry["requests"])
@@ -314,18 +369,16 @@ def run_case(client, admin, navigation, case, timeout):
                                                    client, time.monotonic() + timeout)
             except Exception as evidence_error:
                 entry["observationError"] = str(evidence_error)
-            try:
-                entry["scene"] = client.local(time.monotonic() + 3).get("scene")
-            except Exception as scene_error:
-                entry["sceneError"] = str(scene_error)
+        failure(client, navigation, entry, case, phase, error, routes)
     entry.update(ms=elapsed(start), bridgeCalls=client.calls - calls)
     return entry
 
 
-def load_plan(path):
+def load_plan(path, args):
     plan = json.loads(path.read_bytes())
     if isinstance(plan, list):
         plan = {"cases": plan}
+    validate_regression(plan, args)
     config = plan.get("navigation", {})
     if isinstance(config, str):
         config = json.loads((path.parent / config).read_bytes())
@@ -372,8 +425,10 @@ def run_batch(args, navigation, setup, cases):
         rows = report["instances"]
         results = report["cases"]
         results.sort(key=lambda c: order[c["name"]])
+        evidence = [r["setup"] for r in rows if "setup" in r] + results
         report.update(ms=elapsed(start), bridgeCalls=sum(r["bridgeCalls"] for r in rows),
                       caseMs=sum(c["ms"] for c in results), passed=sum(c["pass"] for c in results),
+                      repairCount=sum(len(item.get("repairs", [])) for item in evidence),
                       coverage=coverage.summarize(results))
         if len(rows) == 1 and "setup" in rows[0]:
             report["setup"] = rows[0]["setup"]
@@ -389,6 +444,8 @@ def run_batch(args, navigation, setup, cases):
         return 0
     workers = instances(args)
     jobs = list(distribute(workers, selected))
+    if args.regression_dir:
+        require(all(w.restore_start for w, _ in jobs), "回归计划导出需要可复用的恢复起点")
     context = history_context(args, navigation, jobs) if args.history_dir else None
     for worker, batch in jobs:
         report["instances"].append({"name": worker.name, "assigned": [c["name"] for c in batch],
@@ -401,6 +458,7 @@ def run_batch(args, navigation, setup, cases):
         row = dict(output, offsetMs=elapsed(start))
         results = []
         history = None
+        live = False
 
         def publish(entries=()):
             with lock:
@@ -423,26 +481,38 @@ def run_batch(args, navigation, setup, cases):
                     publish(hits)
                     return
                 history.invalidate()
+            live = True
             if config or worker.save_start or worker.restore_start:
-                prepare(client, admin, navigation, config, worker, row)
+                prepare(client, admin, navigation, config, worker, row, coverage.routes)
                 if not row["setup"]["pass"]:
                     row["error"] = row["setup"]["error"]
+                    row["diagnosis"] = row["setup"]["diagnosis"]
                     return
                 if batch:
                     publish()
             for case in batch:
-                result = run_case(client, admin, navigation, case, args.timeout)
+                result = run_case(client, admin, navigation, case, args.timeout, coverage.routes)
                 results.append(result)
                 publish([result])
                 if not result["pass"]:
                     row["error"] = result["error"]
+                    row["diagnosis"] = result["diagnosis"]
                     return
             if history:
                 history.store(results)
             row["pass"] = True
         except Exception as error:
             row["error"] = str(error)
+            row["diagnosis"] = diagnose(row, phase="instance", routes=coverage.routes)
         finally:
+            if live and args.regression_dir:
+                try:
+                    row["regression"] = save_regression(args.regression_dir, navigation, config, batch,
+                                                        worker, row, results)
+                except Exception as error:
+                    row["pass"] = False
+                    row["regressionError"] = str(error)
+                    row.setdefault("error", f"回归计划保存失败 {error}")
             publish()
 
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
@@ -452,6 +522,11 @@ def run_batch(args, navigation, setup, cases):
     for row in report["instances"]:
         if not row["pass"]:
             print("FAIL", row["name"], row["error"])
+            if "diagnosis" in row:
+                finding = row["diagnosis"]
+                print(finding["code"], finding["summary"], finding["next"])
+        if "regression" in row:
+            print("回归计划", row["regression"]["path"])
     return int(not all(row["pass"] for row in report["instances"]))
 
 
@@ -484,7 +559,14 @@ setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例
 [{"name":"A","gamePort":18080,"adminPort":18081,"tokenFile":"a/token","pipe":"\\\\\\\\.\\\\pipe\\\\a"}]
 实例可用 restoreStart 覆盖默认起点名，用 client 覆盖 setup.client 中对应的同步条件。
 --history-dir 记录真实通过的实例批次。--reuse 仅整组复用匹配的起点、构建、工作区和计划，
-仍会只读核对管理面的账号和内容包。历史命中不执行 UI、不恢复存档、不发信。""",
+仍会只读核对管理面的账号和内容包。历史命中不执行 UI、不恢复存档、不发信。
+ui_click 可用 {"path":"$旧按钮","fallback_paths":["$新按钮"],"ready_ms":300}。
+主路径不存在时才查备选，仅在唯一活动目标稳定可点击后发送一次。命中多个目标时终止。
+navigation.recoveries 可列出与 routes 同格式的恢复路线。导航偏离时仅按已声明的
+意外前景到预期场景的路线纠正一次，只写安全的导航点击和检查，不要放领取或提交操作。
+报告中 diagnosis 包含失败阶段、步骤、契约与写入风险，repairs 保留实际恢复动作。
+--regression-dir 导出的 JSON 可直接作为计划，配单实例连接参数及 --start-dir 实跑。
+回归需原起点内容，禁用 --reuse、--changed 和多实例分配。""",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("plan", type=Path, nargs="?", help="本地 JSON 计划路径")
     parser.add_argument("--report", type=Path, help="执行计划时必填，记录准备和执行耗时及失败位置")
@@ -498,6 +580,7 @@ setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例
     parser.add_argument("--select-only", action="store_true", help="只列选测原因、未匹配端点和覆盖范围，无需客户端")
     parser.add_argument("--instances", type=Path, help="并行实例 JSON 清单，替代单实例连接参数")
     parser.add_argument("--history-dir", type=Path, help="保存通过记录的本地目录，需要 --restore-start 和 --build-id")
+    parser.add_argument("--regression-dir", type=Path, help="按实跑实例沉淀可重放的成功或失败计划，需要恢复起点")
     parser.add_argument("--build-id", help="客户端、桥、服务端与测试环境的联合版本，任一变化需更新")
     parser.add_argument("--reuse", action="store_true", help="优先复用 --history-dir 中未过期的成功记录")
     parser.add_argument("--history-ttl", type=float, default=3600, help="历史有效秒数，默认 3600，同一游戏日内有效")
@@ -510,7 +593,7 @@ setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例
     args = parser.parse_args()
     require(not args.fields or args.save_start, "--fields 只用于保存测试起点")
     require(not args.reuse or args.history_dir, "--reuse 需要 --history-dir")
-    require(args.plan or not (args.changed or args.select_only or args.history_dir or args.instances),
+    require(args.plan or not (args.changed or args.select_only or args.history_dir or args.instances or args.regression_dir),
             "选测、并行和历史结果需要执行计划")
     if args.list_starts:
         require(not args.plan, "列出起点时不执行计划")
@@ -518,7 +601,7 @@ setup.mailFor 可列出需要发信的场景名称，仅这些场景所在实例
         return 0
     if args.plan:
         require(args.report or args.select_only, "执行计划需要 --report")
-        navigation, setup, cases = load_plan(args.plan)
+        navigation, setup, cases = load_plan(args.plan, args)
     else:
         require(args.save_start or args.restore_start, "请提供计划或起点操作")
         navigation, setup, cases = Navigation({}), {}, []
