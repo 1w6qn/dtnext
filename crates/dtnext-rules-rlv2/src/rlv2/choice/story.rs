@@ -73,7 +73,7 @@ pub(in crate::rlv2) mod grid {
                     if !story_override {
                         difficulty::project_exit_choices(pkg, current, scene);
                     }
-                    story::filter_options(state, detail, current, scene, now);
+                    story::filter_options(state, pkg, detail, current, scene, now);
                     engine::scene::ensure_exit(scene);
                 }
             }
@@ -315,6 +315,9 @@ pub(in crate::rlv2) mod routes {
     ) -> RuleResult<Option<String>> {
         if theme == "rogue_2" {
             return engine::rogue_2_events::feeding_branch(menus, detail, scene, row, roll);
+        }
+        if row.id == "choice_ro6_bat5_8" {
+            return Ok(Some(engine::rogue_6_story::lake_outcome(roll)));
         }
         if theme != "rogue_1" || !matches!(row.id.as_str(),
             "choice_3_1" | "choice_3_2" | "choice_3_3" | "choice_3_4" | "choice_3_5") {

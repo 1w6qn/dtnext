@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::random::{pool_index, pool_pick_indices, rng_below};
-use super::{has_relic, development, portal, recruit, scrap, training_effects};
+use super::{has_relic, development, portal, recruit, scrap};
 use super::runtime::profile::choice::{self as selection, rewards, routes, SceneStyle};
 
 pub(super) use super::event_kind::{
@@ -251,6 +251,15 @@ pub(super) fn described_collapse_increase(description: &str) -> Option<i64> {
     (amount > 0).then_some(amount)
 }
 
+pub(super) fn garden_gold_cost(token: &str, gold: i64) -> Option<i64> {
+    let divisor = match token {
+        "十分之一" => 10,
+        "五分之一" => 5,
+        _ => return None,
+    };
+    Some((gold + divisor - 1) / divisor)
+}
+
 pub(super) fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -> bool {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("lose>") {
@@ -330,6 +339,8 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
         let cost = match token {
             "全部" | "所有" => balance,
             "一半" => (balance + 1) / 2,
+            _ if current["game"]["theme"] == "rogue_5" && context == "源石锭" =>
+                amount.or_else(|| garden_gold_cost(token, balance)).unwrap_or(i64::MAX),
             _ => amount
                 .or_else(|| token.strip_suffix('件')?.parse().ok())
                 .unwrap_or(i64::MAX),
@@ -470,6 +481,15 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
             continue;
         }
         if theme == "rogue_4" && (node_type == super::event_kind::ENTERTAINMENT) != key.starts_with("scene_ro4_ent") {
+            continue;
+        }
+        // 岁兽残识的专属节点由 portal::sky 按类型指定，普通不期而遇没有对应的烛火状态。
+        if theme == "rogue_5"
+            && node_type == 32
+            && ["scene_ro5_lokk", "scene_ro5_heaven", "scene_ro5_market", "scene_ro5_trash"]
+                .iter()
+                .any(|family| key.starts_with(family))
+        {
             continue;
         }
         all.push(key.to_string());
@@ -640,8 +660,7 @@ pub(super) fn build_scene_content(
         let ids: Vec<_> = [1, 3, 4, 5, 6, 7, 8, 9, 11].into_iter()
             .filter(|n| !matches!(n, 4 | 8) || recruit::stashed_ticket_count(current) > 0)
             .map(|suffix| format!("{family_prefix}{suffix}"))
-            .filter(|id| training_effects::choice_available(state, id)
-                && all_choices.iter().any(|choice| choice.id == *id
+            .filter(|id| all_choices.iter().any(|choice| choice.id == *id
                     && scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice)))
             .collect();
         let mut selected: Vec<_> = pool_pick_indices(&mut rng, &ids, 3, pool_config, PoolKind::SceneChoice)
@@ -653,7 +672,13 @@ pub(super) fn build_scene_content(
             selected.extend(all_choices.iter().find(|choice| choice.id == harvest));
         }
         selected
-    } else if let Some(ids) = exact {
+    } else if let Some(mut ids) = exact {
+        if scene_id == "scene_exchange_enter" {
+            ids.retain(|id| id != "choice_exchange_6");
+            let picks = pool_pick_indices(&mut rng, &ids, 3, pool_config, PoolKind::SceneChoice);
+            ids = picks.into_iter().map(|i| ids[i].clone()).collect();
+            ids.push("choice_exchange_6".into());
+        }
         ids.iter()
             .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id))
             .collect()
@@ -697,13 +722,6 @@ pub(super) fn build_scene_content(
     let unlocked = (theme == "rogue_6")
         .then(|| development::run_unlocked(state))
         .flatten();
-    let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
-        native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::ScrapExchange, None) > 0
-            && current["module"]["scrap"]["inventory"].as_object()
-                .is_some_and(|items| !items.is_empty())
-    } else {
-        false
-    };
     for choice in selected {
         if !rules.show_choice(state, pkg, detail, current, &choice.id, now, false) {
             continue;
@@ -711,9 +729,6 @@ pub(super) fn build_scene_content(
         if choice.id == "choice_ro6_rest_7"
             && native_growth::amount(pkg, "rogue_6", unlocked.as_ref(), Growth::StashAtRest, None) == 0
         {
-            continue;
-        }
-        if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
         let enabled = scene_choice_available_with_pkg(Some(pkg), current, player, detail, choice)
@@ -837,7 +852,9 @@ pub(in crate::rlv2) mod menu {
     use crate::rlv2::runtime::profile::choice::{ChoiceRules, SceneStyle};
 
     type NativeMenu = fn(&Record<'_>, &str) -> Option<Vec<String>>;
-    const NATIVE_MENUS: [NativeMenu; 5] = [
+    const NATIVE_MENUS: [NativeMenu; 7] = [
+        engine::rogue_6_story::incident_battle_menu,
+        incident_battle_menu,
         blackstream_reward_claim,
         garden_market_menu,
         authored_one_step_menus,
@@ -853,26 +870,89 @@ pub(in crate::rlv2) mod menu {
         engine::rogue_3_story::scene_options,
     ];
 
+    fn incident_battle_menu(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
+        let (family, step) = scene.strip_prefix("scene_")?.rsplit_once('_')?;
+        // 入口为第 0 幕，后续按原包幕号索引，空列表为只可离开的末幕。
+        let steps: &[&[u8]] = match family {
+            "ro2_bat1" | "ro2_bat2" | "ro2_t1" | "ro2_t2" | "ro2_t3" | "ro2_t4"
+            | "ro2_t5" | "ro4_bat1" | "ro4_bat2" => &[&[1, 2], &[3], &[]],
+            "ro3_bat1" | "ro3_bat2" | "ro3_bat3" | "ro3_bat4" => &[&[1, 2, 3], &[4], &[], &[]],
+            "ro4_bat3" | "ro4_bat4" => &[&[1, 2, 4], &[3], &[5], &[]],
+            "ro5_bat1" | "ro5_bat2" | "ro5_bat5" | "ro5_bat7" => &[&[1, 2, 3], &[4], &[5], &[]],
+            "ro5_bat3" => &[&[1, 2, 6, 3], &[4], &[5], &[], &[]],
+            _ => return None,
+        };
+        let index = if step == "enter" { 0 } else { step.parse::<usize>().ok()? };
+        let options = steps.get(index)?;
+        detail.dict_record("ChoiceScenes", scene)?;
+        if options.is_empty() {
+            return Some(vec!["choice_leave".into()]);
+        }
+        options.iter().map(|index| {
+            let id = format!("choice_{family}_{index}");
+            detail.dict_record("Choices", &id)?;
+            Some(id)
+        }).collect()
+    }
+
     fn authored_one_step_menus(detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
         let (family, step) = scene.strip_prefix("scene_")?.rsplit_once('_')?;
         let (title, count, native_menu): (&str, usize, &[usize]) = match family {
+            "hp" => ("扎营", 1, &[1]),
+            "gold" => ("善良的木偶", 1, &[1]),
+            "population" => ("讲故事的人", 1, &[1]),
+            "up1" => ("先遣小队", 1, &[1]),
+            "up2" => ("高卢老兵", 1, &[1]),
+            "trade1" => ("迷幻烛火", 2, &[1, 2]),
+            "trade2" => ("哥伦比亚酒商", 2, &[1, 2]),
+            "trade3" => ("“锡人”", 2, &[1, 2]),
+            "1" => ("剧目需求", 2, &[1, 2]),
+            "2" => ("狂舞之人", 2, &[1, 2]),
+            "4" => ("“石中剑”", 3, &[1, 2, 3]),
+            "blood1" => ("邪恶之棺", 2, &[1, 2]),
             "blood2" => ("以血还血", 3, &[1, 2, 3]),
+            "bottle1" => ("暗门", 2, &[1, 2]),
+            "bottle2" => ("密室", 2, &[1, 2]),
             // Only the fixed branches have sufficient source data in this package.
             "bottle3" => ("废品地摊", 3, &[1, 3]),
             "bottle4" => ("“鉴赏家”", 4, &[1, 2, 3, 4]),
             "recruit1" => ("委托冒险者", 3, &[1, 2, 3]),
             "recruit2" => ("“皇家争执”", 2, &[1, 2]),
+            "ro2_2" => ("海边的歌者", 2, &[1, 2]),
+            "ro2_key" => ("天灾信使", 2, &[1, 2]),
+            "ro2_hp" => ("扎营", 1, &[1]),
+            "ro2_hp2" => ("噬尘扩散", 1, &[1]),
+            "ro2_up1" => ("先遣小队", 1, &[1]),
+            "ro2_up2" => ("灯塔看守人", 1, &[1]),
+            "ro2_dice2" => ("阴云如聚", 1, &[1]),
             "ro2_blood2" => ("残存微光", 3, &[1, 2, 3]),
             "ro2_recruit1" => ("重返家园", 3, &[1, 2, 3]),
             "ro2_recruit2" => ("引火之木", 2, &[1, 2]),
             "ro3_rec1" => ("野外生存专家", 3, &[1, 2, 3]),
+            "ro3_rec2" => ("在地公共信号放大站756号", 3, &[2, 3, 1]),
+            "ro3_res1" => ("吉兆", 2, &[1, 2]),
+            "ro3_res2" => ("雨！", 2, &[1, 2]),
+            "ro3_res3" => ("随到随取", 2, &[1, 2]),
+            "ro3_spring" => ("度假胜地", 1, &[1]),
+            "ro3_normal1" => ("萨米之语", 1, &[1]),
+            "ro3_normal2" => ("乌萨斯", 3, &[1, 2, 3]),
+            "ro4_res1" => ("解惑", 3, &[1, 2, 3]),
+            "ro4_res2" => ("高空坠物", 2, &[1, 2]),
+            "ro4_res3" => ("好心的女士", 3, &[1, 2, 3]),
+            "ro4_res4" => ("在故事结束之后", 3, &[1, 2, 3]),
+            "ro4_res5" => ("竣工仪式", 2, &[1, 2]),
+            "ro5_res1" => ("偏安", 3, &[1, 2, 3]),
+            "ro6_res5" => ("敲动杠杆", 3, &[1, 2, 3]),
+            "ro6_relic1" => ("血衣之下", 4, &[1, 2, 3, 4]),
+            "ro6_relic2" => ("擒与缚", 3, &[1, 2, 3]),
             _ => return None,
         };
         let row = detail.dict_record("ChoiceScenes", scene)?;
         if row.str("Title") != Some(title) { return None; }
         let expected = |index: usize| {
             let option = format!("choice_{family}_{index}");
-            let end = format!("scene_{family}_{index}");
+            let destination = if family == "ro4_res3" { 4 - index } else { index };
+            let end = format!("scene_{family}_{destination}");
             (detail.dict_record("Choices", &option)?.str("NextSceneId") == Some(end.as_str())
                 && detail.dict_record("ChoiceScenes", &end)?.str("Title") == Some(title)).then_some(option)
         };
@@ -938,6 +1018,7 @@ pub(in crate::rlv2) mod menu {
                 return Some(engine::recruit::stashed_ticket_count(current) > 0);
             }
             engine::rogue_5_copper::relic_exchange::choice_available(detail, current, id)
+                .or_else(|| engine::rogue_6_relic_exchange::choice_available(detail, current, id))
                 .or_else(|| (id == "choice_ro5_double4b_4").then(|| {
                     // A success condition is not an additional participation fee.
                     current["module"]["copper"]["bag"].as_object().is_some_and(|bag| !bag.is_empty())
@@ -968,7 +1049,8 @@ pub(in crate::rlv2) mod menu {
             self, state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, current: &Value,
             id: &str, now: i64, select: bool,
         ) -> bool {
-            self.coin.is_none_or(|coin| coin.show(state, pkg, current, id, select))
+            (id != "choice_ro3_bat4_2" || current["module"]["chaos"]["level"].i64_or_zero() >= 3)
+                && self.coin.is_none_or(|coin| coin.show(state, pkg, current, id, select))
                 && (!select || self.grid.is_none_or(|grid| grid.show(state, detail, current, id, now)))
         }
     }
@@ -1029,7 +1111,7 @@ pub(in crate::rlv2) mod menu {
         pub(in crate::rlv2) fn reserved(self, key: &str) -> bool {
             match self {
                 Self::BadgeRest => engine::rogue_4_story::reserved_scene(key),
-                Self::Commission => engine::rogue_2_story::story_scene(key),
+                Self::Commission => key == "scene_ro2_teleport_enter" || engine::rogue_2_story::story_scene(key),
                 _ => false,
             }
         }

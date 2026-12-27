@@ -154,6 +154,19 @@ impl SceneChoice<'_> {
                 false,
             );
         }
+        if self.id == "choice_6_1" {
+            let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+                draft.state, &draft.current, "troupe-stories", self.event_index,
+            ));
+            let hidden = format!("choice_6_{}", 2 + rng_below(&mut rng, 4));
+            for scene in events.iter_mut().filter_map(|e| e.pointer_mut("/content/scene")) {
+                for field in ["choices", "choiceAdditional"] {
+                    if let Some(menu) = scene[field].as_object_mut() {
+                        menu.remove(&hidden);
+                    }
+                }
+            }
+        }
         if self.rules.scene == SceneStyle::Commission {
             routes::project_commission_followups(
                 draft.state,

@@ -48,6 +48,12 @@ pub(in crate::rlv2) fn story_scene(id: &str) -> bool {
     id.starts_with("scene_ro2_boss")
 }
 
+pub(in crate::rlv2) fn hidden_zone_completed(current: &Value) -> bool {
+    current["map"]["zones"]["7"]["nodes"].object_values().any(|node| {
+        node["zone_end"] == true && node.field_i64("fts").is_some_and(|ts| ts > 0)
+    })
+}
+
 pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>, detail: &Record<'_>, scene: &str) -> Option<Vec<String>> {
     let (family, step) = scene.strip_prefix("scene_ro2_")?.rsplit_once('_')?;
     if !story_scene(scene) && family != "teleport" {
@@ -113,6 +119,11 @@ pub(in crate::rlv2) fn choice_cost(
             let key = "rogue_2_key";
             let before = current["inventory"]["consumable"][key].i64_or_zero().max(0);
             consumable_add(current, key, -1);
+            // 两次选择分别下发旧图删除和新图，避免同一 delta 内节点和子字段的删除路径冲突。
+            if hidden_zone_completed(current) {
+                current["map"]["zones"].as_object_mut().expect("completed hidden zone").remove("7");
+                state.remove_value_with_delta(&["rlv2", "current", "map", "zones", "7"])?;
+            }
             let paid = before.saturating_sub(current["inventory"]["consumable"][key].i64_or_zero().max(0));
             super::super::monthly::note_item_use(state, pkg, &current["game"], "KEY_POINT", paid)?;
             super::super::rogue_2_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", paid);
@@ -219,8 +230,18 @@ pub(in crate::rlv2) fn prepare_floor(
             json!(scene),
         )?;
     }
-    if let Some(stage) = boss_stage(detail, current, zone) {
+    let stage = if zone == 3 {
+        let mut pool = map::middle_bosses(detail, THEME, true);
+        RuleError::internal_if(pool.is_empty(), "水月与深蓝之树第三层险路恶敌关卡缺失")?;
+        let mut rng = SeededRng::new(random::keyed(state, current, THEME, "middle-boss"));
+        Some(pool.swap_remove(rng_below(&mut rng, pool.len())))
+    } else if let Some(stage) = boss_stage(detail, current, zone) {
         RuleError::internal_if(detail.dict_record("Stages", stage).is_none(), "水月与深蓝之树结局关卡缺失")?;
+        Some(stage.to_owned())
+    } else {
+        None
+    };
+    if let Some(stage) = stage {
         for node in nodes
             .values_mut()
             .filter(|node| node["type"].as_i64() == Some(4))

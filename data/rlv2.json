@@ -323,24 +323,6 @@
       }
     },
     {
-      "theme": "rogue_3",
-      "phase": "map",
-      "scope": "custom",
-      "stack": "first",
-      "trigger": {
-        "kind": "theme"
-      },
-      "buff": {
-        "key": "rogue_3.alternateBossChance",
-        "blackboard": [
-          {
-            "key": "value",
-            "value": 0.35
-          }
-        ]
-      }
-    },
-    {
       "theme": "rogue_2",
       "phase": "shop",
       "scope": "custom",
@@ -4325,6 +4307,60 @@
       "scene_rest_4": [
         "choice_leave"
       ],
+      "scene_6_1": [
+        "choice_6_2",
+        "choice_6_3",
+        "choice_6_4",
+        "choice_6_5"
+      ],
+      "scene_6_2": [
+        "choice_6_6"
+      ],
+      "scene_6_3": [
+        "choice_6_7"
+      ],
+      "scene_6_4": [
+        "choice_6_8"
+      ],
+      "scene_6_5": [
+        "choice_6_9"
+      ],
+      "scene_6_6": [
+        "choice_leave"
+      ],
+      "scene_6_7": [
+        "choice_leave"
+      ],
+      "scene_6_enter": [
+        "choice_6_1",
+        "choice_6_10"
+      ],
+      "scene_exchange_1": [
+        "choice_leave"
+      ],
+      "scene_exchange_2": [
+        "choice_leave"
+      ],
+      "scene_exchange_3": [
+        "choice_leave"
+      ],
+      "scene_exchange_4": [
+        "choice_leave"
+      ],
+      "scene_exchange_5": [
+        "choice_leave"
+      ],
+      "scene_exchange_6": [
+        "choice_leave"
+      ],
+      "scene_exchange_enter": [
+        "choice_exchange_1",
+        "choice_exchange_2",
+        "choice_exchange_3",
+        "choice_exchange_4",
+        "choice_exchange_5",
+        "choice_exchange_6"
+      ],
       "scene_bat1_enter": [
         "choice_bat1_1",
         "choice_bat1_2"
@@ -4892,25 +4928,20 @@
         "choice_leave"
       ],
       "scene_ro5_double5_enter": [
-        "choice_ro5_double5_1",
-        "choice_ro5_double5_2",
-        "choice_ro5_double5_3"
+        "choice_ro5_double5_2"
       ],
       "scene_ro5_double5_2": [
+        "choice_ro5_double5_1",
         "choice_ro5_double5_4",
+        "choice_ro5_double5_3",
         "choice_ro5_double5_7",
         "choice_ro5_double5_8"
       ],
       "scene_ro5_double5_3": [
-        "choice_ro5_double5_4",
-        "choice_ro5_double5_7",
-        "choice_ro5_double5_8"
+        "choice_ro5_double5_5"
       ],
       "scene_ro5_double5_4": [
-        "choice_ro5_double5_5",
-        "choice_ro5_double5_6",
-        "choice_ro5_double5_7",
-        "choice_ro5_double5_8"
+        "choice_ro5_double5_6"
       ],
       "scene_ro5_double5_1": [
         "choice_leave"
@@ -4922,12 +4953,11 @@
         "choice_leave"
       ],
       "scene_ro5_double5b_enter": [
-        "choice_ro5_double5b_1",
-        "choice_ro5_double5b_2",
-        "choice_ro5_double5b_3"
+        "choice_ro5_double5b_2"
       ],
       "scene_ro5_double5b_2": [
-        "choice_ro5_double5b_4",
+        "choice_ro5_double5b_1",
+        "choice_ro5_double5b_3",
         "choice_ro5_double5b_5"
       ],
       "scene_ro5_double5b_3": [
@@ -5144,19 +5174,41 @@
         "choice_leave"
       ],
       "scene_ro5_heaven4_enter": [
-        "choice_ro5_heaven4_1"
+        "choice_ro5_heaven4_1",
+        "choice_ro5_heaven4_3"
       ],
       "scene_ro5_heaven4_1": [
-        "choice_ro5_heaven4_2",
-        "choice_ro5_heaven4_3",
         "choice_ro5_heaven4_4",
-        "choice_ro5_heaven4_5",
-        "choice_ro5_heaven4_6",
+        "choice_ro5_heaven4_5"
+      ],
+      "scene_ro5_heaven4_2": [
+        "choice_ro5_heaven4_2",
         "choice_ro5_heaven4_12",
-        "choice_ro5_heaven4_13"
+        "choice_ro5_heaven4_7"
+      ],
+      "scene_ro5_heaven4_3": [
+        "choice_ro5_heaven4_6",
+        "choice_ro5_heaven4_13",
+        "choice_ro5_heaven4_7"
+      ],
+      "scene_ro5_heaven4_4": [
+        "choice_ro5_heaven4_8"
       ],
       "scene_ro5_heaven4_5": [
         "choice_leave"
+      ],
+      "scene_ro5_heaven4_6": [
+        "choice_ro5_heaven4_9",
+        "choice_ro5_heaven4_14",
+        "choice_ro5_heaven4_7"
+      ],
+      "scene_ro5_heaven4_7": [
+        "choice_ro5_heaven4_10",
+        "choice_ro5_heaven4_15",
+        "choice_ro5_heaven4_7"
+      ],
+      "scene_ro5_heaven4_8": [
+        "choice_ro5_heaven4_11"
       ],
       "scene_ro5_heaven5_enter": [
         "choice_ro5_heaven5_1",
@@ -5241,15 +5293,42 @@
         "choice_ro5_double6b_2"
       ],
       "scene_ro5_double6b_1": [
-        "choice_ro5_double6b_3",
+        "choice_ro5_double6b_3"
+      ],
+      "scene_ro5_double6b_2": [
         "choice_ro5_double6b_4"
+      ],
+      "scene_ro5_double6b_3": [
+        "choice_ro5_double6b_8",
+        "choice_ro5_double6b_9"
       ],
       "scene_ro5_double6b_4": [
         "choice_ro5_double6b_5",
         "choice_ro5_double6b_9"
       ],
+      "scene_ro5_double6b_5": [
+        "choice_ro5_double6b_6",
+        "choice_ro5_double6b_7",
+        "choice_ro5_double6b_15"
+      ],
+      "scene_ro5_double6b_6": [
+        "choice_ro5_double6b_8",
+        "choice_ro5_double6b_9"
+      ],
       "scene_ro5_double6b_7": [
         "choice_leave"
+      ],
+      "scene_ro5_double6b_8": [
+        "choice_ro5_double6b_10",
+        "choice_ro5_double6b_16"
+      ],
+      "scene_ro5_double6b_9": [
+        "choice_ro5_double6b_11",
+        "choice_ro5_double6b_12"
+      ],
+      "scene_ro5_double6b_10": [
+        "choice_ro5_double6b_13",
+        "choice_ro5_double6b_14"
       ],
       "scene_ro5_ent2_enter": [
         "choice_ro5_ent2_1",
@@ -6940,6 +7019,28 @@
         "choice_ro2_1_1",
         "choice_ro2_1_2",
         "choice_ro2_1_3"
+      ],
+      "scene_ro2_7_1": [
+        "choice_ro2_7_2",
+        "choice_ro2_7_6"
+      ],
+      "scene_ro2_7_2": [
+        "choice_ro2_7_3",
+        "choice_ro2_7_6"
+      ],
+      "scene_ro2_7_3": [
+        "choice_ro2_7_4",
+        "choice_ro2_7_6"
+      ],
+      "scene_ro2_7_4": [
+        "choice_leave"
+      ],
+      "scene_ro2_7_5": [
+        "choice_leave"
+      ],
+      "scene_ro2_7_enter": [
+        "choice_ro2_7_1",
+        "choice_ro2_7_5"
       ],
       "scene_ro2_4_enter": [
         "choice_ro2_4_1",

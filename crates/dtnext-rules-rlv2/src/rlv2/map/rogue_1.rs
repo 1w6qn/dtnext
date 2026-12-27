@@ -349,6 +349,10 @@ pub(crate) fn refresh_rogue_1_fog(
         }
         node["type"] = json!(node_type);
         node["visibility"] = json!(visibility);
+        // 遭遇战关卡由到达后的事件选项决定，初始迷雾快照不含该关卡。
+        if visited && node_type == INCIDENT {
+            continue;
+        }
         if let Some(stage) = real.get("stage").filter(|_| visible) {
             changed |= node.get("stage") != Some(stage);
             node["stage"] = stage.clone();

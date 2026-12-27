@@ -117,7 +117,11 @@ fn stash_available(current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, pkg: &Package, current: &Value, choice: &str) -> bool {
+    if !training_effects::choice_available(state, current, choice) {
+        return false;
+    }
     match choice {
+        "choice_ro5_bat1_2" => choice_condition(current, &current["player"], choice) == Some(true),
         "choice_ro5_market_31" | "choice_ro5_market_32" => {
             !has_relic(current, INSTRUMENT) && ended(state, "any")
         }
@@ -163,6 +167,8 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
         );
     }
     Some(match choice {
+        "choice_ro5_bat1_2" => current["troop"]["chars"].as_object().is_some_and(|chars| chars.len() >= 4),
+        "choice_ro5_bat5_2" => player["property"]["gold"].i64_or_zero() >= 20,
         "choice_ro5_end4_5" => has_relic(current, STELE),
         "choice_ro5_end4_6" => has_relic(current, SCROLL),
         "choice_ro5_end4_7" => has_relic(current, PAINT),
@@ -401,6 +407,8 @@ pub(in crate::rlv2) fn ending_runes(
 
 pub(in crate::rlv2) fn story_choice_rewards(choice: &str) -> Option<Vec<(String, i64)>> {
     Some(match choice {
+        // “点拨”先抽取交易条件，烛火只在后续接受交易时发放。
+        "choice_ro5_heaven4_4" | "choice_ro5_heaven4_5" => Vec::new(),
         "choice_ro5_camp1_6" | "choice_ro5_camp2_6" | "choice_ro5_market_30" => Vec::new(),
         "choice_ro5_camp1_7" | "choice_ro5_camp2_7" => {
             vec![(UNCEASING.into(), 1), ("rogue_5_divinationkit".into(), 9)]
@@ -418,6 +426,8 @@ pub(in crate::rlv2) fn choice_stage(
 ) -> RuleResult<Option<String>> {
     match choice {
         _ if recall_battle(choice) => Ok(Some(RECALL_STAGE.into())),
+        "choice_ro5_double5_5" => Ok(Some("ro5_e_t_8".into())),
+        "choice_ro5_double5_6" => Ok(Some("ro5_t_8".into())),
         "choice_ro5_camp1_5" | "choice_ro5_camp2_5" => Ok(Some("ro5_dv_5".into())),
         "choice_ro5_sala1_2" => Ok(Some("ro5_duel_1".into())),
         "choice_ro5_sala2_2" => Ok(Some("ro5_duel_2".into())),

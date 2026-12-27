@@ -254,7 +254,20 @@ pub(in crate::rlv2) mod rewards {
         Ok(Some(ticket))
     }
 
-    pub(in crate::rlv2) use engine::rogue_2_events::encounter_relic;
+    pub(in crate::rlv2) fn encounter_relic(
+        state: &mut PlayerState, current: &Value, choice: &str, event: &str,
+    ) -> Option<&'static str> {
+        let (key, pool) = match choice {
+            "choice_1_1" => ("playwright", ["rogue_1_relic_m01", "rogue_1_relic_m02"]),
+            "choice_2_1" => ("dancer", ["rogue_1_relic_m08", "rogue_1_relic_m09"]),
+            "choice_ro2_1_1" => ("tidewatcher", ["rogue_2_relic_fight_38", "rogue_2_relic_fight_39"]),
+            "choice_ro2_2_1" => ("singer", ["rogue_2_relic_fight_43", "rogue_2_relic_fight_44"]),
+            _ => return None,
+        };
+        let mut rng = engine::SeededRng::new(engine::random::keyed(state, current, key, event));
+        Some(pool[engine::rng_below(&mut rng, pool.len())])
+    }
+
     pub(in crate::rlv2) use engine::rogue_2_commission::reward_items as add_commission_rewards;
     pub(in crate::rlv2) use engine::rogue_1_battle::scene_rewards as theater_rewards;
     pub(in crate::rlv2) use engine::rogue_4_story::handles_reward as grants_story_reward;

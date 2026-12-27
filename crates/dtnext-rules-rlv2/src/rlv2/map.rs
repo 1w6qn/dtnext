@@ -72,7 +72,7 @@ pub(super) use stages::stage_pool;
 pub(super) use stages::bind_boss_variants;
 pub(super) use graph::{NodeCoord, ZoneGraph};
 use stages::bosses;
-pub(super) use bosses::linked_ending;
+pub(super) use bosses::{linked_ending, middle as middle_bosses};
 mod rogue_1;
 mod rogue_2;
 mod rogue_3;

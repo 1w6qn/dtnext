@@ -232,8 +232,6 @@ fn idea_cost(choice: &str) -> i64 {
         .strip_prefix("choice_ro4_")
         .and_then(|choice| choice.split_once('_'))
     {
-        Some(("normal8", "2")) => 1,
-        Some(("normal6", "2")) => 1,
         Some(("chest2", "10")) => 3,
         Some(("normal8", "1")) => 2,
         Some((family, "1")) if family.starts_with("nportal") || family.starts_with("eportal") => 2,
@@ -275,6 +273,10 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
         return holds_fragment(current, fragment) && (choice.ends_with("_4") == has_relic(current, KEY));
     }
     match choice {
+        "choice_ro4_res1_3" | "choice_ro4_res2_2" | "choice_ro4_res3_2" | "choice_ro4_res5_2" => {
+            has_relic(current, "rogue_4_relic_explore_2")
+        }
+        "choice_ro4_bat3_2" | "choice_ro4_bat4_2" => has_relic(current, "rogue_4_relic_explore_3"),
         "choice_ro4_end1_1" => babel && !rolling && !karma,
         "choice_ro4_end1_2" => !rolling && !karma,
         "choice_ro4_end1_3" => babel && rolling && !karma,

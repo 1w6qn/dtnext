@@ -23,6 +23,14 @@ impl SceneChoice<'_> {
         let event_stage = match self.id {
             "choice_ro2_liar2_3" => Some("ro2_ev_1"),
             "choice_ro2_san1_4" => Some("ro2_ev_2"),
+            "choice_ro2_bat1_3" => {
+                let stages = ["ro2_e_1_1", "ro2_e_1_2", "ro2_e_1_3", "ro2_e_1_4"];
+                let mut rng = SeededRng::new(crate::rlv2::random::keyed(
+                    draft.state, &draft.current, "treasure-harbor", self.event_index,
+                ));
+                Some(stages[rng_below(&mut rng, stages.len())])
+            }
+            "choice_ro2_bat2_3" => Some("ro2_ev_3"),
             "choice_ro4_ent3_7" => Some("ro4_e_t_2"),
             _ => None,
         };
@@ -87,7 +95,9 @@ impl SceneChoice<'_> {
                 next.map_changed = true;
             }
         }
-        self.route_battle(draft, route, next, rogue_5_stage.is_some())?;
+        if event_stage.is_none() {
+            self.route_battle(draft, route, next, rogue_5_stage.is_some())?;
+        }
         let seq = next_event_index(draft.state)?;
         if self.theme == "rogue_6" && self.id == "choice_ro6_normal2_2" {
             let stage =

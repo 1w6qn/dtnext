@@ -75,16 +75,6 @@ pub(in crate::rlv2) fn royal_roll(
     }
 }
 
-pub(in crate::rlv2) fn encounter_relic(
-    state: &mut PlayerState, current: &Value, choice: &str, event: &str,
-) -> Option<&'static str> {
-    if choice != "choice_ro2_1_1" {
-        return None;
-    }
-    let mut rng = SeededRng::new(random::keyed(state, current, "tidewatcher", event));
-    Some(["rogue_2_relic_fight_38", "rogue_2_relic_fight_39"][rng_below(&mut rng, 2)])
-}
-
 pub(in crate::rlv2) fn project_terminal(
     state: &mut PlayerState,
     current: &Value,

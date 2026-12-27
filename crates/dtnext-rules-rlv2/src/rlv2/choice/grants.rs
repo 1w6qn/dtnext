@@ -32,6 +32,8 @@ impl SceneChoice<'_> {
             rewards
         } else if previewed_rewards && self.row.item_id.is_empty() {
             Vec::new()
+        } else if let Some(relic) = rewards::encounter_relic(draft.state, &draft.current, self.id, self.event_index) {
+            vec![(relic.to_owned(), 1)]
         } else {
             choice_deterministic_items(
                 draft.state,
@@ -57,12 +59,6 @@ impl SceneChoice<'_> {
                 self.event_index,
                 &mut deterministic_items,
             );
-            if !previewed_rewards {
-                if let Some(relic) = rewards::encounter_relic(draft.state, &draft.current, self.id, self.event_index) {
-                    deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
-                    add_choice_reward(&mut deterministic_items, relic.into(), 1);
-                }
-            }
         }
         if self.theme == Topic::Rogue5.id() {
             self.garden_rewards(draft, &mut deterministic_items, &mut additional_rewards)?;

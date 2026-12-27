@@ -40,6 +40,22 @@ pub(in crate::rlv2) fn is_relic(event: &Value) -> bool {
     ty.as_i64() == Some(0) || ty.as_str() == Some("RELIC")
 }
 
+fn has_exchangeable_relic(detail: &Record<'_>, current: &Value) -> bool {
+    rogue_6_relics::instances(current)
+        .filter_map(|(_, item)| item["id"].as_str())
+        .any(|id| common::sacrifice_rarity(detail, id, 9).is_some())
+}
+
+pub(in crate::rlv2) fn choice_available(detail: &Record<'_>, current: &Value, choice: &str) -> Option<bool> {
+    matches!(choice_number(choice), Some((_, 1 | 6))).then(|| has_exchangeable_relic(detail, current))
+}
+
+pub(super) fn show_scrap_exchange(state: &mut PlayerState, pkg: &Package, current: &Value, choice: &str) -> bool {
+    !matches!(choice_number(choice), Some((_, 11 | 14)))
+        || (native_growth::run(state, pkg, THEME, Growth::ScrapExchange) > 0
+            && current["module"]["scrap"]["inventory"].as_object().is_some_and(|items| !items.is_empty()))
+}
+
 pub(in crate::rlv2) fn enqueue(
     state: &mut PlayerState,
     pkg: &Package,
@@ -59,10 +75,7 @@ pub(in crate::rlv2) fn enqueue(
     {
         return Err(RuleError::bad_request("收藏品交换选项与当前场景不符"));
     }
-    if !rogue_6_relics::instances(current)
-        .filter_map(|(_, item)| item["id"].as_str())
-        .any(|id| common::sacrifice_rarity(detail, id, 9).is_some())
-    {
+    if !has_exchangeable_relic(detail, current) {
         return Err(RuleError::bad_request("没有可以交换的收藏品"));
     }
     let event = common::sacrifice_event(state, false, Some(choice))?;

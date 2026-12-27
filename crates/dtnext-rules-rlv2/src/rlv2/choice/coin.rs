@@ -55,8 +55,7 @@ impl CoinChoices {
     pub(in crate::rlv2) fn show(
         self, state: &mut PlayerState, pkg: &Package, current: &Value, id: &str, select: bool,
     ) -> bool {
-        engine::training_effects::choice_available(state, id)
-            && garden::show_choice(state, pkg, current, id)
+        garden::show_choice(state, pkg, current, id)
             && (!select || engine::portal::sky_trade_available(state, id))
     }
 

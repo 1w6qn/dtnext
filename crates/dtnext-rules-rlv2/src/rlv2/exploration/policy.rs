@@ -128,7 +128,7 @@ mod rogue_6 {
     fn filter_scene(v: &mut NodeVisit<'_, '_, '_>, scene: &mut Value) -> RuleResult {
         rogue_6_difficulty::project_exit_choices(v.pkg, v.current, scene);
         v.project_scene_cursor();
-        rogue_6_story::filter_options(v.state, v.detail, v.current, scene, v.now);
+        rogue_6_story::filter_options(v.state, v.pkg, v.detail, v.current, scene, v.now);
         if let Some(choices) = scene["choices"].as_object_mut() {
             for (id, enabled) in choices {
                 if let Some(allowed) = super::portal::grid_quest_choice_available(

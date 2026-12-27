@@ -336,14 +336,15 @@ pub(super) fn first_floor(state: &mut PlayerState, pkg: &Package, current: &mut 
     Ok(())
 }
 
-pub(super) fn choice_available(state: &mut PlayerState, id: &str) -> bool {
+pub(super) fn choice_available(state: &mut PlayerState, current: &Value, id: &str) -> bool {
     let min = match id {
+        "choice_ro5_res1_2" | "choice_ro5_bat3_6" => return super::mercenary::in_troop(current, RADIAN, false),
         "choice_ro5_double5_3" => 1,
         "choice_ro5_double5_7" | "choice_ro5_double5b_3" => 2,
         _ => return true,
     };
-    frozen(state, "rogue_5")["levels"]["master_radian_1"].i64_or_zero()
-        >= min
+    super::mercenary::in_troop(current, RADIAN, false)
+        && frozen(state, "rogue_5")["levels"]["master_radian_1"].i64_or_zero() >= min
 }
 
 pub(super) fn battle_runes(

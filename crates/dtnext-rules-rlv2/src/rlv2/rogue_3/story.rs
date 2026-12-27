@@ -72,21 +72,19 @@ pub(in crate::rlv2) fn prepare_floor(
         return Ok(());
     }
     let mut rng = SeededRng::new(floor_seed);
-    let difficulty = difficulty_effects::current(pkg, current);
-    let chance = crate::rlv2::buffs::View::new(THEME).with_package(pkg).with_current(current).amount("map","rogue_3.alternateBossChance");
-    let boss = match floor {
+    let stage = match floor {
         3 if !matches!(investigation, Some(6 | 13)) => {
-            let count = if expansion_open(detail, 1, now) { 3 } else { 2 };
-            Some(1 + rng_below(&mut rng, count) as i64)
+            let mut pool = map::middle_bosses(detail, THEME, true);
+            if !expansion_open(detail, 1, now) {
+                pool.retain(|id| !matches!(id.as_str(), "ro3_b_3" | "ro3_b_3_b"));
+            }
+            RuleError::internal_if(pool.is_empty(), "萨米第三层险路恶敌关卡缺失")?;
+            Some(pool.swap_remove(rng_below(&mut rng, pool.len())))
         }
-        5..=7 => Some(floor - i64::from(floor == 5)),
+        5..=7 => Some(format!("ro3_b_{}", floor - i64::from(floor == 5))),
         _ => None,
     };
-    if let Some(boss) = boss {
-        let alternate = floor >= 5
-            && difficulty.alternate_boss_since().is_some_and(|start|now>=start)
-            && chance.is_some_and(|rate|rng_chance(&mut rng,rate));
-        let stage = format!("ro3_b_{boss}{}", if alternate { "_b" } else { "" });
+    if let Some(stage) = stage {
         if let Some(index) = column(nodes, last, false) {
             set_node(nodes, truth, &index, 4, Some(&stage));
         }
@@ -384,6 +382,7 @@ pub(in crate::rlv2) fn scene_options(menus: crate::rlv2::catalog::SceneMenus<'_>
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
     Some(match choice {
+        "choice_ro3_bat1_3" => true,
         "choice_ro3_story1_2" => has_relic(current, HELMET),
         "choice_ro3_ex1_1" => has_relic(current, INVITATION),
         "choice_ro3_ex2_3" | "choice_ro3_ex2_7" | "choice_ro3_ex2_11" => {

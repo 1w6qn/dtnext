@@ -98,6 +98,15 @@ fn choice_deterministic_items(
 ) -> RuleResult<Vec<(String, i64)>> {
     let mut rewards = Vec::<(String, i64)>::new();
     if theme == Topic::Rogue4.id() {
+        let fragments = match choice_id {
+            "choice_ro4_res4_2" => Some(2),
+            "choice_ro4_res5_1" => Some(3),
+            "choice_ro4_res5_2" => Some(5),
+            _ => None,
+        };
+        if let Some(count) = fragments {
+            return Ok(vec![(choice.item_id.clone(), count)]);
+        }
         if rewards::grants_story_reward(choice_id) {
             return Ok(rewards);
         }
@@ -414,6 +423,8 @@ fn apply_choice_cost(
             gold
         } else if loss.contains("一半") {
             (gold + 1) / 2
+        } else if theme == "rogue_5" {
+            scene::garden_gold_cost(loss, gold).unwrap_or(amount)
         } else {
             amount
         };
@@ -765,7 +776,11 @@ fn incident_battle_stage(
     let family = choice_id
         .strip_prefix(&prefix)
         .or_else(|| choice_id.strip_prefix("choice_"))?;
-    let family = family.strip_prefix("bat")?;
+    let family = if theme == "rogue_2" {
+        family.strip_prefix('t')?
+    } else {
+        family.strip_prefix("bat")?
+    };
     let node_number = family.split('_').next()?.parse::<usize>().ok()?;
     if theme == "rogue_6" && !(1..=5).contains(&node_number) {
         return None;

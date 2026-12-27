@@ -55,7 +55,9 @@ pub(in crate::rlv2) fn choice_available(
         "choice_ro5_ent3_32" => return Some(gold >= 50),
         _ => {}
     }
-    selector(choice)?;
+    if choice != "choice_ro5_bat7_2" {
+        selector(choice)?;
+    }
     if let Some((flower, minimum)) = held_suit_limit(detail, choice) {
         let allowed = pkg.map(|pkg| holds_suit(pkg, current, flower, minimum).unwrap_or(false));
         if allowed == Some(false) {
@@ -219,6 +221,19 @@ pub(in crate::rlv2) fn next_scene(
     Some(match choice {
         "choice_ro5_chest_3" if succeeds => "scene_ro5_chest_2",
         "choice_ro5_chest_3" => "scene_ro5_chest_3",
+        // 原包未公开「点拨」的报价权重，沿用同类二选一事件的等权抽取。
+        "choice_ro5_heaven4_4" if succeeds => "scene_ro5_heaven4_2",
+        "choice_ro5_heaven4_4" => "scene_ro5_heaven4_3",
+        "choice_ro5_heaven4_5" if succeeds => "scene_ro5_heaven4_6",
+        "choice_ro5_heaven4_5" => "scene_ro5_heaven4_7",
+        "choice_ro5_heaven4_12" => "scene_ro5_heaven4_4",
+        "choice_ro5_double6b_5" | "choice_ro5_double6b_8" => {
+            // 禳解的随机结果组来自事件表；各组权重未公布。
+            let groups = ["scene_ro5_double6b_1", "scene_ro5_double6b_2", "scene_ro5_double6b_5",
+                "scene_ro5_double6b_8", "scene_ro5_double6b_10"];
+            groups[rng_below(&mut SeededRng::new(draw), groups.len())]
+        }
+        "choice_ro5_double6b_11" => "scene_ro5_double6b_10",
         "choice_ro5_ent3_7" if succeeds => "scene_ro5_ent3_9",
         "choice_ro5_ent3_19" if succeeds => "scene_ro5_ent3_14",
         "choice_ro5_ent3_31" if succeeds => "scene_ro5_ent3_23",
