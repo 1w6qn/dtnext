@@ -1,21 +1,25 @@
-use super::Draft;
+use super::{Draft, Plan};
 use anyhow::{Context, Result, bail, ensure};
 use contract_gen::{Contracts, Route};
 use serde_json::{Value, json};
 use std::fs;
 
 fn declaration(route: &Route<'_>) -> Result<Value> {
-    let root: Value = serde_json::from_slice(&fs::read(route.file)?)?;
-    let rows = root.as_array().into_iter().chain(
-        root.as_object()
-            .into_iter()
-            .flat_map(|map| map.values().filter_map(Value::as_array)),
-    );
-    let mut row = rows
-        .flatten()
-        .find(|r| r["path"] == route.path && r["method"] == route.method)
-        .context("找不到契约原始声明")?
-        .clone();
+    let mut root: Value = serde_json::from_slice(&fs::read(route.file)?)?;
+    let take = |rows: &mut Vec<Value>| {
+        rows.iter_mut()
+            .find(|r| r["path"] == route.path && r["method"] == route.method)
+            .map(Value::take)
+    };
+    let mut row = match &mut root {
+        Value::Array(rows) => take(rows),
+        Value::Object(sections) => sections
+            .values_mut()
+            .filter_map(Value::as_array_mut)
+            .find_map(take),
+        _ => None,
+    }
+    .context("找不到契约原始声明")?;
     if row["body"].is_object() && row["body"]["fields"].is_null() {
         row["body"]["fields"] = json!([]);
     }
@@ -40,13 +44,12 @@ fn pascal(name: &str) -> String {
 
 pub(super) fn contract(
     contracts: &Contracts,
-    path: &str,
-    route: Option<&Route<'_>>,
+    plan: &Plan<'_>,
     from: Option<&str>,
-    domain: &str,
-    action: &str,
     draft: &mut Draft,
 ) -> Result<Value> {
+    let (path, domain, action) = (&plan.path, &plan.domain, &plan.action);
+    let route = plan.route.as_ref();
     let existing = route.map(declaration).transpose()?;
     if let Some(route) = route.filter(|route| route.implemented) {
         ensure!(from.is_none(), "路径 {path} 已存在，不能用 --from 替换契约");
@@ -61,7 +64,7 @@ pub(super) fn contract(
         return Ok(row);
     }
     let stem = format!("{}{}", pascal(domain), pascal(action));
-    let template = if let Some(from) = from {
+    let mut template = if let Some(from) = from {
         let route = contracts
             .routes()
             .find(|r| r.method == "POST" && r.path == from && r.implemented)
@@ -77,12 +80,12 @@ pub(super) fn contract(
             "path": path, "service": path.trim_start_matches('/'), "method": "POST",
             "request": format!("{stem}Request"), "response": format!("{stem}Response"),
             "envelope": "delta", "auth": true, "state": "planned",
-            "body": template.as_ref().map(|t| &t["body"]).cloned()
+            "body": template.as_mut().map(|t| t["body"].take())
                 .unwrap_or_else(|| json!({"mode":"strict-object","fields":[]})),
         })
     });
     let fields = template
-        .map(|t| t["response_layout"]["fields"].clone())
+        .map(|mut t| t["response_layout"]["fields"].take())
         .unwrap_or_else(|| json!([{"name":"playerDataDelta","kind":"delta"}]));
     let activation = json!({
         "state":"implemented", "handler":format!("{domain}::{action}"), "response_layout":{"fields": fields}
@@ -97,9 +100,12 @@ pub(super) fn contract(
         "activation.json",
         serde_json::to_string_pretty(&activation)?,
     ));
+    let Value::Object(activation) = activation else {
+        unreachable!()
+    };
     row.as_object_mut()
-        .unwrap()
-        .extend(activation.as_object().unwrap().clone());
+        .context("契约声明必须为对象")?
+        .extend(activation);
     Ok(row)
 }
 

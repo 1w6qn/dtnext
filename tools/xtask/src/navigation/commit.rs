@@ -21,7 +21,7 @@ pub(super) fn resolve(
             continue;
         }
         let tokens = file.tokens()?;
-        walk(&tokens, "", &mut |ts, i, scope| {
+        walk(tokens, "", &mut |ts, i, scope| {
             let token = &ts[i];
             if bindings
                 && token.word == "("

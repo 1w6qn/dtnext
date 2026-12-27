@@ -1,12 +1,8 @@
 use super::{unknown_route, AdminRequest, Reply};
 use crate::backend::Backend;
-use crate::http::access::{require_read, Caller};
+use crate::http::access::Caller;
 use crate::http::backend_call;
-use crate::http::commands;
-use crate::http::gold::{issue_gold_grant, use_gold_grant};
-use crate::http::protocol::{json_ok, only_get, only_post, parse_input, ApiError};
-use crate::http::queries::partition;
-use bytes::Bytes;
+use crate::http::protocol::{parse_input, ApiError};
 use dtnext_ops::backup::BackupOperation;
 use hyper::StatusCode;
 use serde_json::json;
@@ -16,14 +12,9 @@ impl<B: Backend> AdminRequest<'_, B> {
         &self,
         uid: &str,
         resource: &str,
-        tail: &[String],
-        body: &Bytes,
+        key: Option<&str>,
+        body: &[u8],
     ) -> Reply {
-        let key = match tail {
-            [] => None,
-            [key] => Some(key.as_str()),
-            _ => return Err(unknown_route()),
-        };
         let ctx = &self.state.ctx;
         let backend = &ctx.backend;
         let now = || ctx.clock.server_time_seconds();
@@ -35,36 +26,32 @@ impl<B: Backend> AdminRequest<'_, B> {
                 let friends = backend_call(backend.friend_list(uid))
                     .await?
                     .ok_or_else(|| ApiError::not_found("本机存档尚无此玩家"))?;
-                Ok(json_ok(rid, friends))
+                self.ok(friends)
             }
             ("friends", Some("edit")) => {
                 self.authorize_write()?;
                 self.require_local("ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友")?;
                 let operation = parse_input(body, "好友操作 JSON 无效")?;
-                commands::friend_edit(rid, backend.friend_edit(uid, ctx.clock, &operation).await)
+                backend
+                    .friend_edit(uid, ctx.clock, &operation)
+                    .await
+                    .map_err(ApiError::delivery)?
+                    .map_err(ApiError::invalid_param)?;
+                self.ok(json!({"saved": true}))
             }
-            ("lua-console-grant", None) => {
-                self.authorize_write()?;
-                issue_gold_grant(self.state, uid, rid).await
-            }
-            ("lua-console-gold", None) => {
-                only_post(self.method)?;
-                use_gold_grant(self.state, self.headers, uid, body, rid).await
-            }
+            ("lua-console-grant", None) => self.issue_gold_grant(uid).await,
+            ("lua-console-gold", None) => self.use_gold_grant(uid, body).await,
             ("backups", None) => {
                 let (_, body) = self.authorize_read_or_write(body)?;
                 let operation = match body {
                     None => BackupOperation::List,
                     Some(body) => BackupOperation::Write(parse_input(body, "备份操作请求无效")?),
                 };
-                commands::reply(
-                    rid,
-                    backend.operator_backup(uid, now(), operation, rid).await,
-                )
+                self.receipt(backend.operator_backup(uid, now(), operation, rid).await)
             }
             ("mails", Some(action)) => {
                 let operation = self.mail_operation(action, body)?;
-                commands::reply(rid, backend.operator_mail(uid, now(), operation, rid).await)
+                self.receipt(backend.operator_mail(uid, now(), operation, rid).await)
             }
             ("replays", Some(key)) => self.replay(uid, key).await,
             ("progress", Some("earned")) => {
@@ -79,7 +66,7 @@ impl<B: Backend> AdminRequest<'_, B> {
                         "仅本机管理员可结算已达成进度",
                     ));
                 }
-                commands::reply(rid, backend.earned_progress(uid, now(), input).await)
+                self.receipt(backend.earned_progress(uid, now(), input).await)
             }
             ("squads", Some(id)) => {
                 self.authorize_write()?;
@@ -90,8 +77,7 @@ impl<B: Backend> AdminRequest<'_, B> {
                     .filter(|id| *id >= 0)
                     .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
                 let edit = parse_input(body, "slots 必须由空槽或干员实例编号组成")?;
-                commands::reply(
-                    rid,
+                self.receipt(
                     backend
                         .edit_squad(uid, now(), i64::from(squad_id), edit)
                         .await,
@@ -111,41 +97,30 @@ impl<B: Backend> AdminRequest<'_, B> {
                 let result = backend
                     .stronghold_save(uid, now(), ctx.clock.phase_time_seconds(), edit, rid)
                     .await;
-                commands::reply(rid, result)
+                self.receipt(result)
             }
             ("building", Some("rooms")) => {
                 self.authorize_write()?;
                 self.require_local("ADMIN_ROOM_LOCAL_ONLY", "仅本机管理端的管理员可调整基建")?;
                 let edit = parse_input(body, "基建操作或房间状态无效")?;
-                commands::reply(rid, backend.edit_building_room(uid, now(), edit).await)
+                self.receipt(backend.edit_building_room(uid, now(), edit).await)
             }
             ("building", Some("fast-forward")) => {
                 self.authorize_write()?;
                 let edit = parse_input(body, "基建快进需要 deltaTime（整数秒）")?;
-                commands::reply(rid, backend.building_fast_forward(uid, now(), edit).await)
+                self.receipt(backend.building_fast_forward(uid, now(), edit).await)
             }
-            ("partitions", Some(key)) => {
-                only_get(self.method)?;
-                partition(self.state, self.headers, uid, key, rid).await
-            }
+            ("partitions", Some(key)) => self.partition(uid, key).await,
             _ => Err(unknown_route()),
-        }
-    }
-
-    fn require_local(&self, code: &'static str, message: &str) -> Result<(), ApiError> {
-        if self.state.local_listener {
-            Ok(())
-        } else {
-            Err(ApiError::new(StatusCode::FORBIDDEN, code, message))
         }
     }
 
     fn authorize_read_or_write<'a>(
         &self,
-        body: &'a Bytes,
-    ) -> Result<(Caller, Option<&'a Bytes>), ApiError> {
+        body: &'a [u8],
+    ) -> Result<(Caller<'_>, Option<&'a [u8]>), ApiError> {
         if self.is_read() {
-            Ok((require_read(self.state, self.headers)?, None))
+            Ok((self.authorize_read()?, None))
         } else {
             Ok((self.authorize_write()?, Some(body)))
         }
@@ -168,9 +143,6 @@ impl<B: Backend> AdminRequest<'_, B> {
         let replay = backend_call(self.state.ctx.backend.read_replay(uid, key))
             .await?
             .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
-        Ok(json_ok(
-            self.rid,
-            json!({ "stageId": stage, "recordId": record, "battleReplay": replay }),
-        ))
+        self.ok(json!({ "stageId": stage, "recordId": record, "battleReplay": replay }))
     }
 }

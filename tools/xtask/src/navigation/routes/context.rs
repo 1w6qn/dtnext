@@ -1,26 +1,15 @@
 use super::{BTreeMap, BTreeSet, Contracts, File, Path, Report, Result, Route, Token};
-use super::{contract, ensure, find, function, source, trace, walk, word};
+use super::{Locations, ensure, find, function, source, trace, walk, word};
 use source::StatePath;
+use std::collections::VecDeque;
 
 pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
     let contracts = Contracts::from_directory(Path::new("contracts"))?;
     let route = find(&contracts, key)?;
+    let mut locations = Locations::default();
     if let Some(route) = &route {
-        // 先按完整处理链计算影响范围，避免 --limit 改变检查建议。
-        let mut chain = Report::default();
-        trace(route, &mut chain, true)?;
-        let mut files = BTreeSet::new();
-        for (kind, items) in chain.findings {
-            for item in items {
-                let path = item.file.unwrap_or_default();
-                report.add(kind, item.detail, &path, item.line.unwrap_or_default());
-                files.insert(path);
-            }
-        }
-        report.notes.extend(chain.notes);
-        report.checks.extend(chain.checks);
-        let (packages, dependents) =
-            crate::check::package_impact(&files.into_iter().collect::<Vec<_>>(), false)?;
+        let files = report.trace_paths(|chain| trace(route, chain, true, &mut locations))?;
+        let (packages, dependents) = crate::check::package_impact(&files, false)?;
         for name in packages {
             report.add("package", name, "", 0);
         }
@@ -33,7 +22,7 @@ pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
                     .notes
                     .push("未解析到分区读写，不能据此判定无状态变更。".into());
             }
-            report.notes.push("状态线索覆盖规则入口或匹配分支及其一层本地调用。动态路径、同名方法和跨模块转发需核对。".into());
+            report.notes.push("状态线索覆盖规则入口或匹配分支、直接调用及同文件内可唯一定位的后续调用。动态路径、同名方法和跨模块转发需核对。".into());
         }
     } else {
         report
@@ -45,7 +34,7 @@ pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
             .checks
             .insert("cargo xtask check --plan contracts".into());
     }
-    similar(&contracts, route.as_ref(), key, report)
+    similar(&contracts, route.as_ref(), key, report, &mut locations)
 }
 
 fn similar(
@@ -53,6 +42,7 @@ fn similar(
     target: Option<&Route<'_>>,
     key: &str,
     report: &mut Report,
+    locations: &mut Locations,
 ) -> Result<()> {
     let query = key
         .trim()
@@ -95,9 +85,8 @@ fn similar(
         "未找到端点 {key} 或同类实现，可用 examples 搜索关键词"
     );
     hits.sort_by_key(|(rank, candidate)| (*rank, candidate.path, candidate.method));
-    let mut sources = BTreeMap::new();
-    for (_, candidate) in hits {
-        contract("example", &candidate, report, &mut sources)?;
+    for (_, candidate) in report.ranked("example", hits) {
+        locations.add("example", &candidate, report)?;
     }
     Ok(())
 }
@@ -215,6 +204,24 @@ impl<'a> Module<'a> {
     }
 }
 
+fn calls_in(body: &[Token], include_qualified: bool) -> Vec<&str> {
+    let mut calls = Vec::new();
+    let mut seen = BTreeSet::new();
+    walk(body, "", &mut |ts, i, _| {
+        let previous = word(ts, i.wrapping_sub(1));
+        let name = word(ts, i);
+        if word(ts, i + 1) == "("
+            && !matches!(previous, "." | "fn")
+            && (include_qualified || previous != ":" || word(ts, i.wrapping_sub(2)) != ":")
+            && name.starts_with(char::is_lowercase)
+            && seen.insert(name)
+        {
+            calls.push(name);
+        }
+    });
+    calls
+}
+
 pub(super) fn rule_state(
     name: &str,
     body: &[Token],
@@ -231,38 +238,36 @@ pub(super) fn rule_state(
         Some(dir) => dir.to_owned(),
         None => format!("{}/", file.path.trim_end_matches(".rs")),
     };
-    let mut calls = Vec::new();
-    let mut seen = BTreeSet::new();
-    walk(body, "", &mut |ts, i, _| {
-        if word(ts, i + 1) == "("
-            && ts[i].word.starts_with(char::is_lowercase)
-            && seen.insert(&ts[i].word)
-        {
-            calls.push(ts[i].word.as_str());
-        }
-    });
-    let mut children = Vec::new();
+    let calls = calls_in(body, true);
+    let definitions: Vec<_> = calls.iter().map(|name| format!("fn {name}(")).collect();
+    let mut module = Module::default();
+    module.index(file, tokens);
     for child in files
         .iter()
         .filter(|f| f.path != file.path && f.path.starts_with(&prefix))
     {
-        if calls
-            .iter()
-            .any(|name| child.text.contains(&format!("fn {name}(")))
-        {
-            children.push((child, child.tokens()?));
+        if definitions.iter().any(|needle| child.text.contains(needle)) {
+            module.index(child, child.tokens()?);
         }
     }
-    let mut module = Module::default();
-    module.index(file, tokens);
-    for (child, ts) in &children {
-        module.index(child, ts);
-    }
     module.accesses(file, body, name, report);
-    for call in calls {
-        if let Some(Some(helper)) = module.helpers.get(call) {
-            report.add("definition", call, &helper.file.path, helper.line);
-            module.accesses(helper.file, helper.body, call, report);
+    let mut pending = VecDeque::from(calls);
+    let mut visited = BTreeSet::from([name]);
+    while let Some(call) = pending.pop_front() {
+        let Some(Some(helper)) = module.helpers.get(call) else {
+            continue;
+        };
+        if !visited.insert(call) {
+            continue;
+        }
+        report.add("definition", call, &helper.file.path, helper.line);
+        module.accesses(helper.file, helper.body, call, report);
+        for nested in calls_in(helper.body, false) {
+            if let Some(Some(next)) = module.helpers.get(nested)
+                && next.file.path == helper.file.path
+            {
+                pending.push_back(nested);
+            }
         }
     }
     Ok(())

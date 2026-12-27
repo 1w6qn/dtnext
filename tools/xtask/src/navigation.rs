@@ -3,7 +3,7 @@ mod coupling;
 mod routes;
 mod source;
 
-pub(crate) use source::{OPERATIONS, operations};
+pub(crate) use source::{OPERATIONS, Operation, operations};
 
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
@@ -89,10 +89,37 @@ struct Report {
     notes: Vec<String>,
     #[serde(skip)]
     limit: usize,
+    #[serde(skip)]
+    traced: Option<BTreeSet<String>>,
 }
 
 impl Report {
+    // 检查建议覆盖整条处理链，显示上限只影响输出。
+    fn trace_paths(
+        &mut self,
+        collect: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<Vec<String>> {
+        self.traced = Some(BTreeSet::new());
+        let result = collect(self);
+        let paths = self.traced.take().expect("tracking route sources");
+        result?;
+        Ok(paths.into_iter().collect())
+    }
+
+    fn ranked<T>(&mut self, kind: &'static str, mut entries: Vec<T>) -> Vec<T> {
+        if self.limit != 0 && entries.len() > self.limit {
+            *self.omitted.entry(kind).or_default() += entries.len() - self.limit;
+            entries.truncate(self.limit);
+        }
+        entries
+    }
+
     fn add(&mut self, kind: &'static str, detail: impl Into<String>, file: &str, line: usize) {
+        if let Some(paths) = &mut self.traced
+            && !file.is_empty()
+        {
+            paths.insert(file.to_owned());
+        }
         self.push(
             kind,
             Finding {

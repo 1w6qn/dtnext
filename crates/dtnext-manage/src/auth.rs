@@ -1,26 +1,20 @@
 use hyper::header::HeaderMap;
 
 /// \`Authorization: Bearer <token>\`（大小写前缀都接受）。
-pub fn bearer(headers: &HeaderMap) -> Option<String> {
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get("authorization")?.to_str().ok()?;
     value
         .strip_prefix("Bearer ")
         .or_else(|| value.strip_prefix("bearer "))
-        .map(|s| s.trim().to_string())
+        .map(str::trim)
 }
 
-pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let header = headers.get("cookie")?.to_str().ok()?;
-    for part in header.split(';') {
-        let part = part.trim();
-        let Some((key, value)) = part.split_once('=') else {
-            continue;
-        };
-        if key.trim() == name {
-            return Some(value.trim().to_string());
-        }
-    }
-    None
+    header.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key.trim() == name).then(|| value.trim())
+    })
 }
 
 /// 允许 HTTP 同源与显式配置的额外 Origin。
@@ -35,8 +29,9 @@ pub fn origin_allowed(headers: &HeaderMap, allowed: &str) -> bool {
         .get("host")
         .and_then(|value| value.to_str().ok())
         .is_some_and(|host| origin.strip_prefix("http://") == Some(host));
-    same_origin || allowed
-        .split(',')
-        .map(|s| s.trim())
-        .any(|s| !s.is_empty() && s == origin)
+    same_origin
+        || allowed
+            .split(',')
+            .map(|s| s.trim())
+            .any(|s| !s.is_empty() && s == origin)
 }

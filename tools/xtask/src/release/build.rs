@@ -1,4 +1,4 @@
-use super::{Component, archive, components, provenance};
+use super::{BuildOptions, Platform, Provenance, archive, platform::Component, provenance};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use regex::Regex;
@@ -14,13 +14,9 @@ use std::{
 mod compiler;
 
 struct Build<'a> {
-    platform: &'a str,
+    platform: Platform,
     toolchain: &'a str,
     version: &'a str,
-    target: &'static str,
-    manifest: &'static str,
-    profile: &'static str,
-    gpui: bool,
     installed: bool,
     offline: bool,
     ci: bool,
@@ -36,20 +32,14 @@ struct Artifact<'a> {
     version: &'a str,
 }
 
-pub(super) fn build(
-    platform: &str,
-    toolchain: &str,
-    check: bool,
-    installed: bool,
-    offline: bool,
-) -> Result<()> {
-    let build = Build::prepare(platform, toolchain, installed, offline)?;
+pub(super) fn build(options: BuildOptions) -> Result<()> {
+    let build = Build::prepare(&options)?;
     let rustc = build.compiler_version()?;
-    let mut cargo = build.cargo(check)?;
-    if build.gpui {
-        build.launcher(check)?;
+    let mut cargo = build.cargo(options.check)?;
+    if build.platform == Platform::Gpui {
+        build.launcher(options.check)?;
     }
-    if check {
+    if options.check {
         crate::execute(&mut cargo, false)?;
         if build.needs_proxy() {
             dtnext_client_bridge::build_proxy(&build.repo)?;
@@ -57,53 +47,51 @@ pub(super) fn build(
         return Ok(());
     }
 
-    let (label, commit, dirty) = provenance()?;
+    let Provenance {
+        label,
+        commit,
+        dirty,
+    } = provenance()?;
     ensure!(!build.ci || !dirty, "CI 发布需要干净的工作区");
     let metadata = build.metadata()?;
     let packages = metadata["packages"]
         .as_array()
         .context("Cargo 元数据缺少 packages")?;
-    crate::execute(cargo.args(["--profile", build.profile]), false)?;
+    crate::execute(cargo.args(["--profile", build.platform.profile()]), false)?;
     let artifacts = build.artifacts(packages)?;
-    let (_, current, changed) = provenance()?;
+    let current = provenance()?;
     ensure!(
-        commit == current && (dirty || !changed),
+        commit == current.commit && (dirty || !current.dirty),
         "构建期间工作区发生变更，请重新构建"
     );
-
-    let mut manifest = json!({
-        "schema":1, "release":label, "commit":commit, "dirty":dirty, "platform":build.platform,
-        "target":build.target, "profile":build.profile, "rustc":rustc, "builtAt":Utc::now().to_rfc3339(), "components":[],
+    let manifest = json!({
+        "schema":1, "release":label, "commit":commit, "dirty":dirty, "platform":build.platform.id(),
+        "target":build.platform.target(), "profile":build.platform.profile(), "rustc":rustc,
+        "builtAt":Utc::now().to_rfc3339(), "components":[],
         "thirdPartyLicenses": third_party_licenses(packages)?
     });
-
-    build.write_archive(&mut manifest, artifacts)
+    build.write_archive(manifest, artifacts)
 }
 
 impl<'a> Build<'a> {
-    fn prepare(
-        platform: &'a str,
-        toolchain: &'a str,
-        installed: bool,
-        offline: bool,
-    ) -> Result<Self> {
-        let target = match platform {
-            "windows-x64-core" | "windows-x64-service" => "x86_64-pc-windows-gnu",
-            "windows-x64-gpui" => "x86_64-pc-windows-msvc",
-            "linux-x64" => "x86_64-unknown-linux-gnu",
-            _ => anyhow::bail!("未知发布平台 {platform}"),
-        };
+    fn prepare(options: &'a BuildOptions) -> Result<Self> {
+        let platform = options.platform;
+        let name = platform.id();
+        let toolchain = options.toolchain.as_str();
         let (version, host) = toolchain
             .split_once('-')
             .context("请提供包含版本和宿主的完整工具链名")?;
         ensure!(
             Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+$")?.is_match(version)
-                && host == target
-                && platform.starts_with(env::consts::OS),
-            "工具链 {toolchain} 或当前系统与发布平台 {platform} 不匹配"
+                && host == platform.target()
+                && name.starts_with(env::consts::OS),
+            "工具链 {toolchain} 或当前系统与发布平台 {name} 不匹配"
         );
         let ci = env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
-        ensure!(!(installed && ci), "CI 必须使用固定版本的 rustup 工具链");
+        ensure!(
+            !(options.use_installed && ci),
+            "CI 必须使用固定版本的 rustup 工具链"
+        );
         let repo = env::current_dir()?;
         if cfg!(windows) {
             ensure!(
@@ -114,36 +102,21 @@ impl<'a> Build<'a> {
                 "Windows 发布构建需要非 C 盘工作区"
             );
         }
-        let gpui = platform == "windows-x64-gpui";
-        let (manifest, profile) = if gpui {
-            ("tools/gpui/Cargo.toml", "release")
-        } else {
-            ("Cargo.toml", "production")
-        };
+        let manifest = platform.manifest();
         ensure!(
             Path::new(manifest).with_extension("lock").is_file(),
             "{manifest} 缺少 Cargo.lock"
         );
-        let matrix = components(platform)?;
-        let cache = if platform == "windows-x64-service" {
-            "windows-x64-core"
-        } else {
-            platform
-        };
-        let dir = repo.join("target/release-ci").join(cache);
+        let matrix = platform.components()?;
+        let dir = repo.join("target/release-ci").join(platform.cache());
         let scratch = crate::scratch_dir("release-build-")?;
-
         Ok(Self {
             platform,
             toolchain,
             version,
-            installed,
-            offline,
-            target,
-            manifest,
-            profile,
+            installed: options.use_installed,
+            offline: options.offline,
             ci,
-            gpui,
             repo,
             dir,
             scratch,
@@ -151,12 +124,18 @@ impl<'a> Build<'a> {
         })
     }
 
+    fn output_dir(&self) -> PathBuf {
+        self.dir
+            .join(self.platform.target())
+            .join(self.platform.profile())
+    }
+
     fn needs_proxy(&self) -> bool {
         self.matrix.iter().any(|rule| rule.id == "loader-dll")
     }
 
     fn artifacts<'b>(&'b self, packages: &'b [Value]) -> Result<Vec<Artifact<'b>>> {
-        let root = self.dir.join(self.target).join(self.profile);
+        let root = self.output_dir();
         let valid_version = Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$")?;
         let proxy = if self.needs_proxy() {
             Some(dtnext_client_bridge::build_proxy(&self.repo)?)
@@ -177,7 +156,7 @@ impl<'a> Build<'a> {
                 proxy.clone().context("缺少代理加载器构建结果")?
             } else {
                 root.join(
-                    Path::new(&rule.path)
+                    Path::new(rule.path)
                         .file_name()
                         .context("无效的发布组件路径")?,
                 )
@@ -194,8 +173,8 @@ impl<'a> Build<'a> {
         Ok(artifacts)
     }
 
-    fn write_archive(&self, manifest: &mut Value, artifacts: Vec<Artifact<'_>>) -> Result<()> {
-        archive::write(manifest, |stage, manifest| {
+    fn write_archive(&self, mut manifest: Value, artifacts: Vec<Artifact<'_>>) -> Result<()> {
+        archive::write(|stage| {
             let mut stamps = Vec::new();
             for Artifact {
                 rule,
@@ -203,7 +182,7 @@ impl<'a> Build<'a> {
                 version,
             } in artifacts
             {
-                stamps.push(stage_component(stage, manifest, rule, &source, version)?);
+                stamps.push(stage_component(stage, &manifest, rule, &source, version)?);
             }
             manifest["components"] = Value::Array(stamps);
             let files = crate::tool_catalog::PROJECT_LICENSE_FILES
@@ -213,14 +192,14 @@ impl<'a> Build<'a> {
                     crate::tool_catalog::GAMEPLAY_CATALOGS
                         .iter()
                         .copied()
-                        .filter(|_| !self.gpui),
+                        .filter(|_| self.platform != Platform::Gpui),
                 );
             for file in files {
                 let dest = stage.join(file);
                 fs::create_dir_all(dest.parent().context("无效发布文件路径")?)?;
                 fs::copy(self.repo.join(file), dest)?;
             }
-            Ok(())
+            Ok(manifest)
         })
     }
 }
@@ -276,7 +255,7 @@ fn stage_component(
     source: &Path,
     version: &str,
 ) -> Result<Value> {
-    let dest = stage.join(&rule.path);
+    let dest = stage.join(rule.path);
     fs::create_dir_all(dest.parent().context("缺少发布组件目录")?)?;
     fs::copy(source, &dest)?;
     #[cfg(unix)]

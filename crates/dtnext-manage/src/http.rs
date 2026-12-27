@@ -3,6 +3,7 @@ mod capture;
 mod commands;
 mod console;
 mod gold;
+mod params;
 mod protocol;
 mod queries;
 mod routes;
@@ -11,19 +12,19 @@ mod stronghold;
 use crate::backend::{Backend, BackendError};
 use crate::token::rand_hex;
 use crate::ManageContext;
+use access::Tickets;
 use bytes::Bytes;
-use gold::GoldGrant;
+use gold::GoldGrants;
 use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use protocol::{with_security, ApiError};
-use routes::route;
-use std::collections::HashMap;
+use params::Query;
+use protocol::{with_security, ApiError, Reply};
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 
@@ -31,10 +32,24 @@ const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct State<B: Backend> {
     ctx: ManageContext<B>,
-    tickets: Mutex<HashMap<String, Instant>>,
-    gold_grants: Mutex<HashMap<String, GoldGrant>>,
+    tickets: Tickets,
+    gold_grants: GoldGrants,
     lua_console_ports: Option<(u16, u16)>,
     local_listener: bool,
+}
+
+struct AdminRequest<'a, B: Backend> {
+    state: &'a State<B>,
+    method: &'a hyper::Method,
+    headers: &'a hyper::HeaderMap,
+    query: Query<'a>,
+    rid: &'a str,
+}
+
+impl<B: Backend> AdminRequest<'_, B> {
+    fn ok(&self, data: impl serde::Serialize) -> Reply {
+        protocol::json_ok(self.rid, data)
+    }
 }
 
 pub async fn serve<B: Backend + 'static>(
@@ -49,10 +64,10 @@ pub async fn serve<B: Backend + 'static>(
         .lua_console_game_port
         .filter(|_| !ctx.cfg.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
         .map(|port| (port, address.port()));
-    let state = Arc::new(State {
+    let state = Rc::new(State {
         ctx,
-        tickets: Mutex::new(HashMap::new()),
-        gold_grants: Mutex::new(HashMap::new()),
+        tickets: Tickets::default(),
+        gold_grants: GoldGrants::default(),
         lua_console_ports,
         local_listener: address.ip().is_loopback(),
     });
@@ -73,25 +88,27 @@ pub async fn serve<B: Backend + 'static>(
 
 async fn accept_loop<B: Backend + 'static>(
     listener: TcpListener,
-    state: Arc<State<B>>,
+    state: Rc<State<B>>,
 ) -> std::io::Result<()> {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
 
     loop {
         let (stream, peer) = match listener.accept().await {
-            Err(err) if matches!(err.kind(), ConnectionAborted | ConnectionReset | Interrupted) => {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ConnectionAborted | ConnectionReset | Interrupted
+                ) =>
+            {
                 tokio::task::yield_now().await;
                 continue;
             }
             result => result?,
         };
         let io = TokioIo::new(stream);
-        let state = Arc::clone(&state);
+        let state = Rc::clone(&state);
         tokio::task::spawn_local(async move {
-            let service = service_fn(move |req| {
-                let state = Arc::clone(&state);
-                async move { dispatch(req, state).await }
-            });
+            let service = service_fn(|req| dispatch(req, &state));
             if let Err(err) = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(Duration::from_secs(30))
@@ -107,25 +124,23 @@ async fn accept_loop<B: Backend + 'static>(
 
 async fn dispatch<B: Backend>(
     req: Request<Incoming>,
-    state: Arc<State<B>>,
+    state: &State<B>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let started = Instant::now();
     let (parts, incoming) = req.into_parts();
     let path = parts.uri.path();
     let rid = rand_hex::<8>();
-    let resp = match route(
-        &parts.method,
-        &parts.uri,
-        parts.headers,
-        incoming,
-        &state,
-        &rid,
-    )
-    .await
-    {
-        Ok(resp) => resp,
-        Err(err) => err.into_response(&rid),
+    let request = AdminRequest {
+        state,
+        method: &parts.method,
+        headers: &parts.headers,
+        query: Query::new(parts.uri.query().unwrap_or_default()),
+        rid: &rid,
     };
+    let resp = request
+        .route(path, incoming)
+        .await
+        .unwrap_or_else(|err| err.into_response(&rid));
     // 静态资源允许短缓存，API 一律 no-store（管理面数据不可缓存）。
     let cache = if resp.status().is_success() && path.starts_with("/console/static/") {
         "public, max-age=60"

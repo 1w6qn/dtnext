@@ -1,6 +1,6 @@
 use super::{unknown_route, AdminRequest};
 use crate::backend::Backend;
-use crate::http::protocol::{parse_input, query_param, ApiError};
+use crate::http::protocol::{parse_input, ApiError};
 use dtnext_ops::mail::{MailDraft, MailOperation};
 
 #[derive(serde::Deserialize)]
@@ -27,11 +27,10 @@ impl<B: Backend> AdminRequest<'_, B> {
         match action {
             "inbox" => {
                 self.authorize_read()?;
-                let offset = query_param(self.query, "offset").map_or(Ok(0), |value| {
-                    value
-                        .parse::<usize>()
-                        .map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))
-                })?;
+                let offset = self
+                    .query
+                    .parse("offset", "offset 必须是非负整数")?
+                    .unwrap_or(0);
                 Ok(MailOperation::List { offset })
             }
             "templates" => {

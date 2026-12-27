@@ -1,5 +1,6 @@
+use super::Platform;
 use crate::{
-    tool_catalog::{RELEASE_CHECKSUMS as SUMS, RELEASE_MANIFEST as MANIFEST},
+    tool_catalog::{DesktopBundle, RELEASE_CHECKSUMS as SUMS, RELEASE_MANIFEST as MANIFEST},
     version_stamp::digest,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -87,26 +88,11 @@ fn write_tar(output: &mut File, stage: &Path, files: &[String], manifest: &Value
     Ok(())
 }
 
-pub(super) fn write(
-    manifest: &mut Value,
-    stage_files: impl FnOnce(&Path, &mut Value) -> Result<()>,
-) -> Result<()> {
-    let out = std::env::current_dir()?.join("target/release-out");
-    fs::create_dir_all(&out)?;
-    let stage = crate::scratch_dir("release-stage-")?;
-    let root = stage.path();
-    stage_files(root, manifest)?;
-    let platform = manifest["platform"].as_str().context("缺少发布平台")?;
-    let label = manifest["release"].as_str().context("缺少发布版本")?;
-    let name = package_name(platform, label);
-    writeln!(File::create_new(root.join(MANIFEST))?, "{manifest:#}")?;
-
-    let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
+fn write_checksums(root: &Path, manifest: &Value, files: &[String]) -> Result<()> {
     // 组件在暂存或组装时已按实际文件计算过摘要。
     let components = manifest["components"].as_array().context("缺少组件清单")?;
     let mut sums = Vec::with_capacity(files.len());
-    for path in &files {
+    for path in files {
         let computed;
         let hash = match components.iter().find(|row| row["file"] == path.as_str()) {
             Some(row) => row["sha256"].as_str().context("缺少组件摘要")?,
@@ -123,18 +109,38 @@ pub(super) fn write(
         output.write_all(line.as_bytes())?;
     }
     output.flush()?;
-    drop(output);
+    Ok(())
+}
+
+pub(super) fn write(stage_files: impl FnOnce(&Path) -> Result<Value>) -> Result<()> {
+    let out = std::env::current_dir()?.join("target/release-out");
+    fs::create_dir_all(&out)?;
+    let stage = crate::scratch_dir("release-stage-")?;
+    let root = stage.path();
+    let manifest = stage_files(root)?;
+    let platform = manifest["platform"].as_str().context("缺少发布平台")?;
+    let label = manifest["release"].as_str().context("缺少发布版本")?;
+    let name = package_name(platform, label);
+    writeln!(File::create_new(root.join(MANIFEST))?, "{manifest:#}")?;
+
+    let mut files = Vec::new();
+    collect_files(root, root, &mut files)?;
+    write_checksums(root, &manifest, &files)?;
     files.push(SUMS.to_owned());
     files.sort_unstable();
 
-    if matches!(platform, "windows-x64-desktop" | "windows-x64-management") {
-        super::desktop::verify_inventory(manifest, files.iter().map(String::as_str).collect())?;
+    if let Ok(bundle) = DesktopBundle::parse(platform) {
+        super::desktop::verify_inventory(
+            bundle,
+            &manifest,
+            files.iter().map(String::as_str).collect(),
+        )?;
     }
     let mut archive = NamedTempFile::new_in(&out)?;
     if platform.starts_with("windows-") {
         write_zip(archive.as_file_mut(), root, &files)?;
     } else {
-        write_tar(archive.as_file_mut(), root, &files, manifest)?;
+        write_tar(archive.as_file_mut(), root, &files, &manifest)?;
     }
     let checksum = digest(archive.path())?.1;
     let path = out.join(&name);
@@ -239,17 +245,20 @@ pub(super) fn read(dir: &Path, platform: &str, label: &str, commit: &str) -> Res
 }
 
 pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
-    let core = read(dir, "windows-x64-core", tag, commit)?;
-    let gpui = read(dir, "windows-x64-gpui", tag, commit)?;
-    let parts = [("windows-x64-core", &core.sha256), ("windows-x64-gpui", &gpui.sha256)];
+    let core = read(dir, Platform::Core.id(), tag, commit)?;
+    let gpui = read(dir, Platform::Gpui.id(), tag, commit)?;
+    let parts = [
+        (Platform::Core.id(), &core.sha256),
+        (Platform::Gpui.id(), &gpui.sha256),
+    ];
     let mut sums = Vec::new();
     for &(platform, _) in super::PUBLIC_RELEASES {
-        if platform == "windows-x64-core" {
+        if platform == Platform::Core.id() {
             sums.push(core.checksum.clone());
             continue;
         }
         let package = read(dir, platform, tag, commit)?;
-        if matches!(platform, "windows-x64-desktop" | "windows-x64-management") {
+        if let Ok(bundle) = DesktopBundle::parse(platform) {
             for (part, hash) in parts {
                 ensure!(
                     package.manifest["sources"][part]["sha256"] == hash.as_str(),
@@ -257,7 +266,11 @@ pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
                 );
             }
             let archive = ZipArchive::new(File::open(&package.path)?)?;
-            super::desktop::verify_inventory(&package.manifest, archive.file_names().collect())?;
+            super::desktop::verify_inventory(
+                bundle,
+                &package.manifest,
+                archive.file_names().collect(),
+            )?;
         }
         sums.push(package.checksum);
     }

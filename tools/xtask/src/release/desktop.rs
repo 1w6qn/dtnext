@@ -1,4 +1,4 @@
-use super::{archive, git, provenance};
+use super::{Platform, Provenance, archive, git, provenance};
 use crate::{
     tool_catalog::{
         DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, DesktopBundle, desktop_static_files,
@@ -39,20 +39,23 @@ fn runtime(stage: &Path, commit: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result<()> {
+pub(super) fn verify_inventory(
+    bundle: DesktopBundle,
+    manifest: &Value,
+    mut files: Vec<&str>,
+) -> Result<()> {
     ensure!(
         manifest[DESKTOP_INVENTORY_FIELD].as_u64() == Some(DESKTOP_INVENTORY_VERSION),
         "无效的桌面文件清单版本"
     );
-    let platform = manifest["platform"].as_str().context("缺少桌面平台")?;
-    let bundle = DesktopBundle::parse(platform)?;
     let rows = manifest["components"]
         .as_array()
         .context("缺少桌面组件清单")?;
     ensure!(rows.len() == bundle.entries().count(), "桌面组件数量不符");
     for (id, path) in bundle.entries() {
         ensure!(
-            rows.iter().any(|row| row["id"] == id && row["file"] == path),
+            rows.iter()
+                .any(|row| row["id"] == id && row["file"] == path),
             "桌面清单组件不符 {id}"
         );
     }
@@ -63,23 +66,59 @@ pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result
     Ok(())
 }
 
-pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<()> {
-    let (label, commit, _) = provenance()?;
-    let core = if management && !from_core {
-        "windows-x64-service"
-    } else {
-        "windows-x64-core"
-    };
-    let bundle = if management { DesktopBundle::Management } else { DesktopBundle::Full };
+fn copy_component(
+    stage: &Path,
+    zip: &mut ZipArchive<File>,
+    rows: &[Value],
+    (id, path): (&str, &str),
+    source: &Provenance,
+) -> Result<Value> {
+    let mut matches = rows.iter().filter(|row| row["id"] == id);
+    let row = matches
+        .next()
+        .with_context(|| format!("清单缺少组件 {id}"))?;
+    ensure!(
+        matches.next().is_none() && row["file"] == path,
+        "无效的组件清单 {id}"
+    );
+    let sidecar = format!("{path}.version.json");
+    copy_entry(zip, stage, path)?;
+    copy_entry(zip, stage, &sidecar)?;
+    let stamp: Value = serde_json::from_reader(File::open(stage.join(sidecar))?)?;
+    let (size, sha) = digest(&stage.join(path))?;
+    ensure!(
+        stamp["schema"] == 1
+            && stamp["id"] == id
+            && stamp["release"] == source.label
+            && stamp["commit"] == source.commit
+            && stamp["dirty"] == false
+            && stamp["size"] == size
+            && stamp["sha256"] == sha,
+        "桌面组件来源或哈希不符 {id}"
+    );
+    for key in [
+        "sha256", "release", "commit", "dirty", "version", "target", "profile", "size",
+    ] {
+        ensure!(
+            !stamp[key].is_null() && stamp[key] == row[key],
+            "组件 {id} 的 {key} 与清单不符"
+        );
+    }
+    Ok(row.clone())
+}
+
+pub(super) fn assemble(dir: &Path, bundle: DesktopBundle, base: Platform) -> Result<()> {
+    let source = provenance()?;
     let mut manifest = json!({
-        "schema":1,"release":label,"commit":commit,"dirty":false,"platform":bundle.platform(),
+        "schema":1,"release":source.label,"commit":source.commit,"dirty":false,"platform":bundle.platform(),
         "builtAt":Utc::now().to_rfc3339(),"sources":{},"components":[],
         (DESKTOP_INVENTORY_FIELD): DESKTOP_INVENTORY_VERSION,
     });
-    archive::write(&mut manifest, |stage, manifest| {
-        for platform in [core, "windows-x64-gpui"] {
-            let part = archive::read(dir, platform, &label, &commit)?;
-            manifest["sources"][platform] = json!({
+    archive::write(|stage| {
+        let mut components = Vec::new();
+        for platform in [base, Platform::Gpui] {
+            let part = archive::read(dir, platform.id(), &source.label, &source.commit)?;
+            manifest["sources"][platform.id()] = json!({
                 "sha256": part.sha256,
                 "rustc": part.manifest["rustc"],
                 "thirdPartyLicenses": part.manifest["thirdPartyLicenses"]
@@ -88,47 +127,16 @@ pub(super) fn assemble(dir: &Path, management: bool, from_core: bool) -> Result<
             let rows = part.manifest["components"]
                 .as_array()
                 .context("缺少组件清单")?;
-            let desktop_part = platform == "windows-x64-gpui";
-            for (id, path) in bundle.entries()
+            let desktop_part = platform == Platform::Gpui;
+            for entry in bundle
+                .entries()
                 .filter(|(id, _)| matches!(*id, "gui" | "launcher") == desktop_part)
             {
-                let mut matches = rows.iter().filter(|row| row["id"] == id);
-                let row = matches
-                    .next()
-                    .with_context(|| format!("清单缺少组件 {id}"))?;
-                ensure!(
-                    matches.next().is_none() && row["file"] == path,
-                    "无效的组件清单 {id}"
-                );
-                let sidecar = format!("{path}.version.json");
-                copy_entry(&mut zip, stage, path)?;
-                copy_entry(&mut zip, stage, &sidecar)?;
-                let stamp: Value = serde_json::from_reader(File::open(stage.join(sidecar))?)?;
-                let (size, sha) = digest(&stage.join(path))?;
-                ensure!(
-                    stamp["schema"] == 1
-                        && stamp["id"] == id
-                        && stamp["release"] == label
-                        && stamp["commit"] == commit
-                        && stamp["dirty"] == false
-                        && stamp["size"] == size
-                        && stamp["sha256"] == sha,
-                    "桌面组件来源或哈希不符 {id}"
-                );
-                for key in [
-                    "sha256", "release", "commit", "dirty", "version", "target", "profile", "size",
-                ] {
-                    ensure!(
-                        !stamp[key].is_null() && stamp[key] == row[key],
-                        "组件 {id} 的 {key} 与清单不符"
-                    );
-                }
-                manifest["components"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(row.clone());
+                components.push(copy_component(stage, &mut zip, rows, entry, &source)?);
             }
         }
-        runtime(stage, &commit)
+        manifest["components"] = Value::Array(components);
+        runtime(stage, &source.commit)?;
+        Ok(manifest)
     })
 }

@@ -5,12 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>DoctorateNext · 管理控制台</title>
   <link rel="stylesheet" href="/console/static/console.css">
-  <script src="/console/static/modules.js" defer></script>
-  <script src="/console/static/players.js" defer></script>
-  <script src="/console/static/player-backup.js" defer></script>
-  <script src="/console/static/player-mail.js" defer></script>
-  <script src="/console/static/capture.js" defer></script>
-  <script src="/console/static/console.js" defer></script>
+  <script type="module" src="/console/static/console.js"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -181,7 +176,7 @@
             </section>
 
             <aside class="panel detail" id="detailPanel" aria-labelledby="playerDetailTitle" hidden>
-              <div class="panel-head"><h2 id="playerDetailTitle" tabindex="-1">玩家详情</h2><button class="detail-close" type="button" id="closePlayerBtn" aria-label="关闭玩家详情，返回列表" title="关闭玩家详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
+              <div class="panel-head"><h2 id="playerDetailTitle" tabindex="-1">玩家详情</h2><button class="detail-close icon-button" type="button" id="closePlayerBtn" aria-label="关闭玩家详情，返回列表" title="关闭玩家详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
               <div class="detail-body">
                 <dl class="detail-meta">
                   <dt>UID</dt><dd class="mono" id="detailUid">—</dd>
@@ -206,7 +201,7 @@
               </div>
             </aside>
           </div>
-          <section class="panel module-panel" id="playerBackups" aria-labelledby="backupTitle" hidden>
+          <section class="panel" id="playerBackups" aria-labelledby="backupTitle" hidden>
             <div class="panel-head"><h2 id="backupTitle">存档备份</h2><button type="button" id="backupRefresh">刷新</button></div>
             <p class="muted module-hint">仅备份玩家存档，不包含邮箱、社交和支付记录。恢复前请让玩家退出客户端。</p>
             <form class="module-switch actions" id="backupForm" hidden>
@@ -220,7 +215,7 @@
             </div>
           </section>
 
-            <section class="panel module-panel" id="operatorMail" aria-labelledby="operatorMailTitle" hidden>
+            <section class="panel" id="operatorMail" aria-labelledby="operatorMailTitle" hidden>
               <div class="panel-head"><h2 id="operatorMailTitle">玩家邮件</h2><button type="button" id="mailRefresh">刷新</button></div>
               <p id="mailStatus" class="muted module-hint" role="status"></p>
               <div id="mailRows" class="mail-rows"></div>
@@ -284,7 +279,7 @@
             </section>
 
             <aside class="panel detail" id="captureDetail" aria-labelledby="captureDetailTitle" hidden>
-              <div class="panel-head"><h2 id="captureDetailTitle" tabindex="-1">请求详情 <span class="muted mono" id="captureSeq"></span></h2><button class="detail-close" type="button" id="closeCaptureBtn" aria-label="关闭请求详情，返回列表" title="关闭请求详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
+              <div class="panel-head"><h2 id="captureDetailTitle" tabindex="-1">请求详情 <span class="muted mono" id="captureSeq"></span></h2><button class="detail-close icon-button" type="button" id="closeCaptureBtn" aria-label="关闭请求详情，返回列表" title="关闭请求详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
               <div class="detail-body">
                 <dl class="detail-meta">
                   <dt>来源</dt><dd id="captureOrigin">—</dd>
@@ -309,7 +304,7 @@
           <div class="page-head">
             <div><h1 id="catalogTitle" tabindex="-1">游戏内容</h1><p class="muted">当前服务使用的内容包</p></div>
           </div>
-          <div class="panel module-panel">
+          <div class="panel">
             <div class="catalog-categories" role="group" aria-label="内容分类">
               <button type="button" data-catalog="activities" aria-pressed="true">活动</button>
               <button type="button" data-catalog="pools" aria-pressed="false">寻访</button>

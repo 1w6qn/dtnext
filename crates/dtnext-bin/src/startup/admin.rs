@@ -1,8 +1,8 @@
 use crate::management::{self, backend::RouterBackend};
 use anyhow::Result;
-use dtnext_config::{clock::Clock, Config};
+use dtnext_config::{clock::Clock, Config, ManageConfig};
 use dtnext_data::{resources::Release, Package};
-use dtnext_manage::ManageContext;
+use dtnext_manage::{ManageContext, TokenFile};
 use std::{net::SocketAddr, thread::JoinHandle};
 use tokio::sync::oneshot;
 
@@ -24,28 +24,9 @@ impl Admin {
             tracing::info!(target: "dtnext", "admin plane disabled (set [manage].listen to enable)");
             return Ok(None);
         };
-        let token_path = cfg
-            .manage
-            .token_file
-            .clone()
-            .unwrap_or_else(|| "run/admin-token".to_string());
-        let token = match dtnext_manage::TokenFile::load_or_create(&token_path) {
-            Ok(token) => token,
-            Err(err) => {
-                tracing::warn!(target: "dtnext",
-                    path = %token_path,
-                    error = %err,
-                    "admin token unavailable; admin plane disabled"
-                );
-
-                return Ok(None);
-            }
+        let Some(token) = load_token(&cfg.manage) else {
+            return Ok(None);
         };
-        tracing::info!(target: "dtnext",
-            token_fingerprint = %token.fingerprint(),
-            path = %token.path().display(),
-            "admin token ready"
-        );
         let mut ctx = ManageContext::new(
             cfg.manage.clone(),
             backend,
@@ -84,6 +65,28 @@ impl Admin {
     pub fn stop(self) -> JoinHandle<()> {
         let _ = self.shutdown.send(());
         self.thread
+    }
+}
+
+fn load_token(config: &ManageConfig) -> Option<TokenFile> {
+    let path = config.token_file.as_deref().unwrap_or("run/admin-token");
+    match TokenFile::load_or_create(path) {
+        Ok(token) => {
+            tracing::info!(target: "dtnext",
+                token_fingerprint = %token.fingerprint(),
+                path = %token.path().display(),
+                "admin token ready"
+            );
+            Some(token)
+        }
+        Err(err) => {
+            tracing::warn!(target: "dtnext",
+                path = %path,
+                error = %err,
+                "admin token unavailable; admin plane disabled"
+            );
+            None
+        }
     }
 }
 

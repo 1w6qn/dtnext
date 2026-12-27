@@ -1,3 +1,4 @@
+use crate::{CargoOptions, artifacts, execute};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env, fs,
@@ -5,9 +6,10 @@ use std::{
     process::Command,
 };
 
-const TARGET: &str = "x86_64-pc-windows-msvc";
+pub(crate) const MANIFEST: &str = "tools/gpui/Cargo.toml";
+pub(crate) const TARGET: &str = "x86_64-pc-windows-msvc";
 
-pub(crate) fn executable() -> PathBuf {
+fn executable() -> PathBuf {
     crate::tool_catalog::required("gui").windows.to_path_buf()
 }
 
@@ -73,13 +75,13 @@ pub(crate) fn toolchain() -> PathBuf {
         })
 }
 
-fn cargo(action: &str, offline: bool, plan: bool) -> Result<Command> {
+fn cargo(action: &str, options: CargoOptions) -> Result<Command> {
     let repo = env::current_dir()?;
     let toolchain = toolchain();
     let cargo = toolchain.join("cargo.exe");
     let rustc = toolchain.join("rustc.exe");
     let scratch = repo.join("tmp/gpui-build");
-    if !plan {
+    if !options.plan {
         ensure!(cfg!(windows), "GPUI 桌面版需要 Windows。");
         local_path(&repo, "GPUI 仓库")?;
         ensure!(
@@ -102,59 +104,81 @@ fn cargo(action: &str, offline: bool, plan: bool) -> Result<Command> {
     if let Some(compiler) = shader_compiler() {
         cmd.env("GPUI_FXC_PATH", compiler);
     }
-    cmd.arg(action).args([
-        "--manifest-path",
-        "tools/gpui/Cargo.toml",
-        "--target",
-        TARGET,
-    ]);
+    cmd.arg(action)
+        .args(["--manifest-path", MANIFEST, "--target", TARGET]);
     if Path::new("tools/gpui/Cargo.lock").is_file() {
         cmd.arg("--locked");
     }
-    if offline {
-        cmd.arg("--offline");
-    }
+    options.add_offline(&mut cmd);
     Ok(cmd)
 }
 
-pub(crate) fn check(offline: bool, plan: bool) -> Result<()> {
-    crate::execute(&mut cargo("check", offline, plan)?, plan)
+pub(crate) fn check(options: CargoOptions) -> Result<()> {
+    execute(&mut cargo("check", options)?, options.plan)
 }
 
-pub(crate) fn run(args: &[String]) -> Result<()> {
+fn build(options: CargoOptions) -> Result<PathBuf> {
+    let mut bins = artifacts::build(&mut cargo("build", options)?, options.plan, &[])?;
+    if options.plan {
+        return Ok(executable());
+    }
+    bins.remove(crate::tool_catalog::required("gui").bin())
+        .context("未找到 dtnext-gpui 构建产物")
+}
+
+pub(crate) fn run<'a>(
+    mut options: CargoOptions,
+    args: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
     let mut build_only = false;
     let mut check_only = false;
-    let mut offline = false;
-    let mut plan = false;
     for arg in args {
-        match arg.as_str() {
+        match arg {
             "--help" | "-h" => {
                 println!("cargo xtask gui [--check | --build-only] [--offline] [--plan]");
                 return Ok(());
             }
             "--build-only" => build_only = true,
             "--check" => check_only = true,
-            "--offline" => offline = true,
-            "--plan" => plan = true,
+            "--offline" => options.offline = true,
+            "--plan" => options.plan = true,
             _ => bail!("未知的 GUI 参数：{arg}。运行 cargo xtask gui --help 查看用法。"),
         }
     }
     if check_only {
-        return check(offline, plan);
+        return check(options);
     }
     let mut bin = executable();
     if build_only || !bin.is_file() {
-        let mut artifacts = crate::artifacts::build(&mut cargo("build", offline, plan)?, plan)?;
-        if !plan {
-            bin = artifacts
-                .remove(crate::tool_catalog::required("gui").bin())
-                .context("未找到 dtnext-gpui 构建产物")?;
-        }
-    } else if !plan {
+        bin = build(options)?;
+    } else if !options.plan {
         local_path(&env::current_dir()?, "GPUI 仓库")?;
     }
     if build_only {
         return Ok(());
     }
-    crate::execute(&mut Command::new(bin), plan)
+    execute(&mut Command::new(bin), options.plan)
+}
+
+pub(crate) fn client_plugins(args: &[String]) -> Result<()> {
+    let plan = args.iter().any(|s| s == "--plan");
+    let bin = executable();
+    let mut cmd = Command::new(&bin);
+    cmd.args(["--desktop-job", "client-plugins", "-CheckOnly"]);
+    let flags: Vec<_> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|s| *s != "--plan")
+        .collect();
+    match flags.as_slice() {
+        [] => {}
+        ["--game-dir", value] => {
+            cmd.arg("-GameDir").arg(value);
+        }
+        _ => bail!("用法 cargo xtask client-plugins [--game-dir 路径]"),
+    }
+    if !plan && !bin.is_file() {
+        build(CargoOptions::default())?;
+    }
+    execute(&mut cmd, plan)
 }

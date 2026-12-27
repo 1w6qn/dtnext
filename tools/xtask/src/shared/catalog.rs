@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{collections::BTreeSet, path::Path, process::Command, sync::LazyLock};
 
 use anyhow::{Result, bail, ensure};
 
@@ -35,14 +35,16 @@ pub enum DesktopBundle {
 
 impl DesktopBundle {
     pub fn parse(platform: &str) -> Result<Self> {
-        match platform {
-            "windows-x64-desktop" => Ok(Self::Full),
-            "windows-x64-management" => Ok(Self::Management),
-            _ => bail!("需要同类型的 Windows 桌面包"),
+        if platform == Self::Full.platform() {
+            Ok(Self::Full)
+        } else if platform == Self::Management.platform() {
+            Ok(Self::Management)
+        } else {
+            bail!("需要同类型的 Windows 桌面包")
         }
     }
 
-    pub fn platform(self) -> &'static str {
+    pub const fn platform(self) -> &'static str {
         match self {
             Self::Full => "windows-x64-desktop",
             Self::Management => "windows-x64-management",
@@ -52,12 +54,13 @@ impl DesktopBundle {
     pub fn entries(self) -> impl Iterator<Item = (&'static str, &'static str)> {
         tools()
             .filter(move |tool| {
-                tool.id != "gui"
-                    && tool.desktop
-                    && (matches!(self, Self::Full) || tool.service)
+                tool.id != "gui" && tool.desktop && (matches!(self, Self::Full) || tool.service)
             })
             .map(|tool| (tool.id, tool.windows_path()))
-            .chain([("gui", required("gui").windows_path()), ("launcher", LAUNCHER)])
+            .chain([
+                ("gui", required("gui").windows_path()),
+                ("launcher", LAUNCHER),
+            ])
     }
 
     pub fn files(self) -> impl Iterator<Item = String> {
@@ -71,18 +74,32 @@ impl DesktopBundle {
     }
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Tool {
     pub id: &'static str,
     pub package: &'static str,
     pub windows: &'static Path,
+    #[serde(default)]
     pub desktop: bool,
+    #[serde(default)]
     pub service: bool,
     pub unix: Option<&'static str>,
+    #[serde(default = "default_check_help")]
     pub check_help: bool,
+    #[serde(rename = "desktopBuild")]
     pub build: Option<&'static str>,
 }
 
+fn default_check_help() -> bool {
+    true
+}
+
 impl Tool {
+    pub fn runnable(&self) -> bool {
+        self.windows.extension().is_some_and(|ext| ext == "exe")
+    }
+
     pub fn windows_path(&self) -> &'static str {
         self.windows.to_str().unwrap()
     }
@@ -97,20 +114,10 @@ impl Tool {
 }
 
 pub fn tools() -> impl Iterator<Item = Tool> {
-    use std::sync::LazyLock;
-    static CATALOG: LazyLock<Vec<serde_json::Value>> = LazyLock::new(|| {
+    static CATALOG: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../catalog.json")).expect("工具清单格式错误")
     });
-    CATALOG.iter().map(|row| Tool {
-        id: row["id"].as_str().expect("缺少工具 ID"),
-        package: row["package"].as_str().expect("缺少 Cargo 包名"),
-        windows: Path::new(row["windows"].as_str().expect("缺少 Windows 产物路径")),
-        desktop: row["desktop"] == true,
-        service: row["service"] == true,
-        unix: row["unix"].as_str(),
-        check_help: row["checkHelp"] != false,
-        build: row["desktopBuild"].as_str(),
-    })
+    CATALOG.iter().copied()
 }
 
 pub fn tool(id: &str) -> Option<Tool> {

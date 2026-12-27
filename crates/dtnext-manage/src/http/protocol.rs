@@ -4,7 +4,10 @@ use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use hyper::{Method, Response, StatusCode};
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::json;
+
+pub(super) type Reply = Result<Response<Full<Bytes>>, ApiError>;
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
                    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -38,7 +41,6 @@ fn check_declared_len(headers: &HeaderMap, max: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 限量读取请求体：先按 content-length 拒绝，再按实际字节数兜底（防 chunked 绕过）。
 pub(super) async fn read_body(
     headers: &HeaderMap,
     body: Incoming,
@@ -48,7 +50,13 @@ pub(super) async fn read_body(
     let read = Limited::new(body, max).collect();
     let result = tokio::time::timeout(std::time::Duration::from_secs(30), read)
         .await
-        .map_err(|_| ApiError::new(StatusCode::REQUEST_TIMEOUT, "ADMIN_BODY_TIMEOUT", "读取请求体超时"))?;
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "ADMIN_BODY_TIMEOUT",
+                "读取请求体超时",
+            )
+        })?;
     let collected = result.map_err(|err| {
         if err.is::<LengthLimitError>() {
             ApiError::too_large(format!("请求体超过上限 {} 字节", max))
@@ -70,26 +78,37 @@ pub(super) fn parse_input<T: serde::de::DeserializeOwned + 'static>(
     dtnext_json::from_slice(body).map_err(|_| ApiError::invalid_param(message))
 }
 
-pub(super) fn json_field(body: &Bytes, name: &str) -> Option<String> {
-    let mut value: Value = dtnext_json::from_slice(body).ok()?;
-    match value.get_mut(name)?.take() {
-        Value::String(text) => Some(text),
-        _ => None,
-    }
-}
-
-fn json_response(status: StatusCode, body: Value) -> Response<Full<Bytes>> {
+fn json_response(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)
         .header(CONTENT_TYPE, "application/json; charset=utf-8")
-        .body(Full::new(Bytes::from(body.to_string())))
+        .body(Full::new(Bytes::from(body)))
         .expect("admin json response")
 }
 
-pub(super) fn json_ok(rid: &str, data: Value) -> Response<Full<Bytes>> {
-    let mut body = json!({ "ok": true, "requestId": rid });
-    body["data"] = data;
-    json_response(StatusCode::OK, body)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Success<'a, T> {
+    ok: bool,
+    request_id: &'a str,
+    data: T,
+}
+
+pub(super) fn json_ok(rid: &str, data: impl Serialize) -> Reply {
+    let bytes = serde_json::to_vec(&Success {
+        ok: true,
+        request_id: rid,
+        data,
+    })
+    .map_err(|err| {
+        tracing::error!(request_id = rid, %err, "admin response encoding failed");
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "ADMIN_RESPONSE_ENCODING",
+            "管理响应编码失败",
+        )
+    })?;
+    Ok(json_response(StatusCode::OK, bytes))
 }
 
 pub(super) fn with_security(
@@ -105,59 +124,6 @@ pub(super) fn with_security(
     headers.insert("cache-control", HeaderValue::from_static(cache));
     headers.insert("content-security-policy", HeaderValue::from_static(CSP));
     resp
-}
-
-pub(super) fn query_param(query: &str, name: &str) -> Option<String> {
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = match pair.split_once('=') {
-            Some((k, v)) => (k, v),
-            None => (pair, ""),
-        };
-        if pct_decode(key, true) == name {
-            return Some(pct_decode(value, true));
-        }
-    }
-    None
-}
-
-pub(super) fn decode_path_segment(input: &str) -> String {
-    pct_decode(input, false)
-}
-
-fn pct_decode(input: &str, plus_as_space: bool) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hi = (bytes[i + 1] as char).to_digit(16);
-                let lo = (bytes[i + 2] as char).to_digit(16);
-                match (hi, lo) {
-                    (Some(hi), Some(lo)) => {
-                        out.push((hi * 16 + lo) as u8);
-                        i += 3;
-                    }
-                    _ => {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
-                }
-            }
-            b'+' if plus_as_space => {
-                out.push(b' ');
-                i += 1;
-            }
-            byte => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub(super) struct ApiError {
@@ -244,13 +210,11 @@ impl ApiError {
     }
 
     pub(super) fn into_response(self, rid: &str) -> Response<Full<Bytes>> {
-        json_response(
-            self.status,
-            json!({
-                "ok": false,
-                "requestId": rid,
-                "error": { "code": self.code, "msg": self.msg },
-            }),
-        )
+        let body = json!({
+            "ok": false,
+            "requestId": rid,
+            "error": { "code": self.code, "msg": self.msg },
+        });
+        json_response(self.status, body.to_string().into_bytes())
     }
 }

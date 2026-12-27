@@ -1,4 +1,4 @@
-use super::Build;
+use super::{Build, Platform};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -10,11 +10,46 @@ use std::{
 impl Build<'_> {
     fn command(&self, program: &str) -> Result<Command> {
         let tmp = self.scratch.path();
-        let mut cmd = rust_command(program, self.toolchain, self.installed, self.gpui)?;
+        let mut cmd = self.rust_command(program)?;
         cmd.env("TMP", tmp).env("TEMP", tmp).env("TMPDIR", tmp);
         if self.offline {
             cmd.env("CARGO_NET_OFFLINE", "true");
         }
+        Ok(cmd)
+    }
+
+    fn rust_command(&self, program: &str) -> Result<Command> {
+        if !self.installed {
+            // cargo xtask 的 PATH 可能优先命中工具链内的 cargo，只有 rustup 代理接受 +toolchain。
+            let mut cmd = Command::new("rustup");
+            cmd.args(["run", self.toolchain, program])
+                .env_remove("RUSTC");
+            return Ok(cmd);
+        }
+        if !cfg!(windows) {
+            let mut cmd = Command::new(program);
+            cmd.env_remove("RUSTC");
+            return Ok(cmd);
+        }
+        let repo = &self.repo;
+        if self.platform != Platform::Gpui {
+            let workspace = crate::Workspace::discover(repo);
+            let exe = workspace.cargo.with_file_name(format!("{program}.exe"));
+            let mut cmd = Command::new(exe);
+            workspace.configure(&mut cmd)?;
+            return Ok(cmd);
+        }
+        let bin = crate::gui::toolchain();
+        let exe = bin.join(format!("{program}.exe"));
+        ensure!(exe.is_file(), "缺少本机工具链文件 {}", exe.display());
+        let mut cmd = Command::new(exe);
+        let path = env::var_os("PATH").unwrap_or_default();
+        cmd.env("CARGO_HOME", repo.join("tmp/rust/cargo"))
+            .env("RUSTC", bin.join("rustc.exe"))
+            .env(
+                "PATH",
+                env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?,
+            );
         Ok(cmd)
     }
 
@@ -23,7 +58,7 @@ impl Build<'_> {
         let info = output(self.command("rustc")?.arg("-vV"))?;
         ensure!(
             info.lines()
-                .any(|s| s.strip_prefix("host: ") == Some(self.target))
+                .any(|s| s.strip_prefix("host: ") == Some(self.platform.target()))
                 && info
                     .lines()
                     .any(|s| s.strip_prefix("release: ") == Some(self.version)),
@@ -35,12 +70,12 @@ impl Build<'_> {
     }
 
     fn common(&self) -> [&str; 3] {
-        ["--locked", "--manifest-path", self.manifest]
+        ["--locked", "--manifest-path", self.platform.manifest()]
     }
 
     pub(super) fn cargo(&self, check: bool) -> Result<Command> {
         let mut cargo = self.command("cargo")?;
-        if self.gpui
+        if self.platform == Platform::Gpui
             && let Some(fxc) = crate::gui::shader_compiler()
         {
             cargo.env("GPUI_FXC_PATH", fxc);
@@ -48,12 +83,12 @@ impl Build<'_> {
         cargo
             .arg(if check { "check" } else { "build" })
             .args(self.common())
-            .args(["--target", self.target, "--target-dir"])
+            .args(["--target", self.platform.target(), "--target-dir"])
             .arg(&self.dir);
         for package in self
             .matrix
             .iter()
-            .map(|c| c.package.as_str())
+            .map(|c| c.package)
             .collect::<BTreeSet<_>>()
         {
             cargo.args(["-p", package]);
@@ -77,7 +112,7 @@ impl Build<'_> {
         launcher.args([
             "--edition=2024",
             "--target",
-            self.target,
+            self.platform.target(),
             "-Copt-level=s",
             "-Ctarget-feature=+crt-static",
             "-Cpanic=abort",
@@ -91,7 +126,7 @@ impl Build<'_> {
                 .arg("--out-dir")
                 .arg(self.scratch.path());
         } else {
-            let root = self.dir.join(self.target).join(self.profile);
+            let root = self.output_dir();
             fs::create_dir_all(&root)?;
             launcher
                 .arg("-o")
@@ -108,47 +143,13 @@ impl Build<'_> {
                     "--format-version",
                     "1",
                     "--filter-platform",
-                    self.target,
+                    self.platform.target(),
                 ])
                 .args(self.common()),
         )?)?;
 
         Ok(metadata)
     }
-}
-
-fn rust_command(program: &str, toolchain: &str, installed: bool, gpui: bool) -> Result<Command> {
-    if !installed {
-        // cargo xtask 的 PATH 可能优先命中工具链内的 cargo，只有 rustup 代理接受 +toolchain。
-        let mut cmd = Command::new("rustup");
-        cmd.args(["run", toolchain, program]).env_remove("RUSTC");
-        return Ok(cmd);
-    }
-    if !cfg!(windows) {
-        let mut cmd = Command::new(program);
-        cmd.env_remove("RUSTC");
-        return Ok(cmd);
-    }
-    let repo = env::current_dir()?;
-    if !gpui {
-        let workspace = crate::Workspace::discover(&repo);
-        let exe = workspace.cargo.with_file_name(format!("{program}.exe"));
-        let mut cmd = Command::new(exe);
-        workspace.configure(&mut cmd)?;
-        return Ok(cmd);
-    }
-    let bin = crate::gui::toolchain();
-    let exe = bin.join(format!("{program}.exe"));
-    ensure!(exe.is_file(), "缺少本机工具链文件 {}", exe.display());
-    let mut cmd = Command::new(exe);
-    let path = env::var_os("PATH").unwrap_or_default();
-    cmd.env("CARGO_HOME", repo.join("tmp/rust/cargo"))
-        .env("RUSTC", bin.join("rustc.exe"))
-        .env(
-            "PATH",
-            env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?,
-        );
-    Ok(cmd)
 }
 
 fn output(cmd: &mut Command) -> Result<String> {

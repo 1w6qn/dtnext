@@ -3,6 +3,7 @@ use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSumma
 pub use dtnext_ops::control::{
     PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
 };
+use dtnext_ops::{earned_progress, stronghold};
 use std::fmt;
 
 #[derive(Debug, Clone)]
@@ -16,7 +17,9 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
-/// Queue admission and receipt are transport outcomes, not gameplay rejections.
+pub type BackendResult<T> = Result<T, BackendError>;
+
+/// 区分未入队与已入队但结果未知，业务拒绝由分片的返回值表示。
 pub enum ControlError {
     Unavailable,
     NotAdmitted,
@@ -47,33 +50,33 @@ pub trait Backend: Send + Sync {
     dtnext_ops::player_edits!(declare_edits);
 
     fn shard_count(&self) -> usize;
-    async fn shard_stats(&self) -> Result<Vec<ShardStat>, BackendError>;
-    async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError>;
-    async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
-    async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
+    async fn shard_stats(&self) -> BackendResult<Vec<ShardStat>>;
+    async fn shard_stat(&self, id: usize) -> BackendResult<Option<ShardStat>>;
+    async fn list_players(&self, prefix: &str, limit: usize) -> BackendResult<PlayerList>;
+    async fn player_meta(&self, uid: &str) -> BackendResult<Option<PlayerMeta>>;
     async fn read_partition(
         &self,
         uid: &str,
         key: &str,
         now: i64,
         trace_id: Option<&str>,
-    ) -> Result<PartitionRead, BackendError>;
+    ) -> BackendResult<PartitionRead>;
     async fn stronghold_admin(
         &self,
         now: i64,
-        command: dtnext_ops::stronghold::Command,
-    ) -> ControlReply<dtnext_ops::stronghold::Result>;
+        command: stronghold::Command,
+    ) -> ControlReply<stronghold::Result>;
 
     async fn stronghold_save(
         &self,
         uid: &str,
         now: i64,
         phase_now: i64,
-        edit: Option<dtnext_ops::stronghold::SaveEdit>,
+        edit: Option<stronghold::SaveEdit>,
         request_id: &str,
-    ) -> ControlReply<dtnext_ops::stronghold::SaveResult>;
+    ) -> ControlReply<stronghold::SaveResult>;
 
-    async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
+    async fn friend_list(&self, uid: &str) -> BackendResult<Option<serde_json::Value>>;
     async fn friend_edit(
         &self,
         uid: &str,
@@ -81,14 +84,14 @@ pub trait Backend: Send + Sync {
         operation: &serde_json::Value,
     ) -> ControlReply<Result<(), String>>;
 
-    async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;
+    async fn read_replay(&self, uid: &str, stage_id: &str) -> BackendResult<Option<String>>;
 
     async fn earned_progress(
         &self,
         uid: &str,
         now: i64,
-        input: Option<dtnext_ops::earned_progress::Claim>,
-    ) -> ControlReply<dtnext_ops::earned_progress::Result>;
+        input: Option<earned_progress::Claim>,
+    ) -> ControlReply<earned_progress::Result>;
 
     async fn import_save(
         &self,

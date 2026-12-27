@@ -1,11 +1,13 @@
 use super::{BTreeMap, BTreeSet, Report, Result, ensure};
 use anyhow::Context;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use std::cell::OnceCell;
 use std::fs;
 
 pub(super) struct File {
     pub path: String,
     pub text: String,
+    tokens: OnceCell<Vec<Token>>,
 }
 
 pub(crate) const OPERATIONS: &str = "crates/dtnext-shard/src/persist.rs";
@@ -18,14 +20,18 @@ pub(crate) struct Operation {
     pub except: Vec<String>,
 }
 
+impl Operation {
+    pub(crate) fn covers(&self, domain: &str, action: &str) -> bool {
+        self.domain.as_deref() == Some(domain) && !self.except.iter().any(|name| name == action)
+    }
+}
+
 pub(crate) fn operations() -> Result<Vec<Operation>> {
-    let file = File {
-        path: OPERATIONS.into(),
-        text: fs::read_to_string(OPERATIONS)?,
-    };
+    let file = File::new(OPERATIONS, fs::read_to_string(OPERATIONS)?);
     let tokens = file.tokens()?;
-    let mut operations = Vec::<Operation>::new();
-    walk(&tokens, "", &mut |ts, i, _| {
+    let mut operations = Vec::new();
+    let mut numbers = BTreeMap::new();
+    walk(tokens, "", &mut |ts, i, _| {
         let op = &ts[i];
         if !op.word.starts_with("OP_") {
             return;
@@ -38,12 +44,19 @@ pub(crate) fn operations() -> Result<Vec<Operation>> {
             _ => return,
         };
         let raw = word(ts, value);
-        let number = raw.parse().ok().or_else(|| {
-            operations.iter().find(|op| op.name == raw).map(|op| op.number)
-        });
-        if let Some(number) = number {
+        if let Some(number) = raw
+            .parse::<u16>()
+            .ok()
+            .or_else(|| numbers.get(raw).copied())
+        {
+            numbers.insert(op.word.as_str(), number);
             let except = if domain.is_some() && word(ts, i + 5) == "except" {
-                ts[i + 6].inner.iter().filter(|t| t.word != ",").map(|t| t.word.clone()).collect()
+                ts[i + 6]
+                    .inner
+                    .iter()
+                    .filter(|t| t.word != ",")
+                    .map(|t| t.word.clone())
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -81,10 +94,7 @@ pub(super) fn files(roots: &[&str], needles: &[&str]) -> Result<Vec<File>> {
             Err(e) => return Err(e).context(format!("无法读取 {path}")),
         };
         if needles.is_empty() || needles.iter().any(|s| text.contains(s)) {
-            files.push(File {
-                path: path.into(),
-                text,
-            });
+            files.push(File::new(path, text));
         }
     }
     Ok(files)
@@ -120,13 +130,23 @@ fn tokens(stream: TokenStream) -> Vec<Token> {
 }
 
 impl File {
-    pub fn tokens(&self) -> Result<Vec<Token>> {
-        self.text
-            .parse()
-            .map(tokens)
-            .map_err(|e: proc_macro2::LexError| {
-                anyhow::anyhow!("{}:{} 无法分词，{e}", self.path, e.span().start().line)
-            })
+    fn new(path: &str, text: String) -> Self {
+        Self {
+            path: path.into(),
+            text,
+            tokens: OnceCell::new(),
+        }
+    }
+
+    // 处理器、提交策略和规则引用可能命中同一文件。缓存只随本次命令的源码快照存活。
+    pub fn tokens(&self) -> Result<&[Token]> {
+        if let Some(parsed) = self.tokens.get() {
+            return Ok(parsed);
+        }
+        let stream = self.text.parse().map_err(|e: proc_macro2::LexError| {
+            anyhow::anyhow!("{}:{} 无法分词，{e}", self.path, e.span().start().line)
+        })?;
+        Ok(self.tokens.get_or_init(|| tokens(stream)))
     }
 }
 
@@ -162,7 +182,7 @@ pub(super) fn references(symbol: &str, report: &mut Report) -> Result<Vec<String
     for file in files(&["crates", "tools"], &[name])? {
         let tokens = file.tokens()?;
         let mut seen = BTreeSet::new();
-        walk(&tokens, "", &mut |ts, i, scope| {
+        walk(tokens, "", &mut |ts, i, scope| {
             let t = &ts[i];
             if t.word != name {
                 return;
@@ -346,7 +366,7 @@ pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<
     for file in files(&[&root], &needles)? {
         let tokens = file.tokens()?;
         let mut aliases = BTreeMap::new();
-        walk(&tokens, "", &mut |ts, i, scope| {
+        walk(tokens, "", &mut |ts, i, scope| {
             if let Some((name, value)) = binding(ts, i)
                 && (word(value, 0) == "[" || word(value, 0).starts_with('"'))
             {

@@ -1,21 +1,29 @@
-"use strict";
+import { get, latestRead, post, runButton } from "./api.js";
+import {
+  $, actionCell, badgeCell, cell, confirmAction, formatBytes, numberFormat, onRow,
+  onSubmit, renderRows, selectRow, setText, tableRow, timeFormat, toast,
+} from "./ui.js";
 
-const capturePage = (() => {
+export function createCapturePage() {
+  const list = latestRead();
+  const detail = latestRead();
   const capture = {
     paused: false,
     loaded: false,
     timer: 0,
     query: "limit=100",
-    listRequest: 0,
-    loading: false,
-    detailRequest: 0,
     seq: null,
   };
 
   function setActive(active) {
     clearInterval(capture.timer);
     capture.timer = 0;
-    if (!active) return;
+    if (!active) {
+      if (list.pending) capture.loaded = false;
+      list.invalidate();
+      detail.invalidate();
+      return;
+    }
     if (!capture.loaded || !capture.paused) refreshCapture(!capture.loaded);
     capture.timer = setInterval(() => {
       if (!document.hidden && !capture.paused) refreshCapture();
@@ -26,12 +34,10 @@ const capturePage = (() => {
     setActive(false);
     closeCapture();
     $("captureFilters").reset();
-    capture.listRequest++;
     setText("captureMeta", "环形缓冲区");
     renderRows("captureRows", [], "正在读取抓包记录…");
     capture.query = captureQuery();
     capture.loaded = false;
-    capture.loading = false;
     setCapturePaused(false);
   }
 
@@ -79,24 +85,15 @@ const capturePage = (() => {
     }
   }
 
-  async function refreshCapture(force = false) {
-    if (capture.loading && !force) return;
-    const selection = ++capture.listRequest;
-    capture.loading = true;
-    try {
-      const data = await request("/capture?" + capture.query);
-      if (selection !== capture.listRequest) return;
+  function refreshCapture(force = false) {
+    if (list.pending && !force) return;
+    return list.run(() => get("/capture?" + capture.query), (data) => {
       renderCapture(data);
       capture.loaded = true;
-    } catch (error) {
-      if (selection !== capture.listRequest) return;
-      if (!capture.loaded && !error.auth && error.name !== "AbortError") {
-        renderRows("captureRows", [], "读取失败，请刷新重试");
-      }
-      if (force || error.auth) handle(error);
-    } finally {
-      if (selection === capture.listRequest) capture.loading = false;
-    }
+    }, (message) => {
+      if (!capture.loaded) renderRows("captureRows", [], "读取失败，请刷新重试");
+      if (force) toast(message, true);
+    });
   }
 
   function applyCaptureFilters() {
@@ -117,17 +114,14 @@ const capturePage = (() => {
 
   function closeCapture(focus = false) {
     const previous = selectRow("captureRows", "seq", null);
-    capture.detailRequest += 1;
+    detail.invalidate();
     capture.seq = null;
     $("captureDetail").hidden = true;
     if (focus) (previous || $("captureRefreshBtn")).focus();
   }
 
-  async function openCapture(seq) {
-    const selection = ++capture.detailRequest;
-    try {
-      const { item } = await request("/capture/" + seq);
-      if (selection !== capture.detailRequest) return;
+  function openCapture(seq) {
+    return detail.run(() => get("/capture/" + seq), ({item}) => {
       capture.seq = seq;
       $("captureDetail").hidden = false;
       setText("captureSeq", "#" + item.seq);
@@ -145,84 +139,60 @@ const capturePage = (() => {
       setText("captureReqBody", prettyBody(item.reqBody));
       setText("captureRespBody", prettyBody(item.respBody));
       selectRow("captureRows", "seq", seq);
-      if (capture.timer) $("captureDetailTitle").focus();
-    } catch (error) {
-      handle(error);
-    }
+      $("captureDetailTitle").focus();
+    });
   }
 
   async function clearCapture() {
-    const button = $("captureClearBtn");
-    if (button.disabled || !await confirmAction("清空抓包记录", "将清空缓冲区中的全部抓包记录。", "清空记录", true)) return;
-    button.disabled = true;
-    try {
-      const result = await request("/capture/clear", { method: "POST" });
+    if (!await confirmAction("清空抓包记录", "将清空缓冲区中的全部抓包记录。", "清空记录", true)) return;
+    await runButton("captureClearBtn", async () => {
+      const result = await post("/capture/clear");
       closeCapture();
       toast("已清空 " + numberFormat.format(result.cleared) + " 条抓包记录");
-      await refreshCapture(true);
-    } catch (error) {
-      handle(error);
-    } finally {
-      button.disabled = false;
-    }
+      if (capture.timer) await refreshCapture(true);
+      else capture.loaded = false;
+    });
   }
 
   async function exportCapture() {
-    const button = $("captureExportBtn");
-    button.disabled = true;
-    try {
-      const { items } = await request("/capture/export");
-      const lines = items.map((item) => JSON.stringify({
-        seq: item.seq,
-        at: new Date(item.atMs).toISOString(),
-        method: item.method,
-        path: item.path,
-        query: item.query,
-        status: item.status,
-        durationMs: item.durationMs,
-        uid: item.uid,
-        userAgent: item.userAgent,
-        reqBody: item.reqBody,
-        respBody: item.respBody,
-        note: item.note,
-      }));
-      const blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "dtnext-capture.jsonl";
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast("已导出 " + lines.length + " 条抓包记录");
-    } catch (error) {
-      handle(error);
-    } finally {
-      button.disabled = false;
-    }
+    const { items } = await get("/capture/export");
+    const lines = items.map((item) => JSON.stringify({
+      seq: item.seq,
+      at: new Date(item.atMs).toISOString(),
+      method: item.method,
+      path: item.path,
+      query: item.query,
+      status: item.status,
+      durationMs: item.durationMs,
+      uid: item.uid,
+      userAgent: item.userAgent,
+      reqBody: item.reqBody,
+      respBody: item.respBody,
+      note: item.note,
+    }));
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "dtnext-capture.jsonl";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("已导出 " + lines.length + " 条抓包记录");
   }
 
-  function bind() {
-    $("captureFilters").addEventListener("submit", (event) => {
-      event.preventDefault();
-      applyCaptureFilters();
-    });
-    $("captureSource").addEventListener("change", applyCaptureFilters);
-    $("captureStatus").addEventListener("change", applyCaptureFilters);
-    $("captureRefreshBtn").addEventListener("click", applyCaptureFilters);
-    $("capturePauseBtn").addEventListener("click", () => {
-      setCapturePaused(!capture.paused);
-      if (!capture.paused) refreshCapture(true);
-    });
-    $("captureClearBtn").addEventListener("click", clearCapture);
-    $("captureExportBtn").addEventListener("click", exportCapture);
-    $("captureRows").addEventListener("click", (event) => {
-      const row = event.target.closest("tr[data-seq]");
-      if (row) openCapture(row.dataset.seq);
-    });
-    $("closeCaptureBtn").addEventListener("click", () => closeCapture(true));
-  }
-
-  return { bind, reset, setActive };
-})();
+  onSubmit("captureFilters", applyCaptureFilters);
+  $("captureSource").addEventListener("change", applyCaptureFilters);
+  $("captureStatus").addEventListener("change", applyCaptureFilters);
+  $("captureRefreshBtn").addEventListener("click", applyCaptureFilters);
+  $("capturePauseBtn").addEventListener("click", () => {
+    setCapturePaused(!capture.paused);
+    if (!capture.paused) refreshCapture(true);
+  });
+  $("captureClearBtn").addEventListener("click", clearCapture);
+  $("captureExportBtn").addEventListener("click", () => runButton("captureExportBtn", exportCapture));
+  onRow("captureRows", "seq", openCapture);
+  $("closeCaptureBtn").addEventListener("click", () => closeCapture(true));
+  return {reset, setActive};
+}

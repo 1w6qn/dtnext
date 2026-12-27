@@ -4,7 +4,7 @@ use std::time::Duration;
 use dtnext_social::FriendEdit;
 use serde_json::{json, Value};
 
-use super::{read_partition_control, PartitionRead, RouterBackend};
+use super::{PartitionRead, RouterBackend};
 
 pub(super) fn parse_edit(uid: &str, operation: &Value) -> Result<FriendEdit, &'static str> {
     let action = operation["action"].as_str().ok_or("缺少好友操作")?;
@@ -42,9 +42,9 @@ impl RouterBackend {
         let mut names = BTreeMap::new();
         let _ = tokio::time::timeout(Duration::from_millis(750), async {
             for id in ids.into_iter().take(120) {
-                let Ok(PartitionRead { bytes: Some(bytes), .. }) = read_partition_control(
-                    self.controls.handle_for(id), id, "status", None, None,
-                ).await else {
+                let Ok(PartitionRead { bytes: Some(bytes), .. }) =
+                    self.partition(id, "status", None, None).await
+                else {
                     continue;
                 };
                 if let Some(name) = dtnext_json::from_slice::<Value>(&bytes).ok()

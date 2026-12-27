@@ -62,13 +62,12 @@ fn declarations(path: &Path) -> Result<HashMap<String, Declaration>> {
                     }
                 }
                 Declaration::Class { fields, .. } => {
-                    if let Some(m) = field.captures(line) {
-                        if !["static ", "const ", "readonly "]
+                    if let Some(m) = field.captures(line)
+                        && !["static ", "const ", "readonly "]
                             .iter()
                             .any(|p| m[1].starts_with(*p))
-                        {
-                            fields.push((m[2].to_owned(), m[1].to_owned()));
-                        }
+                    {
+                        fields.push((m[2].to_owned(), m[1].to_owned()));
                     }
                 }
             }
@@ -138,24 +137,21 @@ impl Schema<'_> {
         }
         // VersionPatchData<T> 按基类 Dictionary<string, T> 序列化。
         if let Some(item) = generic("Torappu.VersionPatchData<") {
-            return self.convert(
-                &format!("System.Collections.Generic.Dictionary<System.String,{item}>"),
-                element,
-            );
+            return self.dictionary(ty, "System.String", item, element);
         }
         if let Some(args) = generic("System.Collections.Generic.Dictionary<")
             .or_else(|| generic("Torappu.ListDict<"))
         {
-            return self.dictionary(ty, args, element);
+            let (key, value) = split_at_top_level_comma(args);
+            let value = value.with_context(|| format!("字典类型无效 {ty}"))?;
+            return self.dictionary(ty, key, value, element);
         }
         self.named_type(ty, element)
     }
 
-    fn dictionary(&mut self, ty: &str, args: &str, element: bool) -> Result<String> {
-        let (key, value) = split_at_top_level_comma(args);
-        let value = value
-            .filter(|s| split_at_top_level_comma(s).1.is_none())
-            .with_context(|| format!("字典类型无效 {ty}"))?;
+    fn dictionary(&mut self, ty: &str, key: &str, value: &str, element: bool) -> Result<String> {
+        let (value, extra) = split_at_top_level_comma(value);
+        ensure!(extra.is_none(), "字典类型无效 {ty}");
         let key = self.convert(key, true)?;
         let value = self.convert(value, false)?;
         let pair = format!("dict__{key}__{value}");

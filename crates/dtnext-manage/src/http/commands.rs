@@ -1,6 +1,6 @@
-use super::protocol::{json_ok, ApiError};
-use crate::backend::{ControlReply, SaveImport, SaveImportError, SaveImportMode};
-use bytes::Bytes;
+use super::protocol::{ApiError, Reply};
+use super::AdminRequest;
+use crate::backend::{Backend, ControlReply, SaveImport, SaveImportError, SaveImportMode};
 use dtnext_ops::backup::BackupError;
 use dtnext_ops::building::FastForwardError;
 use dtnext_ops::building_room::EditError as RoomError;
@@ -8,69 +8,55 @@ use dtnext_ops::earned_progress::Error as EarnedError;
 use dtnext_ops::mail::MailError;
 use dtnext_ops::save_edit::EditError as SaveEditError;
 use dtnext_ops::squad::EditError as SquadError;
+use dtnext_ops::stronghold::Error as RoomCommandError;
 use dtnext_ops::stronghold::SaveError as StrongholdSaveError;
-use http_body_util::Full;
-use hyper::{Response, StatusCode};
-use serde_json::{json, Value};
+use hyper::StatusCode;
+use serde::Serialize;
 
-pub(super) fn reply<E>(
-    rid: &str,
-    result: ControlReply<Result<Value, E>>,
-) -> Result<Response<Full<Bytes>>, ApiError>
-where
-    ApiError: From<E>,
-{
-    let value = result
-        .map_err(ApiError::delivery)?
-        .map_err(ApiError::from)?;
-    Ok(json_ok(rid, value))
-}
+impl<B: Backend> AdminRequest<'_, B> {
+    pub(super) fn receipt<T: Serialize, E>(&self, result: ControlReply<Result<T, E>>) -> Reply
+    where
+        ApiError: From<E>,
+    {
+        self.ok(result
+            .map_err(ApiError::delivery)?
+            .map_err(ApiError::from)?)
+    }
 
-pub(super) fn friend_edit(
-    rid: &str,
-    result: ControlReply<Result<(), String>>,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    result
-        .map_err(ApiError::delivery)?
-        .map_err(ApiError::invalid_param)?;
-    Ok(json_ok(rid, json!({"saved": true})))
-}
-
-pub(super) fn import_save(
-    rid: &str,
-    uid: &str,
-    mode: SaveImportMode,
-    result: Result<SaveImport, SaveImportError>,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    let imported = result.map_err(|err| match err {
-        SaveImportError::Invalid(message) => ApiError::invalid_param(message),
-        SaveImportError::Conflict(message) => conflict("ADMIN_SAVE_CONFLICT", message),
-        SaveImportError::OutcomeUnknown => {
-            tracing::error!(uid, "admin import save outcome unknown");
-            unavailable(
-                "ADMIN_SAVE_OUTCOME_UNKNOWN",
-                "存档导入结果未确认，请勿重复覆盖。请在分片恢复后核对存档",
-            )
+    pub(super) fn import_receipt(
+        &self,
+        uid: &str,
+        mode: SaveImportMode,
+        result: Result<SaveImport, SaveImportError>,
+    ) -> Reply {
+        #[derive(Serialize)]
+        struct ImportReceipt<'a> {
+            uid: &'a str,
+            #[serde(flatten)]
+            imported: SaveImport,
+            applied: bool,
         }
-        SaveImportError::Unavailable(err) => {
-            tracing::warn!(uid, error = %err, "admin import save failed");
-            ApiError::shard_unavailable()
-        }
-    })?;
-    Ok(json_ok(
-        rid,
-        json!({
-            "uid": uid,
-            "sourceUid": imported.source_uid,
-            "nickname": imported.nickname,
-            "level": imported.level,
-            "existed": imported.existed,
-            "origin": imported.origin,
-            "guard": imported.guard,
-            "preview": imported.preview,
-            "applied": mode != SaveImportMode::Preview,
-        }),
-    ))
+        let imported = result.map_err(|err| match err {
+            SaveImportError::Invalid(message) => ApiError::invalid_param(message),
+            SaveImportError::Conflict(message) => conflict("ADMIN_SAVE_CONFLICT", message),
+            SaveImportError::OutcomeUnknown => {
+                tracing::error!(uid, "admin import save outcome unknown");
+                unavailable(
+                    "ADMIN_SAVE_OUTCOME_UNKNOWN",
+                    "存档导入结果未确认，请勿重复覆盖。请在分片恢复后核对存档",
+                )
+            }
+            SaveImportError::Unavailable(err) => {
+                tracing::warn!(uid, error = %err, "admin import save failed");
+                ApiError::shard_unavailable()
+            }
+        })?;
+        self.ok(ImportReceipt {
+            uid,
+            imported,
+            applied: mode != SaveImportMode::Preview,
+        })
+    }
 }
 
 fn conflict(code: &'static str, message: impl Into<String>) -> ApiError {
@@ -204,6 +190,32 @@ impl From<RoomError> for ApiError {
             RoomError::Unavailable => {
                 unavailable("ADMIN_ROOM_UNAVAILABLE", "基建服务暂不可用，请刷新核对")
             }
+        }
+    }
+}
+
+impl From<RoomCommandError> for ApiError {
+    fn from(error: RoomCommandError) -> Self {
+        match error {
+            RoomCommandError::Missing => ApiError::not_found("Stronghold room not found"),
+            RoomCommandError::StaleRevision => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_STRONGHOLD_STALE_REVISION",
+                "room changed; inspect it again",
+            ),
+            RoomCommandError::Active => ApiError::new(
+                StatusCode::CONFLICT,
+                "ADMIN_STRONGHOLD_ACTIVE",
+                "room is beyond matchmaking; explicit active-room confirmation is required",
+            ),
+            RoomCommandError::Invalid => {
+                ApiError::invalid_param("invalid Stronghold admin request")
+            }
+            RoomCommandError::Unavailable => ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_STRONGHOLD_UNAVAILABLE",
+                "room store unavailable or result uncertain; inspect before retry",
+            ),
         }
     }
 }

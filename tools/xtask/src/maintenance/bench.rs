@@ -12,6 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn release_executable(id: &str) -> String {
+    let name = crate::tool_catalog::required(id).bin();
+    format!("target/release/{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// 启动本地开发服务端，按混合请求配置执行多玩家压测。
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask bench-multi", no_binary_name = true)]
@@ -28,9 +33,9 @@ struct Bench {
     /// 周期快照间隔，0 表示仅在退出时写快照
     #[arg(long, default_value_t = 0)]
     snapshot_interval_ms: u64,
-    #[arg(long, default_value_t = format!("target/release/dtnext{}", std::env::consts::EXE_SUFFIX))]
+    #[arg(long, default_value_t = release_executable("server"))]
     exe: String,
-    #[arg(long, default_value_t = format!("target/release/dtnext-bench{}", std::env::consts::EXE_SUFFIX))]
+    #[arg(long, default_value_t = release_executable("bench"))]
     bench_exe: String,
     /// 显式指定请求组合；不自动选择配置或真实输入。
     #[arg(long)]
@@ -202,32 +207,9 @@ snapshot_interval_ms = {}
             .context("压测报告操作数与配置不符")?;
         let mut summary = vec![format!("{} players", self.players)];
         for (expected, op) in requests.iter().zip(operations) {
-            let name = expected["name"].as_str().context("操作缺少名称")?;
-            ensure!(op["name"] == name, "缺少操作 {name} 的测量结果");
-            let ok = op["ok"]
-                .as_u64()
-                .with_context(|| format!("{name} 缺少有效的成功请求数"))?;
-            ensure!(ok > 0, "{name} 无有效样本");
-            let p99 = op["p99Us"]
-                .as_u64()
-                .with_context(|| format!("{name} 缺少有效的 p99Us"))?;
-            let limit = match name {
-                "syncData" => {
-                    ensure!(
-                        self.real_time || ok >= self.players,
-                        "仅测得 {ok} 次 syncData 响应，少于玩家数"
-                    );
-                    self.threshold_ms
-                }
-                "buildingSync" => self.building_threshold_ms,
-                _ => continue,
-            };
-            let mut part = format!("{name} p99={:.2}ms", p99 as f64 / 1000.0);
-            if !self.real_time {
-                ensure!(p99 <= u64::from(limit) * 1000, "{part} 超过阈值 {limit}ms");
-                part.push_str(&format!(" <= {limit}ms"));
+            if let Some(part) = self.check_operation(expected, op)? {
+                summary.push(part);
             }
-            summary.push(part);
         }
         let label = if self.real_time {
             "INFO (real-time, not gated)"
@@ -236,6 +218,35 @@ snapshot_interval_ms = {}
         };
         println!("BENCH-MULTI {label}: {}, failed=0", summary.join(", "));
         Ok(())
+    }
+
+    fn check_operation(&self, expected: &Value, op: &Value) -> Result<Option<String>> {
+        let name = expected["name"].as_str().context("操作缺少名称")?;
+        ensure!(op["name"] == name, "缺少操作 {name} 的测量结果");
+        let ok = op["ok"]
+            .as_u64()
+            .with_context(|| format!("{name} 缺少有效的成功请求数"))?;
+        ensure!(ok > 0, "{name} 无有效样本");
+        let p99 = op["p99Us"]
+            .as_u64()
+            .with_context(|| format!("{name} 缺少有效的 p99Us"))?;
+        let limit = match name {
+            "syncData" => {
+                ensure!(
+                    self.real_time || ok >= self.players,
+                    "仅测得 {ok} 次 syncData 响应，少于玩家数"
+                );
+                self.threshold_ms
+            }
+            "buildingSync" => self.building_threshold_ms,
+            _ => return Ok(None),
+        };
+        let mut part = format!("{name} p99={:.2}ms", p99 as f64 / 1000.0);
+        if !self.real_time {
+            ensure!(p99 <= u64::from(limit) * 1000, "{part} 超过阈值 {limit}ms");
+            part.push_str(&format!(" <= {limit}ms"));
+        }
+        Ok(Some(part))
     }
 }
 

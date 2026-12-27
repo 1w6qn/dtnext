@@ -1,10 +1,12 @@
 mod archive;
 mod build;
 mod desktop;
+mod platform;
 
-use crate::git;
-use anyhow::{Context, Result, ensure};
+use crate::{git, tool_catalog::DesktopBundle};
+use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
+use platform::Platform;
 use regex::Regex;
 use std::{
     env,
@@ -12,10 +14,10 @@ use std::{
 };
 
 const PUBLIC_RELEASES: &[(&str, &str)] = &[
-    ("windows-x64-desktop", "Windows 桌面版"),
-    ("windows-x64-management", "Windows 本机管理包"),
-    ("windows-x64-core", "Windows CLI"),
-    ("linux-x64", "Linux CLI"),
+    (DesktopBundle::Full.platform(), "Windows 桌面版"),
+    (DesktopBundle::Management.platform(), "Windows 本机管理包"),
+    (Platform::Core.id(), "Windows CLI"),
+    (Platform::Linux.id(), "Linux CLI"),
 ];
 
 #[derive(Parser)]
@@ -28,19 +30,7 @@ struct Release {
 #[derive(Subcommand)]
 enum Action {
     /// 按目标平台构建并打包。--check 只检查选定的组件
-    Build {
-        #[arg(long, value_parser = ["windows-x64-core","windows-x64-service","windows-x64-gpui","linux-x64"])]
-        platform: String,
-        /// 完整版本及宿主三元组，例如 1.99.1-x86_64-pc-windows-gnu
-        #[arg(long)]
-        toolchain: String,
-        #[arg(long)]
-        check: bool,
-        #[arg(long)]
-        use_installed: bool,
-        #[arg(long)]
-        offline: bool,
-    },
+    Build(BuildOptions),
     /// 从已校验的 Windows 组件包组装独立桌面包
     Desktop {
         #[arg(long)]
@@ -76,51 +66,25 @@ enum Action {
     },
 }
 
-struct Component {
-    id: String,
-    package: String,
-    path: String,
-    check_help: bool,
+#[derive(clap::Args)]
+struct BuildOptions {
+    #[arg(long, value_enum)]
+    platform: Platform,
+    /// 完整版本及宿主三元组，例如 1.99.1-x86_64-pc-windows-gnu
+    #[arg(long)]
+    toolchain: String,
+    #[arg(long)]
+    check: bool,
+    #[arg(long)]
+    use_installed: bool,
+    #[arg(long)]
+    offline: bool,
 }
 
-fn components(platform: &str) -> Result<Vec<Component>> {
-    let mut components = Vec::new();
-    for tool in crate::tools() {
-        if (platform == "windows-x64-service" && !tool.service)
-            || (platform == "windows-x64-gpui") != (tool.id == "gui")
-        {
-            continue;
-        }
-        let path = if platform == "linux-x64" {
-            let Some(path) = tool.unix else { continue };
-            path
-        } else {
-            tool.windows.to_str().context("无效的 Windows 组件路径")?
-        };
-        ensure!(
-            Path::new(path)
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
-                && !path.contains('\\'),
-            "无效的归档路径 {path}"
-        );
-        components.push(Component {
-            id: tool.id.into(),
-            package: tool.package.into(),
-            path: path.into(),
-            check_help: tool.check_help,
-        });
-    }
-    if platform == "windows-x64-gpui" {
-        components.push(Component {
-            id: "launcher".into(),
-            package: crate::tool_catalog::required("gui").package.into(),
-            path: crate::tool_catalog::LAUNCHER.into(),
-            check_help: false,
-        });
-    }
-    ensure!(!components.is_empty(), "没有匹配 {platform} 的发布组件");
-    Ok(components)
+struct Provenance {
+    label: String,
+    commit: String,
+    dirty: bool,
 }
 
 fn validate_tag(tag: &str) -> Result<()> {
@@ -139,7 +103,7 @@ fn validate_commit(commit: &str) -> Result<()> {
     Ok(())
 }
 
-fn provenance() -> Result<(String, String, bool)> {
+fn provenance() -> Result<Provenance> {
     let commit = crate::git_head()?;
     validate_commit(&commit)?;
     let label = if env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
@@ -152,44 +116,58 @@ fn provenance() -> Result<(String, String, bool)> {
         format!("git-{}", &commit[..12])
     };
     let dirty = !git(&["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty();
-    Ok((label, commit, dirty))
+    Ok(Provenance {
+        label,
+        commit,
+        dirty,
+    })
 }
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
     match Release::parse_from(args).command {
-        Action::Build {
-            platform,
-            toolchain,
-            check,
-            use_installed,
-            offline,
-        } => build::build(&platform, &toolchain, check, use_installed, offline),
+        Action::Build(options) => build::build(options),
         Action::Desktop {
             directory,
             management_only,
             from_core,
-        } => desktop::assemble(&directory, management_only, from_core),
+        } => {
+            let bundle = if management_only {
+                DesktopBundle::Management
+            } else {
+                DesktopBundle::Full
+            };
+            let base = if management_only && !from_core {
+                Platform::Service
+            } else {
+                Platform::Core
+            };
+            desktop::assemble(&directory, bundle, base)
+        }
         Action::Management {
             rust_version,
             offline,
         } => {
             ensure!(cfg!(windows), "本机管理包需要 Windows x64");
-            ensure!(!provenance()?.2, "请从已提交的干净工作区构建管理包");
+            ensure!(!provenance()?.dirty, "请从已提交的干净工作区构建管理包");
             let msvc = crate::gui::toolchain();
             ensure!(
                 msvc.join("cargo.exe").is_file() && msvc.join("rustc.exe").is_file(),
                 "缺少 MSVC 工具链，请将 DTNEXT_GPUI_TOOLCHAIN 指向 bin 目录"
             );
-            for (platform, abi) in [("windows-x64-service", "gnu"), ("windows-x64-gpui", "msvc")] {
-                build::build(
+            for platform in [Platform::Service, Platform::Gpui] {
+                build::build(BuildOptions {
                     platform,
-                    &format!("{rust_version}-x86_64-pc-windows-{abi}"),
-                    false,
-                    true,
+                    toolchain: format!("{rust_version}-{}", platform.target()),
+                    check: false,
+                    use_installed: true,
                     offline,
-                )?;
+                })?;
             }
-            desktop::assemble(Path::new("target/release-out"), true, false)
+            desktop::assemble(
+                Path::new("target/release-out"),
+                DesktopBundle::Management,
+                Platform::Service,
+            )
         }
         Action::VerifyAssets {
             directory,
@@ -211,7 +189,10 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
                 let file = archive::package_name(platform, &tag);
                 println!("- [{title}]({base}/{file})");
             }
-            println!("- [SHA-256]({base}/{})", crate::tool_catalog::RELEASE_CHECKSUMS);
+            println!(
+                "- [SHA-256]({base}/{})",
+                crate::tool_catalog::RELEASE_CHECKSUMS
+            );
             Ok(())
         }
     }
