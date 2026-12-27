@@ -83,7 +83,7 @@ pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Val
     );
     let advances = kind == Some("NEXT");
     let action_cost = choice.config_count("costAction")?;
-    let effects = choice_items(ctx, choice, kind == Some("LEAVE"))
+    let effects = choice_items(ctx, sel.choice, kind == Some("LEAVE"))
         .context("原始资源包未明确给出本选项的物资交换规则")?;
     let mut costs = BTreeMap::new();
     for row in effects.costs {
@@ -724,10 +724,21 @@ fn item_ranges(items: &Value, topic: &str, text: &str, cost: bool) -> Option<Vec
     }).collect()
 }
 
-fn parse_choice_items(items: &Value, topic: &str, desc: &str, leave: bool) -> Option<ItemEffects> {
-    let desc = plain_description(desc)?;
+fn choice_items(ctx: &Context<'_>, choice: &str, leave: bool) -> Option<ItemEffects> {
+    let desc = plain_description(ctx.data["eventChoiceData"][choice]["desc"].str_or_empty())?;
     let mut effects = ItemEffects::default();
     let desc = desc.trim().trim_end_matches('。');
+    // 天气与祈愿等选项把物资消耗、地图效果写在同一段，后者由 choose 结算。
+    let desc = match choice {
+        "choice_weather_1_1" | "choice_pray_1_1" | "choice_pray_2_1" | "choice_scan_1_1" => {
+            desc.split_once('，')?.0
+        }
+        "choice_forest_1_5" | "choice_bug_2_2" | "choice_pig_1_2"
+        | "choice_wounded_1_1" | "choice_wounded_2_1" | "choice_tribe_1_1" | "choice_tribe_1_2" => {
+            return Some(effects);
+        }
+        _ => desc,
+    };
     if desc.is_empty() && leave {
         return Some(effects);
     }
@@ -735,19 +746,18 @@ fn parse_choice_items(items: &Value, topic: &str, desc: &str, leave: bool) -> Op
         let sentence = part.trim()
             .strip_prefix("我们会").or_else(|| part.trim().strip_prefix("我们将"))
             .unwrap_or(part.trim());
-        if let Some(cost) = sentence.strip_prefix("支付").or_else(|| sentence.strip_prefix("消耗")) {
-            effects.costs.extend(item_ranges(items, topic, cost, true)?);
+        if let Some(cost) = sentence.strip_prefix("支付")
+            .or_else(|| sentence.strip_prefix("消耗"))
+            .or_else(|| sentence.strip_prefix("送出"))
+        {
+            effects.costs.extend(item_ranges(ctx.items, ctx.topic, cost, true)?);
         } else if let Some(reward) = sentence.strip_prefix("获得") {
-            effects.rewards.extend(item_ranges(items, topic, reward, false)?);
+            effects.rewards.extend(item_ranges(ctx.items, ctx.topic, reward, false)?);
         } else if !leave || !matches!(sentence, "离开" | "暂时离开") {
             return None;
         }
     }
     Some(effects)
-}
-
-fn choice_items(ctx: &Context<'_>, row: &Value, leave: bool) -> Option<ItemEffects> {
-    parse_choice_items(ctx.items, ctx.topic, row["desc"].as_str().unwrap_or(""), leave)
 }
 
 fn expedition_items(ctx: &Context<'_>, row: &Value) -> Option<Vec<ItemRange>> {

@@ -249,8 +249,12 @@ fn upcoming_draws(progress: &Progress, pool: &str) -> i64 {
         .max(0)
 }
 
+fn pools<'a>(content: &Content<'a>) -> impl Iterator<Item = Record<'a>> {
+    entries(content.detail.list("GachaPoolData")).map(|(_, pool)| pool)
+}
+
 fn ticket_item<'a>(content: &Content<'a>) -> Option<&'a str> {
-    rows(content.detail.list("GachaPoolData"))
+    pools(content)
         .find(|pool| PoolKind::read(*pool) == Some(PoolKind::Direct))?
         .str("ItemId")
 }
@@ -264,7 +268,7 @@ fn normal_candidates<'a>(
     owned: &OwnedInstances,
     package: &Package,
 ) -> [Vec<&'a str>; 4] {
-    let reserved: BTreeSet<_> = rows(content.detail.list("GachaPoolData"))
+    let reserved: BTreeSet<_> = pools(content)
         .filter(|pool| PoolKind::read(*pool).is_some_and(PoolKind::mobile))
         .flat_map(|pool| strings(pool.list("CharData")))
         .collect();
@@ -614,12 +618,11 @@ fn skill_cost(
 fn evolve_row<'a>(
     content: &Content<'a>,
     rank: i64,
-    profession: i64,
+    profession: &str,
     phase: i64,
 ) -> Option<Record<'a>> {
     let tier = content.detail.dict_record("CharEvolveData", &tier(rank))?;
-    let profession = rows(tier.list("ProfessionEvolveData"))
-        .find(|row| row.i64("Profession") == Some(profession))?;
+    let profession = tier.dict_record("ProfessionEvolveData", profession)?;
     profession.dict_record("EvolveData", &phase_key(phase))
 }
 
@@ -639,7 +642,8 @@ fn evolve(
     {
         return Err(RuleError::bad_request("干员尚未满足本次精英化条件"));
     }
-    let profession = character.i64("Profession").or_internal("次生预案缺少干员职业配置")?;
+    let profession = character.enum_name("Profession", dtnext_data::enums::PROFESSION_CATEGORY)
+        .or_internal("次生预案缺少干员职业配置")?;
     let row = evolve_row(content, rank, profession, dest).or_internal("次生预案缺少精英化消耗配置")?;
     let item = row.str("ItemId").or_internal("次生预案缺少精英化道具配置")?;
     let full = row.i64("ItemCount").or_internal("次生预案缺少精英化道具数量配置")?;
@@ -797,7 +801,7 @@ pub(super) fn set_assist(
     let old = assist_id(&troop.assist[index]).map(str::to_owned);
     if let Some((id, assist)) = selected {
         let is_appointed = appointed(troop, recruit, id);
-        let is_pack = rows(content.detail.list("GachaPoolData"))
+        let is_pack = pools(content)
             .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Pack))
             .any(|pool| strings(pool.list("CharData")).any(|char_id| char_id == id));
         if strings(content.constants.list("ForbiddenAssistCharIds")).any(|char_id| char_id == id)
