@@ -2,6 +2,7 @@ use crate::game_modes::sandbox::ConfigValue;
 use super::{battle, economy, flag, list, number, Context};
 use anyhow::{ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
+use std::sync::LazyLock;
 
 mod events;
 pub(super) use events::{choose, start_mission};
@@ -44,6 +45,7 @@ mod rift_dialogue {
 mod story;
 
 pub(super) use events::battle_story;
+pub(super) use events::settle_expeditions;
 pub(super) use story::{battle_clear as battle_clear_story, blocks_battle as story_blocks_battle};
 
 const INACTIVE: i64 = 0;
@@ -52,8 +54,19 @@ const SETTLE_DATE: i64 = 2;
 const READING_ARCHIVE: i64 = 3;
 const ARCHIVE_COOLDOWN: i64 = 30;
 
+// 国服 createGame、首段对话及开局前同步包中补足原表没有的连线、关卡和初值。
+static MAIN_LAYOUT: LazyLock<Value> = LazyLock::new(|| {
+    dtnext_json::from_str(include_str!("world/main_layout.json")).expect("沙洲遗闻主地图")
+});
+
 pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
     let squad_count = ctx.data["basicConst"].config_count("totalSquadCnt")?.clamp(0, 32) as usize;
+    let achievements: Map<String, Value> = ctx.data["achievementData"].object_entries()
+        .filter_map(|(id, _)| {
+            let goal = MAIN_LAYOUT["achievementTargets"][id].as_i64()?;
+            Some((id.clone(), json!([0, goal])))
+        })
+        .collect();
     ctx.save = json!({
         "status": {"ver":3,"state":INACTIVE,"ts":0,"isRift":false,"isGuide":false,"exploreMode":true,"isChallenge":false,"mode":1},
         "base": {"baseLv":0,"portableUnlock":false,"outpostUnlock":false,"trapLimit":{},"upgradeProgress":[],"repairDiscount":0,"bossKill":[]},
@@ -69,7 +82,7 @@ pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
         "archive": {"save":[],"nextLoadTs":0,"loadTimes":0,"loadTs":0,"daily":null},
         "supply": {"unlock":false,"enable":false,"slotCnt":0,"char":[]},
         "shop": {"unlock":false,"day":0,"slots":[]}, "month": {"rushPass":[]},
-        "collect": {"pending":{"achievement":{}},"complete":{"achievement":[],"quest":[],"music":[]}},
+        "collect": {"pending":{"achievement":achievements},"complete":{"achievement":[],"quest":[],"music":[]}},
         "challenge": {"status":0,"unlock":{},"hasSettleDayDoc":false,"cur":null,"best":null,"last":null,"reward":{},"hasEnteredOnce":false},
         "racing": {"unlock":false,"token":0,"bag":{"racer":{},"cap":-1},"bagTmp":{"racer":{},"cap":-1}}
     });
@@ -92,16 +105,133 @@ pub(super) fn empty_dungeon(
     })
 }
 
-pub(super) fn create(ctx: &mut Context<'_>, _guide: bool) -> Result<Value> {
+fn tutorial(ctx: &Context<'_>, season_days: i64) -> Result<Value> {
+    let map_id = "sandbox_1_tutorial";
+    let map = &ctx.data["mapData"][map_id];
+    let zone = "z_1_tutorial";
+    let center = &map["zones"][zone]["center"];
+    let mut game = empty_dungeon(map_id, 1, 2, 0, season_days);
+    game["map"]["zone"][zone] = json!({"state":1,"weather":0});
+    // 教程未采集到坐标与关卡分配。按原表路径距离排列驻扎地、三场训练与奇遇。
+    let route = [
+        ("n3839", 1, "sandbox_1_81"),
+        ("nF6AB", 6, "sandbox_1_34"),
+        ("n6426", 5, "sandbox_1_35"),
+        ("n9985", 9, "sandbox_1_69"),
+        ("nE1BC", 5, "sandbox_1_36"),
+    ];
+    ensure!(map["centerNodeId"] == route[0].0, "沙洲教程驻扎地与原表不符");
+    let distance = |id: &str| map["nodes"][id]["minDistance"].as_f64()
+        .with_context(|| format!("沙洲教程节点 {id} 缺少距离"));
+    let origin = center["x"].as_f64().context("缺少沙洲教程区域中心")? - distance("nE1BC")? / 2.0;
+    for (i, &(id, kind, stage)) in route.iter().enumerate() {
+        let adj: Vec<_> = route[i.saturating_sub(1)..(i + 2).min(route.len())].iter()
+            .filter_map(|&(other, ..)| (other != id).then_some(other))
+            .collect();
+        game["map"]["node"][id] = json!({
+            "zone":zone, "state":2_usize.saturating_sub(i), "type":kind, "stageId":stage, "weatherLv":0,
+            "relate":{"pos":[origin + distance(id)?,center["y"]],"adj":adj,"depth":i}
+        });
+        if i < 2 {
+            stage_at(&mut game, id)?;
+        }
+    }
+    // 缺教程奇遇实录，沿用同关卡国服开局出现过的稻谷事件，供后续制作能量饮料。
+    events::spawn(&mut game, ctx.data, "n9985", "event_wheat_1", json!({"type":0,"id":""}), 0)?;
+    Ok(game)
+}
+
+fn main_dungeon(ctx: &Context<'_>, season_days: i64) -> Result<Value> {
+    let map_id = ctx.data["gameConst"]["mainMapId"].as_str().context("缺少沙洲主地图")?;
+    ensure!(map_id == "sandbox_1_main_0", "缺少沙洲主地图 {map_id} 的布局");
+    let mut game = empty_dungeon(map_id, 1, 2, 0, season_days);
+    game["map"]["node"] = MAIN_LAYOUT["map"]["node"].clone();
+    game["map"]["zone"] = MAIN_LAYOUT["map"]["zone"].clone();
+    game["stage"] = MAIN_LAYOUT["stage"].clone();
+    game["npc"]["node"] = MAIN_LAYOUT["npc"].clone();
+    // 只抽取建局回包出现过且原表明确给出物资数量的事件。巅峰对决未注明肉片数。
+    let events = [
+        "event_bird_1", "event_business_2", "event_crab_1", "event_gold_1",
+        "event_water_1", "event_water_2", "event_wheat_1",
+    ];
+    let event = events[roll(ctx, "first-event", events.len() as u64) as usize];
+    events::spawn(&mut game, ctx.data, "nD7CE", event, json!({"type":0,"id":""}), 0)?;
+    Ok(game)
+}
+
+pub(super) fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
     ensure!(state(ctx) == INACTIVE, "sandbox game is already active");
-    anyhow::bail!("原始资源包未提供沙洲地图的节点连线、关卡分配及初始状态，无法新建")
+    ensure!(ctx.topic == "sandbox_1", "缺少该主题的沙洲地图配置");
+    let season_days = ctx.data["gameConst"].config_positive("firstSeasonDuration")?;
+    let game = if guide {
+        tutorial(ctx, season_days)?
+    } else {
+        main_dungeon(ctx, season_days)?
+    };
+    let map_id = game["game"]["mapId"].as_str().context("缺少沙洲地图编号")?;
+    let map = &ctx.data["mapData"][map_id];
+    for (id, node) in game["map"]["node"].object_entries() {
+        let stage = node["stageId"].as_str().context("沙洲节点缺少关卡")?;
+        ensure!(
+            map["nodes"][id].is_object() && ctx.data["stageData"][stage].is_object(),
+            "沙洲地图 {map_id} 的节点 {id} 或关卡 {stage} 与原表不符"
+        );
+    }
+    ctx.save["main"] = game;
+    ctx.save["status"]["state"] = json!(ACTIVE);
+    ctx.save["status"]["ts"] = json!(ctx.now);
+    ctx.save["status"]["isGuide"] = json!(guide);
+    ctx.save["base"] = MAIN_LAYOUT["base"].clone();
+    ctx.save["cook"]["drink"] = MAIN_LAYOUT["cook"]["drink"].clone();
+    ctx.save["archive"]["loadTs"] = json!(ctx.now);
+    if guide {
+        let squads = &mut ctx.save["troop"]["squad"];
+        ctx.private["preGuideSquads"] = squads.take();
+        *squads = json!(vec![json!({"slots":[],"tools":[]}); list(&ctx.private["preGuideSquads"]).len()]);
+        let first = ctx.data["tutorialData"]["basicConst"]["trainingQuestList"][0]
+            .as_str().context("缺少沙洲教程任务")?;
+        events::begin_quest(ctx, first, 1);
+    } else {
+        ctx.save["riftInfo"]["teamLv"] = json!(1);
+        ctx.save["riftInfo"]["randomRemain"] = json!(1);
+        ctx.save["quest"] = MAIN_LAYOUT["quest"].clone();
+        ctx.save["buff"]["rune"] = MAIN_LAYOUT["buff"].clone();
+        battle::refresh_challenge(ctx);
+        story::initialize(ctx)?;
+        record_days(ctx, 1);
+        let opened = ctx.save["main"]["map"]["node"].object_entries()
+            .filter(|(_, node)| number(&node["state"]) > 0).count();
+        record_opened_nodes(ctx, opened as i64);
+    }
+    set_mode_runes(ctx);
+    economy::sync_unlocks(ctx)?;
+    if !guide {
+        save_archive(ctx, false)?;
+    }
+    Ok(json!({}))
 }
 
 pub(super) fn guide_load(ctx: &mut Context<'_>) -> Result<Value> {
     if state(ctx) == INACTIVE {
         return create(ctx, true);
     }
-    anyhow::bail!("原始资源包未提供沙洲主地图布局，无法从教程转入新游戏")
+    ensure!(flag(&ctx.save["status"]["isGuide"]), "当前并非沙洲教程");
+    settle_game(ctx)?;
+    create(ctx, false)
+}
+
+pub(super) fn set_mode_runes(ctx: &mut Context<'_>) {
+    let status = &ctx.save["status"];
+    let guide = flag(&status["isGuide"]);
+    let hard = !guide && (flag(&status["isChallenge"]) || number(&status["mode"]) == 0);
+    let base = &MAIN_LAYOUT["cook"]["extraDrink"];
+    ctx.save["cook"]["extraDrink"] = if hard { json!(50) } else { base.clone() };
+    let normal = list(&MAIN_LAYOUT["buff"]["global"]);
+    let global = super::array_mut(&mut ctx.save["buff"]["rune"]["global"]);
+    global.retain(|rune| !normal.contains(rune));
+    if !guide && !hard {
+        global.extend_from_slice(normal);
+    }
 }
 
 pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
@@ -121,12 +251,11 @@ pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         matches!(state(ctx), INACTIVE | ACTIVE),
         "sandbox mode cannot be changed in this phase"
     );
-    ensure!(
-        state(ctx) == INACTIVE || mode == number(&ctx.save["status"]["mode"]),
-        "原始资源包未提供沙洲难度切换的完整效果，无法切换已有游戏"
-    );
     ctx.save["status"]["mode"] = json!(mode);
     ctx.save["status"]["exploreMode"] = json!(mode == 2);
+    if state(ctx) == ACTIVE {
+        set_mode_runes(ctx);
+    }
     Ok(json!({}))
 }
 
@@ -235,7 +364,13 @@ pub(super) fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
             ctx.save["challenge"][key] = previous["challenge"][key].take();
         }
     }
-    ctx.save["troop"]["squad"] = previous["troop"]["squad"].take();
+    if flag(&previous["status"]["isGuide"]) {
+        if let Some(squads) = ctx.private.as_object_mut().and_then(|p| p.remove("preGuideSquads")) {
+            ctx.save["troop"]["squad"] = squads;
+        }
+    } else {
+        ctx.save["troop"]["squad"] = previous["troop"]["squad"].take();
+    }
     let refunded = ctx.technology_cost(previous["tech"]["unlock"].array_items().filter_map(Value::as_str))?;
     ctx.save["tech"]["token"] = json!(number(&previous["tech"]["token"]).saturating_add(refunded));
     // 新局的首日、节点和队伍编号可能与中断的上一局完全相同；保留递增序号而非未结凭证。
@@ -319,6 +454,7 @@ pub(super) fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     ctx.private["world"]["score"] = snapshot["score"].clone();
     ctx.private["world"]["raid"] = snapshot["raid"].clone();
     ctx.private["world"]["story"] = snapshot["story"].clone();
+    set_mode_runes(ctx);
     ctx.save["status"]["state"] = json!(SETTLE_DATE);
     ctx.save["archive"]["loadTs"] = json!(ctx.now);
     ctx.save["archive"]["nextLoadTs"] = json!(ctx.now.saturating_add(ARCHIVE_COOLDOWN));
@@ -523,7 +659,12 @@ fn stage_at<'a>(dungeon: &'a mut Value, node_id: &str) -> Result<&'a mut Value> 
         let stage_id = dungeon["map"]["node"][node_id]["stageId"]
             .as_str()
             .context("sandbox node has no stage")?;
-        dungeon["stage"]["node"][node_id] = json!({"id":stage_id,"state":0,"view":"","action":[]});
+        let defaults = &MAIN_LAYOUT["stageDefaults"][node_id];
+        dungeon["stage"]["node"][node_id] = if defaults["id"] == stage_id {
+            defaults.clone()
+        } else {
+            json!({"id":stage_id,"state":0,"view":"","action":[]})
+        };
     }
     Ok(&mut dungeon["stage"]["node"][node_id])
 }

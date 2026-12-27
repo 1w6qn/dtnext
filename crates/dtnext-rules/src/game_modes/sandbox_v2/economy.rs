@@ -48,7 +48,7 @@ pub(super) use achievement::{add as add_achievement, record as record_achievemen
 pub(super) use kitchen::{cook, eat, extract};
 pub(super) use base::{
     construct, shop_buy, upgrade, unlock_tech, set_supply, remove_supply,
-    daily_production, refresh_building_runes, refresh_upgrade_progress, settle_supply,
+    daily_production, refresh_building_runes, refresh_upgrade_progress, settle_supply, sync_unlocks,
 };
 
 pub(super) fn require_running(ctx: &Context<'_>) -> Result<()> {

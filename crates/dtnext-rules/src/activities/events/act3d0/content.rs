@@ -47,7 +47,7 @@ pub(super) struct Good<'a> {
     pub id: &'a str,
     pub category: &'a str,
     pub count: i64,
-    pub weight: i64,
+    pub weight: u64,
     pub reward: GoodReward,
 }
 
@@ -107,11 +107,13 @@ pub(super) fn box_config<'a>(
             if count < 0 {
                 return Err(invalid());
             }
+            let weight = good.require_i64("Weight")?;
             Ok(Good {
                 id,
                 category: good.require_str("Type")?,
                 count,
-                weight: good.require_i64("Weight")?.max(0),
+                // 限量池 -1 表示未指定单件权重，本服按剩余库存抽取。
+                weight: if !infinite && weight == -1 { 1 } else { weight.max(0) as u64 },
                 reward,
             })
         })
@@ -125,7 +127,7 @@ pub(super) fn box_config<'a>(
     })
 }
 
-pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> {
+pub(super) fn percentages(row: Record<'_>, id: &str, pool: &str) -> BTreeMap<String, u64> {
     let configured = dict(row, "InfinitePercent")
         .find_map(|(key, entry)| (key == pool).then_some(entry))
         .and_then(|entry| entry.list("PercentDict"));
@@ -139,7 +141,46 @@ pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> 
             })
             .collect();
     }
+    // PRTS「火蓝之心」第六池公布分类比例，复刻没有无限池。
+    if id == ORIGINAL && pool == "gachabox6" {
+        return [("典藏".into(), 55), ("珍稀".into(), 15), ("流通".into(), 30)].into();
+    }
     BTreeMap::new()
+}
+
+pub(super) fn infinite_weights(
+    package: &Package,
+    now: i64,
+    goods: &mut [Good<'_>],
+) -> RuleResult {
+    if goods.iter().all(|good| good.weight > 0) {
+        return Ok(());
+    }
+    let window = package.rule_input::<dtnext_rules_drops::DropPatterns>()
+        .and_then(|data| data.window(package, "gachabox6", "act3d0_zone1", now).ok())
+        .or_internal("缺少火蓝之心第六池抽取样本")?;
+    // 样本的龙门币面额在道具编号中，其余奖品按编号和每份数量区分。
+    let mut weights = BTreeMap::new();
+    let mut previous = 0;
+    for (end, items) in &window.outcomes {
+        let &[(index, count)] = items.as_slice() else {
+            return Err(RuleError::internal("火蓝之心第六池样本不是单件奖励"));
+        };
+        let key = match window.items[index].strip_prefix("4001_") {
+            Some(n) => ("4001", n.parse().ok().or_internal("火蓝之心龙门币面额无效")?),
+            None => (window.items[index].as_str(), count),
+        };
+        *weights.entry(key).or_insert(0) += end - previous;
+        previous = *end;
+    }
+    for good in goods {
+        let GoodReward::Item(item) = &good.reward else {
+            return Err(RuleError::internal("火蓝之心第六池配置含非物品奖励"));
+        };
+        good.weight = weights.remove(&(item.id.as_str(), item.count))
+            .or_internal("火蓝之心第六池样本缺少该奖励")?;
+    }
+    RuleError::internal_if(!weights.is_empty(), "火蓝之心第六池奖励与样本不一致")
 }
 
 pub(super) fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {

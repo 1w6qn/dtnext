@@ -250,7 +250,7 @@ pub mod drops {
                     SharedStage::DefaultActivity => crate::default_activity::adjust_drops(round, &mut drops),
                     _ => crate::act9d0::adjust_drops(round, &mut drops),
                 }
-                crate::act29side::adjust_stage_drops(round, &mut drops);
+                crate::act29side::adjust_stage_drops(round, &mut drops, battle_id)?;
                 crystal_arrow::adjust_drops(round, &mut drops);
                 crate::act11d0::adjust_drops(round, &mut drops);
                 if activities.kind == BattleStage::Act19Side {
@@ -276,7 +276,7 @@ pub mod drops {
                 crate::act55side::DROP_RULE.apply(round, &mut drops);
             }
             if let Some(entry) = activities.obsidian_entry {
-                obsidian::authored_repeat_drops(package, entry.edition, &stage.stage_id, victory_state, &mut drops.unusual);
+                obsidian::authored_repeat_drops(round, entry.edition, &mut drops.unusual);
             }
             if let Some(deep_sea) = &activities.deep_sea {
                 deep_sea.adjust_drops(round, &mut drops);

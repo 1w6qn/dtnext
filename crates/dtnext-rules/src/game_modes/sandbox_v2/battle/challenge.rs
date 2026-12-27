@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::{Action, Context, economy, flag, grant_global, list, num, object_mut, strings};
+use super::{Action, Context, array_mut, economy, flag, grant_global, list, num, object_mut, strings, world};
 
 pub(in super::super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
@@ -50,6 +50,8 @@ fn enter(ctx: &mut Context<'_>) -> Result<()> {
         num(&ctx.save["status"]["state"]) == 1
             && !flag(&ctx.save["status"]["isRift"])
             && !flag(&ctx.save["status"]["isChallenge"])
+            && !flag(&ctx.save["status"]["isGuide"])
+            && ctx.private["battle"].is_null()
             && ctx.save["riftInfo"]["reservation"].is_null(),
         "当前不能开始险途演算"
     );
@@ -61,7 +63,57 @@ fn enter(ctx: &mut Context<'_>) -> Result<()> {
             && num(&challenge["unlock"]["challenge_unlock_2"][0]) >= 6,
         "尚未达成险途演算开启条件"
     );
-    anyhow::bail!("原始资源包未提供长途跋涉的初始状态与切换效果，无法新开挑战")
+    let snapshot = json!({"save":ctx.save,"private":ctx.private});
+    ctx.private["challengeSnapshot"] = snapshot;
+    let day = num(&ctx.save["main"]["game"]["day"]);
+    let loads = num(&ctx.save["archive"]["loadTimes"]);
+    ctx.save["status"]["isChallenge"] = json!(true);
+    ctx.save["challenge"]["status"] = json!(1);
+    ctx.save["challenge"]["hasEnteredOnce"] = json!(true);
+    ctx.save["challenge"]["cur"] = json!({"startDay":day,"startLoadTimes":loads,"enemyKill":0});
+    ctx.save["main"]["game"]["day"] = json!(1);
+    ctx.save["main"]["game"]["ap"] = ctx.save["main"]["game"]["maxAp"].clone();
+    ctx.save["main"]["map"]["season"] = json!({"type":3,"remain":0,"total":0});
+    ctx.save["main"]["event"] = json!({"node":{},"effect":[]});
+    ctx.save["main"]["npc"]["node"] = json!({});
+    ctx.save["main"]["enemy"]["enemyRush"] = json!({});
+    ctx.save["troop"]["usedChar"] = json!([]);
+    let mission = world::settle_expeditions(ctx, true)?;
+    ctx.save["main"]["report"] = json!({
+        "daily":{"isLoad":false,"fromDay":day,"seasonChange":true,"mission":mission,"baseProduct":[]},
+        "settle":null
+    });
+    world::set_mode_runes(ctx);
+    worsen_weather(ctx)?;
+    super::advance_day(ctx, "main")
+}
+
+fn worsen_weather(ctx: &mut Context<'_>) -> Result<()> {
+    let weather = ctx.data["weatherData"].as_object().context("缺少沙洲天气配置")?;
+    let tiers: Vec<_> = weather.values().filter_map(|row| {
+        Some((num(&row["weatherType"]), num(&row["weatherLevel"]), row["buffId"].as_str()?))
+    }).collect();
+    let map = &ctx.save["main"]["map"];
+    let mut changes = Vec::new();
+    for (id, node) in map["node"].as_object().context("缺少沙洲地图节点")? {
+        let zone = node["zone"].as_str().context("缺少沙洲节点区域")?;
+        let kind = num(&map["zone"][zone]["weather"]);
+        if kind == 0 {
+            continue;
+        }
+        let Some(&(_, level, buff)) = tiers.iter()
+            .filter(|(ty, ..)| *ty == kind)
+            .max_by_key(|(_, level, _)| *level)
+        else { bail!("缺少沙洲区域 {zone} 的天气效果") };
+        changes.push((id.clone(), level, buff));
+    }
+    for (id, level, buff) in changes {
+        ctx.save["main"]["map"]["node"][&id]["weatherLv"] = json!(level);
+        let runes = array_mut(&mut ctx.save["buff"]["rune"]["node"][&id]);
+        runes.retain(|rune| !tiers.iter().any(|(_, _, name)| rune == *name));
+        runes.push(json!(buff));
+    }
+    Ok(())
 }
 
 pub(super) fn mark_settlement(ctx: &mut Context<'_>) {

@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use dtnext_data::Package;
 
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_data::Package;
+use dtnext_rules_core::activity::{stage_cleared, tables::verified_basic, window::validated_times};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use super::Floor;
+use super::{Floor, ID};
+
 pub(crate) const FAMILY: &str = "MULTIPLAY";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -77,9 +78,18 @@ impl Catalog {
     }
 }
 
-pub(crate) fn catalog(_package: &Package) -> Option<Arc<Catalog>> {
-    // No installed original release contains an authoritative act17d1 catalog.
-    // In particular, a modern BasicInfo window alone cannot establish its
-    // 2021 room stages, floor-specific objectives, or entry requirements.
-    None
+pub(crate) fn catalog(package: &Package) -> Option<Arc<Catalog>> {
+    package
+        .cached_projection(|| {
+            let (start, end, reward_end) = validated_times(verified_basic(package, ID, FAMILY)?)?;
+            let data: Catalog = serde_json::from_str(include_str!(
+                "../../../../../data/multiplay/act17d1.json"
+            ))
+            .expect("invalid act17d1 catalog");
+            // 国服原表的 StartTime 早于实际开战日，按 2021 年 3 月 9 日的活动公告开放。
+            (start <= data.battle_start && end == data.end && reward_end == data.reward_end)
+                .then(|| Arc::new(data))
+        })
+        .as_ref()
+        .clone()
 }

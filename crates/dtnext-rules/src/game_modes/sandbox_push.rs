@@ -146,11 +146,8 @@ pub(super) fn v2(
 ) -> Vec<Value> {
     let (topic, data, after) = (ctx.topic, ctx.data, &ctx.save);
     let mut out = Notices::new(2, topic, before, after);
-    let mut recipes = changed(&before["build"]["book"], &after["build"]["book"], Value::is_number);
-    if new_game {
-        recipes.retain(|id| data["craftItemData"][*id]["buildingUnlockDesc"] != "初始解锁");
-    }
-    if !recipes.is_empty() {
+    let recipes = changed(&before["build"]["book"], &after["build"]["book"], Value::is_number);
+    if !new_game && !recipes.is_empty() {
         out.push("BuildRecipe", json!({"topicId": topic, "items": recipes}));
         for id in recipes {
             out.track(6, &[id]);
@@ -162,8 +159,10 @@ pub(super) fn v2(
         out.track(8, &[id]);
     }
 
-    let completed = &before["quest"]["complete"];
-    out.quests(data, &by_quest(before), &by_quest(after), completed, &after["quest"]["complete"], &[]);
+    if !new_game {
+        let completed = &before["quest"]["complete"];
+        out.quests(data, &by_quest(before), &by_quest(after), completed, &after["quest"]["complete"], &[]);
+    }
     let zones = changed(&before["main"]["map"]["zone"], &after["main"]["map"]["zone"], |row| flag(&row["state"]));
     out.each("ZoneUnlock", "zoneId", zones);
 

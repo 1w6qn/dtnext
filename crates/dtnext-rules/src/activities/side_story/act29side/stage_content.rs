@@ -278,26 +278,35 @@ pub mod drops {
         favor: FAVOR,
     }
 
-    pub(crate) fn require_battle_drops(package: &Package, stage: &str, started_at: i64, _first: bool) -> RuleResult {
-        if !stage_belongs(stage) { return Ok(()); }
-        let Some(edition) = active_id(package, started_at) else { return Ok(()) };
+    fn fragment_drops(
+        package: &Package, stage: &str, started_at: i64, battle_id: Option<&str>,
+    ) -> RuleResult<Vec<RewardBundle>> {
+        if !stage_belongs(stage) { return Ok(Vec::new()); }
+        let Some(edition) = active_id(package, started_at) else { return Ok(Vec::new()) };
         let root = package.record(ACTIVITY_TABLE, "StageRewardsData", edition)
             .or_internal("原包缺少活动额外奖励目录")?;
-        if root.list("StageRewardsDict").into_iter().flat_map(|list| list.records())
-            .find(|entry| entry.str("Key") == Some(stage)).and_then(|r| r.list("Value"))
-            .is_some_and(|items| !items.is_empty())
+        let mut ids = Vec::new();
+        if let Some(items) = root.list("StageRewardsDict")
+            .and_then(|list| list.find_by_str("Key", stage)).and_then(|r| r.list("Value"))
         {
-            // This source contains only DisplayDetailRewards, no awarded fragment
-            // counts or draw weights. Do not substitute community frequencies.
-            return Err(RuleError::internal(format!("原包 StageRewardsDict 只有节符展示，没有数量或权重：{edition}/{stage}")));
+            for row in items.records() {
+                let id = row.nonempty_str("Id").or_internal("节符展示缺少物品编号")?;
+                let (owner, base) = original_item(id);
+                RuleError::internal_if(owner != edition || !FRAGMENTS.contains(&base), "额外节符与活动期次不符")?;
+                ids.push(id);
+            }
         }
-        Ok(())
+        crate::battle::drop_patterns::event_items(package, edition, stage, started_at, &ids, battle_id)
+    }
+
+    pub(crate) fn require_battle_drops(package: &Package, stage: &str, started_at: i64, _first: bool) -> RuleResult {
+        fragment_drops(package, stage, started_at, None).map(|_| ())
     }
 
     pub(crate) fn adjust_stage_drops(
-        DropRound { package, started_at, stage, .. }: DropRound<'_>, drops: &mut Drops,
-    ) {
-        if !stage_belongs(&stage.stage_id) { return; }
+        DropRound { package, started_at, stage, rank, .. }: DropRound<'_>, drops: &mut Drops, battle_id: &str,
+    ) -> RuleResult {
+        if !stage_belongs(&stage.stage_id) { return Ok(()); }
         let active = active_id(package, started_at);
         for rewards in [&mut drops.first, &mut drops.normal, &mut drops.additional] {
             rewards.retain(|reward| {
@@ -305,5 +314,9 @@ pub mod drops {
                 (base != COIN && !FRAGMENTS.contains(&base)) || Some(edition) == active
             });
         }
+        if rank == dtnext_rules_core::stage::COMPLETE_STATE {
+            drops.additional.extend(fragment_drops(package, &stage.stage_id, started_at, Some(battle_id))?);
+        }
+        Ok(())
     }
 }

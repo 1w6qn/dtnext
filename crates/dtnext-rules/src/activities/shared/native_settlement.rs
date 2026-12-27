@@ -12,7 +12,7 @@ use super::window::ActivityPeriod;
 
 fn scoped(stage: &str) -> Option<&str> {
     let (edition, _) = stage.split_once('_')?;
-    matches!(edition, "act21side" | "act24side" | "act25side" | "act29side" | "act38side" |
+    matches!(edition, "act5d0" | "act21side" | "act24side" | "act25side" | "act29side" | "act38side" |
         "act42side" | "act44side" | "act45side" | "act46side" | "act50side" | "act54side" | "act55side")
         .then_some(edition)
 }
@@ -58,7 +58,13 @@ fn known(
     let Some(original) = scoped(stage) else { return Ok(vec![]) };
     let Some(info) = stage_rewards(pkg, stage) else { return Ok(vec![]) };
     let Some(rows) = info.list("DisplayDetailRewards") else { return Ok(vec![]) };
-    let active = active_edition(pkg, original, started_at);
+    let active = if original == crate::act5d0::ORIGINAL {
+        // 喧闹法则复刻改用了 act14d7，常驻别传另有独立的奖励表。
+        let Some(id) = crate::act5d0::edition_at(pkg, started_at, false) else { return Ok(vec![]) };
+        Some(id.to_owned())
+    } else {
+        active_edition(pkg, original, started_at)
+    };
     let edition = active.as_deref().unwrap_or(original);
     let diamond = pkg.record(STAGE_TABLE, STAGES_CONTAINER, stage)
         .and_then(|row| row.i64("DiamondOnceDrop")).is_some_and(|count| count > 0);
@@ -115,7 +121,15 @@ fn known(
             continue;
         };
         let authored = if is_first { first_item(pkg, info, id) } else { fixed_item(pkg, info, rank, id) };
-        let reward = authored.or_else(|| configured_item(pkg, edition, stage, rank, is_first, id));
+        let reward = authored.or_else(|| {
+            if is_first && ty == "CHAR" {
+                // 干员不在物品表中，首通类型取自关卡展示行。
+                drop_patterns::fixed(pkg, edition, stage, rank, true, id)
+                    .map(|count| RewardBundle::new(id, count, ty))
+            } else {
+                configured_item(pkg, edition, stage, rank, is_first, id)
+            }
+        });
         if let Some(item) = reward.filter(|r| r.item_type == ty) {
             // An explicit zero is proof of no award, not a synthetic item.
             if item.count > 0 { out.push((slot, item)); }

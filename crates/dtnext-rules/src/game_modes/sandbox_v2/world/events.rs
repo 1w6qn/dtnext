@@ -308,13 +308,32 @@ pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Res
 
 pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) -> Result<Value> {
     advance_effects(ctx);
+    let mission = settle_expeditions(ctx, false)?;
+    if ctx.ordinary_mode() {
+        for row in array_mut(&mut ctx.save["quest"]["pending"]) {
+            if matches!(
+                row["id"].as_str(),
+                Some("cave_hp_recovery4" | "cave_hp_recovery5")
+            ) {
+                row["progress"][0][0] = json!(from_day);
+            }
+        }
+        if assessment && ctx.topic == "sandbox_1" {
+            refresh_events(ctx, from_day)?;
+        }
+        refresh_rift_offers(ctx)?;
+    }
+    Ok(mission)
+}
+
+pub(in crate::game_modes::sandbox_v2) fn settle_expeditions(ctx: &mut Context<'_>, recall: bool) -> Result<Value> {
     let mut rewards: BTreeMap<String, i64> = BTreeMap::new();
     let mut returned = Vec::new();
     let mut remaining = Vec::new();
     let squads = std::mem::take(array_mut(&mut ctx.save["mission"]["squad"]));
     for mut squad in squads {
         let days = number(&squad["day"]);
-        if days > 1 {
+        if !recall && days > 1 {
             squad["day"] = json!(days - 1);
             remaining.push(squad);
             continue;
@@ -322,6 +341,7 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
         if let Some(id) = squad["id"].as_str() {
             // Do not finish historical orders that can no longer be settled from the loaded package.
             let Some(items) = expedition_items(ctx, &ctx.data["expeditionData"][id]) else {
+                ensure!(!recall, "缺少险途召回远征队 {id} 的带回物资配置");
                 remaining.push(squad);
                 continue;
             };
@@ -348,20 +368,6 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
     }
     ctx.save["mission"]["squad"] = json!(remaining);
 
-    if ctx.ordinary_mode() {
-        for row in array_mut(&mut ctx.save["quest"]["pending"]) {
-            if matches!(
-                row["id"].as_str(),
-                Some("cave_hp_recovery4" | "cave_hp_recovery5")
-            ) {
-                row["progress"][0][0] = json!(from_day);
-            }
-        }
-        if assessment && ctx.topic == "sandbox_1" {
-            refresh_events(ctx, from_day)?;
-        }
-        refresh_rift_offers(ctx)?;
-    }
     if returned.is_empty() {
         return Ok(Value::Null);
     }
@@ -558,11 +564,6 @@ pub(in super::super) fn battle_story(
         if !story::can_finish_dialog(ctx, &source, node_id, interaction) {
             continue;
         }
-        // This prologue branch places two NPCs in an authored layout not shipped in the table.
-        // Keep the existing NPC/quest intact instead of granting a partial transition.
-        if source == "mainline1_1" && ctx.topic == "sandbox_1" {
-            continue;
-        }
         let node = &mut ctx.save["main"]["npc"]["node"][node_id];
         let npc = array_mut(node).remove(index);
         if list(node).is_empty() {
@@ -572,7 +573,18 @@ pub(in super::super) fn battle_story(
         }
         let quest = some_or!(npc["src"]["id"].as_str().filter(|id| !id.is_empty()), continue);
         complete_quest(ctx, quest);
-        if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
+        if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
+            for (node, npcs) in super::MAIN_LAYOUT["openingNpc"].object_entries() {
+                ctx.save["main"]["npc"]["node"][node] = npcs.clone();
+            }
+            array_mut(&mut ctx.save["quest"]["pending"])
+                .extend_from_slice(list(&super::MAIN_LAYOUT["openingQuest"]));
+            spawn(
+                &mut ctx.save["main"], ctx.data, node_id, "questevent_baselvl",
+                json!({"type":1,"id":"beginning_event_2"}), 2,
+            )?;
+            push.push(json!({"path":"sandboxV2QuestLineStart","payload":{"topicId":ctx.topic,"questLineId":"mainline1a"}}));
+        } else if matches!(quest, "mainline1_2_a" | "mainline1_2_b") {
             for (instance, location, pending) in [
                 ("npc_trademan_main1_2a", "nD54F", "mainline1_2_a"),
                 ("npc_trademan_main1_2b", "nCA3B", "mainline1_2_b"),
@@ -725,8 +737,12 @@ fn item_ranges(items: &Value, topic: &str, text: &str, cost: bool) -> Option<Vec
 }
 
 fn choice_items(ctx: &Context<'_>, choice: &str, leave: bool) -> Option<ItemEffects> {
-    let desc = plain_description(ctx.data["eventChoiceData"][choice]["desc"].str_or_empty())?;
     let mut effects = ItemEffects::default();
+    // 离开选项含叙事文本，已领取物资后的确认键也可能标记为 NEXT。
+    if leave || choice.contains("_leave_") {
+        return Some(effects);
+    }
+    let desc = plain_description(ctx.data["eventChoiceData"][choice]["desc"].str_or_empty())?;
     let desc = desc.trim().trim_end_matches('。');
     // 天气与祈愿等选项把物资消耗、地图效果写在同一段，后者由 choose 结算。
     let desc = match choice {
@@ -739,21 +755,19 @@ fn choice_items(ctx: &Context<'_>, choice: &str, leave: bool) -> Option<ItemEffe
         }
         _ => desc,
     };
-    if desc.is_empty() && leave {
-        return Some(effects);
-    }
-    for part in desc.split('，') {
+    for part in desc.split(['，', ',']) {
         let sentence = part.trim()
             .strip_prefix("我们会").or_else(|| part.trim().strip_prefix("我们将"))
             .unwrap_or(part.trim());
         if let Some(cost) = sentence.strip_prefix("支付")
             .or_else(|| sentence.strip_prefix("消耗"))
             .or_else(|| sentence.strip_prefix("送出"))
+            .or_else(|| sentence.strip_prefix("出售"))
         {
             effects.costs.extend(item_ranges(ctx.items, ctx.topic, cost, true)?);
         } else if let Some(reward) = sentence.strip_prefix("获得") {
             effects.rewards.extend(item_ranges(ctx.items, ctx.topic, reward, false)?);
-        } else if !leave || !matches!(sentence, "离开" | "暂时离开") {
+        } else {
             return None;
         }
     }

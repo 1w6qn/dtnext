@@ -545,6 +545,7 @@ pub fn claim_packs(
         .filter_map(|(id, row)| content::random_part(&row).then_some(id))
         .collect();
     RuleError::internal_if(pool.is_empty(), "自走车补充包没有可抽取装备")?;
+    // PRTS 只记载每包随机获得一件，未公布单件概率。本服两期均对 ObtainInRandom 候选配置等权。
     let weights = crate::battle::drop_patterns::mode_pool(package, "act20side.carPack", id)
         .or_bad_request("未取得本期自走车补充包的装备权重，领取次数未消耗")?;
     RuleError::internal_if(weights.len()!=pool.len() || weights.iter().any(|(_,key,qty)|

@@ -103,6 +103,10 @@ pub(super) fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
 }
 
 fn operator(ctx: &mut Context<'_>, id: i64) -> Option<String> {
+    if flag(&ctx.save["status"]["isGuide"]) {
+        return ctx.data["tutorialData"]["charRepoData"][id.to_string()]["charId"]
+            .as_str().map(str::to_owned);
+    }
     ctx.player
         .get_str(&["troop", "chars", &id.to_string(), "charId"])
 }

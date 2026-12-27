@@ -42,6 +42,8 @@ struct WindowData {
     start: i64,
     end: Option<i64>,
     samples: u64,
+    #[serde(default, rename = "minimumSamples")]
+    minimum_samples: Option<u64>,
     items: Vec<String>,
     // [number of runs, item index, units, ...]. [n] is an observed empty combination.
     outcomes: Vec<Vec<u64>>,
@@ -120,6 +122,7 @@ impl WindowData {
             || self.start < 0
             || self.end.is_some_and(|t| t <= self.start)
             || self.samples == 0
+            || self.minimum_samples == Some(0)
             || self.outcomes.is_empty()
             || self.items.len() > 1024
             || self.items.iter().any(|s| !ident(s))
@@ -164,6 +167,7 @@ impl WindowData {
                 start: self.start,
                 end: self.end,
                 samples: self.samples,
+                minimum_samples: self.minimum_samples,
                 items: self.items,
                 outcomes,
             },

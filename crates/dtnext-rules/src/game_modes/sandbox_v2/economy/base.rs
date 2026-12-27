@@ -25,7 +25,7 @@ mod daily {
         let mut harvest = BTreeMap::<String, i64>::new();
         let field_bonus = tech_chance(ctx, 13, 14);
         let animal_bonus = tech_chance(ctx, 15, 16);
-        let dry = ctx.save["main"]["map"]["season"]["type"].as_i64() == Some(1);
+        let dry = matches!(ctx.save["main"]["map"]["season"]["type"].as_i64(), Some(1 | 3));
         for (index, building) in values(&stage["building"]).enumerate() {
             if number(&building["hpRatio"]) <= 0 {
                 continue;

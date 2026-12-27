@@ -607,6 +607,14 @@ pub(crate) fn adjust_drops(
         item == native_coin || active.is_some_and(|(_, coin)| item == coin)
     });
     let Some((id, coin)) = active else { return };
+    if matches!(id, "act17d0" | "act1r6sre") {
+        // OD-1 至 OD-4 的首次三星家具在复刻表里只保留了展示条目。
+        for reward in first.iter_mut() {
+            if reward.item_type == "FURN" && reward.count == 0 {
+                reward.count = 1;
+            }
+        }
+    }
     append_coin_drops(first, normal, package, id, &stage.stage_id, rank, coin, "ACTIVITY_ITEM");
 }
 

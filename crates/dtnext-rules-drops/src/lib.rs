@@ -12,6 +12,7 @@ pub struct Window {
     pub start: i64,
     pub end: Option<i64>,
     pub samples: u64,
+    pub minimum_samples: Option<u64>,
     pub items: Vec<String>,
     pub outcomes: Vec<(u64, Vec<(usize, i64)>)>,
 }
@@ -137,7 +138,8 @@ impl DropPatterns {
             .iter()
             .find(|w| w.zone == zone && w.start <= t && w.end.is_none_or(|e| t < e))
             .ok_or("zoneOrWindowMismatch")?;
-        if w.samples < self.minimum {
+        // 已核对单项统计的历史窗口可单独配置门槛，不把单项统计计入逐局频数。
+        if w.samples < w.minimum_samples.unwrap_or(self.minimum) {
             return Err("insufficientSamples");
         }
         Ok(w)

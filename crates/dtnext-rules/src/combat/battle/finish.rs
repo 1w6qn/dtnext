@@ -278,7 +278,7 @@ impl<'a> Settlement<'a> {
         if self.passed() {
             self.record_missions(state, &mission_ctx, ap_spent, first_pass)?;
         }
-        activity.after_grant(state, &mut self.outcome, &mission_ctx)?;
+        activity.after_grant(state, &mut self.outcome, &mission_ctx, cost.runs)?;
         if self.passed() {
             self.record_equipment_progress(state)?;
         }

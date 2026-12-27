@@ -183,22 +183,26 @@ pub(crate) fn adjust_drops(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ShopGood {
     good_id: String,
     slot: i64,
+    #[serde(flatten)]
     reward: RewardBundle,
     limit: i64,
     price: i64,
+    #[serde(default)]
     override_name: String,
 }
 
 fn configured_goods(package: &Package) -> Option<Vec<ShopGood>> {
     let (_, detail) = crate::activities::shared::tables::detail_entries(package, "DefaultActivityData")
         .find(|(id, _)| *id == ID)?;
-    let list = detail.list("ShopList")?;
-    if list.is_empty() {
-        return None;
-    }
+    let Some(list) = detail.list("ShopList").filter(|list| !list.is_empty()) else {
+        // PRTS 骑兵与猎人首开货单（修订 431508）。原包未保留货号，本服按历史槽位编号。
+        return serde_json::from_str(include_str!("../../../../../data/shop/1stact.json")).ok();
+    };
     (0..list.len())
         .map(|index| {
             let row = list.table(index)?;

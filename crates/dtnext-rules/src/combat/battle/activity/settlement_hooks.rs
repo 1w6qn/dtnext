@@ -18,6 +18,7 @@ pub mod granted {
             state: &mut PlayerState,
             outcome: &mut StandardBattleFinishOutcome,
             mission_ctx: &crate::mission::BattleMissionCtx,
+            runs: i64,
         ) -> RuleResult {
             let activities = &self.activities;
             let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
@@ -80,6 +81,8 @@ pub mod granted {
                     package,
                     &crate::act24side::MissionBattle {
                         id,
+                        battle_id: self.battle_id,
+                        runs,
                         started: started_at,
                         now,
                         stage: &stage.stage_id,
@@ -457,7 +460,7 @@ pub mod progress {
                     started_at,
                     stage,
                     self.battle_id,
-                    state_before >= 2,
+                    outcome.complete_times_delta - i64::from(state_before < 2),
                 )?;
                 if crate::act54side::stage_belongs(&stage.stage_id) {
                     crate::activities::missions::refresh_act54side_missions(state, package, started_at)?;

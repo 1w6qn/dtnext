@@ -29,6 +29,19 @@ fn sample_zone<'a>(
             return Ok(std::borrow::Cow::Owned(format!("{}{zone}", crate::act17side::ORIGINAL)));
         }
     }
+    // 关卡表保留复刻区名，首开窗口按关卡所属的原活动分区索引。
+    if let (Some((original, _)), Some((zone, number))) =
+        (stage.stage_id.split_once('_'), stage.zone_id.split_once("_zone"))
+    {
+        if zone != original && zone.ends_with("sre")
+            && pkg.record("activity_table", "BasicInfo", original).is_some_and(|row| {
+                row.i64("StartTime").zip(row.i64("EndTime"))
+                    .is_some_and(|(start, end)| (start..=end).contains(&now))
+            })
+        {
+            return Ok(std::borrow::Cow::Owned(format!("{original}_zone{number}")));
+        }
+    }
     Ok(std::borrow::Cow::Borrowed(&stage.zone_id))
 }
 fn sample_window<'a>(
@@ -66,7 +79,7 @@ pub fn inspect(patterns: &DropPatterns, pkg: &Package, id: &str, now: i64) -> Va
     let items:Vec<_>=w.items.iter().enumerate().map(|(i,id)| json!({"id":id,
         "hits":hits[i].0,"units":u64::try_from(hits[i].1).ok(),"awarded":projection.entries[i].is_some()})).collect();
     json!({"stageId":id,"zone":w.zone,"rank":3,"status":if projection.entries.iter().all(Option::is_none) {"noResolvedTracked"} else if projection.missing.is_empty() {"completeTracked"} else {"partialTracked"},
-        "startMs":w.start,"endMs":w.end,"samples":w.samples,"combinations":w.outcomes.len(),
+        "startMs":w.start,"endMs":w.end,"samples":w.samples,"minimumSamples":w.minimum_samples.unwrap_or(patterns.sample_minimum()),"combinations":w.outcomes.len(),
         "projectedCombinations":patterns_len,"projectedWeight":projection_weight,
         "handledAsFixed":projection.fixed,"notResolved":projection.missing, "reported":items})
 }
@@ -165,9 +178,7 @@ pub(super) fn roll(
         return None;
     }
     // Sampling the complete distribution before projection preserves dependencies and empty outcomes.
-    let draw = StdRng::seed_from_u64(seeded_stage_drop(battle_id, &stage.stage_id, 0x44524f50))
-        .gen_range(0..w.samples);
-    let (_, items) = &w.outcomes[w.outcomes.partition_point(|(end, _)| *end <= draw)];
+    let items = sample_items(w, battle_id, &stage.stage_id);
     let mut result = Groups::default();
     for &(i, n) in items {
         if let Some(e) = pr.entries[i] {
@@ -180,6 +191,57 @@ pub(super) fn roll(
     }
     stats.sampled += 1;
     Some(result)
+}
+
+fn sample_items<'a>(w: &'a Window, battle_id: &str, stage: &str) -> &'a [(usize, i64)] {
+    let draw = StdRng::seed_from_u64(seeded_stage_drop(battle_id, stage, 0x44524f50))
+        .gen_range(0..w.samples);
+    &w.outcomes[w.outcomes.partition_point(|(end, _)| *end <= draw)].1
+}
+
+pub(crate) fn event_items(
+    pkg: &Package, edition: &str, stage: &str, now: i64, ids: &[&str], battle_id: Option<&str>,
+) -> RuleResult<Vec<RewardBundle>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let patterns = pkg.rule_input::<DropPatterns>().or_internal("缺少活动逐局掉落目录")?;
+    let w = patterns.window(pkg, stage, &format!("{edition}_zone1"), now)
+        .map_err(|why| RuleError::internal(format!("活动逐局掉落不可用：{edition}/{stage}/{why}")))?;
+    let mut mapped = BTreeMap::new();
+    for &id in ids {
+        let base = id.strip_suffix("_rep_1").unwrap_or(id);
+        let index = w.items.iter().position(|item| item == base)
+            .ok_or_else(|| RuleError::internal(format!("逐局掉落缺少活动道具：{edition}/{stage}/{id}")))?;
+        mapped.insert(index, id);
+    }
+    let items = if edition == "act50side" {
+        // TD 后五关大量记录只上报普通掉落。炼金材料在有炼金记录的局内按原组合频数抽取。
+        let mut total = 0;
+        let mut previous = 0;
+        let mut recorded = Vec::new();
+        for (end, row) in &w.outcomes {
+            if row.iter().any(|(i, _)| mapped.contains_key(i)) {
+                total += end - previous;
+                recorded.push((total, row.as_slice()));
+            }
+            previous = *end;
+        }
+        if total == 0 {
+            return Err(RuleError::internal(format!("缺少炼金逐局组合：{edition}/{stage}")));
+        }
+        let Some(battle_id) = battle_id else { return Ok(Vec::new()) };
+        let draw = StdRng::seed_from_u64(seeded_stage_drop(battle_id, stage, 0x4d454c44))
+            .gen_range(0..total);
+        recorded[recorded.partition_point(|(end, _)| *end <= draw)].1
+    } else {
+        // 共用关卡素材的抽样位置，保留每局节符与素材的对应关系。
+        let Some(battle_id) = battle_id else { return Ok(Vec::new()) };
+        sample_items(w, battle_id, stage)
+    };
+    Ok(items.iter().filter_map(|&(i, n)| {
+        Some(RewardBundle::new(*mapped.get(&i)?, n, "ACTIVITY_ITEM"))
+    }).collect())
 }
 
 fn add(groups: &mut Groups, kind: i64, b: RewardBundle) {

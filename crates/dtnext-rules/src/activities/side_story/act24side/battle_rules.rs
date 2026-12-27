@@ -153,6 +153,8 @@ pub mod battle {
 
     pub(crate) struct Battle<'a> {
         pub id: &'a str,
+        pub battle_id: &'a str,
+        pub runs: i64,
         pub started: i64,
         pub now: i64,
         pub stage: &'a str,
@@ -182,10 +184,25 @@ pub mod battle {
             })
             .map(|(&tool, _)| tool.to_owned())
             .collect();
-        let (regular, first) = match activity.stage_drops.get(battle.stage) {
-            Some(info) => super::super::drops::plan(package, battle.id, *info, battle.stage, battle.rank, battle.first_clear)?,
-            None => (Vec::new(), Vec::new()),
-        };
+        let mut regular = Vec::new();
+        let mut first = Vec::new();
+        if let Some(info) = activity.stage_drops.get(battle.stage) {
+            for round in 0..battle.runs {
+                let extra;
+                let key = if round == 0 {
+                    battle.battle_id
+                } else {
+                    extra = format!("{}:multiple:{round}", battle.battle_id);
+                    &extra
+                };
+                let (items, once) = super::super::drops::plan(
+                    package, battle.id, *info, battle.stage, battle.started,
+                    battle.rank, battle.first_clear && round == 0, Some(key),
+                )?;
+                regular.extend(items);
+                first.extend(once);
+            }
+        }
         initialize(state, battle.id, &activity, battle.now)?;
         let mut meal = Vec::new();
         if !activity.cannot_use_tools.contains(battle.stage) && !meal_digested(state, battle.id) {
@@ -214,10 +231,12 @@ pub mod drops {
     use crate::activities::shared::sidestory::battle::{configured_item, first_item, fixed_item};
     use super::super::content;
 
-    pub(in super::super) fn plan(package: &Package, edition: &str, info: Record<'_>, stage: &str, rank: i64, first: bool)
-        -> RuleResult<(Vec<RewardBundle>, Vec<RewardBundle>)>
-    {
+    pub(in super::super) fn plan(
+        package: &Package, edition: &str, info: Record<'_>, stage: &str, started_at: i64,
+        rank: i64, first: bool, battle_id: Option<&str>,
+    ) -> RuleResult<(Vec<RewardBundle>, Vec<RewardBundle>)> {
         let mut regular = Vec::new();
+        let mut sampled = Vec::new();
         let mut first_rewards = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let display = info.list("DisplayDetailRewards").or_internal("炼金奖励表缺少展示条目")?;
@@ -241,10 +260,18 @@ pub mod drops {
                 _ => return Err(RuleError::internal(format!("炼金奖励类别未经原包确认：{stage}/{id}"))),
             };
             if !seen.insert((kind, id)) { continue; }
+            if kind == Some("NORMAL") && item.is_none() && ty == Some("ACTIVITY_ITEM") {
+                // 通关评级共用展示表，逐局样本只覆盖三星。二星只发原包或目录明定的奖励。
+                if rank == COMPLETE_STATE { sampled.push(id); }
+                continue;
+            }
             let item = item.filter(|item| ty == Some(item.item_type.as_str())).ok_or_else(||
                 RuleError::internal(format!("缺少已核实的 {rank} 星炼金奖励数量或完整权重：{edition}/{stage}/{id}")))?;
             if item.count > 0 { target.push(item); }
         }
+        regular.extend(crate::battle::drop_patterns::event_items(
+            package, edition, stage, started_at, &sampled, battle_id,
+        )?);
         Ok((regular, first_rewards))
     }
 
@@ -253,7 +280,7 @@ pub mod drops {
         let Some(id) = content::active(package, stage, started_at) else { return Ok(()) };
         let activity = content::load(package, id)?;
         if let Some(info) = activity.stage_drops.get(stage) {
-            for rank in [2, COMPLETE_STATE] { plan(package, id, *info, stage, rank, first)?; }
+            plan(package, id, *info, stage, started_at, COMPLETE_STATE, first, None)?;
         }
         Ok(())
     }

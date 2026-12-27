@@ -34,6 +34,7 @@ const FAVOR: [&str; 4] = [
 ];
 const LOCKED: i64 = 0;
 const CARD_UNLOCKED: i64 = 1;
+const CARD_GAINED: i64 = 2;
 const GAINABLE: i64 = 1;
 const READY: i64 = 2;
 const COMPLETE: i64 = 3;
@@ -358,14 +359,54 @@ fn pick_card<'a>(pool: &mut Vec<&'a str>, seed: &mut u64) -> (&'a str, bool) {
     (pool.swap_remove(index), next_u64(seed) & 1 == 0)
 }
 
+fn collect_cards(
+    progress: &mut Progress,
+    activity: &Config,
+    repeat_clears: i64,
+    mut seed: u64,
+    events: &mut Vec<Value>,
+) {
+    let Some((spread, saved)) = progress.spreads.iter_mut()
+        .filter(|(_, saved)| saved.state == GAINABLE)
+        .filter_map(|(id, saved)| Some((activity.spreads.get(id)?, saved)))
+        .min_by_key(|(spread, _)| spread.order)
+    else { return };
+    let unlocked: Vec<_> = activity.cards.keys().map(String::as_str)
+        .filter(|id| progress.card_map.get(*id).is_some_and(|&state| state >= CARD_UNLOCKED))
+        .collect();
+    if unlocked.is_empty() {
+        return;
+    }
+    let mut pool: Vec<_> = unlocked.iter().copied()
+        .filter(|id| !saved.cards.iter().any(|card| card["id"].as_str() == Some(*id)))
+        .collect();
+    // PRTS 仅说明复打有概率掉落已解锁牌。本服每次 50%，候选和正逆位各自等权。
+    for _ in 0..repeat_clears {
+        if saved.cards.len() >= spread.slots {
+            break;
+        }
+        if next_u64(&mut seed) & 1 != 0 {
+            continue;
+        }
+        // SR-1 只解锁两张牌，第一阵需三张。优先选本阵未出现的牌，用尽后允许重复。
+        if pool.is_empty() {
+            pool.clone_from(&unlocked);
+        }
+        let (id, upright) = pick_card(&mut pool, &mut seed);
+        progress.card_map.insert(id.to_owned(), CARD_GAINED);
+        saved.cards.push(json!({"id": id, "upright": i64::from(upright)}));
+        push(events, "act54sideNewCardGet", json!({"actId": ID, "cardId": id}));
+    }
+}
+
 pub(crate) fn battle_clear(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     started_at: i64,
     stage: &StandardBattleStage,
-    _battle_id: &str,
-    was_cleared: bool,
+    battle_id: &str,
+    repeat_clears: i64,
 ) -> RuleResult<Update> {
     if stage.stage_id == MAIN_ENTRY {
         return refresh(state, package, now, Some(MAIN_ENTRY));
@@ -384,13 +425,10 @@ pub(crate) fn battle_clear(
     let mut progress = load(previous.as_ref())?;
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
-    if was_cleared
-        && progress.spreads.values().any(|spread| spread.state == GAINABLE)
-        && progress.card_map.values().any(|&state| state >= CARD_UNLOCKED)
-    {
-        // Cards/Spreads name available cards, but not the probability of a card
-        // drop, its identity or orientation. A qualifying rerun cannot settle it.
-        return Err(RuleError::internal(format!("原包缺少重复通关的塔罗牌掉率、选牌权重和正逆位分布：{}", stage.stage_id)));
+    if repeat_clears > 0 {
+        let seed = dtnext_rules_core::random::seeded_stage_drop(battle_id, &stage.stage_id, 0x5441524f);
+        collect_cards(&mut progress, &activity, repeat_clears, seed, &mut events);
+        refresh_spreads(&mut progress, state, &activity, now, &mut events);
     }
     save(state, previous, progress, events)
 }

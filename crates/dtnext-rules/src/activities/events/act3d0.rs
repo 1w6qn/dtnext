@@ -147,7 +147,7 @@ pub fn gacha_info(state: &mut PlayerState, package: &Package, now: i64, id: &str
         .map(|pool| {
             (
                 pool,
-                json!({"percentDict": content::percentages(detail, pool)}),
+                json!({"percentDict": content::percentages(detail, id, pool)}),
             )
         })
         .collect();
@@ -248,7 +248,7 @@ pub fn gacha(
     }
     let row = content::boxes(detail)
         .find(|row| row.str("GachaBoxId") == Some(pool_id)).or_bad_request("未知的火蓝之心扭蛋池")?;
-    let config = content::box_config(package, detail, row, &faction)?;
+    let mut config = content::box_config(package, detail, row, &faction)?;
     let coin_path = ["activity", TYPE, id, "gachaCoin"];
     let balance = state.get_i64_or_zero(&coin_path);
     let price = config
@@ -267,8 +267,11 @@ pub fn gacha(
         })
         .collect();
     RuleError::reject_if(!config.infinite && stock.iter().sum::<i64>() < count, "火蓝之心扭蛋池剩余物品不足")?;
-    let percentages = content::percentages(detail, pool_id);
+    let percentages = content::percentages(detail, id, pool_id);
     if config.infinite {
+        if id == ORIGINAL && pool_id == "gachabox6" {
+            content::infinite_weights(package, now, &mut config.goods)?;
+        }
         RuleError::reject_if(
             percentages.is_empty()
                 || config.goods.iter().any(|good| !percentages.contains_key(good.category))
@@ -298,8 +301,8 @@ pub fn gacha(
                     if left <= 0 || category.is_some_and(|value| value != good.category) {
                         return Ok(0);
                     }
-                    RuleError::reject_if(good.weight <= 0, "当前原包缺少该扭蛋池的物品权重")?;
-                    (left as u64).checked_mul(good.weight as u64)
+                    RuleError::reject_if(good.weight == 0, "当前原包缺少该扭蛋池的物品权重")?;
+                    (left as u64).checked_mul(good.weight)
                         .or_internal("火蓝之心扭蛋池权重溢出")
                 })
                 .collect::<RuleResult<_>>()?;
@@ -471,10 +474,14 @@ pub(crate) mod mission_rules {
     pub(crate) fn stage_matches(package: &Package, meta: &MissionDef, stage_id: &str, now: i64) -> bool {
         let stages = param_at(meta, 1);
         if stages.split('^').any(|id| id == stage_id) { return true; }
-        let available = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id).is_some_and(|row| {
-            row.i64("StartTs").is_some_and(|ts| ts <= now)
-                && row.i64("EndTs").is_some_and(|ts| ts <= 0 || now <= ts)
-        });
+        let available = if super::active_id(package, now) == Some(super::ORIGINAL) {
+            super::battle::original_open(stage_id, now)
+        } else {
+            package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id).is_some_and(|row| {
+                row.i64("StartTs").is_some_and(|ts| ts <= now)
+                    && row.i64("EndTs").is_some_and(|ts| ts <= 0 || now <= ts)
+            })
+        };
         available && stages.split('^').any(|base| {
             package.record(STAGE_TABLE, STAGES_CONTAINER, base).is_some_and(|row| {
                 row.nonempty_str("HardStagedId") == Some(stage_id)

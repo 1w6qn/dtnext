@@ -1,0 +1,25 @@
+{
+  "battleStart": 1615276800,
+  "end": 1616443199,
+  "rewardEnd": 1617047999,
+  "linkedActivity": "act17d0",
+  "entryStages": ["main_02-10", "act17d0_01"],
+  "stages": [
+    {"id": "act17d1_01_a", "groupId": "act17d1_01", "difficulty": "EASY", "unlockStages": []},
+    {"id": "act17d1_01_b", "groupId": "act17d1_01", "difficulty": "NORMAL", "unlockStages": []},
+    {"id": "act17d1_01_c", "groupId": "act17d1_01", "difficulty": "HARD", "unlockStages": ["act17d1_01_b"]},
+    {"id": "act17d1_02_a", "groupId": "act17d1_02", "difficulty": "EASY", "unlockStages": []},
+    {"id": "act17d1_02_b", "groupId": "act17d1_02", "difficulty": "NORMAL", "unlockStages": []},
+    {"id": "act17d1_02_c", "groupId": "act17d1_02", "difficulty": "HARD", "unlockStages": ["act17d1_02_b"]},
+    {"id": "act17d1_03_a", "groupId": "act17d1_03", "difficulty": "EASY", "unlockStages": []},
+    {"id": "act17d1_03_b", "groupId": "act17d1_03", "difficulty": "NORMAL", "unlockStages": []},
+    {"id": "act17d1_03_c", "groupId": "act17d1_03", "difficulty": "HARD", "unlockStages": ["act17d1_03_b"]}
+  ],
+  "killScopes": {
+    "17D1Activity_10": {"group": "act17d1_02", "floor": "LOWER", "requiresWin": true},
+    "17D1Activity_11": {"group": "act17d1_02", "requiresWin": true},
+    "17D1Activity_19": {"group": "act17d1_03", "requiresWin": true},
+    "17D1Activity_21": {"stage": "act17d1_03_c", "requiresWin": true},
+    "17D1Activity_22": {"requiresWin": false}
+  }
+}
