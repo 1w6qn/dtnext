@@ -410,6 +410,29 @@ pub(in crate::rlv2) mod relic_exchange {
                 .filter(|item| common::sacrifice_rarity(&detail, item, 9).is_some()
                     && relic_buffs(pkg, THEME, item).is_some())
                 .collect::<Vec<_>>();
+            let mut excluded = current["inventory"]["relic"].object_values()
+                .filter_map(|slot| slot.field_str("id"))
+                .map(|id| content::base_relic_id(pkg, THEME, id).to_owned())
+                .collect::<BTreeSet<_>>();
+            // 按原条目和权重抽取，命中同族变体才补抽。预览和领取共用当前难度的实际奖励。
+            let mut draw = |seed, mut candidates: Vec<String>, count: usize| {
+                let mut rng = SeededRng::new(seed);
+                let mut ids = Vec::new();
+                while ids.len() < count {
+                    candidates.retain(|item| !excluded.contains(content::base_relic_id(pkg, THEME, item)));
+                    let picked = pool_pick_indices(
+                        &mut rng, &candidates, count - ids.len(), config.as_ref(), PoolKind::ItemRelic,
+                    );
+                    if picked.is_empty() { break; }
+                    for index in picked {
+                        let item = &candidates[index];
+                        if excluded.insert(content::base_relic_id(pkg, THEME, item).to_owned()) {
+                            ids.push(content::effective_relic_id(pkg, &current, item).to_owned());
+                        }
+                    }
+                }
+                ids
+            };
             let mut ids = if id == LOCK {
                 vec![UPGRADED_LOCK.to_owned()]
             } else {
@@ -420,7 +443,7 @@ pub(in crate::rlv2) mod relic_exchange {
                 let random = random::keyed(
                     &mut candidate, &current, "relic-exchange", &format!("{}|{instance}", event["index"]),
                 );
-                let picked = pick_pool_n(random, &same_tier, count, config.as_ref(), PoolKind::ItemRelic);
+                let picked = draw(random, same_tier, count);
                 RuleError::reject_if(picked.len() < count, "该收藏品的交换池没有足够可用奖励")?;
                 picked
             };
@@ -432,11 +455,10 @@ pub(in crate::rlv2) mod relic_exchange {
                 .sum();
             if extra > 0 {
                 // 备用梁的额外随机池与原交换档位独立，奖励随同一场景落盘。
-                let pool = pool.into_iter().filter(|item| !ids.contains(item)).collect::<Vec<_>>();
                 let random = random::keyed(
                     &mut candidate, &current, "sacrifice-gift", &format!("{}|{instance}", event["index"]),
                 );
-                ids.extend(pick_pool_n(random, &pool, extra, config.as_ref(), PoolKind::ItemRelic));
+                ids.extend(draw(random, pool, extra));
             }
             rogue_5_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
             player["pending"][0] = common::exchange_result(&mut candidate, &scene, &accept, ids)?;

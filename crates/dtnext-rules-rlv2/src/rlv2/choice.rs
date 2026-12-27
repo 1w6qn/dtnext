@@ -1075,6 +1075,21 @@ fn select_choice_inner(
         row,
         projected,
     } = ChoicePlan::read(&theme, &current, player, &detail, choice)?;
+    // 旧随机事件池可能在第八层之外发出“谋定”。保留原场景，移除无法生效的终局选择。
+    if theme == Topic::Rogue5.id() && choice.starts_with("choice_ro5_end4_")
+        && player["cursor"]["zone"].as_i64().is_some_and(|zone| zone != 8)
+        && matches!(event["content"]["scene"]["id"].as_str(), Some("scene_ro5_end4_enter" | "scene_ro5_end4_1"))
+    {
+        let scene = &mut current["player"]["pending"][position]["content"]["scene"];
+        for (id, flag) in scene["choices"].as_object_mut().or_internal("谋定选项缺失")? {
+            if id.starts_with("choice_ro5_end4_") {
+                *flag = json!(0);
+            }
+        }
+        scene::ensure_exit(scene);
+        state.save_part("player", current["player"].take())?;
+        return Ok(SelectChoiceOutcome::default());
+    }
     let selected = SceneChoice {
         pkg,
         now,

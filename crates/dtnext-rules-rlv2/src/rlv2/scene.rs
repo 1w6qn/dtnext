@@ -548,6 +548,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
                         "_end1_",
                         "_end2_",
                         "_end3_",
+                        "_end4_",
                     ]
                     .iter()
                     .any(|key| scene.contains(key)))
