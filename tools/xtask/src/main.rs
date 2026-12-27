@@ -219,6 +219,7 @@ fn help() {
   run [--offline] [工具] [参数 ...]       默认 server，工具名也可直接作为子命令
   gui [--check | --build-only]           构建或打开桌面窗口
   client-plugins [--game-dir 路径]         检查客户端插件
+  client-test <计划.json> [参数]           批量验收本地客户端，--help 查看计划格式（Python 3）
   client-bridge <build|install|update> ...  构建、安装或更新客户端桥
   client-restore <loader|capture> --game-dir 路径 [--apply]  检查或恢复原始客户端文件
   kb <list|show|search|rebuild-index>      查看、检索本地 PRTS 快照或重建索引
@@ -591,6 +592,7 @@ fn dispatch() -> Result<()> {
         "autochess-schema" => maintenance::autochess_schema(rest),
         "release" => release::run(rest),
         "client-plugins" => client_plugins(rest),
+        "client-test" => execute(Command::new("python").arg("scripts/client_test.py").args(rest), false),
         "run" => run(rest),
         _ => run(&args),
     }
