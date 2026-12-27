@@ -1,5 +1,5 @@
 use super::PlayerWorker;
-use crate::{anyhow_to_shard, business_error, ShardReply, ShardResult};
+use crate::{business_error, ShardReply, ShardResult};
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
@@ -33,9 +33,7 @@ impl PlayerWorker {
         times: i64,
         furniture: &FurnitureIndex,
     ) -> ShardResult {
-        let outcome =
-            dtnext_rules::decompose_furniture(&mut self.player, furniture, furni_id, times)
-                .map_err(anyhow_to_shard)?;
+        let outcome = dtnext_rules::decompose_furniture(&mut self.player, furniture, furni_id, times)?;
         tracing::info!(
             furni = furni_id,
             times,

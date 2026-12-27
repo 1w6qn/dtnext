@@ -80,7 +80,19 @@ class Client:
         return job["result"]
 
     def local(self, deadline):
-        state = self.call("game_state", {}, deadline)
+        starting = self.calls == 0
+        while True:
+            try:
+                state = self.call("game_state", {}, deadline)
+                break
+            except (FileNotFoundError, ValueError) as error:
+                # 冷启动时管道先于 LuaEnv 就绪。只重试首次只读探测，断线后不跨会话续跑。
+                if not starting or not (getattr(error, "winerror", None) == 2
+                                        or str(error).startswith("xLua 没有加载")):
+                    raise
+                if time.monotonic() + 0.25 >= deadline:
+                    raise
+                time.sleep(0.25)
         service = state.get("localService", {})
         require(service.get("enabled") and service.get("ready") and not service.get("remote")
                 and service.get("endpoint") == self.endpoint, "客户端尚未连接指定的本地服务")

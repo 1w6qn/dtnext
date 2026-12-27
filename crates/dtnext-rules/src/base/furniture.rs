@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
@@ -234,7 +233,7 @@ pub fn decompose_furniture(
     index: &FurnitureIndex,
     furni_id: &str,
     times: i64,
-) -> Result<DecompositionOutcome> {
+) -> RuleResult<DecompositionOutcome> {
     let mut out = DecompositionOutcome {
         applied: false,
         reject: None,

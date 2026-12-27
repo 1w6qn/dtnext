@@ -185,39 +185,6 @@ pub(crate) fn seed_starting_roster(
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GrantSource {
-    Ordinary,
-    PublicRecruit,
-    Shop,
-}
-
-pub(crate) fn grant_shop(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    id: &str,
-    classic: bool,
-) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(state, pkg, now, id, classic, GrantSource::Shop)
-}
-
-pub(crate) fn grant_public_recruit(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    char_id: &str,
-) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(
-        state,
-        package,
-        now,
-        char_id,
-        false,
-        GrantSource::PublicRecruit,
-    )
-}
-
 pub fn grant_char(
     state: &mut PlayerState,
     package: &Package,
@@ -225,23 +192,15 @@ pub fn grant_char(
     char_id: &str,
     from: &str,
 ) -> RuleResult<CharGetOutcome> {
-    grant_char_inner(
-        state,
-        package,
-        now,
-        char_id,
-        from == "CLASSIC",
-        GrantSource::Ordinary,
-    )
+    grant_char_by_pool(state, package, now, char_id, from == "CLASSIC")
 }
 
-fn grant_char_inner(
+pub(crate) fn grant_char_by_pool(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     char_id: &str,
     classic: bool,
-    source: GrantSource,
 ) -> RuleResult<CharGetOutcome> {
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
@@ -250,13 +209,7 @@ fn grant_char_inner(
         .or_internal("干员稀有度无效")?;
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
-    let max_potential = (source == GrantSource::Ordinary && !is_new)
-        .then(|| {
-            crate::char_ops::max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置")
-        })
-        .transpose()?;
     let mut items: Vec<GrantedItem> = Vec::new();
-    let mut potent: Option<CharPotent> = None;
 
     let char_inst_id = if is_new {
         let inst_id = state
@@ -287,11 +240,7 @@ fn grant_char_inner(
         let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
         let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"]) + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
-        let mut classic_count = if classic || source != GrantSource::Ordinary {
-            state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"])
-        } else {
-            0
-        };
+        let mut classic_count = state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"]);
         if classic {
             classic_count += 1;
             state.set_i64(
@@ -299,7 +248,8 @@ fn grant_char_inner(
                 classic_count,
             )?;
         }
-        let token_field = if classic && source == GrantSource::Shop {
+        // 重复获得时发放对应渠道的信物，升潜另行消耗信物。
+        let token_field = if classic {
             "ClassicPotentialItemId"
         } else {
             "PotentialItemId"
@@ -308,20 +258,9 @@ fn grant_char_inner(
             let ty = item_type_name(package, potent_item).or_internal("干员信物类型无效")?;
             credit_compensation(state, &mut items, potent_item, 1, &ty)?;
         }
-        if let Some(max_potential) = max_potential {
-            let current_rank = state.get_i64_or_zero(&["troop", "chars", &char_key(inst_id), "potentialRank"]);
-            if current_rank < max_potential {
-                let next = current_rank + 1;
-                potent = Some(CharPotent {
-                    delta: 1,
-                    now: next,
-                });
-                set_char_value(state, inst_id, "potentialRank", json!(next))?;
-            }
-        }
         if classic {
             let tickets = match rarity {
-                _ if source == GrantSource::Shop && classic_count == 1 => 10,
+                _ if classic_count == 1 => 10,
                 5 => 100,
                 4 => 50,
                 3 => 5,
@@ -336,11 +275,11 @@ fn grant_char_inner(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            // 公招只按标准渠道次数发凭证。此前仅在中坚获得的干员仍按标准首获发凭证，同时发普通信物。
+            // 标准与中坚获取次数分开计算，即使已经入职也可能是本渠道首次获得。
             let copies = count.saturating_sub(classic_count);
             let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {
-                _ if copies == 1 && source != GrantSource::Ordinary => {
+                _ if copies == 1 => {
                     credit_compensation(state, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?
                 }
                 5 => credit_compensation(
@@ -373,7 +312,7 @@ fn grant_char_inner(
         char_inst_id,
         char_id: char_id.to_string(),
         is_new,
-        potent,
+        potent: None,
         items,
     })
 }

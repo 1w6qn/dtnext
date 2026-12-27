@@ -691,14 +691,6 @@ pub fn voucher_gacha_with_items(
         return Ok(None)
     );
     redeem_voucher(state, item_id, inst_id, now, 1, |next| {
-        let duplicate = next.contains(&["dexNav", "character", &pick.id]);
-        if duplicate {
-            // CharVoucherItems.Id/DisplayType and the original choice sentence
-            // do not state whether a duplicate upgrades potential or gives a token.
-            return Err(RuleError::internal(format!(
-                "原包缺少自选凭证重复获得干员的结算规则：{item_id}"
-            )));
-        }
         grant_voucher_rewards(next, package, now, std::iter::once(pick))
     })
 }

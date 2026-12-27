@@ -804,7 +804,7 @@ pub(crate) fn grant_single_shop_reward(
         package,
         now,
         &[reward],
-        |s, p, n, id| crate::char_grant::grant_shop(s, p, n, id, classic),
+        |s, p, n, id| crate::char_grant::grant_char_by_pool(s, p, n, id, classic),
     )?;
     RuleError::internal_if(
         granted.reward_items.len() != expected,

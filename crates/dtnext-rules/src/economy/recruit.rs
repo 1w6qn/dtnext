@@ -14,7 +14,7 @@ use dtnext_rules_core::tables::GACHA_TABLE;
 use dtnext_rules_core::item::Resource;
 use dtnext_state::ObjectRow;
 use serde::{Deserialize, Serialize};
-use crate::char_grant::{grant_public_recruit, CharGetOutcome};
+use crate::char_grant::{grant_char, CharGetOutcome};
 
 pub use recruit_only::{
     has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
@@ -777,7 +777,7 @@ pub fn finish_normal_gacha(
     };
     let tags = refresh_tags(&data, &mut rng)?;
     write_empty_slot(state, slot_id, &tags)?;
-    let char_get = grant_public_recruit(state, package, now, &char_id)?;
+    let char_get = grant_char(state, package, now, &char_id, "NORMAL")?;
     dtnext_rules_core::mission::on_recruit_finished(state, package, now, periodic_pending)?;
     let finished_medals = crate::medal_progress::record_recruit_medals(state, package, now)?;
     Ok(FinishOutcome {

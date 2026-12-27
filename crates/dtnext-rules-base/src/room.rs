@@ -223,7 +223,7 @@ fn assign_in_rooms(
         && current.matches(char_inst_ids)
         && !rooms.iter().any(|room| room.id != room_slot_id && room.occupied().any(|id| wanted.contains(&id)))
     {
-        return Ok(AssignOutcome::default());
+        return Ok(AssignOutcome { changed: current.write(state)?, reject: None });
     }
     let previous = (room_id == DORMITORY_ROOM).then(|| current.members());
 
@@ -385,7 +385,28 @@ impl<'a> RoomSeats<'a> {
     }
 
     fn write(&self, state: &mut PlayerState) -> RuleResult<bool> {
-        Ok(state.set_value(&["building", "roomSlots", self.id, "charInstIds"], self.ids())?)
+        let previous: Vec<_> = room_members(state, self.id).collect();
+        let mut changed = state.set_value(&["building", "roomSlots", self.id, "charInstIds"], self.ids())?;
+        for inst in previous {
+            if self.occupied().any(|id| id == inst) {
+                continue;
+            }
+            let key = inst.to_string();
+            let path = ["building", "chars", &key, "roomSlotId"];
+            if state.get_str(&path).as_deref() == Some(self.id) {
+                changed |= state.set_value(&path, json!(""))?;
+                changed |= state.set_i64(&["building", "chars", &key, "index"], -1)?;
+            }
+        }
+        for (seat, value) in self.seats().iter().enumerate() {
+            let Some(inst) = value.as_i64().filter(|id| *id > 0) else { continue };
+            let key = inst.to_string();
+            if state.contains(&["building", "chars", &key]) {
+                changed |= state.set_value(&["building", "chars", &key, "roomSlotId"], json!(self.id))?;
+                changed |= state.set_i64(&["building", "chars", &key, "index"], seat as i64)?;
+            }
+        }
+        Ok(changed)
     }
 }
 
@@ -821,7 +842,7 @@ pub fn batch_rest_char(
         }
 
         let mut cursor = 0usize;
-        for room in dorms {
+        for mut room in dorms {
             if cursor >= candidates.len() {
                 break;
             }
@@ -848,8 +869,9 @@ pub fn batch_rest_char(
             }
             if cursor != start {
                 outcome.filled += cursor - start;
-                state.set_value(&["building", "roomSlots", sid, "charInstIds"], Value::from(next.as_slice()))?;
                 let previous = room.members();
+                room.ids = OnceCell::from(Value::from(next.as_slice()));
+                room.write(state)?;
                 count_dorm_entries(state, package, now, &previous, &next)?;
                 if DORM_ENTRY_ORDER.enabled(state) {
                     apply_dorm_entries(state, package, sid, &previous, &next)?;

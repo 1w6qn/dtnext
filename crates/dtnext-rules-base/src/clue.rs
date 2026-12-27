@@ -1573,6 +1573,15 @@ pub struct BoardOutcome {
     pub count: usize,
 }
 
+fn release_board_clue(room: &mut Value, clue_id: &str) {
+    for key in ["ownStock", "receiveStock"] {
+        let list = some_or!(room.get_mut(key).and_then(Value::as_array_mut), continue);
+        if let Some(index) = find_clue(list, clue_id) {
+            list[index]["inUse"] = json!(0);
+        }
+    }
+}
+
 pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
     if clue_id.is_empty() {
@@ -1580,14 +1589,16 @@ pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str) -> RuleResu
     }
     let (slot_id, old) = some_or!(load_meeting(state), return Ok(outcome));
     let mut room = old.clone();
-    let mut own = array_of(&room, "ownStock");
-    let index = some_or!(find_clue(&own, clue_id), return Ok(outcome));
+    let own = some_or!(room.field_array("ownStock"), return Ok(outcome));
+    let index = some_or!(find_clue(own, clue_id), return Ok(outcome));
     let ty = some_or!(own[index].field_str("type"), return Ok(outcome));
     let ty = ty.to_string();
-    own[index]["inUse"] = json!(1);
     let mut board = board_of(&room);
+    if let Some(previous) = board[&ty].as_str().filter(|id| *id != clue_id) {
+        release_board_clue(&mut room, previous);
+    }
+    room["ownStock"][index]["inUse"] = json!(1);
     board[&ty] = Value::String(clue_id.to_string());
-    room["ownStock"] = Value::Array(own);
     room["board"] = board;
     commit_room(state, &slot_id, &old, &room)?;
     refresh_clue_flag(state, &room)?;
@@ -1649,12 +1660,7 @@ pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> RuleResult<Boa
     let map = some_or!(board.as_object_mut(), return Ok(outcome));
     let clue_id = some_or!(map.remove(ty).and_then(|v| v.as_str().map(str::to_string)), return Ok(outcome));
     room["board"] = board;
-    for key in ["ownStock", "receiveStock"] {
-        let list = some_or!(room.get_mut(key).and_then(Value::as_array_mut), continue);
-        if let Some(index) = find_clue(list, &clue_id) {
-            list[index]["inUse"] = json!(0);
-        }
-    }
+    release_board_clue(&mut room, &clue_id);
     commit_room(state, &slot_id, &old, &room)?;
     refresh_clue_flag(state, &room)?;
     outcome.changed = true;
