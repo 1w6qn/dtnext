@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
-use dtnext_json::integer;
-use serde_json::{json, Map, Value};
+use dtnext_ops::save_overview::{self, SquadAccess};
+use serde_json::{json, Value};
 use std::path::Path;
 
 mod catalog;
@@ -51,147 +51,19 @@ impl Source<'_> {
             Self::Snapshot { uid, seq } => ("snapshot", uid, Some(seq)),
             Self::MaxedTemplate => ("template", "1", None),
         };
-        let items = inventory.as_object().map(inventory_items);
-        let roster = troop["chars"].as_object();
-        let (squads, defaults) = squads(troop, roster);
-        let operators: Vec<_> = roster
-            .into_iter()
-            .flatten()
-            .take(600)
-            .filter_map(|(key, row)| operator(key, row))
-            .collect();
-        json!({
-            "found": true, "source": source, "snapshotSeq": seq, "uid": uid,
-            "name": status["nickName"].as_str(), "level": status["level"].as_i64(),
-            "gold": status["gold"].as_i64(), "orundum": status["diamondShard"].as_i64(),
-            "ap": status["ap"].as_i64(), "stage": status["mainStageProgress"].as_str(),
-            "operatorCount": roster.map(|chars| chars.len()), "operators": operators,
-            "exp": status["exp"].as_i64(), "maxAp": status["maxAp"].as_i64(),
-            "socialPoint": status["socialPoint"].as_i64(), "recruitLicense": status["recruitLicense"].as_i64(),
-            "items": items, "squads": squads, "squadDefaults": defaults,
-            "replays": [],
-        })
+        let mut view = save_overview::project(status, troop, inventory);
+        view["source"] = source.into();
+        view["snapshotSeq"] = seq.into();
+        view["uid"] = uid.into();
+        view["replays"] = json!([]);
+        let saved = troop["squads"].as_object().filter(|rows| !rows.is_empty());
+        let defaults = (troop.is_object() && saved.is_none()).then(dtnext_state::standard_squads);
+        view["squadDefaults"] = defaults.is_some().into();
+        view["squads"] = saved.or(defaults.as_ref()).map(|rows| {
+            save_overview::squads(Some(rows), &troop["chars"], SquadAccess::ReadOnly)
+        }).into();
+        view
     }
 }
 
-fn inventory_items(inventory: &Map<String, Value>) -> Vec<Value> {
-    inventory
-        .iter()
-        .filter_map(|(id, value)| {
-            value
-                .as_i64()
-                .filter(|&n| n > 0)
-                .map(|n| json!({"id":id,"count":n}))
-        })
-        .take(4096)
-        .collect()
-}
-
-fn squads(troop: &Value, roster: Option<&Map<String, Value>>) -> (Option<Vec<Value>>, bool) {
-    if !troop.is_object() {
-        return (None, false);
-    }
-    let saved = troop["squads"]
-        .as_object()
-        .filter(|squads| !squads.is_empty());
-    let defaults;
-    let rows = match saved {
-        Some(rows) => rows,
-        None => {
-            defaults = dtnext_state::standard_squads();
-            &defaults
-        }
-    };
-    let squads = rows
-        .iter()
-        .take(32)
-        .map(|(id, squad)| {
-            let member_instances: Vec<_> = squad["slots"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(dtnext_state::STANDARD_SQUAD_SLOTS)
-                .map(|slot| instance(&slot["charInstId"]))
-                .collect();
-            let members: Vec<_> = member_instances
-                .iter()
-                .map(|id| {
-                    let id = id.as_ref()?.to_string();
-                    roster?.get(&id)?.get("charId")?.as_str()
-                })
-                .collect();
-            json!({
-                "id":id,"name":squad["name"].as_str(),"members":members,
-                "memberInstances":member_instances,
-            })
-        })
-        .collect();
-    (Some(squads), saved.is_none())
-}
-
-fn instance(value: &Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|id| *id > 0)
-}
-
-fn skill(skill: &Value) -> Option<Value> {
-    let id = skill["skillId"].as_str().filter(|id| !id.is_empty())?;
-    let unlock = skill["unlock"]
-        .as_bool()
-        .or_else(|| integer(&skill["unlock"]).map(|n| n == 1));
-    Some(json!({"id":id, "unlock":unlock, "specializeLevel":integer(&skill["specializeLevel"])}))
-}
-
-fn operator(key: &str, row: &Value) -> Option<Value> {
-    let instance_id = key
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .or_else(|| instance(&row["instId"]));
-    let current = row["currentTmpl"].as_str().filter(|id| !id.is_empty());
-    let active = current.and_then(|id| row["tmpl"].get(id));
-    let field = |key| {
-        active
-            .and_then(|data| data.get(key))
-            .or_else(|| row.get(key))
-    };
-    // 仅读当前形态、当前模组，不转交完整背包或账号档案。
-    let equip_id = field("currentEquip")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty());
-    let equip = equip_id.and_then(|id| field("equip")?.get(id));
-    let locked = equip.and_then(|v| {
-        v["locked"]
-            .as_bool()
-            .or_else(|| integer(&v["locked"]).map(|n| n != 0))
-    });
-    let skills: Vec<_> = field("skills")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(16)
-        .filter_map(skill)
-        .collect();
-    Some(json!({
-        "id": row["charId"].as_str()?,
-        "instanceId": instance_id,
-        "level": integer(&row["level"]),
-        "phase": integer(&row["evolvePhase"]),
-        "gainTime": integer(&row["gainTime"]),
-        "favorPoint": row["favorPoint"].as_f64()
-            .or_else(|| row["favorPoint"].as_str()?.parse::<f64>().ok())
-            .filter(|value| value.is_finite()),
-        "potential": integer(&row["potentialRank"]),
-        "skillLevel": integer(&row["mainSkillLvl"]),
-        "exp": integer(&row["exp"]),
-        "currentTmpl": current,
-        "skills": skills,
-        "defaultSkillIndex": field("defaultSkillIndex").and_then(integer),
-        "currentEquip": equip_id,
-        "equipLevel": equip.and_then(|v| integer(&v["level"])),
-        "equipLocked": locked,
-        "skin": field("skin").and_then(Value::as_str).filter(|id| !id.is_empty()),
-    }))
-}
+const _: () = assert!(dtnext_state::STANDARD_SQUAD_SLOTS == dtnext_ops::squad::SQUAD_SLOTS);

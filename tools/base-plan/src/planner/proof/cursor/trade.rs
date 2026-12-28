@@ -280,11 +280,7 @@ impl Staffing<'_> {
 
     pub(super) fn check_fixed_trades(&mut self) -> Attempt<()> {
         // 订单时钟要求所有站点已在 O_GOLD，此时 TradeGold 操作不会重置站点。
-        if !self.search.trajectory.is_some_and(|(m, _, _)| {
-            m.options.orundum.is_none()
-                && m.options.max_drones == 0
-                && !m.options.drain_natural_drones
-        }) {
+        if self.search.trajectory.is_none_or(|(m, _, _)| m.options.uses_drones_or_orundum()) {
             return Ok(());
         }
         let (Some(crew), Some((bound, start, seconds))) =

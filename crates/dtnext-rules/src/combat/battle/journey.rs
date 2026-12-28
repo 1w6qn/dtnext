@@ -6,7 +6,7 @@ mod materials {
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use dtnext_rules_core::character;
     use crate::char_ops::{self, UpgradeTarget};
-    use crate::{equip, CharCostItem, WorkshopFormula};
+    use crate::{equip, RewardBundle, WorkshopFormula};
     use crate::battle::{self, GOLD_ID};
 
     struct Sources(BTreeMap<String,Vec<String>>);
@@ -66,10 +66,10 @@ mod materials {
             Resource::material(id,id==GOLD_ID).balance(self.state).max(0)
         }
 
-        fn cost(&mut self, costs: &[CharCostItem]) -> Option<Vec<Value>> {
+        fn cost(&mut self, costs: &[RewardBundle]) -> Option<Vec<Value>> {
             let mut need = BTreeMap::<String,i64>::new();
             for item in costs.iter().filter(|c| c.count > 0) {
-                let key = if item.ty == "GOLD" {GOLD_ID.to_string()} else {item.id.clone()};
+                let key = if item.item_type == "GOLD" {GOLD_ID.to_string()} else {item.id.clone()};
                 let n = need.entry(key).or_default();
                 *n = n.checked_add(item.count)?;
             }
@@ -148,17 +148,20 @@ mod materials {
         let active = profile.id().to_owned();
         let mut choices = Vec::new();
         if !crate::special_operator::is_special_operator(package, &base) {
-            let phase = operator.get_i64("evolvePhase").unwrap_or(0);
+            let grade = character::grade(operator);
+            let grade_blocker = |required: (i64, i64)| {
+                (grade < required).then(|| {
+                    let (phase, level) = required;
+                    if level > 1 { format!("需精英 {phase} 等级 {level}") } else { format!("需精英 {phase}") }
+                })
+            };
             let current = operator.get_i64("mainSkillLvl").unwrap_or(1).max(1);
             let limit = package.character(&base)
                 .and_then(|r| r.list("AllSkillLvlup")).map(|v| v.len() as i64 + 1).unwrap_or(1);
             let mut prior = Vec::new();
             for level in current.saturating_add(1)..=limit.min(20) {
                 let Some(plan) = char_ops::skill_upgrade_plan(package, &base, current, level) else { continue };
-                let mut blockers = Vec::new();
-                if phase < plan.required_phase {
-                    blockers.push(format!("需精英 {}", plan.required_phase));
-                }
+                let blockers = grade_blocker(plan.required_grade).into_iter().collect();
                 if level == limit {
                     prior.clone_from(&plan.costs);
                 }
@@ -181,7 +184,7 @@ mod materials {
                     char_ops::merge_costs(&mut sum, spec.costs);
                     let mut blockers = Vec::new();
                     if current < limit { blockers.push(format!("含普通技能升至 {limit} 级所需材料")); }
-                    if phase < spec.phase_need { blockers.push(format!("需精英 {}", spec.phase_need)); }
+                    blockers.extend(grade_blocker(spec.required_grade));
                     if skill["unlock"] == 0 { blockers.push("技能未解锁".into()); }
                     if training < level { blockers.push(format!("需 {level} 级训练室")); }
                     choices.push(("mastery", UpgradeTarget {
@@ -334,7 +337,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     view["prerequisites"] = json!(missing);
     view["rank"] = json!(rank);
     view["requirements"] = json!(super::stage_start_cond(package, id).ok().flatten()
-        .filter(|cond| !(cond.is_not_pass && rank >= 2)).map(|cond| cond.require_chars));
+        .filter(|cond| !(cond.is_not_pass && rank_passed(rank))).map(|cond| cond.require_chars));
     let ap = dtnext_rules_core::item::current_ap(state, Some(package), now);
     view["ap"] = json!(ap);
     let pending = ext_get(state, &["battle", super::PENDING_BATTLE]);
@@ -410,7 +413,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     });
     let replay = !super::load_battle_replay(state,id).is_empty();
     let single = if !flag("CanBattleReplay") { "此关不支持代理" }
-        else if rank < 2 { "还未通关，请先手动作战并保存代理" }
+        else if !rank_passed(rank) { "还未通关，请先手动作战并保存代理" }
         else if !replay { "没有可读取的代理记录，请手动完成并保存" }
         else { "有代理记录，请核对录像版本和原编队" };
     view["replay"] = json!(single);

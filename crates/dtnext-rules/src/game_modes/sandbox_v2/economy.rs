@@ -64,54 +64,58 @@ pub(super) fn require_running(ctx: &Context<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn item_count(ctx: &Context<'_>, id: &str) -> Result<i64> {
-    let count = match ctx.items[id]["itemType"].as_str() {
-        Some("COIN") => number(&ctx.save["bank"]["coin"][id]),
-        Some("BUILDING") => number(&ctx.save["build"]["building"][id]),
-        Some("TACTICAL") => number(&ctx.save["build"]["tactical"][id]),
-        Some("ANIMAL") => number(&ctx.save["build"]["animal"][id]),
-        Some("STAMINAPOT") => number(&ctx.save["cook"]["drink"]),
-        Some("SLUGITEM") => number(&ctx.save["racing"]["token"]),
-        Some("CRAFT") => i64::from(contains(&ctx.save["bag"]["craft"], id)),
-        Some("FOOD") => members(&ctx.save["cook"]["food"])
+enum ItemSlot {
+    Stack(&'static str, &'static str),
+    Counter(&'static str, &'static str),
+    Craft,
+    Food,
+}
+
+fn inventory_item(ctx: &Context<'_>, id: &str) -> Result<(ItemSlot, i64)> {
+    let slot = match ctx.items[id]["itemType"].as_str() {
+        Some("COIN") => ItemSlot::Stack("bank", "coin"),
+        Some("BUILDING") => ItemSlot::Stack("build", "building"),
+        Some("TACTICAL") => ItemSlot::Stack("build", "tactical"),
+        Some("ANIMAL") => ItemSlot::Stack("build", "animal"),
+        Some("STAMINAPOT") => ItemSlot::Counter("cook", "drink"),
+        Some("SLUGITEM") => ItemSlot::Counter("racing", "token"),
+        Some("CRAFT") => ItemSlot::Craft,
+        Some("FOOD") => ItemSlot::Food,
+        Some("BUILDINGMAT" | "FOODMAT" | "SPECIALMAT") => ItemSlot::Stack("bag", "material"),
+        _ => bail!("unknown sandbox V2 inventory item {id}"),
+    };
+    let count = match slot {
+        ItemSlot::Stack(section, field) => number(&ctx.save[section][field][id]),
+        ItemSlot::Counter(section, field) => number(&ctx.save[section][field]),
+        ItemSlot::Craft => i64::from(contains(&ctx.save["bag"]["craft"], id)),
+        ItemSlot::Food => members(&ctx.save["cook"]["food"])
             .filter(|(_, food)| food["id"].as_str() == Some(id))
             .map(|(_, food)| number(&food["count"]))
             .try_fold(0_i64, |total, count| total.checked_add(count))
             .context("sandbox V2 food quantity overflow")?,
-        Some("BUILDINGMAT" | "FOODMAT" | "SPECIALMAT") => number(&ctx.save["bag"]["material"][id]),
-        _ => bail!("unknown sandbox V2 inventory item {id}"),
     };
-    Ok(count)
+    Ok((slot, count))
+}
+
+pub(super) fn item_count(ctx: &Context<'_>, id: &str) -> Result<i64> {
+    inventory_item(ctx, id).map(|(_, count)| count)
 }
 
 pub(super) fn change_item(ctx: &mut Context<'_>, id: &str, amount: i64) -> Result<i64> {
-    let count = item_count(ctx, id)?;
+    let (slot, count) = inventory_item(ctx, id)?;
     if amount == 0 {
         return Ok(count);
     }
     let next = add_count(count, amount)?;
-    match ctx.items[id]["itemType"].as_str() {
-        Some("COIN") => ctx.save["bank"]["coin"][id] = json!(next),
-        Some("BUILDING") => {
-            ctx.save["build"]["building"][id] = json!(next);
-            if amount > 0
-                && !ctx.save["build"]["book"][id].is_number()
-                && ctx.data["craftItemData"][id]["buildingUnlockDesc"].as_str()
-                    == Some("物品获得解锁")
-            {
-                ctx.save["build"]["book"][id] = json!(0);
-            }
-        }
-        Some("TACTICAL") => ctx.save["build"]["tactical"][id] = json!(next),
-        Some("ANIMAL") => {
-            ctx.save["build"]["animal"][id] = json!(next);
+    match slot {
+        ItemSlot::Stack(section, field) => {
+            ctx.save[section][field][id] = json!(next);
             if amount > 0 {
-                unlock_hunting_recipe(ctx, id);
+                unlock_recipe_on_gain(ctx, id);
             }
         }
-        Some("STAMINAPOT") => ctx.save["cook"]["drink"] = json!(next),
-        Some("SLUGITEM") => ctx.save["racing"]["token"] = json!(next),
-        Some("CRAFT") => {
+        ItemSlot::Counter(section, field) => ctx.save[section][field] = json!(next),
+        ItemSlot::Craft => {
             let craft = array_mut(&mut ctx.save["bag"]["craft"]);
             if next == 0 {
                 craft.retain(|value| value.as_str() != Some(id));
@@ -127,37 +131,39 @@ pub(super) fn change_item(ctx: &mut Context<'_>, id: &str, amount: i64) -> Resul
             }
             return Ok(i64::from(next > 0));
         }
-        Some("FOOD") if amount > 0 => {
+        ItemSlot::Food if amount > 0 => {
             kitchen::add_food(ctx, id, &[], amount)?;
             if !ctx.save["cook"]["book"][id].is_number() {
                 ctx.save["cook"]["book"][id] = json!(0);
             }
         }
-        Some("FOOD") => kitchen::spend_food_by_id(ctx, id, -amount)?,
-        Some("BUILDINGMAT" | "FOODMAT" | "SPECIALMAT") => {
-            ctx.save["bag"]["material"][id] = json!(next);
-        }
-        _ => unreachable!(),
+        ItemSlot::Food => kitchen::spend_food_by_id(ctx, id, -amount)?,
     }
     Ok(next)
 }
 
-fn unlock_hunting_recipe(ctx: &mut Context<'_>, animal: &str) {
-    let index = match animal
-        .strip_prefix(ctx.topic)
-        .and_then(|id| id.strip_prefix("_animal_"))
-    {
-        Some("24") => 44,
-        Some("34") => 45,
-        Some("21") => 46,
-        Some("31") => 47,
-        Some("22") => 48,
-        Some("32") => 49,
+fn unlock_recipe_on_gain(ctx: &mut Context<'_>, item: &str) {
+    let tactical;
+    let recipe = match ctx.items[item]["itemType"].as_str() {
+        Some("BUILDING")
+            if ctx.data["craftItemData"][item]["buildingUnlockDesc"] == "物品获得解锁" => item,
+        Some("ANIMAL") => {
+            let index = match item.strip_prefix(ctx.topic).and_then(|id| id.strip_prefix("_animal_")) {
+                Some("24") => 44,
+                Some("34") => 45,
+                Some("21") => 46,
+                Some("31") => 47,
+                Some("22") => 48,
+                Some("32") => 49,
+                _ => return,
+            };
+            tactical = format!("{}_tactical_{index}", ctx.topic);
+            tactical.as_str()
+        }
         _ => return,
     };
-    let id = format!("{}_tactical_{index}", ctx.topic);
-    if ctx.data["craftItemData"][&id].is_object() && !ctx.save["build"]["book"][&id].is_number() {
-        ctx.save["build"]["book"][&id] = json!(0);
+    if ctx.data["craftItemData"][recipe].is_object() && !ctx.save["build"]["book"][recipe].is_number() {
+        ctx.save["build"]["book"][recipe] = json!(0);
     }
 }
 

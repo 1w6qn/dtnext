@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::{stage_cleared, stage_state};
+use dtnext_rules_core::activity::{stage_cleared, stage_state, window::ActivityPeriod};
 use dtnext_rules_core::report::report_fields;
+use dtnext_rules_core::stage::zone_with_type;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::reward::merge_items;
 use serde::{Deserialize, Serialize};
@@ -91,16 +92,16 @@ pub enum AutoDeploy {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Rewards {
-    ordinary: Vec<GrantedItem>,
-    first: Vec<GrantedItem>,
-    unusual: Vec<GrantedItem>,
-    additional: Vec<GrantedItem>,
-    furniture: Vec<GrantedItem>,
+    ordinary: Vec<RewardBundle>,
+    first: Vec<RewardBundle>,
+    unusual: Vec<RewardBundle>,
+    additional: Vec<RewardBundle>,
+    furniture: Vec<RewardBundle>,
     unlocked: Vec<String>,
     exp_scale: f64,
     gold_scale: f64,
     ap_fail_return: i64,
-    item_return: Option<GrantedItem>,
+    item_return: Option<RewardBundle>,
 }
 
 impl Rewards {
@@ -115,7 +116,7 @@ impl Rewards {
                 self.unlocked.push(stage.clone());
             }
         }
-        if outcome.complete_state >= 2 {
+        if rank_passed(outcome.complete_state) {
             self.exp_scale = outcome.exp_scale;
             self.gold_scale = outcome.gold_scale;
         }
@@ -177,18 +178,9 @@ pub enum Submission {
     Rejected,
 }
 
-fn activity_open(package: &Package, id: &str, now: i64) -> bool {
-    package
-        .activity_info(id)
-        .is_some_and(|row| {
-            row.i64("StartTime").is_some_and(|start| start <= now)
-                && row.i64("EndTime").is_some_and(|end| now <= end)
-        })
-}
-
 fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     package.str(ACTIVITY_TABLE, "ZoneToActivity", zone)
-        .is_some_and(|id| activity_open(package, id, now))
+        .is_some_and(|id| ActivityPeriod::Play.is_open(package, id, now))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,23 +190,17 @@ enum BatchStage {
 }
 
 fn mainline_sub_stage(package: &Package, stage_id: &str, zone: &str, now: i64) -> Option<BatchStage> {
-    let row = package.record("zone_table", "Zones", zone)?;
-    const ZONE_TYPE: &str = "enum__Torappu_ZoneType";
-    match row.enum_name("Type", ZONE_TYPE)? {
+    let (kind, row) = zone_with_type(package, zone)?;
+    match kind {
         "MAINLINE" => Some(BatchStage::Standard),
         "MAINLINE_ACTIVITY" if active_activity_zone(package, zone, now) => Some(BatchStage::Standard),
         "MAINLINE_RETRO" => {
             let original = row.nonempty_str("BindMainlineZoneId")?;
-            let chapter = package.record("zone_table", "Zones", original)?;
-            let source_stage = package.record(
-                dtnext_rules_core::stage::STAGE_TABLE,
-                dtnext_rules_core::stage::STAGES_CONTAINER,
-                stage_id,
-            )?;
-            // Verify both directions; an ordinary side-story archive is not a mainline stage.
-            (chapter.enum_name("Type", ZONE_TYPE) == Some("MAINLINE_ACTIVITY")
+            let (chapter_type, chapter) = zone_with_type(package, original)?;
+            // 双向绑定及原关卡所属章节都须对应，避免把普通插曲归入主线。
+            (chapter_type == "MAINLINE_ACTIVITY"
                 && chapter.nonempty_str("BindMainlineRetroZoneId") == Some(zone)
-                && source_stage.nonempty_str("ZoneId") == Some(original))
+                && package.stage(stage_id)?.nonempty_str("ZoneId") == Some(original))
                 .then_some(BatchStage::ArchivedMainline)
         }
         _ => None,
@@ -236,7 +222,7 @@ fn batch_stage(package: &Package, stage_id: &str, now: i64) -> Option<BatchStage
         "SUB" => mainline_sub_stage(package, stage_id, zone, now),
         "ACTIVITY" => {
             // Reissued stages retain their IDs but use the current activity's zone.
-            (stage_id.rsplit_once('_').is_some_and(|(id, _)| activity_open(package, id, now))
+            (stage_id.rsplit_once('_').is_some_and(|(id, _)| ActivityPeriod::Play.is_open(package, id, now))
                 || active_activity_zone(package, zone, now))
                 .then_some(BatchStage::Standard)
         }
@@ -412,7 +398,7 @@ pub fn submission(state: &mut PlayerState, data: &str, continuing: bool) -> Rule
     }
     let continue_after = continuing
         && run.index + 1 < run.count
-        && complete_state >= 2
+        && rank_passed(complete_state)
         && !flag(&report, "giveUp")
         && !flag(&report, "interrupt");
     Ok(Submission::Current(Round {

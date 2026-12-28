@@ -141,11 +141,11 @@ fn rewards_from_record(
     reward_list(package, list)
 }
 
-fn granted_json(items: &[GrantedItem]) -> Value {
-    Value::Array(items.iter().map(GrantedItem::to_json).collect())
+fn granted_json(items: &[RewardBundle]) -> Value {
+    Value::Array(items.iter().map(RewardBundle::to_json).collect())
 }
 
-fn response_field(name: &str, items: &[GrantedItem]) -> Map<String, Value> {
+fn response_field(name: &str, items: &[RewardBundle]) -> Map<String, Value> {
     Map::from_iter([(name.to_owned(), granted_json(items))])
 }
 
@@ -157,11 +157,34 @@ struct Event<'a> {
 }
 
 impl Event<'_> {
-    fn grant(self, state: &mut PlayerState, rewards: &[RewardBundle], expiries: Option<&Value>) -> RuleResult<Vec<GrantedItem>> {
+    fn require_reward(self, family: &str) -> RuleResult {
+        require_type(self.package, self.id, family)?;
+        activity_window(self.package, self.id, self.now)?;
+        Ok(())
+    }
+
+    fn checkin_end(self, family: &str) -> RuleResult<i64> {
+        require_type(self.package, self.id, family)?;
+        Ok(checkin_window(self.package, self.id, self.now)?.1)
+    }
+
+    fn draw_character<'a>(self, state: &mut PlayerState, chars: &'a [Value], salt: u64) -> Option<&'a str> {
+        let mut seed = activity_seed(state, self.id, salt);
+        chars[crate::random::index(&mut seed, chars.len())].as_str()
+    }
+
+    fn grant(self, state: &mut PlayerState, rewards: &[RewardBundle], expiries: Option<&Value>) -> RuleResult<Vec<RewardBundle>> {
         grant_activity_rewards(state, self.package, self.now, self.id, rewards, expiries)
     }
 
-    fn grant_orundum(self, state: &mut PlayerState, count: i64) -> RuleResult<Vec<GrantedItem>> {
+    fn grant_dynamic(self, state: &mut PlayerState, config: &Value, items: &Value) -> RuleResult<Vec<RewardBundle>> {
+        let rows = items.as_array().or_internal("动态活动奖励不是列表")?;
+        RuleError::internal_if(rows.is_empty(), "动态活动奖励列表为空")?;
+        let rewards = rows.iter().map(|item| json_reward(self.package, item)).collect::<RuleResult<Vec<_>>>()?;
+        self.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))
+    }
+
+    fn grant_orundum(self, state: &mut PlayerState, count: i64) -> RuleResult<Vec<RewardBundle>> {
         let items = self.grant(state, &[RewardBundle::new("4003", count, "DIAMOND_SHD")], None)?;
         state.record_rule("领取当日活动合成玉奖励");
         Ok(items)
@@ -183,21 +206,17 @@ impl Event<'_> {
                 }
                 _ => self.grant(state, batch, expiries.as_ref())?,
             };
-            items.extend(granted.iter().map(GrantedItem::to_json));
+            items.extend(granted.iter().map(RewardBundle::to_json));
         }
         Ok(Value::Array(items))
     }
 }
 
-fn orundum_receipt(count: i64) -> GrantedItem {
-    GrantedItem {
-        id: "4003".into(),
-        count,
-        ty: "DIAMOND_SHD".into(),
-    }
+fn orundum_receipt(count: i64) -> RewardBundle {
+    RewardBundle::new("4003", count, "DIAMOND_SHD")
 }
 
-fn response_checkin(items: &[GrantedItem]) -> Map<String, Value> {
+fn response_checkin(items: &[RewardBundle]) -> Map<String, Value> {
     let mut fields = response_field("items", items);
     fields.insert("result".to_string(), Value::from(0));
     fields
@@ -215,12 +234,6 @@ fn required_field<'a>(value: &'a Value, field: &str) -> RuleResult<&'a Value> {
     value
         .get(field)
         .ok_or_else(|| RuleError::internal(format!("动态活动缺少 {field}")))
-}
-
-fn json_rewards(package: &Package, value: &Value) -> RuleResult<Vec<RewardBundle>> {
-    let rows = value.as_array().or_internal("动态活动奖励不是列表")?;
-    RuleError::internal_if(rows.is_empty(), "动态活动奖励列表为空")?;
-    rows.iter().map(|item| json_reward(package, item)).collect()
 }
 
 fn json_reward(package: &Package, item: &Value) -> RuleResult<RewardBundle> {
@@ -373,8 +386,7 @@ fn checkin_claim(
     option: Option<&str>,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, family)?;
-    let (_, end) = checkin_window(package, id, now)?;
+    let end = event.checkin_end(family)?;
     let mut checkin = static_history(state, package, now, family, id, end)?;
     let config = checkin.config;
     if !checkin.take_day(index as usize, "该签到档位尚未开放")? {
@@ -446,8 +458,7 @@ fn switch_claim(
     releases: Option<&BTreeMap<String, i64>>,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, "SWITCH_ONLY")?;
-    activity_window(package, id, now)?;
+    event.require_reward("SWITCH_ONLY")?;
     let config = detail(package, "SwitchCheckinData", id)
         .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有开关签到配置")))?;
     let list = config.list("Rewards")
@@ -489,16 +500,14 @@ fn checkin_access_claim(
     event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, "CHECKIN_ACCESS")?;
-    let (_, end) = checkin_window(package, id, now)?;
+    let end = event.checkin_end("CHECKIN_ACCESS")?;
     let config = require_dyn_act_config(package, id)?;
     let (mut activity, count) = access_state(state, now, id, end, &config)?;
     let Some(count) = count else {
         write_activity(state, "CHECKIN_ACCESS", id, activity)?;
         return Ok(response_field("items", &[]));
     };
-    let rewards = json_rewards(package, required_field(&config, "rewardItemPerDay")?)?;
-    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
+    let items = event.grant_dynamic(state, &config, required_field(&config, "rewardItemPerDay")?)?;
     activity.insert("rewardsCount".into(), Value::from(count + 1));
     activity.insert("currentStatus".into(), Value::from(0));
     activity.insert(
@@ -593,12 +602,10 @@ pub fn refresh(
         let row = rows.table(index).and_then(|row| row.table("Value"))
             .or_internal("活动基础配置条目无效")?;
         let id = row.require_str("Id")?;
+        let event = Event { package, now, id };
         let result = match activity_row_type(package, row) {
             Some("LOGIN_ONLY") => {
-                let path = ["activity", "LOGIN_ONLY", id, "reward"];
-                if !state.contains(&path) {
-                    state.set_i64(&path, 1)?;
-                }
+                login_variants::refresh_login(state, event, login_variants::Login::Standard)?;
                 Ok(())
             }
             Some(family @ ("CHECKIN_ONLY" | "CHECKIN_ALL_PLAYER")) => {
@@ -606,7 +613,7 @@ pub fn refresh(
                     .and_then(|checkin| checkin.save(state))
                     .and_then(|_| {
                         if family == "CHECKIN_ALL_PLAYER" {
-                            all_player::sync(state, Event { package, now, id }, totals(id).as_ref(), all_player::Sync)?;
+                            all_player::sync(state, event, totals(id).as_ref(), all_player::Sync)?;
                         }
                         Ok(())
                     })
@@ -614,11 +621,11 @@ pub fn refresh(
             Some("CHECKIN_ACCESS") => require_dyn_act_config(package, id)
                 .and_then(|config| access_state(state, now, id, end, &config))
                 .and_then(|(activity, _)| write_activity(state, "CHECKIN_ACCESS", id, activity)),
-            Some("CHECKIN_VIDEO") => video_bless::video(state, Event { package, now, id })
+            Some("CHECKIN_VIDEO") => video_bless::video(state, event)
                 .and_then(|checkin| checkin.save(state)),
-            Some("BLESS_ONLY") => video_bless::bless(state, Event { package, now, id })
+            Some("BLESS_ONLY") => video_bless::bless(state, event)
                 .and_then(|checkin| checkin.save(state)),
-            Some("CHECKIN_VS") => versus::prepare(state, Event { package, now, id }, totals(id).as_ref())
+            Some("CHECKIN_VS") => versus::prepare(state, event, totals(id).as_ref())
                 .and_then(|checkin| checkin.save(state)),
             Some("PRAY_ONLY") if now <= end => login_variants::refresh_pray(state, package, now, id),
             Some("GRID_GACHA") if now <= end => {
@@ -627,7 +634,7 @@ pub fn refresh(
             Some("GRID_GACHA_V2") if now <= end => {
                 grid_gacha::refresh(state, package, now, id, grid_gacha::Version::V2)
             }
-            Some("UNIQUE_ONLY") => login_variants::refresh_unique(state, package, now, id),
+            Some("UNIQUE_ONLY") => login_variants::refresh_login(state, event, login_variants::Login::Unique),
             Some("REWARD_ONLY") => special::refresh_reward_only(state, id),
             Some(year5::TYPE) => year5::refresh(state, id),
             Some("FLIP_ONLY") => flip_only::refresh(state, package, id, now, now <= end),

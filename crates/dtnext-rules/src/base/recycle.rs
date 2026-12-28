@@ -7,7 +7,7 @@ pub fn settle(
     package: &Package,
     now: i64,
     requested: &[String],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     settle_with(state, package, now, requested, |candidate, rewards| {
         crate::grant_rewards(candidate, Some(package), now, rewards)
     })

@@ -1,12 +1,30 @@
+use crate::commit::PlayerRequest;
 use crate::player_ops::arcade::ArcadeCommand;
-use crate::player_ops::boss_rush::BossRushCommand;
-use crate::player_ops::football::FootballCommand;
-use dtnext_rules::{act27side, act35side, act44side, act_dp, arcade, boss_rush, enemy_duel, football, vec_break};
+use dtnext_rules::{
+    act27side, act35side, act44side, act_dp, arcade, autochess, autochess_verify1, boss_rush,
+    enemy_duel, football, halfidle, vec_break,
+};
 use serde_json::json;
 
-use super::{ShardResult, ShardWorker, persist, response};
+use super::{Package, PlayerState, RuleError, ShardError, ShardResult, ShardWorker, persist, response};
 
 const MISSING_CONTENT: &str = "视相博物馆活动内容包不可用";
+
+impl PlayerRequest<'_> {
+    fn commit_milestone(
+        self,
+        missing_package: &'static str,
+        activity: &str,
+        milestone: Option<&str>,
+        claim: impl FnOnce(&mut PlayerState, &Package, i64, &str, Option<&str>) -> Result<arcade::Claim, RuleError>,
+    ) -> ShardResult {
+        let now = self.now();
+        self.commit_package(missing_package, |player, package| {
+            let claim = claim(&mut player.player, package, now, activity, milestone)?;
+            player.milestone_body(milestone.is_none(), &claim.milestones, &claim.items, &claim.medals)
+        })
+    }
+}
 
 impl ShardWorker {
     pub(super) fn arcade_command(
@@ -66,11 +84,20 @@ impl ShardWorker {
         activity_id: &str,
         milestone_id: Option<String>,
     ) -> ShardResult {
-        if dtnext_rules::autochess::data::is_legacy_activity(activity_id) {
-            return self.autochess_season_claim(uid, now, activity_id, milestone_id.as_deref());
+        let milestone = milestone_id.as_deref();
+        if autochess::data::is_legacy_activity(activity_id) {
+            let data = self.resources.autochess_season.clone()
+                .ok_or_else(|| ShardError::unavailable("历史卫戍协议内容目录不可用"))?;
+            return self.request(uid, now, persist::OP_AUTOCHESS).commit_milestone(
+                "卫戍协议内容包不可用", activity_id, milestone,
+                |state, package, now, activity, id| autochess::claim_milestones(state, package, &data, activity, now, id),
+            );
         }
-        if activity_id == dtnext_rules::autochess_verify1::ID {
-            return self.autochess_verify1_claim(uid, now, milestone_id.as_deref());
+        if activity_id == autochess_verify1::ID {
+            return self.request(uid, now, persist::OP_AUTOCHESS_VERIFY1).commit_milestone(
+                "卫戍协议内容包不可用", activity_id, milestone,
+                |state, package, now, _, id| autochess_verify1::claim_milestones(state, package, now, id),
+            );
         }
         if activity_id == dtnext_rules::multiplay_verify2::ID {
             return self.multiplay_verify2_command(
@@ -78,8 +105,11 @@ impl ShardWorker {
                 &json!({"activityId":activity_id,"milestoneId":milestone_id}),
             );
         }
-        if dtnext_rules::halfidle::is_activity(activity_id) {
-            return self.halfidle_claim(uid, now, milestone_id.as_deref());
+        if halfidle::is_activity(activity_id) {
+            return self.request(uid, now, persist::OP_HALFIDLE).commit_milestone(
+                "次生预案内容包不可用", activity_id, milestone,
+                |state, package, now, _, id| halfidle::claim(state, package, now, id),
+            );
         }
         if self.resources.team_quest_contents.contains_key(activity_id) {
             return self.team_quest_command(
@@ -88,13 +118,14 @@ impl ShardWorker {
             );
         }
 
-        let claim_all = milestone_id.is_none();
         if let Some(package) = self.resources.package.as_deref() {
             if football::is_activity(package, activity_id) {
-                return self.football_command(uid, now, activity_id, FootballCommand::ClaimMilestone { milestone_id });
+                return self.request(uid, now, persist::OP_ACT_FOOTBALL)
+                    .commit_milestone("阵地足球内容包不可用", activity_id, milestone, football::claim);
             }
             if boss_rush::is_activity(package, activity_id) {
-                return self.boss_rush_command(uid, now, activity_id, BossRushCommand::ClaimMilestone { milestone_id });
+                return self.request(uid, now, persist::OP_BOSS_RUSH)
+                    .commit_milestone("引航者试炼内容包不可用", activity_id, milestone, boss_rush::claim);
             }
             if enemy_duel::is_activity(package, activity_id) {
                 let (action, args) = match milestone_id {
@@ -103,43 +134,32 @@ impl ShardWorker {
                 };
                 return self.enemy_duel_command(uid, now, action, &args);
             }
-            let milestone = milestone_id.as_deref();
             if let Some(version) = vec_break::claim_version(package, activity_id) {
                 let operation = super::vec_break::operation(version);
-                return self.request(uid, now, operation).commit_package(MISSING_CONTENT, |player, package| {
-                    let claim = vec_break::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &claim.medals)
-                });
+                return self.request(uid, now, operation)
+                    .commit_milestone(MISSING_CONTENT, activity_id, milestone, vec_break::claim);
             }
             if act_dp::is_activity(package, activity_id) {
-                return self.request(uid, now, persist::OP_ACT_DP).commit_package(MISSING_CONTENT, |player, package| {
-                    let claim = act_dp::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
-                });
+                return self.request(uid, now, persist::OP_ACT_DP)
+                    .commit_milestone(MISSING_CONTENT, activity_id, milestone, act_dp::claim);
             }
             if act35side::is_activity(package, activity_id) {
-                return self.request(uid, now, persist::OP_ACT35SIDE).commit_package(MISSING_CONTENT, |player, package| {
-                    let claim = act35side::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
-                });
+                return self.request(uid, now, persist::OP_ACT35SIDE)
+                    .commit_milestone(MISSING_CONTENT, activity_id, milestone, act35side::claim);
             }
             if act44side::is_activity(package, activity_id) {
-                return self.request(uid, now, persist::OP_ACT44SIDE).commit_package(MISSING_CONTENT, |player, package| {
-                    let claim = act44side::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
-                });
+                return self.request(uid, now, persist::OP_ACT44SIDE)
+                    .commit_milestone(MISSING_CONTENT, activity_id, milestone, act44side::claim);
             }
         }
         if act27side::is_activity(activity_id) {
-            return self.request(uid, now, persist::OP_ACT27SIDE).commit_package(MISSING_CONTENT, |player, package| {
-                let claim = act27side::claim(&mut player.player, package, now, activity_id, milestone_id.as_deref())?;
-                player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
-            });
+            return self.request(uid, now, persist::OP_ACT27SIDE)
+                .commit_milestone(MISSING_CONTENT, activity_id, milestone, act27side::claim);
         }
-        self.request(uid, now, persist::OP_ARCADE).commit_package(MISSING_CONTENT, |player, package| {
-            let milestones = milestone_id.as_ref().map(std::slice::from_ref);
-            let claim = arcade::claim(&mut player.player, package, now, activity_id, milestones)?;
-            player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
-        })
+        self.request(uid, now, persist::OP_ARCADE).commit_milestone(
+            MISSING_CONTENT, activity_id, milestone, |state, package, now, activity, _| {
+                arcade::claim(state, package, now, activity, milestone_id.as_ref().map(std::slice::from_ref))
+            },
+        )
     }
 }

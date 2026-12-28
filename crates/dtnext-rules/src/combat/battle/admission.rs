@@ -305,9 +305,7 @@ pub mod compatibility {
         if before >= COMPLETE_STATE {
             return Ok(());
         }
-        progress.set(DungeonStageField::State, COMPLETE_STATE);
-        let count = progress.get(DungeonStageField::CompleteTimes).saturating_add(1);
-        progress.set(DungeonStageField::CompleteTimes, count);
+        stage_progress::apply_result(&mut progress, COMPLETE_STATE);
         state.put_dungeon_stage_entry(progress)?;
         for unlocked in stage_progress::on_stage_clear(state, package, &lower.stage_id, COMPLETE_STATE, now)? {
             if !outcome.unlock_stages.contains(&unlocked) {
@@ -316,7 +314,7 @@ pub mod compatibility {
         }
 
         let mut first = lower.first_rewards;
-        if before < 2 {
+        if !rank_passed(before) {
             first.extend(lower.first_pass_rewards);
         }
         if first.iter().any(|reward| reward.count <= 0) || !lower.drop_entries.is_empty() {

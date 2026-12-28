@@ -117,7 +117,7 @@ fn seed_released_special_terminal_themes(
 
 fn seed_side_stories(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for edition in act9d0::active_ids(package, now, true).filter(|id| !act9d0::custom_edition(id)) {
-        if !act9d0::rewarding(package, edition, now) || !act9d0::entered(state, package, edition) {
+        if !act9d0::rewarding(package, edition, now) || !act9d0::entered(state) {
             continue;
         }
         let Some((group, metas)) = activity_missions(package, edition) else {

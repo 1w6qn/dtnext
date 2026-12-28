@@ -20,8 +20,7 @@ pub(super) fn reward_only(
     claim: bool,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, REWARD_ONLY)?;
-    activity_window(package, id, now)?;
+    event.require_reward(REWARD_ONLY)?;
     let config = require_dyn_act_config(package, id)?;
     let pool_id = require_string(pool_id, "poolId")?;
     if claim
@@ -42,10 +41,8 @@ pub(super) fn reward_only(
     if claim {
         let chars = pool["charIdList"]
             .as_array().filter(|list| !list.is_empty()).or_internal("特别招募队列为空")?;
-        let roll = crate::random::splitmix64(activity_seed(state, id, 0));
-        let id_at = (roll % chars.len() as u64) as usize;
-        let char_id = chars[id_at]
-            .as_str().filter(|id| !id.is_empty()).or_internal("特别招募干员配置无效")?;
+        let char_id = event.draw_character(state, chars, 0)
+            .filter(|id| !id.is_empty()).or_internal("特别招募干员配置无效")?;
         let grant = crate::char_grant::grant_char(state, package, now, char_id, "CLASSIC")?;
         state.record_rule("按选定的特别招募队列领取干员");
         activity.insert("hit".into(), Value::from(char_id));

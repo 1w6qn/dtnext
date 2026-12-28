@@ -182,7 +182,7 @@ pub mod main_buff {
             Some(&expiries),
         )?;
         out.reward_items
-            .extend(items.iter().map(GrantedItem::to_json));
+            .extend(items.iter().map(RewardBundle::to_json));
         merge_items(&mut out.items, items);
         common::mark_progress_claimed(state, mission, MissionProgress { target: 1, value: 1 })?;
         complete_rewardless_activity_group(state, ID, group)?;
@@ -260,26 +260,6 @@ pub mod mission_only {
     };
     pub(crate) use dtnext_rules_core::mission::mission_only::record_battle;
     pub(in super::super) use dtnext_rules_core::mission::mission_only::objective_complete;
-
-    pub(in super::super) fn task_rewards(pkg: &Package, meta: &MissionDef) -> RuleResult<Vec<RewardBundle>> {
-        let mut rewards = meta.rewards.clone();
-        for reward in &mut rewards {
-            // 早期限时任务的奖励 Type 为 NONE，实际入账类型由奖励 ID 指向的内容表决定。
-            if matches!(reward.item_type.as_str(), "NONE" | "DEFAULT") {
-                reward.item_type = if pkg
-                    .character(&reward.id)
-                    .is_some()
-                {
-                    "CHAR".to_owned()
-                } else {
-                    dtnext_rules_core::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
-                        RuleError::internal(format!("限时任务奖励缺少物品定义：{}", reward.id))
-                    })?
-                };
-            }
-        }
-        Ok(rewards)
-    }
 
     pub(in super::super) fn confirm_group(
         state: &mut PlayerState,

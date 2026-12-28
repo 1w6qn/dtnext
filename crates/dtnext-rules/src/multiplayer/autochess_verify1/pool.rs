@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use super::{number, required_text, text, Catalog, FAMILY, ID};
 use crate::autochess::chess_pool::{
-    cultivate_effect, definition, ordinal, profile, roster, skill_at_level, template_matches,
-    assist_info, check_borrow_limit, diy_rarity, equip_matches, unlocked, Roster,
+    assist_matches, check_borrow_limit, definition, diy_rarity, equip_matches, ordinal,
+    populate_profile, profile, roster, skill_at_level, unlocked, Assist, Roster,
     Squad as Cards, ASSIST, BACK_UP as BACKUP, DIY, OWN,
 };
 
@@ -80,15 +80,8 @@ fn populate_player_card(
     let equip = Value::from(equip);
     slot["skillIndex"] = json!(skill);
     slot["currentEquip"] = equip;
-    slot["potentialRank"] = json!(number(operator, "potentialRank").clamp(0, 5));
-    slot["cultivateEffect"] = json!(cultivate_effect(
-        &catalog.activity.cultivate_effect_list,
-        operator
-    )?);
-    slot["skin"] = json!(current["skinId"]
-        .as_str()
-        .unwrap_or_else(|| text(current, "skin")));
-    Ok(())
+    populate_profile(slot, &catalog.activity.cultivate_effect_list, operator, current,
+        number(operator, "potentialRank").clamp(0, 5))
 }
 
 fn populate_backup(slot: &mut Value, row: &Value) {
@@ -371,38 +364,21 @@ pub(super) fn assist_candidate(
         (chess_id, row)
     };
     let social = crate::social_profile::social_profile_with_package(state, uid, Some(package));
-    let id = text(row, "charId");
-    let template = text(row, "tmplId");
     let assists = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
     let Some((assist_index, operator)) = assists
         .iter()
         .enumerate()
-        .filter(|(_, operator)| {
-            text(operator, "charId") == id
-                && template_matches(text(operator, "currentTmpl"), template, id)
-        })
+        .filter(|(_, operator)| assist_matches(row, operator))
         .max_by_key(|(_, operator)| operator_rank(operator))
     else {
         return Ok(Value::Null);
     };
-    let current =
-        profile(operator, template).or_bad_request("助战干员配置无效")?;
+    let assist = Assist { uid, social: &social, unit: operator };
     let mut slot = card(chess_id, ASSIST);
-    populate_player_card(package, catalog, &mut slot, operator, Some(current))?;
-    let equip = current["currentEquip"]
-        .as_str()
-        .unwrap_or_else(|| text(operator, "currentEquip"));
-    slot["currentEquip"] = json!(if equip_available(package, id, template, current, equip) {
-        equip
-    } else {
-        ""
-    });
-    slot["assistInfo"] = assist_info(uid, &social);
-    let entry = json!({
-        "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
-        "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
-        "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
-        "assistSlotIndex": assist_index, "assistCharList": assists,
-    });
+    assist.populate(package, &catalog.activity.cultivate_effect_list, &mut slot)?;
+    if !slot["skillIndex"].as_i64().is_some_and(|index| battle_skill(package, catalog, &slot, index)) {
+        slot["skillIndex"] = json!(number(row, "defaultSkillIndex"));
+    }
+    let entry = assist.entry(assist_index, assists);
     Ok(json!({"entry": entry, "slot": slot, "rank": operator_rank(operator)}))
 }

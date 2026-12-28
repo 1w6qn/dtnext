@@ -81,7 +81,7 @@ pub fn read_news(
     let state = player.state;
     let id = command.activity_id.as_str();
     let ids = command.news_ids.as_slice();
-    RuleError::reject_if(!rewarding(package, id, now) || !entered(state, package, id), "活动尚未开放")?;
+    RuleError::reject_if(!rewarding(package, id, now) || !entered(state), "活动尚未开放")?;
     let detail = detail(package, id).or_bad_request("未知活动")?;
     let news = news_config(detail);
     RuleError::reject_if(ids.is_empty() || ids.len() > news.len(), "新闻列表无效")?;
@@ -351,8 +351,8 @@ pub(crate) fn player_stage_open(
     if custom_edition(native) {
         return true;
     }
-    if let Some(id) = edition_for_stage(package, stage, now) {
-        return entered(state, package, id);
+    if edition_for_stage(package, stage, now).is_some() {
+        return entered(state);
     }
     retro_stage(package, stage, now)
         && retro_id(package, stage, now)
@@ -453,7 +453,7 @@ fn refresh_edition(
 }
 
 pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
-    if entered(state, package, "") && active_ids(package, now, true).next().is_some() {
+    if entered(state) && active_ids(package, now, true).next().is_some() {
         return true;
     }
     state.object_rows(&["activity", TYPE])
@@ -462,7 +462,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    let opened = entered(state, package, "");
+    let opened = entered(state);
     let list = detail_list(package, DETAILS);
     for entry in &schedule(package).0 {
         let id = entry.id.as_str();

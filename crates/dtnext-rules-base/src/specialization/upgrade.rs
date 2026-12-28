@@ -145,7 +145,7 @@ fn prepare_upgrade<'a>(
 
     let operator = char_row(state, inst).ok_or(SpecReject::NoChar)?;
     let profile = ProfileRow::active(operator).ok_or(SpecReject::NoChar)?;
-    let evolve_phase = operator.get_i64("evolvePhase").unwrap_or(0);
+    let grade = crate::character::grade(operator);
     let edit = profile.edit_skill(skill_index).ok_or(SpecReject::NoSkill)?;
     let skill = edit.skill();
     if skill.field_i64("unlock").unwrap_or(0) != 1 {
@@ -159,7 +159,7 @@ fn prepare_upgrade<'a>(
         return Err(SpecReject::TargetLevelMismatch);
     }
     out.target_level = target_level;
-    if evolve_phase < 2 {
+    if grade.0 < 2 {
         return Err(SpecReject::NeedElite);
     }
     if !has_max_main_skill(
@@ -193,7 +193,7 @@ fn prepare_upgrade<'a>(
 
     let condition = spec_cond(package, profile.id(), skill_index, target_level)
         .ok_or(SpecReject::NoCondition)?;
-    if evolve_phase < condition.phase_need {
+    if grade < condition.required_grade {
         return Err(SpecReject::NeedPhase);
     }
     let char_id = profile.id().to_owned();

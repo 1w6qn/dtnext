@@ -159,11 +159,8 @@ impl Trace {
                         let Some(body) = function(&ts[i + 2..]) else {
                             return;
                         };
-                        if let Some(variant) = variant
-                            && let Some((line, arm)) = action_arm(body, variant)
-                        {
+                        if let Some(arm) = action_arm(body, variant, file, report) {
                             matched_action = true;
-                            report.add("branch", format!("Action::{variant}"), &file.path, line);
                             bodies.push(arm);
                         } else if matched_action {
                             report.add("shared", rule, &file.path, ts[i].line);
@@ -200,32 +197,21 @@ impl Trace {
 
 fn related(body: &[Token], file: &File, report: &mut Report) {
     let mut seen = BTreeSet::new();
-    walk(body, "", &mut |ts, i, _| {
+    super::walk_calls(body, |ts, i| {
         let t = &ts[i];
-        if word(ts, i + 1) == "("
-            && t.word.starts_with(char::is_lowercase)
-            && word(ts, i.wrapping_sub(1)) != "."
-            && !matches!(
-                t.word.as_str(),
-                "if" | "while"
-                    | "match"
-                    | "return"
-                    | "let"
-                    | "for"
-                    | "in"
-                    | "else"
-                    | "as"
-                    | "mut"
-                    | "move"
-            )
+        if matches!(
+            t.word.as_str(),
+            "if" | "while" | "match" | "return" | "let" | "for" | "in" | "else" | "as" | "mut"
+                | "move"
+        ) {
+            return;
+        }
+        let call = path(ts, i);
+        if !call.starts_with(char::is_uppercase)
+            && !call.starts_with("std::")
+            && seen.insert(call.clone())
         {
-            let call = path(ts, i);
-            if !call.starts_with(char::is_uppercase)
-                && !call.starts_with("std::")
-                && seen.insert(call.clone())
-            {
-                report.add("related", call, &file.path, t.line);
-            }
+            report.add("related", call, &file.path, t.line);
         }
     });
 }

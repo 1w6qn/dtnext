@@ -606,7 +606,7 @@ pub fn reward_group(
     package: Option<&Package>,
     now: i64,
     group_id: &str,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let Some(Value::Object(group)) = state.get(&[REVIEW, "groups", group_id]) else {
         return Ok(Vec::new());
     };
@@ -789,7 +789,7 @@ pub fn finish_story(
     package: Option<&Package>,
     now: i64,
     story_id: &str,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let package = package.or_internal("内容包未加载，无法校验剧情")?;
     let Some(story) = package.story(story_id) else {
         return Err(RuleError::bad_request(format!("未知剧情：{story_id}")));

@@ -5,7 +5,7 @@ use catalog::EquipInfo;
 use dtnext_data::record::strings;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    char_row, cost_items, costs_affordable, pay_costs, ProfileRow, template_unlocked, CharCostItem,
+    char_row, cost_items, costs_affordable, pay_costs, ProfileRow, template_unlocked,
 };
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::char_ops::{merge_costs, UpgradeTarget};
@@ -43,7 +43,7 @@ struct EquipDef<'a> {
     info: EquipInfo<'a>,
     missions: Vec<&'a str>,
     favors: BTreeMap<i64, i64>,
-    costs: BTreeMap<i64, Vec<CharCostItem>>,
+    costs: BTreeMap<i64, Vec<RewardBundle>>,
     max_level: i64,
 }
 
@@ -126,7 +126,7 @@ fn template_available(state: &mut PlayerState, package: &Package, base: &str, ta
     strings(templates).any(|id| id == target) && template_unlocked(state, package, target)
 }
 
-fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> Vec<CharCostItem> {
+fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> Vec<RewardBundle> {
     let mut merged = Vec::new();
     for (_, costs) in def.costs.range((from_level + 1)..=target_level) {
         merge_costs(&mut merged, costs.iter().cloned());

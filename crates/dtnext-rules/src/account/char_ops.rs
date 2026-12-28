@@ -11,7 +11,7 @@ use dtnext_rules_core::character::{
 use dtnext_data::record::strings;
 use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
 
-pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
+pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,13 +41,13 @@ impl CharOutcome {
 }
 
 pub(crate) fn merge_costs(
-    costs: &mut Vec<CharCostItem>,
-    additions: impl IntoIterator<Item = CharCostItem>,
+    costs: &mut Vec<RewardBundle>,
+    additions: impl IntoIterator<Item = RewardBundle>,
 ) {
     for item in additions {
         if let Some(existing) = costs
             .iter_mut()
-            .find(|existing| existing.id == item.id && existing.ty == item.ty)
+            .find(|existing| existing.id == item.id && existing.item_type == item.item_type)
         {
             if let Some(total) = existing.count.checked_add(item.count) {
                 existing.count = total;
@@ -60,14 +60,14 @@ pub(crate) fn merge_costs(
 }
 
 pub(crate) struct SkillUpgradePlan {
-    pub(crate) costs: Vec<CharCostItem>,
-    pub(crate) required_phase: i64,
+    pub(crate) costs: Vec<RewardBundle>,
+    pub(crate) required_grade: (i64, i64),
 }
 
 pub(crate) struct UpgradeTarget {
     pub id: String,
     pub level: i64,
-    pub costs: Vec<CharCostItem>,
+    pub costs: Vec<RewardBundle>,
     pub blockers: Vec<String>,
 }
 
@@ -83,15 +83,14 @@ pub(crate) fn skill_upgrade_plan(
         return None;
     }
     let mut costs = Vec::new();
-    let mut required_phase = 0;
+    let mut required_grade = (0, 1);
     for level in from_level..target_level {
         let entry = levels.table((level - 1) as usize)?;
-        let phase = entry.table("UnlockCond")?.enum_value("Phase")?;
-        required_phase = required_phase.max(phase);
+        required_grade = required_grade.max(dtnext_rules_core::character::upgrade_requirement(entry)?);
         let items = entry.table_list_or_empty("LvlUpCost")?;
         merge_costs(&mut costs, cost_items(package, items).ok()?);
     }
-    Some(SkillUpgradePlan { costs, required_phase })
+    Some(SkillUpgradePlan { costs, required_grade })
 }
 
 pub fn set_default_skill(
@@ -133,8 +132,9 @@ pub fn upgrade_skill(
     let Some(plan) = skill_upgrade_plan(package, &operator.id, current, target_level) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let evolve_phase = operator.row.get_i64("evolvePhase").unwrap_or(0).max(0);
-    if evolve_phase < plan.required_phase || !costs_affordable(state, &plan.costs) {
+    if dtnext_rules_core::character::grade(operator.row) < plan.required_grade
+        || !costs_affordable(state, &plan.costs)
+    {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     pay_costs(state, package, now, &plan.costs)?;
@@ -179,7 +179,7 @@ pub fn change_char_skin(
         package, base, profile.id(), operator.get_i64("evolvePhase").unwrap_or(0), skin_id,
     );
     let slot = profile.slot.to_owned_slot();
-    if !built_in && state.get_i64_or_zero(&["skin", "characterSkins", skin_id]) <= 0 {
+    if !built_in && !state.owns_skin(skin_id) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let changed = slot.set_skin(state, char_inst_id, skin_id)?;
@@ -300,7 +300,7 @@ pub fn change_skin_sp_state(
     {
         return Ok(CharOutcome::empty(-1));
     }
-    if state.get_i64_or_zero(&["skin", "characterSkins", skin_id]) <= 0 {
+    if !state.owns_skin(skin_id) {
         let char_id = some_or!(skin.nonempty_str("CharId"), return Ok(CharOutcome::empty(-1)));
         let target = skin.nonempty_str("TmplId").unwrap_or(char_id);
         let owned_builtin = state.object_keys(&["troop", "chars"]).unwrap_or_default().iter().any(|inst| {
@@ -415,7 +415,7 @@ pub fn boost_potential(
     let mut prepared = state.fork();
     if record.str("ActivityPotentialItemId") == Some(item_id)
         && item_type.as_deref() == Some("ACTIVITY_POTENTIAL")
-        && dtnext_rules_core::item::consumable::permanent_count(&mut prepared, item_id) >= count
+        && dtnext_rules_core::item::consumable::permanent_count(&mut prepared, item_id)? >= count
     {
         dtnext_rules_core::item::consumable::debit_permanent(&mut prepared, item_id, count)?;
     } else if prepared.inventory_count(item_id) >= count {
@@ -429,7 +429,7 @@ pub fn boost_potential(
             if count > 0 {
                 dtnext_rules_core::item::Resource::Inventory(token).debit(&mut prepared, Some((package, now)), token, count)?;
             }
-            let count = dtnext_rules_core::item::consumable::permanent_count(&mut prepared, token);
+            let count = dtnext_rules_core::item::consumable::permanent_count(&mut prepared, token)?;
             if count > 0 {
                 dtnext_rules_core::item::consumable::debit_permanent(&mut prepared, token, count)?;
             }
@@ -483,9 +483,7 @@ pub fn batch_set_char_voice_lan(
     let package = package.or_internal("内容包缺失，无法校验干员语音")?;
     validate_voice_language(package, voice_lan)?;
     let mut changed = false;
-    let mut keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
-    keys.sort();
-    for key in keys {
+    for key in state.object_keys(&["troop", "chars"]).unwrap_or_default() {
         let char_id = some_or!(state.get_str(&["troop", "chars", key.as_str(), "charId"]), continue);
         if !crate::home::npc_voice_available(package, &char_id, voice_lan) {
             continue;
@@ -496,9 +494,7 @@ pub fn batch_set_char_voice_lan(
         )?;
     }
     changed |= state.set_value(&["status", "globalVoiceLan"], Value::from(voice_lan))?;
-    let mut npcs = state.object_keys(&["npcAudio"]).unwrap_or_default();
-    npcs.sort();
-    for key in npcs {
+    for key in state.object_keys(&["npcAudio"]).unwrap_or_default() {
         if !crate::home::npc_audio_known(package, &key)
             || !crate::home::npc_voice_available(package, &key, voice_lan) {
             continue;

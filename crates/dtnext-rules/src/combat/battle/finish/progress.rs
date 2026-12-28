@@ -42,7 +42,7 @@ impl Settlement<'_, super::cost::Cost> {
             state.put_dungeon_stage_entry(entry)?;
             state_before
         };
-        let first_pass = state_before < 2 && passed && !campaign_entry && !is_replay;
+        let first_pass = !rank_passed(state_before) && passed && !campaign_entry && !is_replay;
         if first_pass {
             outcome.evidence.hit("首次非代理通过关卡");
             crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::battle_stats::{self, nonnegative_stat as number};
 use serde_json::{Map, Value};
 
 use super::squad::Squad;
@@ -89,13 +90,6 @@ impl<'a> Evaluation<'a> {
     }
 }
 
-fn number(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|value| *value >= 0)
-}
-
 fn at_least(value: Option<i64>, limit: &str) -> bool {
     matches!((value, limit.parse::<i64>()), (Some(value), Ok(limit)) if value >= limit)
 }
@@ -111,19 +105,10 @@ fn dimension_score(score: &[i64; 6], dimensions: &str) -> Option<i64> {
 }
 
 fn deployments(stats: Option<&Value>) -> Option<i64> {
-    stats?["charStats"]
-        .as_array()?
-        .iter()
-        .try_fold(0i64, |sum, row| {
-            let key = row.get("Key")?;
-            let counter = key["counterType"].as_str()?;
-            let id = key["charId"].as_str()?;
-            if counter == "SPAWN" && id.starts_with("char_") {
-                sum.checked_add(number(row.get("Value")?)?)
-            } else {
-                Some(sum)
-            }
-        })
+    battle_stats::required_total(&stats?["charStats"], |key| {
+        battle_stats::char_counter(key) == Some("SPAWN")
+            && key["charId"].as_str().is_some_and(|id| id.starts_with("char_"))
+    })
 }
 
 fn event_count(extra: Option<&Map<String, Value>>, event: &str) -> Option<i64> {
@@ -190,17 +175,7 @@ fn all_leak_hp_at_most(extra: Option<&Map<String, Value>>, limit: &str) -> bool 
 }
 
 fn killed(stats: Option<&Value>, enemy: &str) -> Option<i64> {
-    stats?["enemyStats"]
-        .as_array()?
-        .iter()
-        .try_fold(0i64, |sum, row| {
-            let key = row.get("Key")?;
-            let id = key["enemyId"].as_str()?;
-            let counter = key["counterType"].as_str()?;
-            if id == enemy && matches!(counter, "HP_ZERO" | "FALLDOWN") {
-                sum.checked_add(number(row.get("Value")?)?)
-            } else {
-                Some(sum)
-            }
-        })
+    battle_stats::required_total(&stats?["enemyStats"], |key| {
+        key["enemyId"] == enemy && battle_stats::enemy_killed(key)
+    })
 }

@@ -14,26 +14,11 @@ pub struct Rogue1BattleFacts {
 }
 
 pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> Rogue1BattleFacts {
-    let stats = &report["battleData"]["stats"];
-    let info = &stats["extraBattleInfo"];
     let boxes_taken = pkg.rogue_detail(THEME)
         .and_then(|detail| detail.table("GameConst"))
         .and_then(|consts| consts.str("GoldChestTrapId"))
         .filter(|id| !id.is_empty())
-        .map_or(0, |id| {
-            let key = format!("SIMPLE,{id},{id}");
-            info[&key]
-                .as_i64()
-                .or_else(|| {
-                    info.as_array()?.iter().find_map(|entry| {
-                        (entry["Key"].as_str() == Some(key.as_str()))
-                            .then(|| entry["Value"].as_i64())
-                            .flatten()
-                    })
-                })
-                .unwrap_or(0)
-                .max(0)
-        });
+        .map_or(0, |id| battle::facts::first_event_count(report, &format!("SIMPLE,{id},{id}")));
     Rogue1BattleFacts { boxes_taken }
 }
 
@@ -889,9 +874,7 @@ pub(in crate::rlv2) fn scene_rewards(
             } else {
                 item_pool(detail, THEME, "ticket").into_iter()
                     .filter(|id| id.rsplit_once('_').is_some_and(|(_, suffix)| {
-                        matches!(suffix,
-                            "pioneer" | "warrior" | "tank" | "sniper" | "caster"
-                            | "support" | "medic" | "special" | "5star")
+                        suffix == "5star" || dtnext_rules_core::character::OperatorProfession::is_ticket(suffix)
                     }))
                     .collect()
             };

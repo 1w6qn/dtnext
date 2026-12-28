@@ -25,7 +25,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
         "不能把修改过费用、生命、禁用项或地图的方案用于演习"
     );
     ensure!(
-        matches!(plan.outcome.end, End::Perfect | End::Cleared),
+        plan.outcome.end.quality().is_complete(),
         "未通过模型，不能提交为演习候选"
     );
     let level = c

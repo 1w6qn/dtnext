@@ -8,7 +8,8 @@ mod season;
 
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::activity::tables;
+pub use season::refresh;
 use self::content::Season;
 use super::{multiplay_battle::string, multiplay_squad};
 
@@ -42,29 +43,43 @@ pub enum Action {
     InviteSwitch,
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    season::refresh(state, package, now)?;
-    if season::check_entry(state).is_ok() {
-        for id in content::rewarding_seasons(package, now) {
-            missions::refresh(state, package, now, id)?;
-        }
+pub fn results_match(verify2: bool, left: &Value, right: &Value) -> bool {
+    use super::multiplay_battle::same_progress;
+
+    fn same_fields(a: &Value, b: &Value, skip: &[&str]) -> bool {
+        let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return false };
+        let shared = |name: &&String| !skip.contains(&name.as_str());
+        a.keys().filter(shared).count() == b.keys().filter(shared).count()
+            && a.iter().all(|(name, value)| skip.contains(&name.as_str()) || b.get(name) == Some(value))
     }
-    Ok(())
+
+    let (Some(a), Some(b)) = (left["targets"].as_array(), right["targets"].as_array()) else {
+        return if verify2 {
+            ["goal", "wave"].into_iter().any(|key| !left[key].is_null() && left[key] == right[key])
+        } else {
+            left.is_object() && left == right
+        };
+    };
+    // 常规赛的倒地次数按席位计算，双方只需核对共享字段。
+    if !verify2 && !same_fields(left, right, &["fail", "targets"]) {
+        return false;
+    }
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+        let aligned = if verify2 {
+            a["complete"].is_boolean() && a["complete"] == b["complete"]
+        } else {
+            same_fields(a, b, &["progress"])
+        };
+        aligned && same_progress(&a["progress"], &b["progress"])
+    })
 }
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
-    package
-        .activity_info(id)
-        .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
-        == Some(FAMILY)
+    tables::verified_basic(package, id, FAMILY).is_some()
 }
 
 pub fn activity_ids(package: &Package) -> Vec<String> {
-    let mut ids = package
-        .keys(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO)
-        .unwrap_or_default();
-    ids.retain(|id| is_activity(package, id));
-    ids
+    tables::activity_ids(package, FAMILY)
 }
 
 pub(crate) fn settle_medals(
@@ -86,7 +101,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> RuleResult<Option<Vec<GrantedItem>>> {
+) -> RuleResult<Option<Vec<RewardBundle>>> {
     let id = some_or!(reward.id.strip_suffix("_token_cap").filter(|id| is_activity(package, id)), return Ok(None));
     let season = content::load(package, id)?;
     if !(season.start..=season.reward_end).contains(&now) {
@@ -97,11 +112,7 @@ pub(crate) fn grant_points(
     if added > 0 {
         items.insert(
             0,
-            GrantedItem {
-                id: reward.id.clone(),
-                count: added,
-                ty: reward.item_type.clone(),
-            },
+            RewardBundle { count: added, ..reward.clone() },
         );
     }
     Ok(Some(items))
@@ -415,44 +426,22 @@ fn admission(
         stages.retain(|mode, _| modes.contains(*mode));
         response["matchOptions"] = json!({"mentor": mentor, "reverse": reverse == 1});
     }
-    let mut profile = crate::social_profile(state, uid);
+    let mut profile = multiplay_squad::lobby_profile(
+        state, package, uid, content::detail(package, id)?, squads, characters,
+    )?;
     profile["title"] = state
         .get(&["activity", FAMILY, id, "collection", "title", "select"])
         .unwrap_or(json!([]));
-    profile["squads"] = squads;
     profile["buffs"] = state
         .get(&["activity", FAMILY, id, "troop", "buff"])
         .unwrap_or(json!({}));
-    profile["characters"] = characters;
     profile["modeSquads"] = json!(mode_squads);
     profile["modeDifficulty"] = json!(mode_difficulty);
     profile["stageSelection"] = json!(stage_selection);
     profile["stageReverseUnlocked"] = json!(reverse_unlocked);
-    let temporary_max = season.data["IdentityDataList"].array_items()
-        .find(|identity| identity["Type"] == "TEMPORARY")
-        .map_or(0, |identity| number(identity, "MaxNum"));
-    profile["tempCharMax"] = json!(temporary_max);
-    profile["tempChars"] = temporary_operators(package, season);
-    profile["nameCard"] = state.get(&["nameCardStyle"]).unwrap_or(json!({}));
     response["profile"] = profile;
     response["stages"] = json!(stages);
     Ok(response)
-}
-
-fn temporary_operators(package: &Package, season: &Season) -> Value {
-    let candidates: BTreeMap<_, _> = season.data["TempCharDataList"].array_items().enumerate()
-        .filter_map(|(index, config)| {
-            let id = config["CharId"].as_str()?;
-            let character = package.character(id)?;
-            let skills = character.list("Skills").map_or(0, |skills| skills.len());
-            let phase = config["EvolvePhase"].as_i64().or_else(|| config["EvolvePhase"].as_str()?.strip_prefix("PHASE_")?.parse().ok())?;
-            let skills = vec![json!({"unlock":1,"specializeLevel":number(config,"SpecializeLevel")}); skills];
-            let inst = 1_000_000 + index;
-            Some((inst.to_string(), json!({"instId":inst,"charId":id,"level":config["Level"],"evolvePhase":phase,
-                "mainSkillLvl":config["MainSkillLevel"],"potentialRank":config["PotentialRank"],"favorPoint":config["FavorPoint"],
-                "defaultSkillIndex":if skills.is_empty() {-1} else {0},"skills":skills,"skin":config["SkinId"]})))
-        }).collect();
-    json!(candidates)
 }
 
 fn roster_eligible(squad: &Value, characters: &Value, required: usize) -> bool {

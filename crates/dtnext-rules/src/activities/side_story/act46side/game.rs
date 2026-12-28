@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
-use crate::random::next_u64;
+use crate::random::{index, shuffle_by};
 use super::{Action, Activity, Stage, TurnOutcome};
 
 const HAND_SIZE: usize = 5;
@@ -154,9 +154,9 @@ impl RunState {
 
     fn roll(&mut self, count: usize) -> usize {
         let mut rng = self.rng as u64;
-        let draw = next_u64(&mut rng);
+        let draw = index(&mut rng, count);
         self.rng = rng as i64;
-        (draw % count as u64) as usize
+        draw
     }
 
     fn task(&mut self, stage: &Stage, long: bool) -> Task {
@@ -218,10 +218,7 @@ impl Game {
         let mut resource_indices: Vec<_> = (0..node_count - 1)
             .map(|i| i % stage.resource_ids.len())
             .collect();
-        for i in (1..resource_indices.len()).rev() {
-            let other = run.roll(i + 1);
-            resource_indices.swap(i, other);
-        }
+        shuffle_by(&mut resource_indices, |n| run.roll(n));
         let mut node_list = vec![Node {
             resource_id: String::new(),
             resource_basic_count: 0,
@@ -525,11 +522,5 @@ impl TaskPanel {
 }
 
 fn choose_nodes(run: &mut RunState, len: usize, count: usize) -> Vec<usize> {
-    let mut pool: Vec<_> = (0..len).collect();
-    (0..count.min(len))
-        .map(|_| {
-            let index = run.roll(pool.len());
-            pool.swap_remove(index)
-        })
-        .collect()
+    crate::activities::sample_without_replacement((0..len).collect(), count, |n| run.roll(n)).collect()
 }

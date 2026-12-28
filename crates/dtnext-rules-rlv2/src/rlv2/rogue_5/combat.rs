@@ -60,18 +60,9 @@ pub(in crate::rlv2) fn level_rewards(
 }
 
 fn battle_bonus(buffs: &[RelicBuff], item: &str) -> Vec<i64> {
-    buffs
-        .iter()
-        .filter(|buff| {
-            buff.key == "up_reward"
-                && buff.text("id").as_deref() == Some(item)
-                && buff
-                    .text("mask")
-                    .is_none_or(|mask| mask.split(',').any(|tag| tag == "battle"))
-        })
-        .filter_map(|buff| buff.num("up"))
-        .map(|ratio| (ratio * 100.0).round() as i64)
-        .collect()
+    crate::rlv2::buffs::reward_percentages(buffs, item, |mask| {
+        mask.is_none_or(|tags| tags.split(',').any(|tag| tag == "battle"))
+    })
 }
 
 pub(in crate::rlv2) fn apply_bonus(base: i64, bonuses: &[i64]) -> i64 {
@@ -547,17 +538,9 @@ fn active_wrath<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, bool, &'
 
 fn wrath_professions(text: &str) -> Option<String> {
     let names = text.strip_suffix("干员首次部署后立即受到便符附着")?;
-    let professions = names.split('、').map(|name| Some(match name {
-        "近卫" => "warrior",
-        "狙击" => "sniper",
-        "重装" => "tank",
-        "医疗" => "medic",
-        "辅助" => "support",
-        "术师" => "caster",
-        "特种" => "special",
-        "先锋" => "pioneer",
-        _ => return None,
-    })).collect::<Option<Vec<_>>>()?;
+    let professions = names.split('、')
+        .map(|name| dtnext_rules_core::character::OperatorProfession::by_label(name).map(|role| role.ticket))
+        .collect::<Option<Vec<_>>>()?;
     Some(professions.join("|"))
 }
 

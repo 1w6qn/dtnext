@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::backflow::{
     build_missions, finish, group, is_true, open_server::{lookup, OPEN_SERVER_TABLE},
@@ -82,7 +82,7 @@ fn select_group(data: Record<'_>, offline: i64) -> Option<Record<'_>> {
 }
 
 fn guide_done(state: &mut PlayerState, pkg: &Package) -> bool {
-    if !stage_cleared(state, "main_01-10")
+    if !main_entry_cleared(state)
         || state.get_i64_or_zero(&["status", "level"]) < 8
     {
         return false;

@@ -79,14 +79,6 @@ pub struct RoomPhase {
     pub build_cost: BuildCost,
 }
 
-fn phase_record<'a>(package: &'a Package, room_id: &str, level: i64) -> Option<Record<'a>> {
-    if level < 1 {
-        return None;
-    }
-    let room = package.building_room(room_id)?;
-    room.list("Phases")?.table((level - 1) as usize)
-}
-
 fn electricity(package: &Package, room_id: &str, level: i64) -> RuleResult<i64> {
     if matches!(room_id, "" | "NONE") {
         return Ok(0);
@@ -450,9 +442,7 @@ fn clean_room_plan(
         )
     };
     let control_id = root.str("ControlSlotId").ok_or(MissingLayoutData)?;
-    let level = existing.get(control_id).map_or(0, |slot| {
-        completed_slot_level(slot.get_i64_or_zero("state"), slot.get_i64_or_zero("level"))
-    });
+    let level = existing.get(control_id).and_then(completed_level).unwrap_or_default();
     if floor_level.is_some_and(|required| level < required) {
         return Err(FloorLocked);
     }
@@ -1063,7 +1053,7 @@ fn seats_available_from(slot: ObjectRow<'_>, from: usize) -> bool {
 pub fn degrade_room_with_refund(
     state: &mut PlayerState, package: Option<&Package>, now: i64,
     room_slot_id: &str, expected_level: Option<i64>,
-) -> RuleResult<(bool, Vec<crate::GrantedItem>)> {
+) -> RuleResult<(bool, Vec<crate::RewardBundle>)> {
     let rejected = || Ok((false, Vec::new()));
     let package = some_or!(package, return rejected());
     let layout = room_slots(state);

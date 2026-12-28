@@ -147,7 +147,7 @@ pub mod battle {
     ) -> RuleResult {
         let id = battle.activity_id;
         initialize(state, package, id)?;
-        if battle.complete_state >= 2 && super::super::repo_unlocked(state, package, id) {
+        if rank_passed(battle.complete_state) && super::super::repo_unlocked(state, package, id) {
             grant_tutorial_charm(state, package, now, id)?;
         }
         if constants(package, id).and_then(|row| row.str("FogStageId")) == Some(battle.stage_id) {
@@ -217,7 +217,6 @@ pub mod content {
     pub(in super::super) const ORIGINAL: &str = "act12side";
     pub(in super::super) const RERUN: &str = "act12sre";
     pub(in super::super) const IDS: [&str; 2] = [ORIGINAL, RERUN];
-    pub(in super::super) const MAIN_ENTRY: &str = "main_01-10";
     pub(in super::super) const CHARMS: &str = "charm_table";
     pub(in super::super) const CHARM_LIST: &str = "CharmList";
 
@@ -309,25 +308,6 @@ pub mod content {
             },
         )
     }
-
-    pub(in super::super) fn repeat_reward(package: &Package, item_id: &str, count: i64) -> Option<RewardBundle> {
-        let entries = package
-            .replication(RERUN)?
-            .list("ReplicateList")?;
-        entries.records()
-            .find_map(|entry| {
-                let item = entry.table("Item")?;
-                if item.str("Id") != Some(item_id) || item.i64("Count")? < count {
-                    return None;
-                }
-                let mut reward = RewardBundle::from_record(package, entry.table("ReplicateTokenItem")?).ok()?;
-                if reward.id != "REP_COIN" || reward.item_type != "REP_COIN" || reward.count <= 0 {
-                    return None;
-                }
-                reward.count = reward.count.checked_mul(count)?;
-                Some(reward)
-            })
-    }
 }
 
 pub mod mission {
@@ -336,6 +316,8 @@ pub mod mission {
     use dtnext_rules_core::mission::{activity_missions, MissionDef};
     use super::super::content;
     use dtnext_rules_core::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
+    use dtnext_rules_core::battle_stats::enemy_total;
+    use crate::activities::missions::stage_records;
 
     const ORIGINAL_POINTS: &str = "act12side_point_cmemomedal";
     const RERUN_POINTS: &str = "act12side_point_cmemomedal_rep_1";
@@ -359,29 +341,9 @@ pub mod mission {
         }
 
         fn enemy_kills(&self, enemy_id: &str) -> i64 {
-            self.stats
-                .and_then(|stats| stats.get("enemyStats"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|row| {
-                    let key = &row["Key"];
-                    key["enemyId"].as_str() == Some(enemy_id)
-                        && key["counterType"].as_str() == Some("HP_ZERO")
-                })
-                .filter_map(|row| stat_count(&row["Value"]))
-                .fold(0, i64::saturating_add)
-        }
-
-        fn extra_count(&self, parts: &[&str]) -> Option<i64> {
-            self.stats?
-                .get("extraBattleInfo")?
-                .as_object()?
-                .iter()
-                .filter(|(key, _)| parts.iter().all(|part| key.contains(part)))
-                .try_fold(0i64, |total, (_, value)| {
-                    Some(total.saturating_add(stat_count(value)?))
-                })
+            self.stats.map_or(0, |stats| {
+                enemy_total(&stats["enemyStats"], "killed", |id| id == enemy_id)
+            })
         }
 
         fn matching_charms(&self, package: &Package, allowed: &str) -> usize {
@@ -399,13 +361,6 @@ pub mod mission {
         }
     }
 
-    fn stat_count(value: &Value) -> Option<i64> {
-        value
-            .as_i64()
-            .or_else(|| value.as_str()?.parse::<i64>().ok())
-            .filter(|count| *count >= 0)
-    }
-
     fn battle_progress(
         meta: &MissionDef,
         package: &Package,
@@ -419,30 +374,15 @@ pub mod mission {
                 target.parse().ok()?,
                 i64::from(battle.completed(stages, grade)?),
             )),
-            ("CompleteStageCondition", [branch, grade, stage, id, key, threshold])
-                if branch == "8" || branch == "9" =>
-            {
-                let threshold = threshold.parse::<i64>().ok()?;
-                let reached = battle.completed(stage, grade)?
-                    && battle.extra_count(&[id, key]).is_some_and(|count| {
-                        if branch == "8" {
-                            count >= threshold
-                        } else {
-                            count <= threshold
-                        }
-                    });
-                Some((1, i64::from(reached)))
-            }
-            ("CompleteStageCondition", [branch, grade, stage, key, threshold]) if branch == "11" => {
-                let threshold = threshold.parse::<i64>().ok()?;
-                let reached = battle.completed(stage, grade)?
-                    && battle
-                        .extra_count(&[key])
-                        .is_some_and(|count| count <= threshold);
+            ("CompleteStageCondition", _) => {
+                let stats = battle.stats?;
+                let reached = stage_records::battle_threshold(
+                    meta, battle.stage_id, battle.complete_state, &stats["extraBattleInfo"], &stats["enemyStats"],
+                );
                 Some((1, i64::from(reached)))
             }
             ("StageWithCondition", [branch, stages, enemy, target]) if branch == "0" => {
-                let killed = if battle.complete_state >= 2 && battle.matches_stage(stages) {
+                let killed = if rank_passed(battle.complete_state) && battle.matches_stage(stages) {
                     battle.enemy_kills(enemy)
                 } else {
                     0

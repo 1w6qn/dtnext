@@ -57,7 +57,7 @@ fn confirm_one(
             // 达到当前精英阶段上限时，按表内顺序分配实际到账的经验。
             for reward in meta.rewards.iter().filter(|r| r.item_type == "SO_CHAR_EXP" && r.count > 0) {
                 let count = reward.count.min(remaining);
-                let item = GrantedItem { count, ..crate::grant::granted_item(reward) };
+                let item = RewardBundle { count, ..reward.clone() };
                 out.reward_items.push(item.to_json());
                 merge_item(&mut out.items, item);
                 remaining -= count;

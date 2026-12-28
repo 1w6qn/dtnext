@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use dtnext_rules_core::prelude::*;
+use crate::item::Resource;
 use crate::room_speed::{stable_points, work_ratio};
 
 mod reservation;
@@ -20,15 +21,7 @@ pub(crate) fn manufact_reduce_time_unit(package: &Package) -> Option<i64> {
 
 /// 官服存档的 capacity 为基础仓容，1 至 3 级分别为 24、36、54。
 pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
-    if level < 1 {
-        return None;
-    }
-    package
-        .root(BUILDING_TABLE)?
-        .table(MANUFACT_DATA_FIELD)?
-        .list("Phases")?
-        .table((level - 1) as usize)?
-        .i64(OUTPUT_CAPACITY_FIELD)
+    crate::construction::facility_phase(package, MANUFACT_DATA_FIELD, level)?.i64(OUTPUT_CAPACITY_FIELD)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -37,6 +30,12 @@ pub struct ManufactCost {
     pub id: String,
     pub ty: String,
     pub count: i64,
+}
+
+impl ManufactCost {
+    fn resource(&self) -> Resource<'_> {
+        Resource::material(&self.id, self.ty == "GOLD")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +54,38 @@ impl ManufactFormula {
     fn has_costs(&self) -> bool {
         self.costs.iter().any(|cost| cost.count > 0)
     }
+
+    pub(crate) fn work_left(&self, batches: i64, progress: f64) -> f64 {
+        let total = batches as f64 * self.cost_point as f64;
+        stable_points(total - progress, total)
+    }
+
+    pub fn drone_cost(&self, state: &mut PlayerState, slot: &str, batches: i64, unit: i64) -> i64 {
+        let work = self.work_left(batches, process_point(state, slot));
+        crate::accrue::DroneCharge::needed(work, unit)
+    }
+
+    fn pending(&self, state: &mut PlayerState, slot: &str, at: i64) -> Pending {
+        let remain = state.get_i64_or_zero(&path(slot, "remainSolutionCnt"));
+        let capacity = warehouse_available(state, self, slot, at);
+        Pending {
+            remain,
+            limit: remain.min(capacity.unwrap_or(remain)),
+            warehouse_enabled: capacity.is_some(),
+            progress: process_point(state, slot),
+        }
+    }
+}
+
+fn process_point(state: &mut PlayerState, slot: &str) -> f64 {
+    state.get_f64(&path(slot, "processPoint")).unwrap_or_default()
+}
+
+struct Pending {
+    remain: i64,
+    limit: i64,
+    warehouse_enabled: bool,
+    progress: f64,
 }
 
 pub(crate) fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
@@ -213,17 +244,14 @@ pub(crate) fn next_stop(
             continue;
         }
         let Some(formula) = formula_for(state, formulas, slot)? else { continue };
-        let remain = state.get_i64_or_zero(&path(slot, "remainSolutionCnt"));
-        let count = remain.min(warehouse_available(state, &formula, slot, cursor).unwrap_or(remain));
+        let work = formula.pending(state, slot, cursor);
         let speed = production_speed(state, slot);
-        if count <= 0 || formula.cost_point <= 0 || speed <= 0.0 {
+        if work.limit <= 0 || formula.cost_point <= 0 || speed <= 0.0 {
             continue;
         }
         let last = state.get_i64(&path(slot, "lastUpdateTime")).unwrap_or(cursor);
-        let progress = state.get_f64(&path(slot, "processPoint")).unwrap_or(0.0);
-        let total = count as f64 * formula.cost_point as f64;
-        let points = stable_points(total - progress, total);
-        let stop = last.saturating_add(work_ratio(points, speed).ceil() as i64).max(cursor.saturating_add(1));
+        let points = formula.work_left(work.limit, work.progress);
+        let stop = crate::accrue::production_boundary(last, cursor, points, speed);
         next = Some(next.map_or(stop, |at: i64| at.min(stop)));
     }
     Ok(next)
@@ -303,13 +331,13 @@ pub fn accrue_manufacture_with(
     {
         return Ok(ManufactureAccrual::default());
     }
-    let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
-    if remain <= 0 {
-        return Ok(ManufactureAccrual::default());
-    }
     let last_update = state
         .get_i64(&path(slot_id, "lastUpdateTime"))
         .unwrap_or(ts);
+    let work = formula.pending(state, slot_id, last_update);
+    if work.remain <= 0 {
+        return Ok(ManufactureAccrual::default());
+    }
     let elapsed = ts - last_update;
     if elapsed <= 0 {
         return Ok(ManufactureAccrual::default());
@@ -323,17 +351,15 @@ pub fn accrue_manufacture_with(
         return Ok(ManufactureAccrual::default());
     }
 
-    let mut process_point = state.get_f64(&path(slot_id, "processPoint")).unwrap_or(0.0);
-    let availability = warehouse_available(state, formula, slot_id, last_update);
-    let work_limit = remain.min(availability.unwrap_or(remain));
-    let produced = if work_limit > 0 {
+    let mut process_point = work.progress;
+    let produced = if work.limit > 0 {
         process_point = stable_points(process_point + elapsed as f64 * speed, formula.cost_point as f64);
-        let produced = (work_ratio(process_point, formula.cost_point as f64).floor() as i64).min(work_limit);
+        let produced = (work_ratio(process_point, formula.cost_point as f64).floor() as i64).min(work.limit);
         if produced > 0 {
             let spent = produced as f64 * formula.cost_point as f64;
             process_point = stable_points(process_point - spent, spent).max(0.0);
         }
-        if availability.is_some() && produced == work_limit {
+        if work.warehouse_enabled && produced == work.limit {
             // 满仓或计划耗尽之后的离线时间不应成为下一个方案的进度。
             process_point = 0.0;
         }
@@ -345,7 +371,7 @@ pub fn accrue_manufacture_with(
         + produced;
     // 即便没有产出也推进时钟，否则下次会重复累计。
     set_field(state, slot_id, "lastUpdateTime", ts)?;
-    store_progress(state, slot_id, process_point, produced, remain, output_solution_cnt)
+    store_progress(state, slot_id, process_point, produced, work.remain, output_solution_cnt)
 }
 
 fn store_progress(
@@ -405,7 +431,7 @@ impl SettleOutcome {
         if batches == 0 {
             return Ok(());
         }
-        crate::medal::record_manufacture(state, batches);
+        crate::medal::record_manufacture(state, batches)?;
         if let Some(package) = package {
             let spent_gold = self
                 .products
@@ -435,10 +461,6 @@ impl SettleOutcome {
         }
         Ok(())
     }
-}
-
-fn gold_of(state: &mut PlayerState) -> i64 {
-    state.get_i64_or_zero(&["status", "gold"])
 }
 
 fn set_field(state: &mut PlayerState, slot_id: &str, field: &str, value: i64) -> RuleResult {
@@ -501,15 +523,8 @@ pub fn settle_manufacture(
 fn merged_costs(costs: impl IntoIterator<Item = ManufactCost>) -> RuleResult<Vec<ManufactCost>> {
     let mut merged: Vec<ManufactCost> = Vec::new();
     for cost in costs.into_iter().filter(|cost| cost.count > 0) {
-        // 所有 GOLD 行共用 status.gold，其余成本按 inventory 物品合并。
-        let previous =
-            merged
-                .iter_mut()
-                .find(|previous| match (previous.ty.as_str(), cost.ty.as_str()) {
-                    ("GOLD", "GOLD") => true,
-                    ("GOLD", _) | (_, "GOLD") => false,
-                    _ => previous.id == cost.id,
-                });
+        // 预留记录保留同一资源首次出现的原始类型、物品 ID 和顺序。
+        let previous = merged.iter_mut().find(|previous| previous.resource() == cost.resource());
         if let Some(previous) = previous {
             previous.count = previous
                 .count
@@ -536,32 +551,26 @@ fn collect_room(
     let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(harvested));
     let mut costs = merged_costs(formula.costs)?;
     let mut prepaid = reservation::read(state, slot_id)?;
-    let mut batches = harvested;
-    if prepaid.is_none() {
-        for cost in &costs {
-            let available = if cost.ty == "GOLD" {
-                gold_of(state)
-            } else {
-                state.inventory_count(&cost.id)
-            };
-            batches = batches.min(available.max(0) / cost.count);
-        }
-    }
+    let batches = if prepaid.is_some() {
+        harvested
+    } else {
+        crate::formula::affordable_batches(state, harvested, costs.iter().map(|cost| (cost.resource(), cost.count)))
+    };
     let count = formula
         .count
         .max(0).checked_mul(batches).or_internal("制造产出数量溢出")?;
     for cost in &mut costs {
         cost.count = cost.count.checked_mul(batches).or_internal("制造消耗数量溢出")?;
     }
+    let product = Resource::Inventory(&formula.item_id);
     let product_input = if prepaid.is_some() {
         0
     } else {
         costs.iter()
-            .find(|cost| cost.ty != "GOLD" && cost.id == formula.item_id)
+            .find(|cost| cost.resource() == product)
             .map_or(0, |cost| cost.count)
     };
-    state
-        .inventory_count(&formula.item_id)
+    product.balance(state)
         .checked_sub(product_input)
         .and_then(|balance| balance.checked_add(count)).or_internal("制造产出库存溢出")?;
     if batches < harvested {
@@ -585,7 +594,7 @@ fn collect_room(
         // 副手报告按旧配方和收货时的有效速度，累计各生产线实际投入的秒数。
         let seconds = (count > 0 && formula.cost_point > 0 && speed > 0.0)
             .then(|| (batches as f64 * formula.cost_point as f64 / speed).round() as i64);
-        crate::item::Resource::Inventory(&formula.item_id).credit(state, count)?;
+        product.credit(state, count)?;
         out.products.push(ManufacturedProduct {
             batches,
             item_id: formula.item_id,
@@ -595,7 +604,7 @@ fn collect_room(
         });
     } else {
         // 首次收货即使材料不足，已接管的产物库存会记录零余额。
-        crate::item::Resource::Inventory(&formula.item_id).credit(state, 0)?;
+        product.credit(state, 0)?;
     }
     Ok(harvested)
 }
@@ -762,39 +771,31 @@ pub fn accelerate_solution(
         return Ok(out);
     }
     accrue_manufacture_with(state, &formula, slot_id, ts)?;
-    let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
-    let work_limit = remain.min(warehouse_available(state, &formula, slot_id, ts).unwrap_or(remain));
-    if work_limit <= 0 {
+    let work = formula.pending(state, slot_id, ts);
+    if work.limit <= 0 {
         return Ok(out);
     }
-    // 干员效率只用于自然生产。按实际可完成的份数和已有进度计算无人机需求。
-    let unit = reduce_time_unit.max(1) as f64;
+    let target = if cost.is_some() { work.limit } else { 1 };
+    let left = formula.work_left(target, work.progress);
+    let Ok(charge) = crate::accrue::DroneCharge::plan(state, left, reduce_time_unit.max(1), cost) else {
+        return Ok(out);
+    };
     let points = formula.cost_point as f64;
-    let progress = state.get_f64(&path(slot_id, "processPoint")).unwrap_or(0.0);
-    let target = if cost.is_some() { work_limit } else { 1 };
-    let left = stable_points(target as f64 * points - progress, target as f64 * points);
-    let needed = work_ratio(left, unit).ceil().max(1.0) as i64;
-    let spent = cost.unwrap_or(needed).min(needed);
-    let labor = state.get_i64_or_zero(&["building", "status", "labor", "value"]);
-    if labor < spent {
-        return Ok(out);
-    }
-    let total = progress + spent as f64 * unit;
+    let total = work.progress + charge.work;
     let produced = (work_ratio(total, points).floor() as i64).clamp(0, target);
-    let next = if produced == work_limit || cost.is_none() {
+    let next = if produced == work.limit || cost.is_none() {
         0.0
     } else {
         stable_points(total - produced as f64 * points, total).max(0.0)
     };
     let output = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         .checked_add(produced).or_internal("制造产出数量溢出")?;
-    state.set_i64(&["building", "status", "labor", "value"], labor - spent)?;
-    let accrual = store_progress(state, slot_id, next, produced, remain, output)?;
+    out.labor_left = charge.spend(state)?;
+    let accrual = store_progress(state, slot_id, next, produced, work.remain, output)?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
     out.applied = true;
-    out.drone_cost = spent;
+    out.drone_cost = charge.cost;
     out.produced = produced;
     out.remain = accrual.remain_solution_cnt;
-    out.labor_left = labor - spent;
     Ok(out)
 }

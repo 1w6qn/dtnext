@@ -5,6 +5,10 @@ pub mod social_profile {
 
     use std::collections::{BTreeMap, BTreeSet};
     use crate::reset::game_day_key;
+    use crate::social_ops::{
+        custom_medal_layout, owned_template_medals, MedalBoard, MEDAL_BOARD, MEDAL_BOARD_FIELDS,
+        MEDAL_BOARD_LIST,
+    };
     use dtnext_rules_core::prelude::*;
     use dtnext_data::record::strings;
     use dtnext_rules_core::character::{char_row, ProfileRow};
@@ -139,8 +143,7 @@ pub mod social_profile {
         }
         .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
         let (board, info_share) = meeting_board(state);
-        let medal_board = medal_board(state);
-        let medal_board_list = medal_board_list(state, package, &medal_board);
+        let (medal_board, medal_board_list) = medal_boards(state, package);
 
         let mut profile = json!({
             "uid": uid,
@@ -471,40 +474,50 @@ pub mod social_profile {
             .collect())
     }
 
-    fn medal_board(state: &mut PlayerState) -> Value {
-        let Some(Value::Object(board)) = state.get(&["social", "medalBoard"]) else {
-            return json!({ "type": "EMPTY", "custom": null, "template": null });
-        };
-        let board_type = board.field_str("type")
-            .unwrap_or("EMPTY")
-            .to_string();
-        if board_type == "CUSTOM" {
-            if let Some(index) = board.get("customIndex").or_else(|| board.get("custom")).and_then(Value::as_str) {
-                return json!({ "type": board_type, "custom": custom_medal_layout(state, index), "template": null });
+    fn medal_boards(state: &mut PlayerState, package: Option<&Package>) -> (Value, Vec<Value>) {
+        let saved = state.get(MEDAL_BOARD).unwrap_or(Value::Null);
+        let legacy = MedalBoard::legacy(&saved);
+        let single = if saved["type"].is_string() { legacy } else { MedalBoard::Empty };
+        let list = state.get(MEDAL_BOARD_LIST);
+        let mut project = |board: MedalBoard<'_>, package: Option<&Package>| {
+            match board {
+                MedalBoard::Empty => json!({"type":"EMPTY","custom":null,"template":null}),
+                MedalBoard::Custom(index) => {
+                    let layout = custom_medal_layout(state, index).filter(Value::is_object);
+                    json!({"type":"CUSTOM","custom":layout,"template":null})
+                }
+                MedalBoard::Template(group) => {
+                    let medals = package.and_then(|pkg| owned_template_medals(state, pkg, group))
+                        .map(Value::from)
+                        .or_else(|| match single {
+                            MedalBoard::Template(id) if id == group => saved.get("templateMedalList").cloned(),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| json!([]));
+                    json!({"type":"TEMPLATE","custom":null,"template":{"groupId":group,"medalList":medals}})
+                }
             }
-        } else if board_type == "TEMPLATE" {
-            let group = board.get("templateGroupId").or_else(|| board.get("template"))
-                .and_then(Value::as_str).unwrap_or_default();
-            let medals = board.get("templateMedalList").cloned().unwrap_or_else(|| json!([]));
-            return json!({"type":board_type,"custom":null,"template":{"groupId":group,"medalList":medals}});
-        }
-        json!({"type":"EMPTY","custom":null,"template":null})
+        };
+        // 单板展示保存时的模板快照；列表按当前持有的勋章展示，缺失的自定义布局不占位。
+        let board = project(single, None);
+        let entry = |choice: MedalBoard<'_>| {
+            let view = project(choice, package);
+            (!matches!(choice, MedalBoard::Custom(_)) || !view["custom"].is_null()).then_some(view)
+        };
+        let boards = match list {
+            Some(Value::Array(rows)) => rows.iter().filter_map(MedalBoard::listed).filter_map(entry).collect(),
+            _ => legacy.legacy_selection().and_then(entry).into_iter().collect(),
+        };
+        (board, boards)
     }
-
-    fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Value {
-        state.get(&["medal", "custom", "customs", index])
-            .filter(Value::is_object).unwrap_or(Value::Null)
-    }
-
-    const PLAYER_MEDAL_BOARD_LIST: &[&str] = &["social", "medalBoardList"];
 
     // 本人名片使用 PlayerMedalBoard 的 JSON 别名，请求和存档仍用原字段名。
     pub fn own_medal_boards_for_wire(state: &mut PlayerState) -> Option<Value> {
-        let mut projected = state.get(PLAYER_MEDAL_BOARD_LIST)?;
+        let mut projected = state.get(MEDAL_BOARD_LIST)?;
         let mut changed = false;
         for row in projected.as_array_mut()? {
             let Some(row) = row.as_object_mut() else { continue };
-            for (stored, wire) in [("customIndex", "custom"), ("templateGroupId", "template")] {
+            for (stored, wire) in MEDAL_BOARD_FIELDS {
                 if let Some(reference) = row.remove(stored) {
                     row.entry(wire).or_insert(reference);
                     changed = true;
@@ -512,42 +525,6 @@ pub mod social_profile {
             }
         }
         changed.then_some(projected)
-    }
-
-    fn medal_board_reference<'a>(board: &'a Value, wire: &str, stored: &str) -> Option<&'a str> {
-        [wire, stored].into_iter().find_map(|key| {
-            board.get(key).and_then(Value::as_str).filter(|reference| !reference.is_empty())
-        })
-    }
-
-    fn medal_board_list(state: &mut PlayerState, package: Option<&Package>, legacy: &Value) -> Vec<Value> {
-        let selections = match state.get(PLAYER_MEDAL_BOARD_LIST) {
-            Some(Value::Array(list)) => list,
-            _ => state.get(&["social"]).and_then(|social| social.as_object()
-                .map(crate::social_ops::legacy_medal_board_list)).unwrap_or_default(),
-        };
-        selections.into_iter().filter_map(|board| {
-            match board.get("type")? {
-                v if v.as_str() == Some("CUSTOM") || v.as_i64() == Some(1) => {
-                    let index = medal_board_reference(&board, "custom", "customIndex")?;
-                    let layout = custom_medal_layout(state, index);
-                    if layout.is_null() { return None; }
-                    Some(json!({"type":"CUSTOM","custom":layout,"template":null}))
-                }
-                v if v.as_str() == Some("TEMPLATE") || v.as_i64() == Some(2) => {
-                    let group = medal_board_reference(&board, "template", "templateGroupId")?;
-                    let medals = package.and_then(|package| crate::social_ops::owned_template_medals(state, package, group))
-                        .map(|ids| json!(ids))
-                        .or_else(|| (legacy.pointer("/template/groupId").and_then(Value::as_str) == Some(group))
-                            .then(|| legacy.pointer("/template/medalList").cloned()).flatten())
-                        .unwrap_or_else(|| json!([]));
-                    Some(json!({"type":"TEMPLATE","custom":null,"template":{"groupId":group,"medalList":medals}}))
-                }
-                v if v.as_str() == Some("EMPTY") || v.as_i64() == Some(0) =>
-                    Some(json!({"type":"EMPTY","custom":null,"template":null})),
-                _ => None,
-            }
-        }).collect()
     }
 }
 

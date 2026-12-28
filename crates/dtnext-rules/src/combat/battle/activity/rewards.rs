@@ -121,7 +121,7 @@ pub mod drops {
             };
             outcome.mainline_bp = rewards.mainline_bp.active;
             outcome.main_buff = rewards.main_buff.is_some();
-            if !outcome.campaign && victory_state >= 2 {
+            if !outcome.campaign && rank_passed(victory_state) {
                 outcome.main_buff |= crate::mission::main_buff::on_clear(state, package, now, stage)?;
             }
             let mut drops = Drops::default();
@@ -234,7 +234,7 @@ pub mod drops {
                 if crate::story_collection::entered(state) {
                     outcome.story_collection |= crate::story_collection::adjust_drops(round, &mut drops);
                 }
-                if stage.stage_id == crate::story_collection::MAIN_ENTRY
+                if stage.stage_id == crate::MAIN_ENTRY
                     && crate::story_collection::has_open_rewards(package, now)
                 {
                     crate::story_collection::refresh(state, package, now)?;
@@ -243,7 +243,9 @@ pub mod drops {
                 crate::act38side::adjust_drops(round, &mut drops);
                 crate::act44side::adjust_drops(round, &mut drops);
                 snow_mountain::adjust_drops(round, &mut drops);
-                if !matches!(activities.shared, SharedStage::Retro | SharedStage::DefaultActivity) && victory_state >= 2 {
+                if rank_passed(victory_state)
+                    && !matches!(activities.shared, SharedStage::Retro | SharedStage::DefaultActivity)
+                {
                     crate::act9d0::require_battle_coins(package, stage, started_at, outcome.first_clear, Some(victory_state))?;
                 }
                 crate::act13d5::adjust_drops(round, &mut drops);

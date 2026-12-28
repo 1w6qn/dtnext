@@ -33,6 +33,29 @@ fn matches_package(pkg: &Package, group: &str, row: &Value) -> bool {
         && row["items"].array_items().all(|item| grantable(pkg, item))
 }
 
+pub(super) fn pack_row(
+    id: &str,
+    def: Record<'_>,
+    currency: &str,
+    price: i64,
+    limit: i64,
+    items: Vec<RewardBundle>,
+) -> Value {
+    json!({
+        "goodId": id,
+        "giftPackageId": def.str("GiftPackageId"),
+        "displayName": def.str("DisplayName"),
+        "currencyUnit": currency,
+        "currencyAvailableList": [currency],
+        "price": price,
+        "originPrice": price,
+        "availCount": limit,
+        "discount": 0,
+        "items": items,
+        "specialItemInfos": {},
+    })
+}
+
 fn level_pack(pkg: &Package, id: &str, terms: &Value) -> Option<Value> {
     let def = pkg.record(SHOP_TABLE, SHOP_GP_CONTAINER, id)?;
     let (price, contents) = terms[0].as_i64().zip(terms[1].as_object())?;
@@ -45,22 +68,11 @@ fn level_pack(pkg: &Package, id: &str, terms: &Value) -> Option<Value> {
     if price > 0 {
         items.insert(0, reward(pkg, "4003", price * 180)?);
     }
-    Some(json!({
-        "goodId": id,
-        "giftPackageId": gift_id,
-        "playerLevel": level,
-        "displayName": def.str("DisplayName"),
-        "priority": level,
-        "currencyUnit": "DIAMOND",
-        "currencyAvailableList": ["DIAMOND"],
-        "price": price,
-        "originPrice": price,
-        "availCount": 1,
-        "discount": 0,
-        "items": items,
-        "specialItemInfos": {},
-        "tab": ["Tab_permPackage_24"],
-    }))
+    let mut row = pack_row(id, def, "DIAMOND", price, 1, items);
+    row["playerLevel"] = json!(level);
+    row["priority"] = json!(level);
+    row["tab"] = json!(["Tab_permPackage_24"]);
+    Some(row)
 }
 
 pub(super) fn bind_conditions(t: &mut ShopTables, pkg: &Package) {
@@ -82,22 +94,11 @@ fn condition_pack(pkg: &Package, id: &str, terms: &Value) -> Option<Value> {
     if !(1..=3).contains(&kind) || kind == 2 && items.is_empty() {
         return None;
     }
-    Some(json!({
-        "goodId": id,
-        "giftPackageId": def.str("GiftPackageId"),
-        "displayName": def.str("DisplayName"),
-        "type": kind,
-        "price": price,
-        "originPrice": price,
-        "currencyUnit": "CASH",
-        "currencyAvailableList": ["CASH"],
-        "availCount": count,
-        "items": items,
-        "gpTicketIdList": [],
-        "discount": 0,
-        "specialItemInfos": {},
-        "tab": ["Tab_permPackage_24"],
-    }))
+    let mut row = pack_row(id, def, "CASH", price, count, items);
+    row["type"] = json!(kind);
+    row["gpTicketIdList"] = json!([]);
+    row["tab"] = json!(["Tab_permPackage_24"]);
+    Some(row)
 }
 
 impl ShopTables {

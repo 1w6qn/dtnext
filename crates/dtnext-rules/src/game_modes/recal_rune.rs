@@ -289,7 +289,7 @@ pub struct RecalBattleFinish {
 
 #[derive(Debug, Clone, Default)]
 pub struct RecalSeasonReward {
-    pub items: Vec<crate::GrantedItem>,
+    pub items: Vec<crate::RewardBundle>,
     pub changed: bool,
 }
 

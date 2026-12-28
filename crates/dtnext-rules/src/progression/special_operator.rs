@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::special_operator::{
     confirmed, detail, front_satisfied, mastery_levels, reaches, NODE_TYPE, TABLE,
 };
-pub(crate) use dtnext_rules_core::special_operator::{is_special_operator, owned_instance};
+pub(crate) use dtnext_rules_core::special_operator::is_special_operator;
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
@@ -174,16 +174,8 @@ fn sync_automatic_equips(
     Ok(())
 }
 
-fn phase_limit(pkg: &Package, char_id: &str, phase: i64) -> Option<i64> {
-    let row = pkg.character(char_id)?;
-    row.list("Phases")?
-        .table(usize::try_from(phase).ok()?)?
-        .i64("MaxLevel")
-        .filter(|&value| value > 0)
-}
-
 pub(crate) fn can_gain_exp(state: &mut PlayerState, pkg: &Package, char_id: &str) -> bool {
-    let inst = some_or!(owned_instance(state, char_id), return false);
+    let inst = some_or!(state.character_key(char_id), return false);
     if !is_special_operator(pkg, char_id) {
         return false;
     }
@@ -191,7 +183,7 @@ pub(crate) fn can_gain_exp(state: &mut PlayerState, pkg: &Package, char_id: &str
     let level = state
         .get_i64(&["troop", "chars", &inst, "level"])
         .unwrap_or(1);
-    phase_limit(pkg, char_id, phase).is_some_and(|limit| level < limit)
+    dtnext_rules_core::character::level_cap(pkg, char_id, phase).is_some_and(|limit| level < limit)
 }
 
 pub(crate) fn gain_exp(
@@ -205,14 +197,14 @@ pub(crate) fn gain_exp(
         return Ok(0);
     }
     let detail = some_or!(detail(pkg, char_id), return Ok(0));
-    let inst = some_or!(owned_instance(state, char_id), return Ok(0));
+    let inst = some_or!(state.character_key(char_id), return Ok(0));
     let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
     let mut level = state
         .get_i64(&["troop", "chars", &inst, "level"])
         .unwrap_or(1)
         .max(1);
     let level_before = level;
-    let cap = some_or!(phase_limit(pkg, char_id, phase), return Ok(0));
+    let cap = some_or!(dtnext_rules_core::character::level_cap(pkg, char_id, phase), return Ok(0));
     if level >= cap {
         return Ok(0);
     }
@@ -266,7 +258,7 @@ pub(crate) fn settle_exp(
         {
             continue;
         }
-        let inst = some_or!(owned_instance(state, &id), continue);
+        let inst = some_or!(state.character_key(&id), continue);
         let mut before = [0, 0];
         for (i, key) in ["level", "exp"].into_iter().enumerate() {
             before[i] = state
@@ -290,7 +282,7 @@ pub(crate) fn settle_exp(
 pub(crate) fn pinned_recipient(state: &mut PlayerState, pkg: &Package) -> Option<String> {
     if let Some(id) = state
         .get_str(&["mission", "pinnedSpecialOperator"])
-        .filter(|id| is_special_operator(pkg, id) && owned_instance(state, id).is_some())
+        .filter(|id| is_special_operator(pkg, id) && state.owns_character(id))
     {
         return Some(id);
     }
@@ -298,13 +290,13 @@ pub(crate) fn pinned_recipient(state: &mut PlayerState, pkg: &Package) -> Option
         .root(TABLE)
         .and_then(|root| root.table("ConstData"))
         .and_then(|row| row.str("PinnedSpecialOperator"));
-    if let Some(id) = default.filter(|id| owned_instance(state, id).is_some()) {
+    if let Some(id) = default.filter(|id| state.owns_character(id)) {
         return Some(id.to_owned());
     }
     pkg.keys(TABLE, "OperatorBasicData")
         .unwrap_or_default()
         .into_iter()
-        .find(|id| owned_instance(state, id).is_some())
+        .find(|id| state.owns_character(id))
 }
 
 pub fn pin(state: &mut PlayerState, pkg: &Package, inst: &str) -> RuleResult<bool> {

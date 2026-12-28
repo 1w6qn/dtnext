@@ -5,12 +5,7 @@ use rand::{rngs::OsRng, RngCore};
 use std::time::Duration;
 
 const TARGET_BUSY: u64 = 534;
-const CAPTURE_AREA_REQUIRED: u64 = 609;
 const CAPTURE_BATTLE: u64 = 0x400;
-
-fn in_capture_area(map_id: i32) -> bool {
-    matches!(map_id, -820_616_879 | -820_813_487 | -820_747_951)
-}
 
 fn capture_battle_info(info: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
@@ -34,8 +29,8 @@ pub(in super::super) async fn walk_for_encounter(
     previous: [f32; 3],
 ) -> Option<Packet> {
     if !session.entered
-        || !in_capture_area(session.map_id)
-        || session.state_mask & 3 == 0
+        || !scene::in_capture_area(session.map_id)
+        || session.state_mask & scene::MOVE_MASK == 0
         || session.play.capture_id.is_some()
         || session.play.battle_id().is_some()
         || session.scene.guide_flags.get("capture_catch_guide_02") != Some(&2)
@@ -128,10 +123,10 @@ async fn start(
     param: &Fields<'_>,
 ) -> Vec<Packet> {
     let target = param.num(1).unwrap_or_default();
-    let fallback = if in_capture_area(session.map_id) {
+    let fallback = if scene::in_capture_area(session.map_id) {
         CREATURE_GONE
     } else {
-        CAPTURE_AREA_REQUIRED
+        scene::CAPTURE_AREA_REQUIRED
     };
 
     let reject = |code| vec![sequenced(START_CAPTURE_RESP, sequence, code_body(code))];
@@ -159,7 +154,7 @@ async fn start(
     vec![
         sequenced(START_CAPTURE_RESP, sequence, body),
         encounter_packet(&result["battleInfo"]),
-        player_alter(Some(session.state_mask), None, None),
+        session.mask_packet(),
     ]
 }
 
@@ -204,11 +199,7 @@ async fn finish(
         session.play.capture_id = None;
         session.play.offered_creature = None;
         session.state_mask &= !CAPTURE_BATTLE;
-        notify.push(player_alter(
-            Some(session.state_mask),
-            result["coin"].as_u64(),
-            settlement_items(result),
-        ));
+        notify.push(session.settlement_alter(result));
         notify.extend(lure_alter(result));
         if let Some(status) = result["captureGuide"].as_u64() {
             notify.push(scene::guide_change(

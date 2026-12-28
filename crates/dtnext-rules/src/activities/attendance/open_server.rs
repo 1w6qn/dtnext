@@ -53,15 +53,11 @@ impl<'a> LoginSchedule<'a> {
     }
 }
 
-fn reward_item(row: Record<'_>) -> Option<GrantedItem> {
+fn reward_item(row: Record<'_>) -> Option<RewardBundle> {
     let item = row.table("Item")?;
     let id = item.nonempty_str("ItemId")?.to_owned();
     let count = item.i64("Count").filter(|&count| count > 0)?;
-    Some(GrantedItem {
-        id,
-        count,
-        ty: item.enum_name("ItemType", ITEM_TYPE_ENUM)?.to_owned(),
-    })
+    Some(RewardBundle::new(id, count, item.enum_name("ItemType", ITEM_TYPE_ENUM)?))
 }
 
 fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
@@ -235,13 +231,12 @@ fn claim_reward(
     package: &Package,
     now: i64,
     claim: LoginClaim,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     update_daily(state, package, now, |s| claim.target(s), |prepared, map, (key, days, index, row)| {
         let history = history_mut(object_mut(map, key), "history");
         let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == HISTORY.ready), return Ok(None));
         let item = reward_item(row).or_internal("开服签到奖励配置无效")?;
-        let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
-        let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
+        let granted = crate::grant_rewards(prepared, Some(package), now, std::slice::from_ref(&item))?;
         RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
         *slot = Value::from(HISTORY.claimed);
         prepared.record_rule("领取已开放的开服签到档位");
@@ -255,7 +250,7 @@ pub fn chain_login_reward(
     package: &Package,
     now: i64,
     index: i64,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     let Ok(index) = usize::try_from(index) else { return Ok(None) };
     claim_reward(state, package, now, LoginClaim::ChainDay(index))
 }
@@ -264,7 +259,7 @@ pub fn chain_login_final_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let reward = claim_reward(state, package, now, LoginClaim::ChainFinal)?;
     Ok(reward.into_iter().collect())
 }
@@ -274,7 +269,7 @@ pub fn open_server_checkin_reward(
     package: &Package,
     now: i64,
     index: i64,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     let Ok(index) = usize::try_from(index) else { return Ok(None) };
     claim_reward(state, package, now, LoginClaim::CheckIn(index))
 }
@@ -300,7 +295,7 @@ impl Welcome<'_> {
                 if matches!(reward.id.as_str(), "return_credit_token" | "return_credit_token2") && reward.count > 0 {
                     let point = &mut cur["mission"]["point"];
                     *point = json!(value_i64(point).saturating_add(reward.count));
-                    result.reward_items.push(reward_item_without_char(&crate::grant::granted_item(&reward)));
+                    result.reward_items.push(reward_item_without_char(&reward));
                     continue;
                 }
             }

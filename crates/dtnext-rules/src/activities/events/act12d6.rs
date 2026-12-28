@@ -97,16 +97,11 @@ impl Run<'_> {
     }
 
     fn sample(&mut self, len: usize) -> usize {
-        (crate::random::next_u64(&mut self.meta.rng) % len as u64) as usize
+        crate::random::index(&mut self.meta.rng, len)
     }
 
-    fn choose<T>(&mut self, mut pool: Vec<T>, count: usize) -> Vec<T> {
-        (0..count.min(pool.len()))
-            .map(|_| {
-                let index = self.sample(pool.len());
-                pool.swap_remove(index)
-            })
-            .collect()
+    fn choose<T>(&mut self, pool: Vec<T>, count: usize) -> Vec<T> {
+        crate::activities::sample_without_replacement(pool, count, |n| self.sample(n)).collect()
     }
 }
 
@@ -420,7 +415,7 @@ pub fn milestone_reward(
     package: &Package,
     now: i64,
     command: MilestoneReward,
-) -> RuleResult<Items<crate::GrantedItem>> {
+) -> RuleResult<Items<crate::RewardBundle>> {
     let config = reward_config(player.state, package, now, &command.activity_id)?;
     progress::claim(player.state, package, now, &config, Some(&command.mid))
 }
@@ -434,7 +429,7 @@ pub fn milestone_reward_try_best(
     package: &Package,
     now: i64,
     command: MilestoneRewardTryBest,
-) -> RuleResult<Items<crate::GrantedItem>> {
+) -> RuleResult<Items<crate::RewardBundle>> {
     let config = reward_config(player.state, package, now, &command.activity_id)?;
     progress::claim(player.state, package, now, &config, None)
 }

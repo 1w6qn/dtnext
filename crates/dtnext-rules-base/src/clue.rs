@@ -503,9 +503,7 @@ fn phase_efficiency(level: i64) -> f64 {
 }
 
 fn gathering_speed(package: &Package, level: i64) -> Option<i64> {
-    let index = usize::try_from(level.checked_sub(1)?).ok()?;
-    package.root(crate::construction::BUILDING_TABLE)?
-        .table("MeetingData")?.list("Phases")?.table(index)?
+    crate::construction::facility_phase(package, "MeetingData", level)?
         .i64("GatheringSpeed").filter(|value| *value > 0)
 }
 

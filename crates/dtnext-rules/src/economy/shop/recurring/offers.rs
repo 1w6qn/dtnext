@@ -123,22 +123,11 @@ impl Recommendation<'_> {
         let Some(limit) = param.i64("AvailCount").filter(|x| *x > 0) else {
             return Ok(None);
         };
-        Ok(Some(json!({
-            "goodId": id,
-            "giftPackageId": def.str("GiftPackageId"),
-            "displayName": def.str("DisplayName"),
-            "priority": self.order,
-            "availCount": limit,
-            "currencyUnit": "CASH",
-            "currencyAvailableList": ["CASH"],
-            "price": price,
-            "originPrice": price,
-            "discount": 0,
-            "items": items,
-            "specialItemInfos": {},
-            "tab": [],
-            "startDateTime": param.require_i64("ShowStartTs")?,
-            "endDateTime": param.require_i64("ShowEndTs")?,
-        })))
+        let mut row = packs::pack_row(id, def, "CASH", price, limit, items);
+        row["priority"] = json!(self.order);
+        row["tab"] = json!([]);
+        row["startDateTime"] = json!(param.require_i64("ShowStartTs")?);
+        row["endDateTime"] = json!(param.require_i64("ShowEndTs")?);
+        Ok(Some(row))
     }
 }

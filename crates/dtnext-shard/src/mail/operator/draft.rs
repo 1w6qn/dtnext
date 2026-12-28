@@ -89,16 +89,10 @@ impl ShardWorker {
         if entry.kind == 0 {
             return Ok(());
         }
-        let player = &mut self.player_mut(uid).map_err(storage)?.player;
-        let birthday = player
-            .get_i64(&["status", "birthday", "month"])
-            .zip(player.get_i64(&["status", "birthday", "day"]));
-        let registered_at = player.get_i64_or_zero(&["status", "registerTs"]);
-        let actual =
-            dtnext_rules::mail::archive_for_delivery(package, birthday, registered_at, &delivery)
-                .ok_or(MailError::Invalid(
-                "当前玩家的生日或入职日期不符合这封盖戳的原生条件；可移除盖戳再手动补发",
-            ))?;
+        let lookup = self.mail_archive_lookup(uid, package).map_err(storage)?;
+        let actual = lookup(&delivery).ok_or(MailError::Invalid(
+            "当前玩家的生日或入职日期不符合这封盖戳的原生条件；可移除盖戳再手动补发",
+        ))?;
         if actual.id != entry.id {
             return Err(MailError::Invalid("动态盖戳与当前玩家条件不一致"));
         }

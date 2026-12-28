@@ -19,6 +19,8 @@ pub(crate) use content::{
 };
 
 use std::collections::{BTreeMap, HashSet};
+use crate::MAIN_ENTRY;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entry_unlocked;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use crate::grant::grant_activity_rewards;
@@ -31,7 +33,6 @@ use dtnext_rules_core::activity::act38side::FIREWORK_BUCKET;
 pub(crate) use dtnext_rules_core::activity::act38side::{ORIGINAL, RERUN};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_28_i_portatori_dei_velluti";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub const ENTRY_STAGE: &str = "act38side_tr01";
 pub(crate) const MEDAL_TEMPLATE: &str = "Act38SideCompletePuzzle";
 const GRID_WIDTH: i32 = 7;
@@ -214,10 +215,6 @@ impl Board {
         }
         false
     }
-}
-
-pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
-    passed(state, MAIN_ENTRY)
 }
 
 pub fn refresh(

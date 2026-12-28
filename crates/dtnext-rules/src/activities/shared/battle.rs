@@ -7,7 +7,7 @@ use dtnext_rules_core::activity::boss_rush_stage_belongs;
 use crate::{
     act5d0, act9d0, act12side, act19side, act24side, act25side, act29side, act32side,
     act36side, act38side, act42side, act44side, act46side, act_dp,
-    football, vec_break, GrantedItem,
+    football, vec_break, RewardBundle,
 };
 
 pub struct BattleStarted {
@@ -74,8 +74,8 @@ pub(crate) struct GrantedBattle<'a> {
     pub now: i64,
     pub squad: &'a Value,
     pub stats: &'a Value,
-    pub first_rewards: &'a [GrantedItem],
-    pub drop_rewards: &'a [GrantedItem],
+    pub first_rewards: &'a [RewardBundle],
+    pub drop_rewards: &'a [RewardBundle],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,7 +158,7 @@ impl MedalEvent {
     ) -> Option<Self> {
         use BattleStage::*;
         let act_dp = act_dp::stage_belongs(package, stage);
-        if rank < 2 && !(act_dp && rank == 1) {
+        if !rank_passed(rank) && !(act_dp && rank == 1) {
             return None;
         }
         let kind = BattleStage::classify(stage);

@@ -10,10 +10,10 @@ use claim_evaluation::{claims, evaluation};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use dtnext_rules_core::prelude::*;
-use dtnext_state::ObjectStamp;
+use dtnext_state::{ObjectRow, ObjectStamp};
 use dtnext_rules_core::reward::merge_item;
 use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER,
+    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER, ProfileRow,
 };
 
 mod battle {
@@ -43,7 +43,7 @@ mod battle {
         let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
         let mut touched = 0;
         let rank = ctx.complete_state;
-        let passed = rank >= 2;
+        let passed = rank_passed(rank);
         let meets_rank = |meta: &MissionDef| rank >= int_or(param_at(meta, 2), 2);
         touched += event.apply(MissionTemplate::CompleteStage, |_, meta| {
             let hit = match (ctx.is_practice, param_at(meta, 0)) {
@@ -155,6 +155,27 @@ pub(crate) struct MissionRules {
     ) -> RuleResult,
 }
 
+impl MissionRules {
+    fn can_refresh(&self, state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+        !(self.external_progress)(pkg, meta) && conditions_met(state, pkg, meta)
+    }
+}
+
+// 本体迁入 tmpl 后，顶层仍可能保留切换职业前的副本。
+pub(super) fn operator_profiles(row: ObjectRow<'_>) -> impl Iterator<Item = ProfileRow<'_>> {
+    let others = row.member("tmpl").into_iter()
+        .flat_map(|templates| templates.entries())
+        .filter_map(move |(id, _)| ProfileRow::template(row, id))
+        .filter(|profile| profile.id() != profile.base_id.as_ref());
+    ProfileRow::base(row).into_iter().chain(others)
+}
+
+pub(super) fn has_specialization(row: ObjectRow<'_>, required: i64) -> bool {
+    operator_profiles(row).any(|profile| {
+        super::highest_specialization(&profile.data).is_some_and(|level| level >= required)
+    })
+}
+
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
 /// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
 pub(super) const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
@@ -165,10 +186,9 @@ const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
 // 实测会话内连续同步不刷新，隔夜重登刷新。60 秒沿用参考实现，官服阈值未知。
 const SESSION_GAP_SECONDS: i64 = 60;
 
-fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
-    let index = mission_index(pkg);
-    !group.mission_ids.is_empty() && group.mission_ids.iter().all(|id| {
-        index.definition(id).is_some_and(|meta| state_of(state, &meta.ty, id) == MISSION_STATE_CLAIMED)
+fn group_tasks_claimed(state: &mut PlayerState, index: &MissionIndex, ids: &[String]) -> bool {
+    !ids.is_empty() && ids.iter().all(|id| {
+        index.definitions.get(id).is_some_and(|meta| state_of(state, &meta.ty, id) == MISSION_STATE_CLAIMED)
     })
 }
 
@@ -179,7 +199,7 @@ fn complete_rewardless_group(
     group_id: &str,
 ) -> RuleResult<bool> {
     let group = some_or!(load_group(pkg, group_id), return Ok(false));
-    if !group.rewards.is_empty() || !group_tasks_claimed(state, pkg, &group) {
+    if !group.rewards.is_empty() || !group_tasks_claimed(state, &mission_index(pkg), &group.mission_ids) {
         return Ok(false);
     }
     Ok(state.set_i64(&["mission", "missionGroups", group_id], 1)?)
@@ -187,16 +207,11 @@ fn complete_rewardless_group(
 
 #[derive(Default)]
 struct GroupRefreshIndex {
-    rewardless: Vec<RewardlessGroup>,
+    rewardless: Vec<(String, Vec<String>)>,
     weekly: std::collections::BTreeMap<String, GroupDef>,
     main_ids: Vec<String>,
     main_roots: Vec<(String, GroupDef)>,
     guide_following: HashMap<String, Vec<(String, GroupDef)>>,
-}
-
-struct RewardlessGroup {
-    id: String,
-    members: Vec<(String, String)>,
 }
 
 fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
@@ -205,12 +220,7 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
         for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
             let Some(group) = load_group(pkg, &id) else { continue };
             if group.rewards.is_empty() && !group.mission_ids.is_empty() {
-                let members = group.mission_ids.iter()
-                    .map(|task| meta_of(pkg, task).map(|meta| (meta.ty, task.clone())))
-                    .collect::<Option<Vec<_>>>();
-                if let Some(members) = members {
-                    index.rewardless.push(RewardlessGroup { id: id.clone(), members });
-                }
+                index.rewardless.push((id.clone(), group.mission_ids.clone()));
             }
             if group.ty == "GUIDE" {
                 index.guide_following.entry(group.pre_mission_group.clone()).or_default().push((id, group));
@@ -230,10 +240,11 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
 /// 导入旧档可能已有全部领取状态，却缺少无奖励组完成标记。只补标记，不补发奖励。
 fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     let mut touched = 0;
-    for group in &group_refresh_index(pkg).rewardless {
-        let path = ["mission", "missionGroups", &group.id];
+    let index = mission_index(pkg);
+    for (id, members) in &group_refresh_index(pkg).rewardless {
+        let path = ["mission", "missionGroups", id];
         if state.get_i64(&path) != Some(1)
-            && group.members.iter().all(|(ty, id)| state_of(state, ty, id) == MISSION_STATE_CLAIMED)
+            && group_tasks_claimed(state, &index, members)
             && state.set_i64(&path, 1)?
         {
             touched += 1;
@@ -257,26 +268,33 @@ fn seed_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Ru
 }
 
 fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> RuleResult<usize> {
-    // 已完成组的任务可能已在历史清理/导入时移除；完成标记阻止重新生成可领奖节点。
-    if state.get_i64(&["mission", "missionGroups", group]) == Some(1) {
-        return Ok(0);
-    }
     let def = some_or!(load_group(pkg, group), return Ok(0));
-    if !group_unlocked(state, &def) {
-        return Ok(0);
-    }
     let index = mission_index(pkg);
+    // 同组可有多条并行链，如 sub_7 与 sub_8 同时开放，不能根据数字后缀串联。
     let Some(SubGroup { ids, .. }) = index.groups.get(group) else {
         return Ok(0);
     };
+    seed_group_members(state, pkg, &index, group, &def, ids)
+}
+
+fn seed_group_members(
+    state: &mut PlayerState,
+    pkg: &Package,
+    index: &MissionIndex,
+    group: &str,
+    def: &GroupDef,
+    ids: &[String],
+) -> RuleResult<usize> {
+    // 已完成组的任务可能已在历史清理或导入时移除，不能重新生成可领奖节点。
+    if state.get_i64(&["mission", "missionGroups", group]) == Some(1) || !group_unlocked(state, def) {
+        return Ok(0);
+    }
     let mut created = 0;
     for mission_id in ids {
-        if state.contains(&["mission", "missions", "SUB", mission_id.as_str()]) {
-            continue;
+        let Some(meta) = index.definitions.get(mission_id) else { continue };
+        if !state.contains(&state_path(&meta.ty, mission_id)) {
+            created += seed_mission(state, pkg, meta)?;
         }
-        let meta = some_or!(index.definitions.get(mission_id), continue);
-        // 同组可有多条并行链，如 sub_7 与 sub_8 同时开放，不能根据数字后缀串联。
-        created += seed_mission(state, pkg, meta)?;
     }
     ensure_group_marker(state, group)?;
     Ok(created)
@@ -292,18 +310,7 @@ fn seed_following_guide_groups(
     let Some(groups) = index.guide_following.get(completed_group) else { return Ok(0) };
     let missions = mission_index(pkg);
     for (id, group) in groups {
-        if !group_unlocked(state, group)
-            || state.get_i64(&["mission", "missionGroups", id]) == Some(1)
-        {
-            continue;
-        }
-        for mission_id in &group.mission_ids {
-            let Some(meta) = missions.definitions.get(mission_id) else { continue };
-            if !state.contains(&state_path(&meta.ty, mission_id)) {
-                touched += seed_mission(state, pkg, meta)?;
-            }
-        }
-        ensure_group_marker(state, id)?;
+        touched += seed_group_members(state, pkg, &missions, id, group, &group.mission_ids)?;
     }
     Ok(touched)
 }
@@ -583,9 +590,7 @@ fn refresh_active(
     let mut touched = 0;
     for bucket in buckets {
         for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
-            if (rules.external_progress)(pkg, &meta)
-                || !conditions_met(state, pkg, &meta)
-            {
+            if !rules.can_refresh(state, pkg, &meta) {
                 continue;
             }
             if refresh_mission(state, pkg, &meta)? {
@@ -697,7 +702,7 @@ fn unlock_ready_missions(
             if bucket == "DAILY" && state_of(state, &bucket, &id) != MISSION_STATE_LOCKED {
                 continue;
             }
-            if (rules.external_progress)(pkg, &meta) || !conditions_met(state, pkg, &meta) {
+            if !rules.can_refresh(state, pkg, &meta) {
                 continue;
             }
             let predecessor = periodic_predecessor(&meta, &index.definitions);

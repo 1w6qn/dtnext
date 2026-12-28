@@ -123,14 +123,7 @@ fn staffed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
 
 /// 槽 0 为中枢副手，1 起对应地下各层，空槽 -1 不改变后续槽位。
 pub(crate) fn assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
-    let slots = match state.get(&["building", "assist"]) {
-        Some(Value::Array(slots)) => slots,
-        _ => Vec::new(),
-    };
-    slots.into_iter().enumerate().filter_map(|(slot, id)| {
-        let inst = id.as_i64()?;
-        (inst > 0).then_some((slot, inst))
-    })
+    crate::room::occupied_ids(state.get(&["building", "assist"]))
 }
 
 fn unique_assist_slots(state: &mut PlayerState) -> impl Iterator<Item = (usize, i64)> {
@@ -396,15 +389,7 @@ fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
         {
             continue;
         }
-        let Some(Value::Array(members)) = state.get(&["building", "roomSlots", &slot, "charInstIds"])
-        else {
-            continue;
-        };
-        out.extend(
-            members.iter()
-                .filter_map(Value::as_i64)
-                .filter(|inst| *inst > 0 && seen.insert(*inst)),
-        );
+        out.extend(crate::room::room_members(state, &slot).filter(|inst| seen.insert(*inst)));
     }
     out
 }

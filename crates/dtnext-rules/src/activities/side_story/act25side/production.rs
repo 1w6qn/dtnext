@@ -4,14 +4,13 @@ pub mod content {
     use crate::battle::activity::{DropRound, Drops};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::stage::STAGE_TABLE;
-    pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
+    pub(crate) use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared as stage_clear};
     use crate::activities::shared::sidestory::{self, Archive};
     use dtnext_rules_core::stage::StandardBattleStage;
 
     pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
 
     pub const RETRO: &str = "permanent_sub_5_Lone_Trail";
-    pub(crate) const ENTRY_STAGE: &str = "main_01-10";
     const STAGE_PREFIX: &str = "act25side_";
     pub(in super::super) const FAVOR_CHARACTERS: [&str; 4] = [
         "char_249_mlyss",
@@ -23,7 +22,7 @@ pub mod content {
     crate::activities::shared::sidestory::story_stages! {
         STAGE_PREFIX, [ORIGINAL, RERUN], Archive::Activity(RETRO);
         active: |pkg, now| edition_at(pkg, now, false),
-        entered: |state| stage_clear(state, ENTRY_STAGE),
+        entered: main_entry_cleared,
         allowed: |state, stage, archived| {
             if archived {
                 sidestory::archive_unlocked(state, RETRO)
@@ -53,7 +52,7 @@ pub mod content {
         let index = fog_index(stage).or_bad_request("未知的秘密区块关卡")?;
         let edition = edition_at(package, now, false)
             .filter(|_| {
-                STAGES.open(package, stage, now) == Some(true) && stage_clear(state, ENTRY_STAGE)
+                STAGES.open(package, stage, now) == Some(true) && main_entry_cleared(state)
             }).or_bad_request("孤星秘密区块未开放")?;
         let row = package
             .record(
@@ -115,7 +114,6 @@ pub mod content {
 
 pub mod economy {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::reward::{positive_replication_exchange, split_furniture};
     use dtnext_rules_core::activity::act25side::{
         ORIGINAL, ORIGINAL_COIN, ORIGINAL_SHOP, RERUN, RERUN_COIN, RERUN_SHOP,
     };
@@ -135,20 +133,6 @@ pub mod economy {
     pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
         let (edition, _, _) = CURRENCIES.into_iter().find(|&(_, id, _)| id == shop)?;
         Some(["activity", KIND, edition, "actCoin"])
-    }
-
-    /// 复刻商店与指令目录使用相同的家具持有上限和情报凭证档位。
-    pub(crate) fn replicate_furniture(
-        state: &mut PlayerState,
-        package: &Package,
-        reward: &RewardBundle,
-    ) -> RuleResult<Vec<RewardBundle>> {
-        let Some((limit, value)) = positive_replication_exchange(package, RERUN, &reward.id) else {
-            return Ok(vec![reward.clone()]);
-        };
-        split_furniture(state, reward, limit, |duplicates| {
-            value.checked_mul(duplicates).or_internal("孤星复刻家具兑换数量溢出")
-        })
     }
 }
 

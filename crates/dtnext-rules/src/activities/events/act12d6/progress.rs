@@ -186,7 +186,7 @@ pub(super) fn claim(
     now: i64,
     config: &Config<'_>,
     mid: Option<&str>,
-) -> RuleResult<Items<crate::GrantedItem>> {
+) -> RuleResult<Items<crate::RewardBundle>> {
     let rows = config.detail.list("Milestone").filter(|list| !list.is_empty())
         .or_internal("灰蕈迷境缺少里程碑配置")?;
     let token = state.get_i64_or_zero(MILESTONE_TOKEN);

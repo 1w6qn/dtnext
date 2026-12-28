@@ -201,36 +201,6 @@ impl ShardWorker {
         }
     }
 
-    pub(super) fn autochess_season_claim(
-        &mut self,
-        uid: &str,
-        now: i64,
-        activity: &str,
-        milestone: Option<&str>,
-    ) -> ShardResult {
-        let data = self.resources.autochess_season.clone()
-            .ok_or_else(|| ShardError::unavailable("历史卫戍协议内容目录不可用"))?;
-        self.request(uid, now, persist::OP_AUTOCHESS).commit_package("卫戍协议内容包不可用", |player, package| {
-            let claim = autochess::claim_milestones(
-                &mut player.player, package, &data, activity, now, milestone,
-            )?;
-            let items = serde_json::to_vec(&claim.items)?;
-            let push = (!claim.medals.is_empty()).then(|| encode(&json!([{
-                "path": "medalFinish", "payload": {"idList": claim.medals},
-            }]))).transpose()?;
-            let delta = player.take_delta_part();
-            let bytes = if milestone.is_some() {
-                response::arcade_activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
-            } else {
-                let milestones = serde_json::to_vec(&claim.milestones)?;
-                response::arcade_activity_reward_all_milestone_body(
-                    &milestones, &items, push.as_deref(), delta.as_bytes(),
-                )
-            };
-            Ok(bytes)
-        })
-    }
-
     pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64, phase_now: i64) -> Result<(), ShardError> {
         let rooms = self.resources.autochess_rooms.clone();
         if let Some(rooms) = &rooms {

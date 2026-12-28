@@ -228,10 +228,7 @@ impl Trace {
                                 &method
                             };
                         report.add("shard", label, &file.path, ts[i].line);
-                        if let Some(variant) = variant
-                            && let Some((line, arm)) = action_arm(body, variant)
-                        {
-                            report.add("branch", format!("Action::{variant}"), &file.path, line);
+                        if let Some(arm) = action_arm(body, variant, file, report) {
                             walk(arm, "", &mut |branch, k, _| {
                                 if let Some(source) = commit::write_source(branch, k) {
                                     action_symbols.insert(source);

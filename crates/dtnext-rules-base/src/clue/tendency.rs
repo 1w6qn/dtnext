@@ -474,16 +474,9 @@ fn choose(
     }
     let faction = guaranteed.map(str::to_owned).unwrap_or_else(|| {
         let uid = state.uid().unwrap_or_default();
-        let mut ticket = roll(&uid, seed_time, salt) * weights.iter().sum::<f64>();
-        for (weight, faction) in weights.iter().zip(&constants.factions) {
-            if ticket < *weight {
-                return faction.clone();
-            }
-            ticket -= *weight;
-        }
-        constants
-            .factions
-            .last()
+        let ticket = roll(&uid, seed_time, salt) * weights.iter().sum::<f64>();
+        crate::random::weighted_at(ticket, constants.factions.iter().zip(weights.iter().copied()))
+            .or_else(|| constants.factions.last())
             .cloned()
             .unwrap_or_else(|| "RHINE".to_owned())
     });

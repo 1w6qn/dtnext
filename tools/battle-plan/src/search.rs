@@ -218,11 +218,11 @@ mod repair {
 use crate::{
     map::{Facing, HIDDEN, MAX_CELLS, Mask},
     roster::{Effect, FPS, Operator},
-    sim::{ACTION_CAP, End, Observation, Outcome, Pick, Plan, World, damage},
+    sim::{ACTION_CAP, End, Observation, Outcome, Pick, Plan, World, committed_counts, damage},
     stage::{Spawn, Stage},
 };
 use anyhow::{Result, bail, ensure};
-use dtnext_plan_stream::{Budget, Search, Step, Verdict};
+use dtnext_plan_stream::{Budget, Quality, Search, Step, Verdict};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
@@ -1092,15 +1092,18 @@ const ATTEMPTS_PER_EPOCH: u32 = 512;
 const SEEN_ORDER_LIMIT: usize = 8192;
 
 // Rotate search objectives without changing the public ranking.
-fn local_objective(out: &Outcome, epoch: u32, rank: u8) -> (u8, i64, i64, i64) {
+fn local_objective(
+    out: &Outcome,
+    epoch: u32,
+    (quality, score): (Quality, i64),
+) -> (Quality, i64, i64, i64) {
     let first = out.first_leak.map_or(out.tick, |hit| hit.tick);
     let spare = out.first_leak.map_or(0, |hit| i64::from(hit.hp));
-    let score = out.score();
     match epoch % 4 {
-        0 => (rank, score, 0, 0),
-        1 => (rank, i64::from(first / FPS), -spare, score),
-        2 => (rank, out.kills as i64, -spare, score),
-        _ => (rank, i64::from(out.lives), i64::from(first), score),
+        0 => (quality, score, 0, 0),
+        1 => (quality, i64::from(first / FPS), -spare, score),
+        2 => (quality, out.kills as i64, -spare, score),
+        _ => (quality, i64::from(out.lives), i64::from(first), score),
     }
 }
 pub struct Engine {
@@ -1110,11 +1113,11 @@ pub struct Engine {
     attempt: u32,
     seen: HashSet<Vec<Pick>>,
     advice: repair::Advice,
-    epoch_best: Option<(u8, i64, i64, i64)>,
+    epoch_best: Option<(Quality, i64, i64, i64)>,
     hint: Vec<Pick>,
     elite: Vec<Pick>,
     focus: Option<Focus>,
-    verified_best: std::cell::Cell<(u8, i64)>,
+    verified_best: std::cell::Cell<Option<(Quality, i64)>>,
     prior_candidate: Option<Plan>,
     pub last_error: Option<String>,
     effective: usize,
@@ -1133,8 +1136,7 @@ fn continuation(old: &Plan, job: &Job) -> Option<Plan> {
     {
         return None;
     }
-    let committed_actions = old.actions.partition_point(|item| item.tick <= now.tick);
-    let committed_skills = old.skills.partition_point(|item| item.tick <= now.tick);
+    let (committed_actions, committed_skills) = committed_counts(&old.actions, &old.skills, now.tick);
     if !now.committed.iter().eq(before
         .committed
         .iter()
@@ -1199,7 +1201,7 @@ impl Engine {
             hint,
             elite: Vec::new(),
             focus: None,
-            verified_best: std::cell::Cell::new((0, i64::MIN)),
+            verified_best: std::cell::Cell::new(None),
             prior_candidate,
             last_error: None,
             effective: 0,
@@ -1279,15 +1281,11 @@ impl Engine {
         let s = &self.job.prep.stage;
         let mut w = self.job.world.clone();
         let outcome = w.simulate(s, &order, b)?;
-        let rank = match outcome.end {
-            End::Perfect => 3,
-            End::Cleared => 2,
-            _ => 1,
-        };
-        let score = (rank, outcome.score());
+        let rank = outcome.rank();
+        let improves = self.verified_best.get().is_none_or(|best| rank > best);
         let epoch = (self.attempt - 1) / ATTEMPTS_PER_EPOCH;
         let objective = local_objective(&outcome, epoch, rank);
-        if (epoch == 0 && score > self.verified_best.get())
+        if (epoch == 0 && improves)
             || (epoch > 0 && self.epoch_best.is_none_or(|old| objective > old))
         {
             self.epoch_best = Some(objective);
@@ -1300,7 +1298,7 @@ impl Engine {
                 repair::Advice::capture(s, &self.job.world, &w, self.focus.as_ref(), &outcome);
             self.elite = order;
         }
-        if score <= self.verified_best.get() {
+        if !improves {
             return Ok(None);
         }
         let actions = w.units[self.job.world.units.len()..]
@@ -1360,19 +1358,12 @@ impl Search for Engine {
         if p.check_from(&self.job.prep.stage, Some(prefix), b).is_err() {
             return Verdict::Reject;
         }
-        let score = p.outcome.score();
-        self.verified_best.set((
-            match p.outcome.end {
-                End::Perfect => 3,
-                End::Cleared => 2,
-                _ => 1,
-            },
-            score,
-        ));
-        match p.outcome.end {
-            End::Perfect => Verdict::Perfect(score),
-            End::Cleared => Verdict::Complete(score),
-            _ => Verdict::Partial(score),
+        let (quality, score) = p.outcome.rank();
+        self.verified_best.set(Some((quality, score)));
+        match quality {
+            Quality::Perfect => Verdict::Perfect(score),
+            Quality::Complete => Verdict::Complete(score),
+            Quality::Partial => Verdict::Partial(score),
         }
     }
 }

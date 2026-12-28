@@ -207,9 +207,9 @@ mod activity {
         let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
         // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
         let in_period = ap_protect_period(package, &stage.zone_id, now)
-            && (!in_year5_chapter || entry.get(DungeonStageField::State) < 2);
+            && (!in_year5_chapter || !rank_passed(entry.get(DungeonStageField::State)));
         let mainss = crate::mainss::is_stage(package, &stage.stage_id);
-        let full_first_fail_refund = mainss && in_period && entry.get(DungeonStageField::State) < 2;
+        let full_first_fail_refund = mainss && in_period && !rank_passed(entry.get(DungeonStageField::State));
         let fail_return = if full_first_fail_refund || (in_year5_chapter && in_period) {
             stage.ap_cost
         } else if in_year5_chapter {
@@ -246,10 +246,9 @@ fn apply_start(
     stage_entry: Option<DungeonStageEntry<'_>>,
 ) -> RuleResult {
     if let Some(mut entry) = stage_entry {
-        let start_times = entry.get(DungeonStageField::StartTimes) + 1;
-        entry.set(DungeonStageField::StartTimes, start_times);
+        stage_progress::apply_start(&mut entry);
         if writes.is_practice {
-            let practice_times = entry.get(DungeonStageField::PracticeTimes) + 1;
+            let practice_times = entry.get(DungeonStageField::PracticeTimes).saturating_add(1);
             entry.set(DungeonStageField::PracticeTimes, practice_times);
         }
         state.put_dungeon_stage_entry(entry)?;

@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::input::InputEvent;
 
 const SECTIONS: &[(&str, &str)] = &[
     ("relic", "藏品"),
@@ -12,30 +11,21 @@ const SECTIONS: &[(&str, &str)] = &[
 
 pub(super) struct Items {
     section: &'static str,
-    query: Entity<InputState>,
+    query: Search,
     count: Entity<InputState>,
     coin: String,
-    page: usize,
 }
 
 impl Items {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
-        let query = field("按名称或 ID 搜索本主题物品", w, cx);
-        cx.subscribe(&query, |app, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(form) = Rogue::current(app)
-            {
-                form.items.page = 0;
-                cx.notify();
-            }
-        })
-        .detach();
+        let query = Search::new(
+            "按名称或 ID 搜索本主题物品", 6, |app| Some(&mut Rogue::current(app)?.items.query), w, cx,
+        );
         let count = cx.new(|c| InputState::new(w, c).default_value("1"));
-        Self { section: "relic", query, count, coin: String::new(), page: 0 }
+        Self { section: "relic", query, count, coin: String::new() }
     }
 
     pub(super) fn render(&self, current: &Value, catalog: &Value, p: Palette, cx: &Context<Console>) -> Div {
-        const PAGE_SIZE: usize = 6;
         let key = self.section;
         let held = &current["inventory"][key];
         let choices = &catalog[key];
@@ -50,13 +40,12 @@ impl Items {
             tabs = tabs.child(command(section, "", title, key == section, p, cx, move |app, w, c| {
                 if let Some(form) = Rogue::current(app) {
                     form.items.section = section;
-                    form.items.page = 0;
-                    form.items.query.update(c, |input, c| input.set_value("", w, c));
+                    form.items.query.clear(w, c);
                 }
             }));
         }
         let stack = matches!(key, "exploreTool" | "consumable");
-        let mut search = row().gap(px(8.)).child(div().flex_1().child(Input::new(&self.query)));
+        let mut search = row().gap(px(8.)).child(div().flex_1().child(Input::new(&self.query.input)));
         if stack {
             search = search
                 .child(label("目标数量", 13., p.muted))
@@ -87,16 +76,7 @@ impl Items {
                 let slot = slot.clone();
                 slots = slots.child(click(
                     ("coin-slot", i),
-                    row()
-                        .h(px(32.))
-                        .px(px(9.))
-                        .rounded(px(8.))
-                        .bg(if active { p.primary } else { p.surface })
-                        .child(bold(
-                            format!("{slot} · {name}"),
-                            13.,
-                            if active { p.on_primary } else { p.accent },
-                        )),
+                    choice(format!("{slot} · {name}"), active, p),
                     cx,
                     move |app, _, _| {
                         if let Some(form) = Rogue::current(app) {
@@ -139,7 +119,7 @@ impl Items {
                 entries.push((id, "", String::new()));
             }
         }
-        let term = self.query.read(cx).value().trim().to_ascii_lowercase();
+        let term = self.query.term(cx);
         entries.retain(|(id, slot, _)| {
             term.is_empty()
                 || slot.contains(&term)
@@ -149,10 +129,8 @@ impl Items {
         if entries.is_empty() {
             return body.child(label("没有匹配的本局物品", 13., p.muted));
         }
-        let pages = entries.len().div_ceil(PAGE_SIZE);
-        let page = self.page.min(pages - 1);
-        let total = entries.len();
-        for (i, (id, slot, status)) in entries.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate() {
+        let (page, entries) = self.query.page(entries);
+        for (i, (id, slot, status)) in entries {
             let name = choices[id].as_str().unwrap_or(id);
             let mut line = row().gap(px(8.)).child(
                 col()
@@ -172,9 +150,7 @@ impl Items {
                     false,
                     p,
                     cx,
-                    move |app, w, c| {
-                        app.preview_run_action(title.clone(), action.clone(), w, c);
-                    },
+                    on_preview(Console::preview_run_action, title, action),
                 ));
             }
             if key == "copper" {
@@ -184,10 +160,8 @@ impl Items {
                 } else {
                     let title = format!("将 {} 的通宝替换为 {name}", self.coin);
                     let action = json!({"kind":"items","section":key,"op":"replace","id":id,"slot":self.coin});
-                    line =
-                        line.child(command(("coin-edit", i), "", "替换", false, p, cx, move |app, w, c| {
-                            app.preview_run_action(title.clone(), action.clone(), w, c);
-                        }));
+                    let preview = on_preview(Console::preview_run_action, title, action);
+                    line = line.child(command(("coin-edit", i), "", "替换", false, p, cx, preview));
                 }
             } else if slot.is_empty() || stack || key == "recruit" {
                 let caption = match key {
@@ -216,20 +190,7 @@ impl Items {
             }
             body = body.child(line);
         }
-        let mut footer = row()
-            .gap(px(6.))
-            .child(label(format!("共 {total} 项 · 第 {} / {pages} 页", page + 1), 13., p.muted).flex_1());
-        for (name, target) in
-            [("上一页", page.checked_sub(1)), ("下一页", (page + 1 < pages).then_some(page + 1))]
-        {
-            if let Some(target) = target {
-                footer = footer.child(command(name, "", name, false, p, cx, move |app, _, _| {
-                    if let Some(form) = Rogue::current(app) {
-                        form.items.page = target;
-                    }
-                }));
-            }
-        }
-        body.child(footer)
+        let count = format!("共 {} 项 · 第 {} / {} 页", page.total, page.index + 1, page.pages);
+        body.child(page.footer(count, p, cx))
     }
 }

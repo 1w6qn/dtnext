@@ -72,6 +72,10 @@ impl ActivityWindow {
             .filter(|w| w.start > 0 && w.start <= w.play_end && w.play_end <= w.claim_end)
     }
 
+    pub fn for_activity(package: &Package, id: &str, kind: &str) -> Option<Self> {
+        Self::validated(super::tables::verified_basic(package, id, kind)?)
+    }
+
     pub fn allows(&self, period: ActivityPeriod, now: i64) -> bool {
         let end = match period {
             ActivityPeriod::Play => self.play_end,

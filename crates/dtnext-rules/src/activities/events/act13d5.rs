@@ -1,25 +1,22 @@
 //! 玛莉娅·临光的两期活动，共用关卡进度，各自保存新闻与证券。
 
 use crate::battle::activity::{DropRound, Drops};
+use dtnext_rules_core::activity::MAIN_ENTRY;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as unlocked;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, stage_cleared as passed};
+use crate::activities::shared::sidestory;
 use crate::act9d0::{detail, refresh_news, TYPE};
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
 use dtnext_rules_core::activity::act13d5::{ORIGINAL_SHOP, RERUN_SHOP, RERUN_TOKEN, TOKEN};
 
 pub(crate) const MEDAL_TEMPLATE: &str = "ActivityCasimirReadNews";
-const MAIN_ENTRY: &str = "main_01-10";
 const RETRO: &str = "permanent_sidestory_6_Maria_Nearl";
 
 pub(crate) fn is_edition(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
-}
-
-pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
-    passed(state, MAIN_ENTRY)
 }
 
 fn favor_chars(detail: Record<'_>, now: i64) -> RuleResult<Vec<&str>> {
@@ -134,35 +131,6 @@ pub(crate) fn player_stage_open(
                 || retro::block_open(state, RETRO)))
 }
 
-/// 复刻的多件限定奖励逐件检查持有上限，超出的数量换成情报凭证。
-pub(crate) fn rerun_rewards(
-    package: &Package,
-    state: &mut PlayerState,
-    mut reward: RewardBundle,
-) -> Vec<RewardBundle> {
-    let owned = match reward.item_type.as_str() {
-        "FURN" => state.get_i64(&["building", "furniture", &reward.id, "count"]),
-        "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", &reward.id]),
-        _ => return vec![reward],
-    }
-    .unwrap_or_default()
-    .max(0);
-    let Some((limit, unit_value)) =
-        dtnext_rules_core::reward::positive_replication_exchange(package, RERUN, &reward.id)
-    else {
-        return vec![reward];
-    };
-    let duplicates = dtnext_rules_core::reward::duplicate_count(reward.count, owned, limit);
-    let intel = some_or!(duplicates.checked_mul(unit_value).filter(|value| *value > 0), return vec![reward]);
-    let mut rewards = Vec::new();
-    reward.count -= duplicates;
-    if reward.count > 0 {
-        rewards.push(reward);
-    }
-    rewards.push(RewardBundle::new("REP_COIN", intel, "REP_COIN"));
-    rewards
-}
-
 crate::activities::shared::currency::edition_shops! {
     grant_securities;
     [(ORIGINAL, ORIGINAL_SHOP, TOKEN), (RERUN, RERUN_SHOP, RERUN_TOKEN)]
@@ -230,18 +198,12 @@ pub(crate) mod mission_rules {
             return Ok(false);
         }
         let saved = saved_value(state, meta);
-        let stages = param_at(meta, 1);
-        let battle = battle.filter(|ctx| stages.split('^').any(|id| id == ctx.stage_id));
-        let value = match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") => saved.max(stage_progress(state, meta)),
-            // 复刻继承关卡存档，场外活动专区从本期战报累计。
-            ("CompleteStageAct", "1") => {
-                let required = int_or(param_at(meta, 3), 2);
-                let cleared = battle.is_some_and(|ctx| ctx.complete_state >= required);
-                saved.saturating_add(i64::from(cleared))
-            }
-            ("EnemyKill", "0") => saved.saturating_add(battle.map_or(0, |ctx| ctx.kills)),
-            _ => return Ok(false),
+        let value = if meta.template == "EnemyKill" && param_at(meta, 0) == "0" {
+            let matching = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
+            saved.saturating_add(matching.map_or(0, |ctx| ctx.kills))
+        } else {
+            let clear = battle.map(|ctx| (ctx.stage_id.as_str(), ctx.complete_state));
+            some_or!(EditionClears::CountRanked.progress(state, meta, saved, clear), return Ok(false))
         };
         write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(0))
     }

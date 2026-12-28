@@ -305,15 +305,12 @@ pub mod credit_shop {
         }
         let offset = goods.len();
         // 官方权重未公布，按账号和业务日固定本地抽样结果。
-        use dtnext_rules_core::random::{fnv1a_from, next_u64};
+        use dtnext_rules_core::random::{fnv1a_from, index, next_u64, shuffle_by};
         let uid = state.uid().unwrap_or_default();
         let mut seed = fnv1a_from(day_index(now) as u64, &[uid.as_bytes()]);
         let mut positions: Vec<_> = (0..credit.items.len()).collect();
-        for i in (1..positions.len()).rev() {
-            let j = (next_u64(&mut seed) % ((i + 1) as u64)) as usize;
-            positions.swap(i, j);
-        }
-        let discount_slots = (3 + next_u64(&mut seed) % 5) as usize;
+        shuffle_by(&mut positions, |n| index(&mut seed, n));
+        let discount_slots = 3 + index(&mut seed, 5);
         let mut selected = Vec::new();
         for (i, j) in positions
             .into_iter()
@@ -506,14 +503,8 @@ pub mod limited_shop {
             return false;
         };
         let (Some(start), Some(end)) = (
-            explicit_time(
-                row,
-                &["goodStartTime", "startTime", "startDateTime", "saleBegin"],
-            ),
-            explicit_time(
-                row,
-                &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"],
-            ),
+            explicit_time(row, crate::shop::GOOD_START),
+            explicit_time(row, crate::shop::GOOD_END),
         ) else {
             return false;
         };

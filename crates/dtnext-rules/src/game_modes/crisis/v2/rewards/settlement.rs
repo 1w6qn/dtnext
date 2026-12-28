@@ -1,22 +1,20 @@
-use std::collections::BTreeMap;
-
-use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::item::{is_consumable_type, status_field};
+use dtnext_rules_core::item::is_consumable_type;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::ITEM_TABLE;
 
 use super::super::{prepare_root, progress, ROOT};
 use super::{invalid_reward, COIN_ID, COIN_TYPE};
-use crate::grant::grant_rewards;
+use crate::grant::{checked_totals, grant_exact};
 
 pub(super) fn grant(
     draft: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     rewards: Vec<RewardBundle>,
-) -> RuleResult<Vec<GrantedItem>> {
-    check_capacity(draft, &rewards)?;
+) -> RuleResult<Vec<RewardBundle>> {
+    checked_totals(draft, rewards.iter().filter(|reward| reward.item_type != COIN_TYPE))
+        .or_internal("危机合约 V2 奖励数量或库存溢出")?;
     let coin = rewards
         .iter()
         .filter(|reward| reward.item_type == COIN_TYPE)
@@ -32,52 +30,15 @@ pub(super) fn grant(
         .into_iter()
         .filter(|reward| reward.item_type != COIN_TYPE)
     {
-        let item = grant_item(draft, package, now, reward)?;
-        merge_item(&mut items, item);
+        let expiry = is_consumable_type(&reward.item_type)
+            .then(|| consumable_expiry(package, &reward)).transpose()?;
+        grant_exact(draft, package, now, &reward, expiry)?;
+        merge_item(&mut items, reward);
     }
     Ok(items)
 }
 
-// 通用发奖按库存路径累加，回包按物品 ID 和类型合并，两者都可能饱和截断。
-fn check_capacity(state: &mut PlayerState, rewards: &[RewardBundle]) -> RuleResult {
-    let mut totals = BTreeMap::<(&str, &str), i64>::new();
-    let mut balances = BTreeMap::<Vec<&str>, i64>::new();
-    for reward in rewards {
-        let total = totals.entry((&reward.id, &reward.item_type)).or_default();
-        *total = total.checked_add(reward.count).ok_or_else(invalid_reward)?;
-        if let Some(path) = balance_path(reward) {
-            let balance = balances.entry(path).or_default();
-            *balance = balance
-                .checked_add(reward.count)
-                .ok_or_else(invalid_reward)?;
-        }
-    }
-    for (path, count) in balances {
-        let current = state.get_i64_or_zero(&path);
-        RuleError::internal_if(
-            current.checked_add(count).is_none(),
-            "危机合约 V2 奖励库存溢出",
-        )?;
-    }
-    Ok(())
-}
-
-fn balance_path(reward: &RewardBundle) -> Option<Vec<&str>> {
-    let ty = reward.item_type.as_str();
-    let id = reward.id.as_str();
-    if let Some(field) = status_field(ty) {
-        return Some(vec!["status", field]);
-    }
-    match ty {
-        "FURN" => Some(vec!["building", "furniture", id, "count"]),
-        // 消耗品由实际选中的实例核验数量上限。
-        _ if is_consumable_type(ty) => None,
-        COIN_TYPE | "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "AP_GAMEPLAY" => None,
-        _ => Some(vec!["inventory", id]),
-    }
-}
-
-fn grant_coin(draft: &mut PlayerState, count: i64) -> RuleResult<GrantedItem> {
+fn grant_coin(draft: &mut PlayerState, count: i64) -> RuleResult<RewardBundle> {
     let shop = draft
         .object_row(&[ROOT, "shop"])
         .filter(|row| row.is_object())
@@ -93,35 +54,7 @@ fn grant_coin(draft: &mut PlayerState, count: i64) -> RuleResult<GrantedItem> {
         .checked_add(count)
         .or_internal("危机合约 V2 商店币余额溢出")?;
     progress::write(draft, &[ROOT, "shop", "coin"], json!(total))?;
-    Ok(GrantedItem {
-        id: COIN_ID.to_owned(),
-        count,
-        ty: COIN_TYPE.to_owned(),
-    })
-}
-
-fn grant_item(
-    draft: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    reward: RewardBundle,
-) -> RuleResult<GrantedItem> {
-    if is_consumable_type(&reward.item_type) {
-        let expiry = consumable_expiry(package, &reward)?;
-        consumable::grant(draft, &reward.id, &reward.item_type, reward.count, expiry, GrantSource::Crisis)?;
-    } else {
-        let granted = grant_rewards(draft, package, now, std::slice::from_ref(&reward))?;
-        if !matches!(granted.as_slice(), [item] if item.id == reward.id
-            && item.ty == reward.item_type && item.count == reward.count)
-        {
-            return Err(RuleError::internal("危机合约 V2 奖励未完整发放"));
-        }
-    }
-    Ok(GrantedItem {
-        id: reward.id,
-        count: reward.count,
-        ty: reward.item_type,
-    })
+    Ok(RewardBundle::new(COIN_ID, count, COIN_TYPE))
 }
 
 // 当前赛季仅模组数据整合块按永久礼包发放。未见同物品的官服实例，不能推广到其他礼包。

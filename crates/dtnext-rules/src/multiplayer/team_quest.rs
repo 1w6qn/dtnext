@@ -3,15 +3,14 @@ pub mod teams;
 
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+pub use dtnext_rules_core::activity::stage_3_8_cleared as eligible;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::activity::{tables, window::validated_times};
 use serde::Deserialize;
 use crate::ext::{ext_get, ext_set};
 use crate::reward_claim::{Request, Requirement};
 
 const FAMILY: &str = "TEAM_QUEST";
-pub const MAIN_ENTRY: &str = "main_03-08";
 const COOP_GOALS: [[i64; 3]; 9] = [
     [5, 10, 20],     // 通关，排除训练赛
     [10, 20, 40],    // 嘉奖印章
@@ -31,7 +30,6 @@ pub struct Content {
     pub end: i64,
     pub reward_end: i64,
     pub capacity: usize,
-    entry_stage: &'static str,
     point_item: String,
     missions: Vec<Mission>,
     milestones: Vec<Milestone>,
@@ -90,33 +88,18 @@ struct ShareRow {
 
 pub use crate::reward_claim::Claim;
 
-fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let info = package.activity_info(id)?;
-    (info.str("Id") == Some(id)
-        && package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, info.i64("Type")?) == Some(FAMILY))
-    .then_some(info)
-}
-
 pub fn is_activity(package: &Package, id: &str) -> bool {
-    basic(package, id).is_some()
+    tables::verified_basic(package, id, FAMILY).is_some()
 }
 
 pub fn activity_ids(package: &Package) -> Vec<String> {
-    let mut ids = package.keys(TABLE, "BasicInfo").unwrap_or_default();
-    ids.retain(|id| is_activity(package, id));
-    ids.sort();
-    ids
+    tables::activity_ids(package, FAMILY)
 }
 
 pub fn load(package: &Package, id: &str) -> RuleResult<Content> {
-    let info = basic(package, id).or_bad_request("共竞目标活动不存在")?;
+    let info = tables::verified_basic(package, id, FAMILY).or_bad_request("共竞目标活动不存在")?;
     let invalid = || RuleError::internal(format!("共竞目标 {id} 内容配置无效"));
-    let start = info.i64("StartTime").ok_or_else(invalid)?;
-    let end = info.i64("EndTime").ok_or_else(invalid)?;
-    let reward_end = info.i64("RewardEndTime").ok_or_else(invalid)?;
-    if start <= 0 || start > end || end > reward_end {
-        return Err(invalid());
-    }
+    let (start, end, reward_end) = validated_times(info).ok_or_else(invalid)?;
     let mut data: DynActivity = serde_json::from_value(require_dyn_act_config(package, id)?)
         .map_err(|error| RuleError::internal(format!("共竞目标 {id} 配置解码失败：{error}")))?;
     let constants = data.const_data;
@@ -178,16 +161,11 @@ pub fn load(package: &Package, id: &str) -> RuleResult<Content> {
         end,
         reward_end,
         capacity: constants.team_slot_cnt,
-        entry_stage: MAIN_ENTRY,
         point_item: constants.milestone_item_id,
         missions,
         milestones: data.milestone_list,
         share_ids,
     })
-}
-
-pub fn eligible(state: &mut PlayerState, content: &Content) -> bool {
-    stage_cleared(state, content.entry_stage)
 }
 
 fn root(id: &str) -> [&str; 3] {
@@ -295,7 +273,7 @@ pub fn confirm(
     mission_ids: &[String],
 ) -> RuleResult<Vec<Value>> {
     let requested: BTreeSet<&str> = mission_ids.iter().map(String::as_str).collect();
-    if requested.is_empty() || requested.len() > content.missions.len() || !eligible(state, content)
+    if requested.is_empty() || requested.len() > content.missions.len() || !eligible(state)
     {
         return Err(RuleError::bad_request("共竞目标任务不可领取"));
     }
@@ -326,11 +304,7 @@ pub fn confirm(
     milestone.insert("point".into(), json!(prior.max(0).saturating_add(count)));
     state.set_value(&path, data)?;
     Ok(vec![
-        GrantedItem {
-            id: content.point_item.clone(),
-            count,
-            ty: "ACTIVITY_ITEM".into(),
-        }
+        RewardBundle::new(content.point_item.clone(), count, "ACTIVITY_ITEM")
         .to_json(),
     ])
 }
@@ -342,7 +316,7 @@ pub fn claim(
     milestone_id: Option<&str>,
     now: i64,
 ) -> RuleResult<Claim> {
-    RuleError::reject_if(!(content.start..=content.reward_end).contains(&now) || !eligible(state, content), "共竞目标里程碑未开放")?;
+    RuleError::reject_if(!(content.start..=content.reward_end).contains(&now) || !eligible(state), "共竞目标里程碑未开放")?;
     let path = ["activity", FAMILY, &content.id, "milestone"];
     let mut value = state.get(&path).unwrap_or(Value::Null);
     let milestone = object(&mut value)?;

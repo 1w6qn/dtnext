@@ -14,7 +14,6 @@ pub(super) mod elapsed {
     use std::collections::HashMap;
     use super::super::{building_clock, CLOCK};
     const LABOR_PROGRESS: &[&str] = &["building", "laborProgress"];
-    const LABOR_SPEED_SCALE: f64 = 10_000.0;
     // 正常情况下限于房间库存与有限的暖机／心情档；挡住异常导入档造成的无界分段。
     const MAX_SEGMENTS: usize = 512;
 
@@ -403,7 +402,7 @@ pub(super) mod elapsed {
         }
         state.set_f64(
             &["building", "status", "labor", "buffSpeed"],
-            (speed * LABOR_SPEED_SCALE).round() / LABOR_SPEED_SCALE,
+            crate::room_speed::round4(speed),
         )?;
         Ok(())
     }
@@ -432,7 +431,7 @@ pub(super) mod elapsed {
         // 用工作秒结算，避免按秒累加 1/周期的误差把整架延迟到满仓消费之后。
         // 仅消除万分位速率网格附近的浮点误差，不截断导入档的额外小数。
         let work = previous * period + elapsed * speed;
-        let rounded = (work * LABOR_SPEED_SCALE).round() / LABOR_SPEED_SCALE;
+        let rounded = crate::room_speed::round4(work);
         let work = if (work - rounded).abs() <= 4.0 * f64::EPSILON * period.max(work.abs()) {
             rounded
         } else {
@@ -464,7 +463,6 @@ pub(super) mod elapsed {
 pub(super) mod hire {
     //! processPoint 表示本次联络的剩余工作量。
 
-    use dtnext_rules_core::tables::BUILDING_TABLE;
     use crate::ext::ext_get_i64;
     use dtnext_rules_core::prelude::*;
 
@@ -522,11 +520,7 @@ pub(super) mod hire {
 
     fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Contact> {
         let level = state.get_i64(&["building", "roomSlots", slot, "level"])?;
-        let phase = package
-            .root(BUILDING_TABLE)?
-            .table("HireData")?
-            .list("Phases")?
-            .table(usize::try_from(level.checked_sub(1)?).ok()?)?;
+        let phase = crate::construction::facility_phase(package, "HireData", level)?;
         let base_speed = phase.i64("ResSpeed").filter(|speed| *speed > 0)?;
         let cap = phase.i64("RefreshTimes").filter(|cap| *cap > 0)?;
         let room = state.get(&["building", "rooms", ROOM, slot])?;

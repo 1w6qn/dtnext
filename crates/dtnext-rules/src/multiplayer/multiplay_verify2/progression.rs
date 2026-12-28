@@ -2,7 +2,7 @@ use crate::reward_claim::{Claim, Medals, Request, Requirement};
 use dtnext_rules_core::prelude::*;
 use super::super::multiplay_battle::claimed_milestones;
 use crate::ext;
-use crate::grant::{grant_rewards_with_chars, granted_item, reward_item_without_char, unlock_name_card_skin};
+use crate::grant::{grant_rewards_with_chars, reward_item_without_char, unlock_name_card_skin};
 use super::{
     EXT, ID, ROOT,
     content::{self, Content},
@@ -47,7 +47,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> RuleResult<Option<Vec<GrantedItem>>> {
+) -> RuleResult<Option<Vec<RewardBundle>>> {
     if reward.id != "act2vmulti_token_cap" || !super::is_activity(package, ID) {
         return Ok(None);
     }
@@ -57,11 +57,7 @@ pub(crate) fn grant_points(
     let data = &*content::load(package)?;
     let count = add_points(state, data, reward.count)?;
     Ok(Some(if count > 0 {
-        vec![GrantedItem {
-            id: reward.id.clone(),
-            ty: "ACTIVITY_ITEM".into(),
-            count,
-        }]
+        vec![RewardBundle::new(reward.id.clone(), count, "ACTIVITY_ITEM")]
     } else {
         Vec::new()
     }))
@@ -141,7 +137,7 @@ pub(super) fn claim(
     for reward in &batch.rewards {
         if reward.item_type == "NAME_CARD_SKIN" {
             unlock_name_card_skin(state, &reward.id)?;
-            items.push(reward_item_without_char(&granted_item(reward)));
+            items.push(reward_item_without_char(reward));
         } else {
             items.extend(
                 grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?

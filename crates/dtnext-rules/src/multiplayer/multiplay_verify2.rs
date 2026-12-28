@@ -5,7 +5,8 @@ pub(crate) mod missions;
 mod progression;
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::window::ActivityPeriod;
+pub use crate::team_quest::eligible as entered;
 
 pub const ID: &str = "act2vmulti";
 pub const FAMILY: &str = "MULTIPLAY_VERIFY2";
@@ -39,16 +40,12 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
         .is_some_and(|(id, _)| is_activity(package, id))
 }
 
-pub fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, crate::team_quest::MAIN_ENTRY)
-}
-
 pub fn reward_open(package: &Package, now: i64) -> bool {
-    content::window(package).is_some_and(|window| (window.start..=window.reward_end).contains(&now))
+    content::window(package).is_some_and(|window| window.allows(ActivityPeriod::Claim, now))
 }
 
 fn need_playing(package: &Package, now: i64) -> RuleResult {
-    if !content::window(package).is_some_and(|window| (window.start..=window.end).contains(&now)) {
+    if !content::window(package).is_some_and(|window| window.allows(ActivityPeriod::Play, now)) {
         return Err(RuleError::bad_request("罗德岛促融共竞比赛时段未开放"));
     }
     Ok(())

@@ -1,4 +1,5 @@
 use super::{BuildOptions, Platform, Provenance, archive, platform::Component, provenance};
+use crate::{tool_catalog::release_static_files, version_stamp};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use regex::Regex;
@@ -185,16 +186,7 @@ impl<'a> Build<'a> {
                 stamps.push(stage_component(stage, &manifest, rule, &source, version)?);
             }
             manifest["components"] = Value::Array(stamps);
-            let files = crate::tool_catalog::PROJECT_LICENSE_FILES
-                .iter()
-                .copied()
-                .chain(
-                    crate::tool_catalog::GAMEPLAY_CATALOGS
-                        .iter()
-                        .copied()
-                        .filter(|_| self.platform != Platform::Gpui),
-                );
-            for file in files {
+            for file in release_static_files(self.platform != Platform::Gpui) {
                 let dest = stage.join(file);
                 fs::create_dir_all(dest.parent().context("无效发布文件路径")?)?;
                 fs::copy(self.repo.join(file), dest)?;
@@ -264,15 +256,13 @@ fn stage_component(
         let mode = fs::metadata(&dest)?.permissions().mode() | 0o555;
         fs::set_permissions(&dest, fs::Permissions::from_mode(mode))?;
     }
-    let (size, hash) = crate::version_stamp::digest(&dest)?;
-    let mut stamp = json!({
-        "schema":1, "id":rule.id, "sha256":hash, "size":size, "version":version
-    });
+    let (size, hash) = version_stamp::digest(&dest)?;
+    let mut stamp = version_stamp::component(rule.id, version, size, &hash);
     for key in ["commit", "dirty", "builtAt", "release", "target", "profile"] {
         stamp[key] = manifest[key].clone();
     }
     fs::write(
-        stage.join(format!("{}.version.json", rule.path)),
+        stage.join(version_stamp::sidecar_name(rule.path)),
         serde_json::to_vec_pretty(&stamp)?,
     )?;
     stamp["file"] = json!(rule.path);

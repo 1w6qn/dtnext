@@ -229,11 +229,7 @@ pub(super) fn read(dir: &Path, platform: &str, label: &str, commit: &str) -> Res
     }
     .with_context(|| format!("读取 {name} 发布清单失败"))?;
     ensure!(
-        manifest["schema"] == 1
-            && manifest["release"] == label
-            && manifest["commit"] == commit
-            && manifest["dirty"] == false
-            && manifest["platform"] == platform,
+        super::matches_release(&manifest, label, commit) && manifest["platform"] == platform,
         "构建来源不符 {name}"
     );
     Ok(Package {

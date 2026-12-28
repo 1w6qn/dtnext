@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use super::mechanics::{available_fragments, IDEA};
 use super::super::*;
 
 pub(super) const BELL: &str = "rogue_4_relic_explore_5";
@@ -97,14 +98,6 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
     None
 }
 
-fn available_ideas(current: &Value) -> usize {
-    current["module"]["fragment"]["fragments"].object_values()
-        .filter(|item| {
-            item["id"].as_str() == Some(super::super::rogue_4_mechanics::IDEA) && item["used"].as_bool() != Some(true)
-        })
-        .count()
-}
-
 fn reward(id: &str) -> Value {
     json!({"id":id,"count":1,"type":"ITEM"})
 }
@@ -198,7 +191,7 @@ pub(in crate::rlv2) fn configure(
     if yearning && all.len() > 1 && exists(BUY_ALL) {
         choices.insert(
             BUY_ALL.into(),
-            json!(i64::from(available_ideas(current) >= IDEA_COST as usize)),
+            json!(i64::from(available_fragments(current, IDEA).count() >= IDEA_COST as usize)),
         );
         extra.insert(BUY_ALL.into(), json!({"rewards":all}));
     }

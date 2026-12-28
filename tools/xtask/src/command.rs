@@ -70,6 +70,10 @@ pub(crate) fn git(args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+pub(crate) fn git_paths(output: &[u8]) -> Result<impl Iterator<Item = &str>> {
+    Ok(std::str::from_utf8(output)?.split_terminator('\0'))
+}
+
 pub(crate) fn git_head() -> Result<String> {
     Ok(String::from_utf8(git(&["rev-parse", "--verify", "HEAD"])?)?
         .trim()

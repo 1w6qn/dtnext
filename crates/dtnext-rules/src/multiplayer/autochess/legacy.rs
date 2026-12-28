@@ -1,17 +1,16 @@
-use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     ActivityClaim, MissionOutcome, complete_rewardless_activity_group, activity_missions,
 };
 use serde::Deserialize;
-use super::{AutoChessData, season::state_path};
+use super::{AutoChessData, medals, season::state_path};
 use super::progression::{self, append_reward, claim_missions, season_missions, MissionFacts};
 pub use crate::reward_claim::Claim as LegacyMilestoneClaim;
 use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
-const SHARED: &str = "autochessSeason";
+pub(super) const SHARED: &str = "autochessSeason";
 const DAILY_REWARD: i64 = 300;
 // 2025-11-18 18:00（UTC+8）闪断调整了盟约上半的独立模拟倍率。
 const ACT1_SINGLE_FACTOR_UPDATE: i64 = 1_763_460_000;
@@ -286,7 +285,10 @@ pub(super) fn settle(
     }
     progression::update_missions(state, package, activity, now, Some(&facts.mission))?;
     if facts.mission.cleared {
-        record_medal_facts(state, package, season, activity, now, facts)?;
+        medals::record_simulation(
+            state, package, now, activity, season, &facts.mission,
+            medals::Simulation::Legacy { band_id: facts.band_id },
+        )?;
     }
     Ok(result)
 }
@@ -513,68 +515,4 @@ pub(crate) fn confirm_missions(
         *state = next;
     }
     Ok(out)
-}
-
-fn record_medal_facts(
-    state: &mut PlayerState,
-    package: &Package,
-    season: &Value,
-    activity: &str,
-    now: i64,
-    facts: &LegacyOutcome<'_>,
-) -> RuleResult {
-    let mut bands = BTreeSet::new();
-    let mut bonds = BTreeSet::new();
-    for (name, values, add) in [
-        ("clearedBands", &mut bands, vec![facts.band_id]),
-        (
-            "clearedBonds",
-            &mut bonds,
-            facts.mission
-                .active_bonds
-                .iter()
-                .filter_map(|(id, _)| {
-                    (!matches!(*id, "emptyShip" | "cooperateShip")).then_some(*id)
-                })
-                .collect(),
-        ),
-    ] {
-        let path = ["dnExt", SHARED, activity, name];
-        if let Some(saved) = state.get(&path).and_then(|row| row.as_array().cloned()) {
-            values.extend(saved.iter().filter_map(Value::as_str).map(str::to_owned));
-        }
-        values.extend(
-            add.into_iter()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned),
-        );
-        state.set_value(&path, json!(values))?;
-    }
-    let bands_with_badge = state
-        .get(&state_path(activity, &["band"]))
-        .and_then(|band| {
-            Some(
-                band.as_object()?
-                    .iter()
-                    .filter(|(id, row)| {
-                        season["bandDataListDict"][*id]["victorCount"]
-                            .as_i64()
-                            .is_some_and(|target| {
-                                target > 0 && row["passCnt"].i64_or_zero() >= target
-                            })
-                    })
-                    .count(),
-            )
-        })
-        .unwrap_or(0);
-    super::medals::record_season(
-        state,
-        package,
-        now,
-        activity,
-        facts.mission.mode_id,
-        bands.len(),
-        bonds.len(),
-        bands_with_badge,
-    )
 }

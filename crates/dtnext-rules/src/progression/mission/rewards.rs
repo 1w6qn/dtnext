@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::{merge_item, merge_items, GrantOutcome};
-use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome};
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。
@@ -41,12 +41,6 @@ fn consumable_expiry(
     )))
 }
 
-pub(super) fn record_item(items: &mut Vec<GrantedItem>, details: &mut Vec<Value>, reward: &RewardBundle) {
-    let item = crate::grant::granted_item(reward);
-    details.push(crate::grant::reward_item_without_char(&item));
-    merge_item(items, item);
-}
-
 pub(super) fn grant_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -60,16 +54,16 @@ pub(super) fn grant_rewards(
             continue;
         }
         if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
-            let (expiry, source) = if source_type == super::ACTIVITY_MISSION_TYPE
+            let expiry = if source_type == super::ACTIVITY_MISSION_TYPE
                 && reward.id == ARKODC_SUPPLY_PACK
                 && reward.item_type == "VOUCHER_MGACHA"
             {
-                (-1, GrantSource::Activity)
+                -1
             } else {
-                (consumable_expiry(pkg, now, reward, source_type)?, GrantSource::Mission)
+                consumable_expiry(pkg, now, reward, source_type)?
             };
-            consumable::grant(state, &reward.id, &reward.item_type, reward.count, expiry, source)?;
-            record_item(&mut out.items, &mut out.reward_items, reward);
+            consumable::grant(state, &reward.id, &reward.item_type, reward.count, expiry)?;
+            crate::grant::record_item(&mut out.items, &mut out.reward_items, reward.clone());
         } else {
             let granted = crate::grant::grant_rewards_with_chars(
                 state, pkg, now, std::slice::from_ref(reward),

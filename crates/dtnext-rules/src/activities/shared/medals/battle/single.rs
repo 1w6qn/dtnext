@@ -1,6 +1,6 @@
+use dtnext_rules_core::stage::rank_passed;
 use dtnext_rules_core::some_or;
 use super::*;
-use crate::activities::missions::activity_battle_event_count;
 
 pub(crate) enum SingleAward {
     Flag,
@@ -28,12 +28,7 @@ impl MedalEvent {
         ) {
             return None;
         }
-        let done = if def.id.starts_with("medal_activity_19side_") {
-            act19side_battle_medal_done(def, stats)
-        } else {
-            battle_template_done(def, stats)
-        };
-        if !done {
+        if !battle_template_done(def, stats) {
             return None;
         }
         Some(if battle_template_writes_val(&def.template) || def.id == "medal_activity_19side_08" {
@@ -110,10 +105,10 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
                 return false;
             }
             let key = param.get(3).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
+            battle_stats::extra_total(stats.extra_info, key).is_some_and(|count| count >= param_num(param, 4, 1).max(1))
         }
         "ActVecBreakV2PassStageWithEnemyKilled" => {
-            if stats.complete_state < 2 {
+            if !rank_passed(stats.complete_state) {
                 return false;
             }
             if !stage_in_spec(
@@ -124,10 +119,10 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
             }
             let enemy = param.get(1).map(String::as_str).unwrap_or("");
             let counter = param.get(2).map(String::as_str).unwrap_or("");
-            enemy_stat_row(stats.enemy_stats, enemy, counter) >= param_num(param, 3, 1).max(1)
+            battle_stats::enemy_total(stats.enemy_stats, counter, |id| id == enemy) >= param_num(param, 3, 1).max(1)
         }
         "ActVecBreakV2PassStageWithSkillUsed" => {
-            if stats.complete_state < 2 {
+            if !rank_passed(stats.complete_state) {
                 return false;
             }
             if !stage_in_spec(
@@ -137,7 +132,7 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
                 return false;
             }
             let key = param.get(1).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 2, 1).max(1)
+            battle_stats::extra_total(stats.extra_info, key).is_some_and(|count| count >= param_num(param, 2, 1).max(1))
         }
         _ => false,
     }
@@ -146,29 +141,6 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
 fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
     let template = def.template.as_str();
     let param = &def.params;
-    // 缺少统计不能证明零次，否则不完整战报也会触发零部署条件和镀层。显式空集合才表示已上报且无事件。
-    let volcano_bottle = stats.stage_id == "act27side_mo01"
-        && template == "PassStageWithSimpleCountMore"
-        && param.get(2).is_some_and(|enemy| enemy == "trap_123_stmbot")
-        && param.get(3).is_some_and(|counter| counter == "be_killed");
-    let firework_show = def.id == act38side::FIREWORK_SHOW;
-    let needs_enemy_stats = !volcano_bottle && !firework_show && matches!(
-        template,
-        "PassStageKilled"
-            | "PassStageKilledLess"
-            | "PassStageWithSimpleCountMore"
-            | "PassStageWithSimpleCountLess"
-            | "PassStageWithEnemyActiveLess"
-            | "PassStageWithKillSurvive"
-            | "ActVecBreakV2PassStageWithEnemyKilled"
-    );
-    if needs_enemy_stats {
-        if !stats.enemy_stats.is_array() {
-            return false;
-        }
-    } else if template != "PassStageWithBossRush" && !stats.extra_info.is_object() {
-        return false;
-    }
     // 活动模板的首参数可能是活动或关卡 ID，需要单独解析。
     if matches!(
         template,
@@ -187,6 +159,19 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
     if !stage_in_spec(stage, stats.stage_id) {
         return false;
     }
+    let subject = || param.get(2).map(String::as_str).filter(|s| !s.is_empty());
+    let event = || param.get(3).map(String::as_str).filter(|s| !s.is_empty());
+    let extra = || battle_stats::extra_total(stats.extra_info, subject()?);
+    // 缺项不能证明零次。只有相应的战报集合已上报时才能核对上限。
+    let meets = |count: Option<i64>, index| {
+        count.is_some_and(|count| {
+            if template.ends_with("Less") {
+                count <= param_num(param, index, 0).max(0)
+            } else {
+                count >= param_num(param, index, 1).max(1)
+            }
+        })
+    };
     match template {
         "PassStageWithReedResidue" => {
             let expected = match stats.stage_id {
@@ -205,74 +190,51 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
         }
         "PassStageWithDeadInLess" => {
             stats.enemy_stats.as_array().is_some_and(|rows| !rows.is_empty())
-                && exact_battle_stat(stats.extra_info, "empgrd_instant_kill") <= param_num(param, 2, -1)
+                && battle_stats::extra_total(stats.extra_info, "empgrd_instant_kill")
+                    .is_some_and(|count| count <= param_num(param, 2, -1))
         }
         "PassStageWithoutBossShield" => {
             stats.enemy_stats.as_array().is_some_and(|rows| !rows.is_empty())
-                && exact_battle_stat(stats.extra_info, "shield_broken") == 0
+                && battle_stats::extra_total(stats.extra_info, "shield_broken") == Some(0)
+        }
+        "PassStageKilled" if def.id == "medal_activity_19side_02" => {
+            let ids = some_or!(subject().and_then(|s| s.split_once(';')), return false);
+            let count = crate::act19side::hidden::armor_defeated(
+                stats.enemy_stats, stats.extra_info, stats.char_stats, ids,
+            );
+            meets(Some(count), 3)
+        }
+        "PassStageKilledLess" if def.id == "medal_activity_19side_08" => {
+            let id = some_or!(subject(), return false);
+            crate::act19side::hidden::enemy_encountered(stats.enemy_stats, id)
+                && meets(battle_stats::event_count(stats.extra_info, stats.enemy_stats, id, "killed"), 3)
         }
         "PassStageKilled" | "PassStageKilledLess" => {
-            let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
-            // ENCOUNTER 是出场、不是击败；同一敌人有多种统计行，混加会误授章。
-            let value = enemy_stat_value(stats.enemy_stats, &enemies, "HP_ZERO");
-            if template.ends_with("Less") {
-                value <= param_num(param, 3, 0).max(0)
-            } else {
-                value >= param_num(param, 3, 1).max(1)
-            }
+            meets(subject().and_then(|ids| enemy_defeats(stats.enemy_stats, ids)), 3)
         }
         "PassStageWithSimpleCountMore" | "PassStageWithSimpleCountLess" => {
-            let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
-            let counter = param.get(3).map(|text| text.trim()).unwrap_or("");
-            let value = if firework_show {
-                let animal = param.get(2).map(String::as_str).unwrap_or("");
-                // Act38SideBattleManager.LOG_CARNIVAL 上报 SIMPLE,<装药 id>,carnival。
-                activity_battle_event_count(
-                    stats.extra_info, stats.enemy_stats, animal, counter,
-                )
-            } else if volcano_bottle {
-                activity_battle_event_count(
-                    stats.extra_info, stats.enemy_stats, "trap_123_stmbot", "be_killed",
-                )
-            } else if counter == "fall_down" {
-                fall_down_count(stats.enemy_stats, &enemies)
-            } else {
-                enemy_stat_value(stats.enemy_stats, &enemies, counter)
-            };
-            if template.ends_with("Less") {
-                value <= param_num(param, 4, 0).max(0)
-            } else {
-                value >= param_num(param, 4, 1).max(1)
-            }
+            let (ids, name) = some_or!(subject().zip(event()), return false);
+            let count = stat_ids(ids).try_fold(0i64, |sum, unit| {
+                let n = battle_stats::event_count(stats.extra_info, stats.enemy_stats, unit, name)?;
+                Some(sum.saturating_add(n))
+            });
+            meets(count, 4)
         }
-        "PassStageWithSimpleTokenCountMore" | "PassStageWithSimpleTokenCountLess" => {
-            let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
-            let value = token_stat_value(stats.extra_info, &names);
-            if template.ends_with("Less") {
-                value <= param_num(param, 3, 0).max(0)
-            } else {
-                value >= param_num(param, 3, 1).max(1)
-            }
-        }
+        "PassStageWithSimpleTokenCountMore" | "PassStageWithSimpleTokenCountLess"
+        | "PassStageWithTrapSurvived" | "PassStageWithTrapSurvivedLess"
+        | "PassStageWithActiveLess" | "SimpleTokenCountMoreInManyStages" => meets(extra(), 3),
         "PassStageWithSimpleTokenCountMax" => {
-            let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
-            token_stat_value(stats.extra_info, &names) >= param_num(param, 3, 1).max(1)
+            let token = some_or!(subject(), return false);
+            let peak = stats.extra_info.object_entries()
+                .filter(|(key, _)| key.rsplit(',').next() == Some(token))
+                .filter_map(|(_, value)| battle_stats::nonnegative_stat(value))
+                .max();
+            meets(peak, 3)
         }
-        "PassStageWithBossRush" => {
-            true
-        }
-        "PassStageWithTrapSurvived" => {
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
-        }
-        "PassStageWithTrapSurvivedLess" => {
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
-        }
+        "PassStageWithBossRush" => true,
         "PassStageWithCutTree" => {
             // param = [门槛, 关卡, 装置键, 方向(1=至少/0=至多), 阈值]。
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            let value = battle_info_stat(stats.extra_info, key);
+            let value = some_or!(extra(), return false);
             let limit = param_num(param, 4, 0);
             if param.get(3).map(|text| text.trim()).unwrap_or("1") == "1" {
                 value >= limit
@@ -280,14 +242,8 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
                 value <= limit
             }
         }
-        "PassStageWithActiveLess" => {
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
-        }
         "PassStageWithAtLeast" => {
-            // 注意参数位与同族相反：param = [门槛, 关卡, 至少数, 装置/统计键]。
-            let key = param.get(3).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 2, 1).max(1)
+            meets(event().and_then(|key| battle_stats::extra_total(stats.extra_info, key)), 2)
         }
         "PassStageWithTechTree" => {
             let keys = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
@@ -304,79 +260,35 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
                     towers.values().filter(|capture| capture.held_by_ally()).count() as i64 >= need
                 })
             } else {
-                battle_info_stat(stats.extra_info, key) >= need
+                extra().is_some_and(|count| count >= need)
             }
         }
         "PassStageWithDetailDiffCountMore" => {
-            let key = param.get(3).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
+            let (unit, action) = some_or!(subject().zip(event()), return false);
+            let count = battle_stats::distinct_count(
+                stats.extra_info, action, battle_stats::Distinct::Instance(unit),
+            );
+            meets(count, 4)
         }
-        "PassStageWithLessDeploy" => {
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) < param_num(param, 3, 0)
-        }
+        "PassStageWithLessDeploy" => extra().is_some_and(|count| count < param_num(param, 3, 0)),
         "PassStageWithEnemyActiveLess" => {
-            let enemy = param.get(2).map(String::as_str).unwrap_or("");
-            let counter = param.get(3).map(String::as_str).unwrap_or("");
-            enemy_stat_row(stats.enemy_stats, enemy, counter) <= param_num(param, 4, 0).max(0)
+            let (enemy, device) = some_or!(subject().zip(event()), return false);
+            let map = some_or!(stats.extra_info.as_object(), return false);
+            let count = map.iter()
+                .filter(|(key, _)| key.split(',').any(|s| s == enemy) && key.split(',').any(|s| s == device))
+                .try_fold(0i64, |sum, (_, value)| Some(sum.saturating_add(battle_stats::nonnegative_stat(value)?)));
+            meets(count, 4)
         }
         "PassStageWithKillSurvive" => {
-            // KillSurvive 只要求该敌人出现，忽略计数类型。
-            enemy_stat_hit(
-                stats.enemy_stats,
-                param.get(2).map(String::as_str).unwrap_or(""),
-            )
-        }
-        "SimpleTokenCountMoreInManyStages" => {
-            // 统计名可能只是复合键的一部分，例如 audio_type_changed。
-            let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
-        }
-        _ => false,
-    }
-}
-
-fn act19side_battle_medal_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
-    let param = &def.params;
-    if stats.complete_state < param_num(param, 0, 3)
-        || !param.get(1).is_some_and(|stage| stage == stats.stage_id)
-    {
-        return false;
-    }
-    let event_count = |unit: &str, event: &str| {
-        activity_battle_event_count(stats.extra_info, stats.enemy_stats, unit, event)
-    };
-    match def.template.as_str() {
-        "PassStageKilled" => {
-            let Some(ids) = param.get(2).and_then(|units| units.split_once(';')) else {
-                return false;
-            };
-            let count = crate::act19side::hidden::armor_defeated(
-                stats.enemy_stats,
-                stats.extra_info,
-                stats.char_stats,
-                ids,
-            );
-            count >= param_num(param, 3, 1).max(1)
-        }
-        "PassStageKilledLess" => {
-            param.get(2).is_some_and(|unit| {
-                crate::act19side::hidden::enemy_encountered(stats.enemy_stats, unit)
-                    && event_count(unit, "killed") <= param_num(param, 3, 0).max(0)
-            })
-        }
-        "PassStageWithSimpleCountMore" => {
-            let (unit, event) = some_or!(param.get(2).zip(param.get(3)), return false);
-            event_count(unit, event) >= param_num(param, 4, 1).max(1)
-        }
-        "PassStageWithSimpleTokenCountLess" => {
-            let (events, token) = some_or!(stats.extra_info.as_object().zip(param.get(2)), return false);
-            let count = events
-                .iter()
-                .filter(|(key, _)| key.rsplit(',').next() == Some(token.as_str()))
-                .map(|(_, value)| stat_number(Some(value)).max(0))
-                .fold(0, i64::saturating_add);
-            count <= param_num(param, 3, 0).max(0)
+            let (survivor, target) = some_or!(subject().zip(event()), return false);
+            let rows = stats.enemy_stats;
+            // 汇总战报没有先后顺序。只认目标被击败且妄境已出场、没有有效击败或离场记录。
+            enemy_defeats(rows, target).is_some_and(|n| n > 0)
+                && battle_stats::enemy_total(rows, "ENCOUNTER", |id| id == survivor) > 0
+                && battle_stats::required_total(rows, |key| {
+                    key["enemyId"] == survivor && (battle_stats::enemy_killed(key)
+                        || matches!(battle_stats::enemy_counter(key), Some("REACH_EXIT" | "DEADLIKE_REACH_EXIT")))
+                }) == Some(0)
         }
         _ => false,
     }

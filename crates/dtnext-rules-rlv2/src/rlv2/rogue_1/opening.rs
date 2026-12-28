@@ -16,13 +16,10 @@ fn out_of_order() -> RuleError {
 }
 
 fn highest_clear(outer: &Value) -> Option<i64> {
-    let clears_by_mode = outer["record"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, count)| count.i64_or_zero() > 0)
-        .filter_map(|(grade, _)| grade.parse::<i64>().ok());
     let clears = common::band_grades(outer)
         .filter(|(ending, grade)| ending.starts_with("ro_ending_") && *grade >= 0)
         .map(|(_, grade)| grade);
-    clears_by_mode.chain(clears).max()
+    common::recorded_normal_grades(outer).chain(clears).max()
 }
 
 fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
@@ -61,11 +58,7 @@ pub(in crate::rlv2) fn check_entry(
     match mode {
         "EASY" if id.is_empty() && grade == 0 => Ok(()),
         "NORMAL" if id.is_empty() => {
-            let enabled = grade <= 3
-                || highest_clear(&outer).is_some_and(|last| grade <= last.saturating_add(1))
-                || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
-                    .as_i64()
-                    .is_some_and(|value| value > 0);
+            let enabled = grade <= 3 || common::normal_available(&outer, grade, highest_clear(&outer));
             RuleError::reject_if(!enabled, "请先通关相应难度的正式调查")
         }
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
@@ -385,55 +378,33 @@ pub(in crate::rlv2) fn choose_support(
     })
 }
 
-fn challenge_task<'a>(challenge: &Record<'a>) -> Option<Record<'a>> {
-    challenge.dict_record("ChallengeTasks", challenge.str("DefaultTaskId")?)
-}
-
-fn challenge_target(task: &Record<'_>) -> Option<i64> {
-    task.list("CompletionParams")?
-        .str(0)?
-        .parse::<i64>()
-        .ok()
-        .filter(|target| *target > 0)
+fn challenge_task<'a>(challenge: &Record<'a>) -> Option<common::ChallengeTask<'a>> {
+    common::ChallengeTask::read(&common::default_task(challenge)?).filter(|task| task.target > 0)
 }
 
 pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, id: &str) -> Option<Value> {
     let task = challenge_task(&detail.dict_record("Challenges", id)?)?;
-    Some(json!([{"tmpl":task.str("CompletionClass")?,"progress":[0,challenge_target(&task)?]}]))
+    Some(task.single_mission(0))
 }
 
 pub(in crate::rlv2) fn challenge_progress<'a>(
     state: &mut PlayerState,
     challenge: &Record<'a>,
     player: &Value,
-) -> Option<(&'a str, i64, i64)> {
+) -> Option<(common::ChallengeTask<'a>, i64)> {
     let task = challenge_task(challenge)?;
-    let params = task.list("CompletionParams")?;
-    let target = challenge_target(&task)?;
-    let count = |state: &mut PlayerState, key| {
-        crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-    };
     let sum = |state: &mut PlayerState, key| {
-        params
-            .str(1)
-            .unwrap_or_default()
-            .split(',')
-            .map(|value| crate::ext::ext_get_i64(state, &["rlv2", "run", key, value]).unwrap_or(0))
-            .sum::<i64>()
+        common::run_counts(state, key, task.param.split(',')).sum::<i64>()
     };
-    let kind = task.str("CompletionClass")?;
-    let progress = match (kind, params.str(1)) {
+    let progress = match (task.kind, task.param) {
         ("NODE_ENTER", _) => sum(state, "visitedNodeTypes"),
         ("ZONE_ENTER", _) => player["cursor"]["zone"].i64_or_zero(),
-        ("ITEM_COST", Some("GOLD")) => count(state, "goldSpent"),
         ("CHAR_RECRUIT", _) => sum(state, "recruitedProfessions"),
-        ("ITEM_GET", Some("GOLD")) => count(state, "goldGained"),
-        ("ITEM_GET", Some("POPULATION")) => count(state, "hopeGained"),
-        ("ITEM_GET", Some("RELIC")) => count(state, "gainedRelics"),
-        ("ENEMY_ESCAPE", _) => count(state, "enemyEscapes"),
-        _ => return None,
-    };
-    Some((kind, progress.min(target), target))
+        ("ITEM_GET", "POPULATION") => common::run_count(state, "hopeGained"),
+        ("ITEM_GET", "RELIC") => common::run_count(state, "gainedRelics"),
+        _ => task.basic_count(state)?,
+    }.min(task.target);
+    Some((task, progress))
 }
 
 pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, player: &mut Value) {
@@ -444,8 +415,8 @@ pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, p
     let id = some_or!(game["predefined"].as_str(), return);
     let detail = some_or!(pkg.rogue_detail(THEME), return);
     let challenge = some_or!(detail.dict_record("Challenges", id), return);
-    if let Some((kind, current, target)) = challenge_progress(state, &challenge, player) {
-        player["innerMission"] = json!([{"tmpl":kind,"progress":[current,target]}]);
+    if let Some((task, current)) = challenge_progress(state, &challenge, player) {
+        player["innerMission"] = task.single_mission(current);
     }
 }
 

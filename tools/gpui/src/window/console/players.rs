@@ -5,7 +5,10 @@ mod editor;
 mod mail;
 mod rogue_map;
 mod saves;
+mod search;
 mod stronghold;
+
+use search::Search;
 
 #[derive(Clone, PartialEq)]
 enum Tab {
@@ -37,8 +40,7 @@ pub(super) struct Players {
     remark: Entity<InputState>,
     draft: Option<mail::Draft>,
     mail_templates: Value,
-    mail_template_query: Entity<InputState>,
-    mail_template_page: usize,
+    mail_search: Search,
     expanded: Option<i64>,
     pending_mail: HashMap<String, Value>,
     pending_backup: HashMap<String, Value>,
@@ -64,6 +66,27 @@ fn date(value: &Value) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+fn on_preview(
+    preview: fn(&mut Console, String, Value, &mut Window, &mut Context<Console>),
+    title: String,
+    action: Value,
+) -> impl Fn(&mut Console, &mut Window, &mut Context<Console>) {
+    move |app, w, cx| preview(app, title.clone(), action.clone(), w, cx)
+}
+
+fn note(text: impl Into<SharedString>, p: Palette) -> Div {
+    div().text_size(px(13.)).text_color(p.muted).child(text.into())
+}
+
+fn choice(title: String, selected: bool, p: Palette) -> Div {
+    row()
+        .h(px(32.))
+        .px(px(9.))
+        .rounded(px(8.))
+        .bg(if selected { p.primary } else { p.surface })
+        .child(bold(title, 13., if selected { p.on_primary } else { p.accent }).truncate())
+}
+
 fn edit(state: &Entity<InputState>) -> Div {
     div().flex_1().min_w_0().child(Input::new(state))
 }
@@ -74,29 +97,10 @@ impl Players {
     }
 
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
-        let query = field("输入 UID 或前缀", w, cx);
-        cx.subscribe_in(
-            &query,
-            w,
-            |app, _, event: &gpui_component::input::InputEvent, w, cx| {
-                if matches!(event, gpui_component::input::InputEvent::PressEnter { .. }) {
-                    app.search_players(false, w, cx);
-                }
-            },
-        )
-        .detach();
-        let mail_template_query = field("搜索邮件标题或历史日期", w, cx);
-        cx.subscribe_in(
-            &mail_template_query,
-            w,
-            |app, _, event: &gpui_component::input::InputEvent, _, cx| {
-                if matches!(event, gpui_component::input::InputEvent::Change) {
-                    app.players.mail_template_page = 0;
-                    cx.notify();
-                }
-            },
-        )
-        .detach();
+        let query = search_field("输入 UID 或前缀", w, cx, |app, w, cx| app.search_players(false, w, cx));
+        let mail_search = Search::new(
+            "搜索邮件标题或历史日期", 12, |app| Some(&mut app.players.mail_search), w, cx,
+        );
         Self {
             query,
             results: Value::Null,
@@ -113,8 +117,7 @@ impl Players {
             remark: field("备份备注（可选）", w, cx),
             draft: None,
             mail_templates: Value::Null,
-            mail_template_query,
-            mail_template_page: 0,
+            mail_search,
             expanded: None,
             pending_mail: HashMap::new(),
             pending_backup: HashMap::new(),
@@ -187,7 +190,7 @@ impl Players {
         if self.meta["uid"] != meta["uid"] {
             self.draft = None;
             self.mail_templates = Value::Null;
-            self.mail_template_page = 0;
+            self.mail_search.first();
             self.show_more = false;
             self.remark.update(cx, |s, c| s.set_value("", w, c));
             self.target.update(cx, |s, c| {

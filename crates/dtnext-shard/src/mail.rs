@@ -171,6 +171,19 @@ impl ShardWorker {
         Ok(list)
     }
 
+    fn mail_archive_lookup<'a>(
+        &mut self,
+        uid: &str,
+        package: &'a Package,
+    ) -> Result<impl Fn(&MailItem) -> Option<mail::MailArchiveItem> + 'a> {
+        let player = &mut self.player_mut(uid)?.player;
+        let birthday = player
+            .get_i64(&["status", "birthday", "month"])
+            .zip(player.get_i64(&["status", "birthday", "day"]));
+        let registered_at = player.get_i64_or_zero(&["status", "registerTs"]);
+        Ok(move |item: &MailItem| mail::archive_for_delivery(package, birthday, registered_at, item))
+    }
+
     fn resolve_mail_archive(&mut self, uid: &str, list: &mut [MailItem]) -> Result<(), ShardError> {
         if list.is_empty() {
             return Ok(());
@@ -178,15 +191,9 @@ impl ShardWorker {
         let Some(package) = self.resources.package.clone() else {
             return Ok(());
         };
-        let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        let birthday = player
-            .get_i64(&["status", "birthday", "month"])
-            .zip(player.get_i64(&["status", "birthday", "day"]));
-        let registered_at = player.get_i64_or_zero(&["status", "registerTs"]);
+        let lookup = self.mail_archive_lookup(uid, &package).map_err(anyhow_to_shard)?;
         for item in list.iter_mut().filter(|item| item.archive_extra.is_none()) {
-            if let Some(archive) =
-                mail::archive_for_delivery(&package, birthday, registered_at, item)
-            {
+            if let Some(archive) = lookup(item) {
                 item.collection_id.clone_from(&archive.id);
                 if archive.kind == 1 {
                     item.archive_extra = Some(archive);

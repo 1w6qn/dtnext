@@ -70,7 +70,7 @@ pub fn finish(
             || data.season(activity_id, version).is_none(),
         "教程所需内容版本不可用",
     )?;
-    if complete >= 2 {
+    if rank_passed(complete) {
         let mode = pending.field_str("modeId").or_internal("missing training mode")?;
         let root = if data.is_legacy() { "autochessSeason" } else { "autochessPerm" };
         state.set_value(&[root, "trainingModeFin", mode], json!(1))?;

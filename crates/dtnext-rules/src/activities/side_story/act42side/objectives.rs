@@ -24,7 +24,7 @@ fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) 
     stats.array_items().any(|row| {
         let key = &row["Key"];
         let id = some_or!(key["charId"].as_str(), return false);
-        key["counterType"] == "SPAWN"
+        dtnext_rules_core::battle_stats::char_counter(key) == Some("SPAWN")
             && stat_number(row.get("Value")) > 0
             && own.iter().any(|char_id| char_id == id)
             && char_profession(package, id).as_deref() == Some(profession)
@@ -47,13 +47,10 @@ fn simple_count(stats: &Value, label: &str, target: Option<&str>) -> i64 {
 }
 
 pub(crate) mod mission_rules {
+    use dtnext_rules_core::activity::main_entry_cleared as unlocked;
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
     use crate::act42side::content;
-
-    fn unlocked(state: &mut PlayerState) -> bool {
-        stage_cleared(state, "main_01-10")
-    }
 
     pub(crate) fn claim_open(state: &mut PlayerState, pkg: &Package, now: i64, edition: &str) -> bool {
         content::edition_at(pkg, now, true) == Some(edition) && unlocked(state)

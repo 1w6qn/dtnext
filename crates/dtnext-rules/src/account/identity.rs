@@ -263,7 +263,7 @@ pub mod business_card {
 
 pub mod user_profile {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::item::{buy_ap_unlimited, current_ap, grant_ap, Resource};
+    use dtnext_rules_core::item::{buy_ap_unlimited, consumable, current_ap, grant_ap, Resource};
     use dtnext_rules_core::reset::game_day_key;
     use dtnext_rules_core::tables::DISPLAY_META_TABLE;
     use dtnext_state::WalletCurrency;
@@ -427,9 +427,9 @@ pub mod user_profile {
         if result != NICKNAME_ACCEPTED {
             return Ok(RenameOutcome { result });
         }
-        dtnext_rules_core::item::consumable::check_expiry(state, item_id, inst_id, now)?;
-        Resource::of(&item_type, item_id, inst_id)
-            .debit(state, Some((package, now)), item_id, 1)?;
+        consumable::selected_payment(state, now, item_id, inst_id, 1)?
+            .or_bad_request("改名卡不足或已过期")?
+            .apply(state)?;
         state.set_value(&["status", "nickName"], Value::from(nick_name))?;
         Ok(RenameOutcome {
             result: NICKNAME_ACCEPTED,

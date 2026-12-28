@@ -39,19 +39,19 @@ impl BattleActivities {
         let stage = outcome.stage_id.as_deref();
         let volcano = stage.is_some_and(|stage| {
             act27side::stage_belongs(stage)
-                || (stage == act27side::MAIN_ENTRY
+                || (stage == dtnext_rules::MAIN_ENTRY
                     && package
                         .and_then(|package| act27side::reward_edition(package, now))
                         .is_some())
         });
         let played = package.zip(stage).filter(|_| outcome.applied && !outcome.is_practice);
-        let cleared = played.filter(|_| outcome.complete_state >= 2);
+        let cleared = played.filter(|_| dtnext_rules::rank_passed(outcome.complete_state));
         let volcano_unlocks = match cleared {
             Some((package, stage)) if volcano => act27side::refresh(state, package, now, Some(stage))?,
             _ => Vec::new(),
         };
         let outer_open = match cleared {
-            Some((package, stage)) if stage == act46side::MAIN_ENTRY || act46side::stage_belongs(stage) =>
+            Some((package, stage)) if stage == dtnext_rules::MAIN_ENTRY || act46side::stage_belongs(stage) =>
                 act46side::refresh(state, package, now, Some(stage))?,
             _ => None,
         };
@@ -97,11 +97,11 @@ pub(super) fn operation(
         Start { stage, .. } => (Some(stage), false, OP_QUEST_BATTLE_START),
         Finish { outcome, .. } => (
             outcome.stage_id.as_deref(),
-            !outcome.is_practice && outcome.complete_state >= 2,
+            !outcome.is_practice && dtnext_rules::rank_passed(outcome.complete_state),
             OP_QUEST_BATTLE_FINISH,
         ),
     };
-    let entry = |id: &str| package.filter(|_| cleared && stage == Some(id));
+    let entry = package.filter(|_| cleared && stage == Some(dtnext_rules::MAIN_ENTRY));
     match phase {
         _ if aggregate => ordinary,
         _ if act24 => OP_ACT24SIDE,
@@ -111,33 +111,33 @@ pub(super) fn operation(
             => OP_ACT36SIDE,
         _ if stage.is_some_and(act12side::is_stage) => OP_ACT12SIDE,
         Finish { .. } if stage.is_some_and(act5d0::stage_belongs)
-            || entry(act5d0::MAIN_ENTRY).is_some_and(|p| act5d0::edition_at(p, now, true).is_some())
+            || entry.is_some_and(|p| act5d0::edition_at(p, now, true).is_some())
             => OP_ACT5D0,
         _ if stage.is_some_and(act19side::stage_belongs)
-            || entry(act19side::MAIN_ENTRY).is_some_and(|p| act19side::has_activity(p, now))
+            || entry.is_some_and(|p| act19side::has_activity(p, now))
             => OP_ACT19SIDE,
         _ if stage.is_some_and(act25side::content::stage_belongs) => OP_ACT25SIDE,
         Finish { .. } if stage.is_some_and(act29side::stage_belongs) => OP_ACT29SIDE,
         _ if stage.is_some_and(act32side::stage_belongs)
-            || entry(act32side::MAIN_ENTRY).is_some_and(|p| act32side::rewarding(p, now))
+            || entry.is_some_and(|p| act32side::rewarding(p, now))
             => OP_ACT32SIDE,
         Start { stage, retro: false }
             if package.is_some_and(|p| default_activity::stage_open(p, stage, now) == Some(true))
             => OP_DEFAULT_ACTIVITY,
         Start { stage, .. } if package.is_some_and(|p| act9d0::stage_belongs(p, stage)) => OP_ACT9D0,
-        Finish { .. } if stage.is_some_and(|id| act38side::stage_belongs(id) || id == act38side::MAIN_ENTRY)
+        Finish { .. } if stage.is_some_and(|id| act38side::stage_belongs(id) || id == dtnext_rules::MAIN_ENTRY)
             => OP_ACT38SIDE,
         _ if stage.is_some_and(act42side::stage_belongs) => OP_ACT42SIDE,
         _ if stage.is_some_and(act44side::stage_belongs) => OP_ACT44SIDE,
         Finish { activities, .. } if activities.outer_open.is_some() || stage.is_some_and(act46side::stage_belongs)
             => OP_ACT46SIDE,
         _ if stage.is_some_and(act45side::stage_belongs)
-            || entry(act45side::MAIN_ENTRY).is_some_and(|p| act45side::active(p, now, true))
+            || entry.is_some_and(|p| act45side::active(p, now, true))
             => OP_ACT45SIDE,
         Finish { outcome, .. } if outcome.tarot.changed || stage.is_some_and(act54side::stage_belongs)
             => OP_ACT54SIDE,
         _ if stage.is_some_and(arkodc::stage_belongs)
-            || entry(arkodc::MAIN_STAGE).is_some_and(|p| arkodc::rewarding(p, now))
+            || entry.is_some_and(|p| arkodc::rewarding(p, now))
             => OP_ARKODC,
         _ if stage.is_some_and(act55side::stage_belongs) => OP_ACT55SIDE,
         Start { stage, .. } if package.is_some_and(|p| dtnext_rules::mainss::is_stage(p, stage)) => OP_MAINSS,
@@ -172,19 +172,19 @@ fn refresh_entries(
     let Some(package) = resources
         .package
         .as_deref()
-        .filter(|_| outcome.applied && !outcome.is_practice && outcome.complete_state >= 2)
+        .filter(|_| outcome.applied && !outcome.is_practice && dtnext_rules::rank_passed(outcome.complete_state))
     else {
         return Ok(None);
     };
     let stage = outcome.stage_id.as_deref();
-    let mut entry_operation = (stage == Some(default_activity::MAIN_ENTRY)
+    let mut entry_operation = (stage == Some(dtnext_rules::MAIN_ENTRY)
         && default_activity::rewarding(package, now))
     .then_some(OP_DEFAULT_ACTIVITY);
     // 最后一次实际修改决定本次操作码，组队任务和联锁竞赛在其他解锁之后执行。
     for entry in refresh::entry_unlocks() {
         entry_operation = entry.unlock(state, package, now, outcome)?.or(entry_operation);
     }
-    if outcome.stage_id.as_deref() == Some(dtnext_rules::team_quest::MAIN_ENTRY) {
+    if outcome.stage_id.as_deref() == Some(dtnext_rules::STAGE_3_8) {
         let version = state.version();
         team_quest::refresh_player(state, resources, uid, now)?;
         if has_store && state.version() != version {

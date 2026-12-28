@@ -73,9 +73,9 @@ fn front_reached(
 
 pub(super) use effects::display_total as theme_display_total;
 
-pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    100 + theme_display_total(pkg, THEME, unlocked, "display_grow_point")
-        + effects::linked(pkg,THEME,unlocked,&current["game"],effects::Effect::GrowthPoints,None)
+pub(super) fn sample_efficiency(pkg: &Package, theme: &str, game: &Value, unlocked: Option<&Value>) -> i64 {
+    100 + theme_display_total(pkg, theme, unlocked, "display_grow_point")
+        + effects::linked(pkg, theme, unlocked, game, Effect::GrowthPoints, None)
 }
 
 pub(in crate::rlv2) fn run_nodes(state: &mut PlayerState, theme: &str) -> Option<Value> {
@@ -160,8 +160,7 @@ pub(super) fn require_rogue_5_settlement(pkg: &Package) -> RuleResult {
 
 pub(crate) fn rogue_5_settlement_percent(pkg: &Package, unlocked: Option<&Value>, game: &Value) -> RuleResult<i64> {
     require_rogue_5_settlement(pkg)?;
-    Ok(100 + rogue_5_value(pkg, unlocked, "display_grow_point")
-        + effects::linked(pkg,"rogue_5",unlocked,game,effects::Effect::GrowthPoints,None))
+    Ok(sample_efficiency(pkg, "rogue_5", game, unlocked))
 }
 
 pub(super) fn apply_rogue_5_initial(pkg: &Package, unlocked: Option<&Value>, game: &Value, player: &mut Value) {

@@ -1,5 +1,5 @@
-use super::actor::guide_flags;
-use super::documents::{avatar, player_brief, scene_hello};
+use super::actor::{advance_guide, guide_flags};
+use super::documents::scene_hello;
 use super::*;
 use rand::{rngs::OsRng, RngCore};
 
@@ -69,9 +69,7 @@ pub(super) async fn change(
                 10,
             ))
         }
-        (Some(2), map @ (CAPTURE_MAP_1 | CAPTURE_MAP_2 | PROTECTED_MAP), 0)
-            if area == signed(map) =>
-        {
+        (Some(2), map, 0) if in_capture_area(map) && area == signed(map) => {
             Some((map, context.state.arkhub.public_room(map, None), 9))
         }
         (Some(3), _, 0) if area == 0 || area == signed(HALL_MAP_ID) => Some((
@@ -145,15 +143,7 @@ async fn enter_scene(
         *flag = (*flag).max(status);
     }
     if map == HALL_MAP_ID && guide.get("arkhub_login").copied().unwrap_or_default() == 0 {
-        if command(
-            context,
-            &session.uid,
-            "advanceGuide",
-            json!({"flag": "arkhub_login", "status": 1}),
-        )
-        .await
-        .is_none()
-        {
+        if !advance_guide(context, &session.uid, "arkhub_login", 1).await {
             return vec![error_packet(SERVER_INTERNAL)];
         }
         guide.insert("arkhub_login".into(), 1);
@@ -162,8 +152,16 @@ async fn enter_scene(
     if room.owner == session.uid {
         room.owner_name = profile["nickname"].as_str().unwrap_or_default().to_owned();
     }
-    let brief = player_brief(&session.uid, &profile);
-    let body = scene_hello(session, map, &room, position, &brief, &profile, &guide, now);
+    let mut scene = SceneState {
+        room,
+        pixel: pixel::Display::profile(&profile, now),
+        following_template: play::number(&profile["dex"], "followingCreatureTemplateId"),
+        position,
+        guide_flags: guide,
+        ..SceneState::default()
+    };
+    scene.set_outlook(&session.uid, &profile);
+    let body = scene_hello(&session.uid, map, &scene, &profile, now);
     if body.as_slice().len() > MAX_FRAME_LEN - HEADER_LEN {
         return vec![error_packet(SERVER_INTERNAL)];
     }
@@ -177,16 +175,7 @@ async fn enter_scene(
     }
     session.map_id = map;
     session.entered = true;
-    session.scene = SceneState {
-        room,
-        avatar: avatar(&profile["hub"]).into_bytes(),
-        pixel: pixel::Display::profile(&profile, now),
-        following_template: play::number(&profile["dex"], "followingCreatureTemplateId"),
-        position,
-        brief: brief.into_bytes(),
-        guide_flags: guide,
-        ..SceneState::default()
-    };
+    session.scene = scene;
     let previous_mask = session.state_mask;
     session.state_mask &= !SCENE_MASK;
 
@@ -196,10 +185,7 @@ async fn enter_scene(
     }
     output.push(packet(SYNC_ENTER_SCENE_RESULT_NOTIFY, body));
     if previous_mask != 0 {
-        output.push(packet(
-            SYNC_ALTER_DATA_NOTIFY,
-            code_body(session.state_mask),
-        ));
+        output.push(session.mask_packet());
     }
     output
 }

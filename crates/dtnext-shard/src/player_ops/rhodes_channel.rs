@@ -3,9 +3,7 @@ use dtnext_rules::rhodes_channel::{self as rules, Change, ChannelProgress};
 
 player_operation! {
     ChannelState { change: Option<Change> } [Skip -> ChannelProgress] |worker, uid, now| {
-        if !worker.known_player(uid).map_err(anyhow_to_shard)? {
-            return Err(ShardError { status:404, body: bytes::Bytes::from_static(br#"{"code":404,"msg":"Local save not found"}"#) });
-        }
+        worker.require_local_save(uid)?;
         if let Some(change) = change {
             worker.request(uid, now, persist::OP_RHODES_CHANNEL)
                 .require_store("动态频道需要存档日志")

@@ -1,26 +1,5 @@
 use dtnext_rules_core::prelude::*;
 
-/// 同时返回配置行数，整包确认时不能漏掉解码失败的奖励。
-pub(super) fn uni_collection_contents(
-    package: &Package,
-    pack: &RewardBundle,
-) -> Option<(Vec<RewardBundle>, usize)> {
-    let content = package
-        .collection_info(&pack.id)?
-        .list("UniqueItem")?;
-    let expected = content.len();
-    let mut out = Vec::with_capacity(expected);
-    for bundle in content.records() {
-        let Ok(mut reward) = RewardBundle::try_from_record(package, bundle, |id| !id.is_empty()) else {
-            tracing::warn!(item = pack.id.as_str(), "reward granting: invalid UNI_COLLECTION entry skipped");
-            continue;
-        };
-        reward.count = reward.count.saturating_mul(pack.count).min(9999);
-        out.push(reward);
-    }
-    Some((out, expected))
-}
-
 #[track_caller]
 pub(crate) fn unlock_name_card_skin(state: &mut PlayerState, id: &str) -> RuleResult {
     let unlocked = state.set_value(&["nameCardStyle", "skin", "state", id, "unlock"], json!(true))?;

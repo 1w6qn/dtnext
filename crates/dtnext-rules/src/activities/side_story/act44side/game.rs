@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use crate::random::next_u64;
+use crate::random::index as sample;
 use dtnext_rules_core::prelude::*;
 use super::content::{Activity, NewsEffect};
 
@@ -223,7 +223,6 @@ impl Game {
     }
 
     fn enter_choice(&mut self, activity: &Activity, training: bool, rng: &mut u64) -> RuleResult {
-        let mut options: Vec<&String> = activity.choices.keys().collect();
         if training {
             let pair = if self.round == 0 {
                 ["dialogue_c", "dialogue_b"]
@@ -235,8 +234,10 @@ impl Game {
                 .map(|id| activity.choices.get_key_value(id).map(|(id, _)| id.clone()))
                 .collect::<Option<Vec<_>>>().or_internal("缺少试营业相谈策略")?;
         } else {
-            let first = options.swap_remove(sample(rng, options.len()));
-            self.trade_info.choices = vec![first.clone(), (*pick(rng, &options)).clone()];
+            let options = activity.choices.keys().collect();
+            self.trade_info.choices = crate::activities::sample_without_replacement(options, 2, |n| sample(rng, n))
+                .cloned()
+                .collect();
         }
         self.trade_info.last_choice = None;
         self.keeper_line = None;
@@ -410,10 +411,6 @@ fn draw_regular<'a>(activity: &'a Activity, news: Option<&'a NewsEffect>, rng: &
     } else {
         &favored[index - activity.customers.len()]
     }
-}
-
-fn sample(rng: &mut u64, size: usize) -> usize {
-    (next_u64(rng) % size as u64) as usize
 }
 
 fn pick<'a, T>(rng: &mut u64, values: &'a [T]) -> &'a T {

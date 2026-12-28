@@ -6,33 +6,20 @@ mod fields {
 
     mod picker {
         use super::*;
-        use gpui_component::input::InputEvent;
-
-        const PAGE_SIZE: usize = 5;
 
         impl Section {
             pub(super) fn search(
                 self,
                 w: &mut Window,
                 cx: &mut Context<Console>,
-            ) -> Option<Entity<InputState>> {
+            ) -> Option<Search> {
                 let placeholder = match self {
                     Self::Status => return None,
                     Self::Inventory => "筛选物品或输入新物品 ID",
                     Self::Troop => "筛选实例 ID 或 charId",
                     Self::Dungeon => "筛选关卡 ID",
                 };
-                let query = field(placeholder, w, cx);
-                cx.subscribe(&query, |app, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change)
-                        && let Some(fields) = Fields::current(app)
-                    {
-                        fields.page = 0;
-                        cx.notify();
-                    }
-                })
-                .detach();
-                Some(query)
+                Some(Search::new(placeholder, 5, |app| Fields::current(app)?.query.as_mut(), w, cx))
             }
 
             fn entries(self, value: &Value) -> &Value {
@@ -87,12 +74,12 @@ mod fields {
             pub(super) fn picker(
                 &self,
                 value: &Value,
-                query: &Entity<InputState>,
+                query: &Search,
                 p: Palette,
                 cx: &Context<Console>,
             ) -> Div {
                 let entries = self.section.entries(value);
-                let text = query.read(cx).value();
+                let text = query.input.read(cx).value();
                 let term = text.trim().to_ascii_lowercase();
                 let mut matches = Vec::new();
                 for (id, row) in entries.as_object().into_iter().flatten() {
@@ -111,7 +98,7 @@ mod fields {
                         }
                     }
                 }
-                let mut controls = row().gap(px(6.)).child(edit(query));
+                let mut controls = row().gap(px(6.)).child(edit(&query.input));
                 if self.section == Section::Inventory
                     && !term.is_empty()
                     && entries.get(text.trim()).is_none()
@@ -127,45 +114,20 @@ mod fields {
                         move |app, w, c| Self::select(app, &id, w, c),
                     ));
                 }
-                let pages = matches.len().div_ceil(PAGE_SIZE);
-                let page = self.page.min(pages.saturating_sub(1));
-                let count = if pages > 1 {
-                    format!("共 {} 项　{}/{} 页", matches.len(), page + 1, pages)
+                let (page, entries) = query.page(matches);
+                let count = if page.pages > 1 {
+                    format!("共 {} 项　{}/{} 页", page.total, page.index + 1, page.pages)
                 } else {
-                    format!("共 {} 项", matches.len())
+                    format!("共 {} 项", page.total)
                 };
-                let mut footer = row()
+                let footer = row()
                     .gap(px(6.))
                     .flex_wrap()
                     .child(label(count, 13., p.muted))
                     .child(label("切换时保留修改", 13., p.muted).flex_1());
-                for (name, target) in [
-                    ("上一页", page.checked_sub(1)),
-                    ("下一页", (page + 1 < pages).then_some(page + 1)),
-                ] {
-                    if let Some(target) = target {
-                        footer = footer.child(command(
-                            name,
-                            "",
-                            name,
-                            false,
-                            p,
-                            cx,
-                            move |app, _, _| {
-                                if let Some(fields) = Self::current(app) {
-                                    fields.page = target;
-                                }
-                            },
-                        ));
-                    }
-                }
+                let footer = page.buttons(footer, ["上一页", "下一页"], p, cx);
                 let mut list = col().gap(px(4.)).child(controls);
-                for (i, (id, entry)) in matches
-                    .into_iter()
-                    .skip(page * PAGE_SIZE)
-                    .take(PAGE_SIZE)
-                    .enumerate()
-                {
+                for (i, (id, entry)) in entries {
                     let active = self.selected.as_ref() == Some(id);
                     let detail = match self.section {
                         Section::Inventory => format!("× {entry}"),
@@ -273,8 +235,7 @@ mod fields {
 
     pub(super) struct Fields {
         section: Section,
-        query: Option<Entity<InputState>>,
-        page: usize,
+        query: Option<Search>,
         selected: Option<String>,
         remove: bool,
         numbers: Vec<Number>,
@@ -297,7 +258,6 @@ mod fields {
             let mut fields = Self {
                 section,
                 query: section.search(w, cx),
-                page: 0,
                 selected: None,
                 remove: false,
                 numbers: Vec::new(),
@@ -335,15 +295,8 @@ mod fields {
                 add(Target::Field(key), title.into(), &row[key]);
             }
             if self.section == Section::Troop {
-                let base = string(&row["charId"]);
-                let current = row["currentTmpl"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(base);
-                let (template, profile) = match row["tmpl"].get(current) {
-                    Some(profile) => (Some(current.to_owned()), profile),
-                    None if current == base => (None, row),
-                    None => return,
+                let Some((template, profile)) = dtnext_ops::save_overview::active_profile(row) else {
+                    return;
                 };
                 for (index, skill) in list(&profile["skills"])
                     .iter()
@@ -352,7 +305,7 @@ mod fields {
                 {
                     add(
                         Target::Mastery {
-                            template: template.clone(),
+                            template: template.map(str::to_owned),
                             index,
                         },
                         format!("技能 {} 专精", index + 1),

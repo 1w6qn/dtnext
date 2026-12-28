@@ -14,7 +14,7 @@ use crate::reward_claim::{append_claimed, claimed_values, Batch, Selection};
 use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
-pub use content::MAIN_ENTRY;
+use crate::MAIN_ENTRY;
 pub(crate) use content::POINT;
 pub(crate) use missions::refresh_mission_nodes;
 
@@ -569,7 +569,7 @@ impl<'a> Settlement<'a> {
         report: &Value,
     ) -> RuleResult {
         let setup = some_or!(self.setup.as_ref().filter(|_| self.kind == Kind::Final), return Ok(()));
-        if complete_state < 2 {
+        if !rank_passed(complete_state) {
             return Ok(());
         }
         let stats = &report["battleData"]["stats"];

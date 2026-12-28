@@ -70,7 +70,11 @@ impl NodeRewards<'_> {
             return Err(invalid_reward());
         }
         if reward.item_type == "UNI_COLLECTION" {
-            return self.expand_collection(&reward, depth);
+            let package = self.package.ok_or_else(invalid_reward)?;
+            for item in reward.unpack(package)? {
+                self.append(item, depth + 1)?;
+            }
+            return Ok(());
         }
         RuleError::internal_if(reward.item_type == "CHAR", "危机合约 V2 暂不支持干员奖励")?;
         let coin = reward.item_type == COIN_TYPE;
@@ -78,34 +82,6 @@ impl NodeRewards<'_> {
             return Err(invalid_reward());
         }
         self.items.push(reward);
-        Ok(())
-    }
-
-    // 通用发奖会跳过损坏的收藏包条目，任务领取要求整包成功。
-    fn expand_collection(&mut self, reward: &RewardBundle, depth: usize) -> RuleResult {
-        let package = self.package.ok_or_else(invalid_reward)?;
-        let list = package
-            .collection_info(&reward.id)
-            .and_then(|row| row.list("UniqueItem"))
-            .filter(|list| !list.is_empty())
-            .ok_or_else(invalid_reward)?;
-        for index in 0..list.len() {
-            let row = list.table(index).ok_or_else(invalid_reward)?;
-            let id = row
-                .str("Id")
-                .filter(|id| !id.trim().is_empty())
-                .ok_or_else(invalid_reward)?;
-            let count = row
-                .i64("Count")
-                .filter(|count| *count > 0)
-                .and_then(|count| count.checked_mul(reward.count))
-                .ok_or_else(invalid_reward)?;
-            let ty = row
-                .i64("Type")
-                .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
-                .ok_or_else(invalid_reward)?;
-            self.append(RewardBundle::new(id, count, ty), depth + 1)?;
-        }
         Ok(())
     }
 }

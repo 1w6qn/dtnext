@@ -297,7 +297,7 @@ pub(super) fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str,
 }
 
 /// 存档里的数值可能是整数或浮点（favorPoint 历史数据有过小数）；客户端只接受 int。
-pub(super) fn value_round_i64(value: &Value) -> i64 {
+fn value_round_i64(value: &Value) -> i64 {
     value
         .as_i64()
         .or_else(|| value.as_f64().map(|number| number.round() as i64))
@@ -312,26 +312,43 @@ fn value_to_string(value: &Value) -> String {
     }
 }
 
-fn recruit_level(source: &Value, rarity: i64, max_levels: &[Vec<i64>]) -> Option<(i64, i64, bool)> {
+/// 技能在直升和其它招募效果确定最终精英阶段后投影。
+fn candidate_profile(
+    source: &Value,
+    index: usize,
+    rarity: i64,
+    max_levels: &[Vec<i64>],
+) -> Option<(Value, bool)> {
     let phase = source["evolvePhase"].i64_or_zero();
     // 官服 res1049 的候选 26 显示，首次招募精二干员时降为精一满级。
-    if phase == 2 {
+    let capped = phase == 2;
+    let (phase, level) = if capped {
         let level = *max_levels.get(usize::try_from(rarity).ok()?)?.get(1)?;
-        Some((1, level, true))
+        (1, level)
     } else {
-        Some((phase, source["level"].as_i64().unwrap_or(1), false))
-    }
-}
-
-fn copy_candidate_fields(candidate: &mut Value, source: &Value, fields: &[&str]) {
-    for &field in fields {
+        (phase, source["level"].as_i64().unwrap_or(1))
+    };
+    let mut candidate = json!({
+        "instId": index.to_string(),
+        "charId": source["charId"].str_or_empty(),
+        "favorPoint": value_round_i64(&source["favorPoint"]),
+        "potentialRank": source["potentialRank"].i64_or_zero(),
+        "mainSkillLvl": source["mainSkillLvl"].as_i64().unwrap_or(1),
+        "level": level,
+        "evolvePhase": phase,
+        "skills": source.get("skills").cloned().unwrap_or_else(|| json!([])),
+        "upgradePhase": 0,
+        "isUpgrade": false,
+        "isCure": false,
+    });
+    for field in ["equip", "currentEquip", "currentTmpl", "tmpl"] {
         if let Some(value) = source.get(field).filter(|value| !value.is_null()) {
             candidate[field] = value.clone();
         }
     }
+    Some((candidate, capped))
 }
 
-/// 技能在直升和其它招募效果确定最终精英阶段后投影。
 pub(in crate::rlv2) fn build_recruit_candidate(
     source: &Value,
     index: usize,
@@ -339,29 +356,18 @@ pub(in crate::rlv2) fn build_recruit_candidate(
     population: i64,
     max_levels: &[Vec<i64>],
 ) -> Option<Value> {
-    let (phase, level, capped) = recruit_level(source, rarity, max_levels)?;
-    let mut candidate = json!({
-        "instId": index.to_string(),
-        "charId": source["charId"].str_or_empty(),
-        "type": "NORMAL",
-        "favorPoint": value_round_i64(&source["favorPoint"]),
-        "potentialRank": source["potentialRank"].i64_or_zero(),
-        "mainSkillLvl": source["mainSkillLvl"].as_i64().unwrap_or(1),
-        "skin": source["skin"].str_or_empty(),
-        "level": level,
-        "exp": if capped { 0 } else { source["exp"].i64_or_zero() },
-        "evolvePhase": phase,
-        "defaultSkillIndex": source["defaultSkillIndex"].i64_or_zero().max(0),
-        "skills": source.get("skills").cloned().unwrap_or_else(|| json!([])),
-        "upgradeLimited": true,
-        "upgradePhase": 0,
-        "isUpgrade": false,
-        "isCure": false,
-        "population": population.max(0),
-        "charBuff": source.get("charBuff").cloned().unwrap_or_else(|| json!([])),
-        "troopInstId": value_to_string(&source["instId"]),
-    });
-    copy_candidate_fields(&mut candidate, source, &["master", "equip", "currentEquip", "currentTmpl", "tmpl"]);
+    let (mut candidate, capped) = candidate_profile(source, index, rarity, max_levels)?;
+    candidate["type"] = json!("NORMAL");
+    candidate["skin"] = json!(source["skin"].str_or_empty());
+    candidate["exp"] = json!(if capped { 0 } else { source["exp"].i64_or_zero() });
+    candidate["defaultSkillIndex"] = json!(source["defaultSkillIndex"].i64_or_zero().max(0));
+    candidate["upgradeLimited"] = json!(true);
+    candidate["population"] = json!(population.max(0));
+    candidate["charBuff"] = source.get("charBuff").cloned().unwrap_or_else(|| json!([]));
+    candidate["troopInstId"] = json!(value_to_string(&source["instId"]));
+    if !source["master"].is_null() {
+        candidate["master"] = source["master"].clone();
+    }
     Some(candidate)
 }
 
@@ -453,7 +459,7 @@ pub(super) fn temporary_recruit_candidate(
 }
 
 pub(in crate::rlv2) mod assist {
-    use super::{copy_candidate_fields, recruit_level};
+    use super::candidate_profile;
     use dtnext_rules_core::some_or;
     use crate::rlv2::recruit::*;
 
@@ -549,7 +555,7 @@ pub(in crate::rlv2) mod assist {
                 };
                 let hope = base_hope(&theme, rarity, false);
                 let Some(mut recruit) =
-                    build_assist_recruit_candidate(next_index, source, rarity, hope, &max_levels)
+                    build_assist_recruit_candidate(next_index, source, rarity, &max_levels)
                 else {
                     continue;
                 };
@@ -612,32 +618,16 @@ pub(in crate::rlv2) mod assist {
         index: usize,
         source: &Value,
         rarity: i64,
-        hope: i64,
         max_levels: &[Vec<i64>],
     ) -> Option<Value> {
-        let (phase, level, capped) = recruit_level(source, rarity, max_levels)?;
-        let mut candidate = json!({
-            "instId": index.to_string(),
-            "type": "ASSIST",
-            "population": hope,
-            "isUpgrade": false,
-            "charId": source["charId"],
-            "evolvePhase": phase,
-            "level": level,
-            "exp": 0,
-            "favorPoint": value_round_i64(&source["favorPoint"]),
-            "potentialRank": source["potentialRank"].i64_or_zero(),
-            "mainSkillLvl": source["mainSkillLvl"].as_i64().unwrap_or(1),
-            "skills": source.get("skills").cloned().unwrap_or_else(|| json!([])),
-            "defaultSkillIndex": 0,
-            "skin": source["skinId"],
-            "upgradeLimited": capped,
-            "upgradePhase": 0,
-            "charBuff": [],
-            "isCure": false,
-            "troopInstId": "0",
-        });
-        copy_candidate_fields(&mut candidate, source, &["currentEquip", "equip", "currentTmpl", "tmpl"]);
+        let (mut candidate, capped) = candidate_profile(source, index, rarity, max_levels)?;
+        candidate["type"] = json!("ASSIST");
+        candidate["skin"] = source["skinId"].clone();
+        candidate["exp"] = json!(0);
+        candidate["defaultSkillIndex"] = json!(0);
+        candidate["upgradeLimited"] = json!(capped);
+        candidate["charBuff"] = json!([]);
+        candidate["troopInstId"] = json!("0");
         Some(candidate)
     }
 

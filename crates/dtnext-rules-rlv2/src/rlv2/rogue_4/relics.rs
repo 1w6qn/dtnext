@@ -2,6 +2,7 @@
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::buffs::{configured_item as configured, BuffSet, Phase, Stack};
 use crate::rlv2::economy::newest_relic_slot as newest_slot;
+use crate::rlv2::inventory::layers::bump_layer;
 use super::super::*;
 
 const THEME: &str = super::super::rogue_4_mechanics::THEME;
@@ -15,18 +16,6 @@ fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)
 
 fn count(buff: &RelicBuff, key: &str) -> i64 {
     buff.num(key).unwrap_or(0.0) as i64
-}
-
-fn bump_layer(current: &mut Value, slot: &str, buff: &RelicBuff, delta: i64) {
-    if delta <= 0 {
-        return;
-    }
-    let relic = &mut current["inventory"]["relic"][slot];
-    let before = relic["layer"]
-        .as_i64()
-        .unwrap_or_else(|| count(buff, "init"));
-    let max = buff.num("max").map_or(i64::MAX, |max| max as i64).max(0);
-    relic["layer"] = json!(before.saturating_add(delta).clamp(0, max));
 }
 
 pub(in crate::rlv2) fn on_gain(
@@ -315,20 +304,7 @@ fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
 
 pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value, matched_battle: bool) -> BattleFacts {
     let stats = &report["battleData"]["stats"];
-    let info = &stats["extraBattleInfo"];
-    let count_key = |key: &str| {
-        info.get(key)
-            .and_then(Value::as_i64)
-            .or_else(|| {
-                info.as_array()?.iter().find_map(|entry| {
-                    (entry["Key"].as_str() == Some(key))
-                        .then(|| entry["Value"].as_i64())
-                        .flatten()
-                })
-            })
-            .unwrap_or(0)
-            .max(0)
-    };
+    let count_key = |key: &str| battle::facts::first_event_count(report, key);
     let mut facts = BattleFacts {
         boxes: BOX_IDS.map(|id| {
             count_key(&format!("KILL_COUNT,{id}")).max(count_key(&format!("SIMPLE,{id},{id}")))
@@ -340,7 +316,7 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value, matched_battl
     let needs_damage = !stats["leftHp"].as_i64().is_some_and(|left| left >= 0);
     for row in stats["enemyStats"].array_items() {
         let key = &row["Key"];
-        if key["counterType"].as_i64() != Some(2) && key["counterType"] != "REACH_EXIT" {
+        if dtnext_rules_core::battle_stats::enemy_counter(key) != Some("REACH_EXIT") {
             continue;
         }
         let count = row["Value"].i64_or_zero().max(0);
@@ -490,12 +466,10 @@ pub(in crate::rlv2) fn battle_finished(
     let node = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type);
     for (slot, buff) in effects(pkg, current, "layer_after_battle_data") {
         if rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
-            bump_layer(
-                current,
-                &slot,
-                &buff,
-                buff.num("scale").unwrap_or(1.0) as i64,
-            );
+            let delta = buff.num("scale").unwrap_or(1.0) as i64;
+            if delta > 0 {
+                bump_layer(current, &slot, &buff, delta);
+            }
         }
     }
     if victory {
@@ -675,18 +649,13 @@ pub(in crate::rlv2) fn shop_multiplier(
     current: &Value,
     item: &str,
 ) -> f64 {
-    let Some(rarity) = detail.dict_record("Items", item)
-        .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
-    else {
+    let Some(target) = shop::DiscountTarget::item(detail, item, Some(GOLD)) else {
         return 1.0;
     };
     effects(pkg, current, "shop_discount_rarity")
         .into_iter()
         .map(|(_, buff)| buff)
-        .filter(|buff| {
-            buff.text("id").as_deref() == Some(GOLD)
-                && buff.text("rarity").as_deref() == Some(rarity)
-        })
+        .filter(|buff| target.matches(buff))
         .filter_map(|buff| {
             buff.num("up")
                 .filter(|value| value.is_finite() && *value >= -1.0)

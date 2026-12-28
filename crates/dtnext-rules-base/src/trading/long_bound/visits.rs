@@ -208,8 +208,9 @@ impl FirstVisit<'_> {
                 self.opening.uid,
                 *self.opening.ids.last()?,
                 mints,
-                alpha,
+                [alpha; 2],
                 beta,
+                None,
             ) else {
                 break;
             };

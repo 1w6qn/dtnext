@@ -1,4 +1,7 @@
+use anyhow::{Context as _, Result};
 use serde_json::{json, Value};
+
+use super::{add_count, add_unique};
 
 #[derive(Clone, Copy)]
 pub(super) enum BagSlot {
@@ -37,5 +40,21 @@ impl BagSlot {
 }
 
 pub(super) fn empty() -> Value {
-    json!({"coin": {}, "material": {}, "recipe": [], "relic": [], "trap": {}})
+    use BagSlot::*;
+    let mut bag = json!({});
+    for slot in [Coin, Material, Recipe, Relic, Trap] {
+        bag[slot.key()] = if slot.is_collection() { json!([]) } else { json!({}) };
+    }
+    bag
+}
+
+pub(super) fn add(bag: &mut Value, kind: &str, id: &str, count: i64) -> Result<()> {
+    let slot = BagSlot::for_label(kind).with_context(|| format!("建设物资类型无效 {kind}"))?;
+    let contents = &mut bag[slot.key()];
+    if slot.is_collection() {
+        add_unique(contents, json!(id))?;
+    } else {
+        add_count(contents, id, count, i32::MAX.into())?;
+    }
+    Ok(())
 }

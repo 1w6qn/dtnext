@@ -1,86 +1,30 @@
-use dtnext_contract::request;
+use dtnext_rules::social::Friend;
 use dtnext_shard::player_ops::autochess::AutoChessVerify1;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use super::autochess::{assist_friends, friend_alias, AssistSource};
+use super::autochess::AssistMode;
 use crate::bindings::PlayerResponse;
-use crate::server::{assist::set_relationship, bad_request, service_unavailable, PostContext};
-use crate::state::ServerState;
+use crate::server::{assist::set_relationship, service_unavailable, PostContext};
 
 crate::bindings::json_commands! {
     autochess_verify1 => operation AutoChessVerify1(path);
-    manual [get_friend_char_assist_list, set_chess_pool_assist];
+    handle get_friend_char_assist_list(ctx, req) =>
+        AssistMode::Verify1.list(&ctx, &req.act_id, &req.char_id).await;
+    handle set_chess_pool_assist(ctx, req) =>
+        AssistMode::Verify1.set(&ctx, &req.act_id, &req.assist_chess_id, req.assist_uid).await;
 }
 
-pub(crate) async fn get_friend_char_assist_list(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessGetFriendAssistListRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    if request.char_id.is_empty() {
-        return bad_request();
-    }
-    let mut args = json!({"actId": request.act_id, "charId": request.char_id});
-    match assist_list(ctx.state, player.uid, player.now, &args).await {
-        Ok(entries) => args["assistList"] = Value::Array(entries),
-        Err(response) => return response,
-    }
-    player
-        .execute(AutoChessVerify1 {
-            action: "getFriendCharAssistList",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_chess_pool_assist(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessSetFriendAssistRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let now = player.now;
-    let uid = ctx.uid.as_str();
-    let state = ctx.state;
-    let lender = &request.assist_uid;
-    if lender == uid
-        || !state.autochess_uid_is_valid(lender)
-        || request.assist_chess_id.is_empty()
-    {
-        return bad_request();
-    }
-    let Some(alias) = friend_alias(state, uid, lender) else {
-        return bad_request();
-    };
-    let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id});
-    let mut candidate = match AssistSource::Verify1.candidate(state, lender, now, &args).await {
-        Ok(candidate) if candidate["slot"]["assistInfo"].is_object() => candidate,
-        Ok(_) => return bad_request(),
-        Err(response) => return response,
-    };
-    let mut slot = candidate["slot"].take();
-    slot["assistInfo"]["alias"] = Value::String(alias);
-    args["assistUid"] = Value::String(request.assist_uid);
-    args["assistSlot"] = slot;
-    player
-        .execute(AutoChessVerify1 {
-            action: "setChessPoolAssist",
-            args,
-        })
-        .await
-}
-
-async fn assist_list(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
+pub(super) async fn assist_list(
+    ctx: &PostContext<'_>,
+    friends: Vec<Friend>,
     query: &Value,
 ) -> Result<Vec<Value>, PlayerResponse> {
     let mut entries = Vec::new();
-    for friend in assist_friends(state, uid) {
-        if !state.autochess_uid_is_valid(&friend.uid) {
+    for friend in friends {
+        if !ctx.state.autochess_uid_is_valid(&friend.uid) {
             continue;
         }
-        let mut candidate = AssistSource::Verify1.candidate(state, &friend.uid, now, query).await?;
+        let mut candidate = AssistMode::Verify1.candidate(ctx, Some(&friend.uid), query).await?;
         if candidate.is_null() {
             continue;
         }

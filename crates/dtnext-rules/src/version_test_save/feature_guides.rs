@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE};
 use crate::story_review;
 
@@ -80,7 +80,7 @@ impl Capabilities {
             upgraded_module,
             furniture: state.object_keys(&["building", "furniture"]).is_some_and(|keys| !keys.is_empty()),
             credit: state.get_i64(&["status", "socialPoint"]).is_some() && rooms.get("DORMITORY").is_some(),
-            mainline: stage_cleared(state, "main_01-10"),
+            mainline: main_entry_cleared(state),
             episode_ten: stage_cleared(state, "main_10-01"),
             rooms,
         })

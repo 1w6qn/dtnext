@@ -44,28 +44,12 @@ impl ShardWorker {
         self.gallery_response(uid, now, |state, _| {
             let mut urls = Vec::with_capacity(ids.len());
             for id in &ids {
-                let leaf = state.get(&["gallery", "leafMap", id]);
-                let image = state.get(&["dnExt", "galleryThumbnails", id]);
-                let version = leaf
-                    .as_ref()
-                    .and_then(|leaf| leaf.get("version"))
-                    .and_then(Value::as_i64);
-                let image_version = image
-                    .as_ref()
-                    .and_then(|image| image.get("version"))
-                    .and_then(Value::as_i64);
-                let present = image
-                    .as_ref()
-                    .and_then(|image| image.get("data"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|data| !data.is_empty());
                 urls.push(
-                    if version.is_some() && version == image_version && present {
+                    if let Some((version, _)) = current_thumbnail(state, id) {
                         format!(
-                            "{origin}/gallery/thumbnail?uid={}&leafId={}&version={}",
+                            "{origin}/gallery/thumbnail?uid={}&leafId={}&version={version}",
                             escape(uid),
                             escape(id),
-                            version.unwrap()
                         )
                     } else {
                         String::new()
@@ -94,32 +78,25 @@ impl ShardWorker {
         version: i64,
     ) -> ShardResult {
         // 公开图片读取不物化任意 UID、不创建玩家或触发周期刷新。
-        let known = self.players.contains_key(uid)
-            || match self.store.as_ref() {
-                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
-                None => false,
-            };
-        if !known {
+        let Some(player) = self.find_player_mut(uid)? else {
             return Ok(ShardReply::plain(Bytes::new()));
-        }
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let leaf = player.player.get(&["gallery", "leafMap", leaf_id]);
-        let image = player.player.get(&["dnExt", "galleryThumbnails", leaf_id]);
-        let image = image.filter(|image| {
-            image.get("version").and_then(Value::as_i64) == Some(version)
-                && leaf
-                    .as_ref()
-                    .and_then(|leaf| leaf.get("version"))
-                    .and_then(Value::as_i64)
-                    == Some(version)
-        });
-        let data = image
-            .as_ref()
-            .and_then(|image| image.get("data"))
-            .and_then(Value::as_str)
+        };
+        let data = current_thumbnail(&mut player.player, leaf_id)
+            .filter(|(current, _)| *current == version)
+            .map(|(_, data)| data.into_owned())
             .unwrap_or_default();
-        Ok(ShardReply::plain(Bytes::copy_from_slice(data.as_bytes())))
+        Ok(ShardReply::plain(data))
     }
+}
+
+fn current_thumbnail<'a>(state: &'a mut PlayerState, id: &str) -> Option<(i64, std::borrow::Cow<'a, str>)> {
+    let version = state.get_i64(&["gallery", "leafMap", id, "version"])?;
+    let image = state.object_row(&["dnExt", "galleryThumbnails", id])?;
+    if image.get_i64("version")? != version {
+        return None;
+    }
+    let data = image.get_str("data")?;
+    (!data.is_empty()).then_some((version, data))
 }
 
 fn save_thumbnail(

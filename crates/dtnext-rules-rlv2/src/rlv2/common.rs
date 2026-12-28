@@ -44,6 +44,14 @@ pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleRe
     Ok(())
 }
 
+pub(super) fn save_missions(state: &mut PlayerState, missions: Value) -> RuleResult {
+    let path = ["rlv2", "current", "player", "innerMission"];
+    if state.get(&path).as_ref() != Some(&missions) {
+        state.set_value(&path, missions)?;
+    }
+    Ok(())
+}
+
 pub(super) fn resolve_event<T>(
     state: &mut PlayerState,
     pkg: &Package,
@@ -145,6 +153,35 @@ pub(super) fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: 
     difficulty(detail, mode, grade).is_some_and(|row| enrollment_open(detail, row.str("EnrollId"), now))
 }
 
+pub(super) fn normal_grade_state(grade: i64, highest: Option<i64>) -> i64 {
+    match highest {
+        Some(best) if grade <= best => 2,
+        Some(best) if grade <= best.saturating_add(1) => 1,
+        _ => i64::from(grade == 0),
+    }
+}
+
+pub(super) fn normal_available(outer: &Value, grade: i64, highest: Option<i64>) -> bool {
+    normal_grade_state(grade, highest) > 0
+        || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"].i64_or_zero() > 0
+}
+
+pub(super) fn has_normal_ending(outer: &Value) -> bool {
+    outer["record"]["endingCnt"]["NORMAL"].object_values().any(|count| count.i64_or_zero() > 0)
+}
+
+pub(super) fn recorded_normal_grades(outer: &Value) -> impl Iterator<Item = i64> + '_ {
+    outer["record"]["modeGrade"]["NORMAL"].object_entries()
+        .filter(|(_, count)| count.i64_or_zero() > 0)
+        .filter_map(|(grade, _)| grade.parse().ok())
+}
+
+pub(super) fn cleared_normal_grades(outer: &Value) -> impl Iterator<Item = i64> + '_ {
+    outer["collect"]["modeGrade"]["NORMAL"].object_entries()
+        .filter(|(_, status)| status["state"].as_i64() == Some(2))
+        .filter_map(|(grade, _)| grade.parse().ok())
+}
+
 pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
     outer["record"]["bandGrade"].object_values()
         .filter_map(Value::as_object)
@@ -155,10 +192,7 @@ pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
 // 预设局也进入最近探索列表，难度权限只认普通通关和已解锁的等级。
 pub(super) fn completed_grade(outer: &Value, ending_prefix: &str) -> Option<i64> {
     let bands = band_grades(outer).filter(|(id, _)| id.starts_with(ending_prefix)).map(|(_, n)| n);
-    let cleared = outer["collect"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, status)| status["state"] == 2)
-        .filter_map(|(key, _)| key.parse::<i64>().ok());
-    bands.chain(cleared).max()
+    bands.chain(cleared_normal_grades(outer)).max()
 }
 
 pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Option<i64> {
@@ -226,15 +260,65 @@ pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {
     }
 }
 
+pub(super) fn challenge_number<T: std::str::FromStr>(game: &Value, theme: &str) -> Option<T> {
+    if game["theme"].as_str() != Some(theme) || game["mode"] != "CHALLENGE" {
+        return None;
+    }
+    game["predefined"].as_str()?.strip_prefix(theme)?.strip_prefix("_challenge_")?.parse().ok()
+}
+
+pub(super) fn default_task<'a>(challenge: &Record<'a>) -> Option<Record<'a>> {
+    challenge.dict_record("ChallengeTasks", challenge.str("DefaultTaskId")?)
+}
+
+pub(super) struct ChallengeTask<'a> {
+    pub kind: &'a str,
+    pub target: i64,
+    pub param: &'a str,
+}
+
+impl<'a> ChallengeTask<'a> {
+    pub fn read(task: &Record<'a>) -> Option<Self> {
+        let params = task.list("CompletionParams")?;
+        Some(Self {
+            kind: task.str("CompletionClass")?,
+            target: params.str(0)?.parse().ok()?,
+            param: params.str(1).unwrap_or_default(),
+        })
+    }
+
+    pub fn single_mission(&self, value: i64) -> Value {
+        json!([{"tmpl":self.kind,"progress":[value,self.target]}])
+    }
+
+    pub fn basic_count(&self, state: &mut PlayerState) -> Option<i64> {
+        let key = match (self.kind, self.param) {
+            ("ITEM_COST", "GOLD") => "goldSpent",
+            ("ITEM_GET", "GOLD") => "goldGained",
+            ("ENEMY_ESCAPE", _) => "enemyEscapes",
+            _ => return None,
+        };
+        Some(run_count(state, key))
+    }
+}
+
 pub(super) fn challenge_completed(outer: &Value, id: &str) -> bool {
     outer["challenge"]["grade"][id].as_i64() == Some(2)
         || outer["challenge"]["reward"][id].as_i64() == Some(1)
 }
 
+pub(super) fn sync_challenge_grade(outer: &mut Value, id: &str, open: bool) -> bool {
+    let done = challenge_completed(outer, id);
+    let field = &mut outer["challenge"]["grade"][id];
+    *field = json!(if done { 2 } else { field.i64_or_zero().max(i64::from(open)) });
+    done
+}
+
 /// Match the authored prerequisite, not the visual order of its entries.
 pub(super) fn challenge_requirement_met(
-    detail: &Record<'_>, row: &Record<'_>, cleared: impl Fn(&str) -> bool,
+    detail: &Record<'_>, row: &Record<'_>, outer: &Value,
 ) -> bool {
+    let cleared = |id: &str| challenge_completed(outer, id);
     let Some(text) = row.nonempty_str("ChallengeUnlockDesc") else { return true };
     let Some((target, suffix)) = text.strip_prefix("完成<").or_else(|| text.strip_prefix("通过<"))
         .and_then(|rest| rest.split_once('>')) else { return false };
@@ -406,6 +490,16 @@ pub(crate) fn default_ending(theme: &str) -> String {
     } else {
         format!("ro{num}_ending_1")
     }
+}
+
+pub(super) fn run_count(state: &mut PlayerState, key: &str) -> i64 {
+    crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
+}
+
+pub(super) fn run_counts<'a>(
+    state: &'a mut PlayerState, branch: &'a str, ids: impl Iterator<Item = &'a str> + 'a,
+) -> impl Iterator<Item = i64> + 'a {
+    ids.map(move |id| crate::ext::ext_get_i64(state, &["rlv2", "run", branch, id]).unwrap_or(0))
 }
 
 pub(crate) fn run_counter_add(state: &mut PlayerState, path: &[&str], delta: i64) {

@@ -3,7 +3,6 @@ use dtnext_rules_core::mission::{
     MISSION_STATE_CLAIMED, write_mission_node, MissionDef, activity_missions,
 };
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::merge_items;
 use crate::reward_claim::Selection;
 
 pub fn mission_path(id: &str) -> [&str; 4] {
@@ -145,14 +144,8 @@ pub fn claim_missions<'a>(
 }
 
 pub fn append_reward(out: &mut MissionOutcome, reward: &RewardBundle, count: i64) {
-    merge_items(&mut out.items, vec![GrantedItem {
-        id: reward.id.clone(),
-        ty: reward.item_type.clone(),
-        count,
-    }]);
-    out.reward_items.push(json!({
-        "id": reward.id, "type": reward.item_type, "count": count, "charGet": null,
-    }));
+    let item = RewardBundle { count, ..reward.clone() };
+    crate::grant::record_item(&mut out.items, &mut out.reward_items, item);
 }
 
 pub fn advance_daily(

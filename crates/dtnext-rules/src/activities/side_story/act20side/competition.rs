@@ -151,7 +151,7 @@ pub(super) fn finish(
             }
         }
     }
-    if stars >= 2 {
+    if rank_passed(stars) {
         let rank = state
             .dungeon_stage(&race.stage, DungeonStageField::State)
             .unwrap_or_default()

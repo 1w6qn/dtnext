@@ -39,19 +39,16 @@ fn detail_rows(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     dtnext_rules_core::activity::tables::detail_entries(package, "TypeActMultiV3Data")
 }
 
+pub(super) fn detail<'a>(package: &'a Package, id: &str) -> RuleResult<Record<'a>> {
+    detail_rows(package)
+        .find_map(|(key, row)| (key == id).then_some(row))
+        .ok_or_else(|| RuleError::internal(format!("缺少共竞赛季内容 {id}")))
+}
+
 fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option<&'a str>)> {
-    let basic = package.activity_info(id)?;
-    let activity_type = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
-    if activity_type != ACTIVITY_TYPE {
-        return None;
-    }
-    let (start, end, reward_end) = dtnext_rules_core::activity::window::ActivityWindow::from_fields(basic)?.bounds();
-    (start < end && end <= reward_end).then_some((
-        start,
-        end,
-        reward_end,
-        basic.nonempty_str("MedalGroupId"),
-    ))
+    let basic = dtnext_rules_core::activity::tables::verified_basic(package, id, ACTIVITY_TYPE)?;
+    let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
+    Some((start, end, reward_end, basic.nonempty_str("MedalGroupId")))
 }
 
 pub(super) fn rewarding_seasons(package: &Package, now: i64) -> impl Iterator<Item = &str> {
@@ -64,9 +61,7 @@ pub(super) fn rewarding_seasons(package: &Package, now: i64) -> impl Iterator<It
 pub(super) fn load(package: &Package, id: &str) -> RuleResult<Season> {
     let (start, end, reward_end, medal_group) =
         schedule(package, id).or_bad_request("共竞赛季不存在")?;
-    let row = detail_rows(package)
-        .find_map(|(key, row)| (key == id).then_some(row))
-        .ok_or_else(|| RuleError::internal(format!("缺少共竞赛季内容 {id}")))?;
+    let row = detail(package, id)?;
     let mut data = JsonFormat::Projection(&SeasonFields(package))
         .record(row)
         .or_internal("共竞赛季内容无法读取")?;
@@ -164,7 +159,6 @@ fn enum_kind(record: Record<'_>, name: &str) -> Option<&'static str> {
         ("clz_Torappu_ActMultiV3MatchPosData", "MatchPos") => {
             "enum__Torappu_ActMultiV3MatchPosType"
         }
-        ("clz_Torappu_ActMultiV3IdentityData", "Type") => "enum__Torappu_ActMultiV3IdentityType",
         (
             "clz_Torappu_ActMultiV3SailBoatBlockInfoData"
             | "clz_Torappu_ActMultiV3SailBoatBlockPoolData",

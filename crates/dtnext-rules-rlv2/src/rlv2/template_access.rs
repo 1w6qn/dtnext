@@ -18,9 +18,7 @@ fn native_entry(
 pub fn seed_template_mode_access(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64,
 ) -> RuleResult {
-    let mut themes = state.object_keys(&["rlv2", "outer"]).unwrap_or_default();
-    themes.sort_unstable();
-    for theme in themes {
+    for theme in state.object_keys(&["rlv2", "outer"]).unwrap_or_default() {
         if !common::topic_open(state, pkg, &theme, now) { continue; }
         let Some(detail) = pkg.rogue_detail(&theme) else { continue; };
         let any_normal = common::mode_grades(&detail, "NORMAL")

@@ -9,8 +9,10 @@ use battle_rules::hunt;
 
 use std::collections::{BTreeMap, BTreeSet};
 use rand::{Rng, SeedableRng};
+use crate::MAIN_ENTRY;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state as stage_rank;
+use dtnext_rules_core::activity::{stage_cleared, stage_state as stage_rank};
 use dtnext_rules_core::item::{current_ap, grant_ap};
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
@@ -25,7 +27,6 @@ pub(crate) use battle::{
 pub(crate) use hunt::record_encounters;
 
 const EXT: &str = "act24side";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub const COLLAB_SEQUEL: &str = "act50side";
 
 pub fn is_stage(stage_id: &str) -> bool {
@@ -55,7 +56,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
                     ("act50side_st02", "act50side_ex01"),
                 ] {
                     let rank = stage_rank(state, anchor);
-                    if rank >= 2
+                    if rank_passed(rank)
                         && !state.contains(&["dungeon", "stages", stage])
                         && stage_open(package, stage, now) == Some(true)
                     {
@@ -67,10 +68,6 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
         }
     }
     Ok(())
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    stage_rank(state, MAIN_ENTRY) >= 2
 }
 
 fn initialize(state: &mut PlayerState, id: &str, activity: &Activity<'_>, now: i64) -> RuleResult {
@@ -98,7 +95,7 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity<'_>, now: i
         if status.unwrap_or_default() == 0 {
             let unlocked = data
                 .stage_id
-                .is_some_and(|stage| stage_rank(state, stage) >= 2);
+                .is_some_and(|stage| stage_cleared(state, stage));
             if unlocked || status.is_none() {
                 state.set_i64(&path, i64::from(unlocked))?;
             }
@@ -322,14 +319,17 @@ fn alchemy_checked(
             RuleError::reject_if(active.iter().any(|&i|stock[i].0.weight<=0 ||
                     (finite && stock[i].0.total_count-stock[i].1!=1)),
                 "缺少此炼金奖池在当前库存条件下的抽取权重；未扣炼金素材")?;
-            let total=active.iter().try_fold(0u64,|n,&i|n.checked_add(stock[i].0.weight as u64)).or_internal("炼金权重超限")?;
-            let mut roll=rand::rngs::StdRng::seed_from_u64(dtnext_rules_core::random::seeded_stage_drop(seed,gacha_box,index)).gen_range(0..total);
-            *active.iter().find(|&&i|{let w=stock[i].0.weight as u64;if roll<w{return true}roll-=w;false}).or_internal("炼金权重无效")?
+            let weights = active.iter().map(|&i| (i, stock[i].0.weight as u64));
+            let total = weights.clone().try_fold(0u64, |n, (_, weight)| n.checked_add(weight))
+                .or_internal("炼金权重超限")?;
+            let seed = crate::random::seeded_stage_drop(seed, gacha_box, index);
+            let roll = rand::rngs::StdRng::seed_from_u64(seed).gen_range(0..total);
+            crate::random::weighted_at(roll, weights).or_internal("炼金权重无效")?
         };
         let (good, count) = &mut stock[selected];
         *count = count.saturating_add(1);
         drawn.insert(selected);
-        rewards.push(convert_repeat(state, package, id, &good.reward)?);
+        rewards.push(good.reward.clone());
     }
     RuleError::reject_if(rewards.is_empty(), "此炼金术的报酬已经领完")?;
     for (item, balance) in costs {
@@ -343,6 +343,7 @@ fn alchemy_checked(
             count,
         )?;
     }
+    let rewards = dtnext_rules_core::reward::replicate_rewards(state, package, id, rewards)?;
     Ok(grant_rewards_with_chars(state, package, now, &rewards)?.reward_items)
 }
 
@@ -412,7 +413,7 @@ pub(crate) fn grant_activity_item(
         if activity.stage_unlock_items.values().any(|&item| item == reward.id) {
             state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "unlockItemMap", &reward.id], 1)?;
             let rank = stage_rank(state, "act50side_08");
-            if rank >= 2 {
+            if rank_passed(rank) {
                 crate::activities::shared::stages::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
             }
             return Ok(true);
@@ -432,52 +433,6 @@ pub(crate) fn grant_activity_item(
 
 fn is_melding_index(index: &str) -> bool {
     matches!(index, "1" | "2" | "3" | "4" | "5" | "6")
-}
-
-fn convert_repeat(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    reward: &RewardBundle,
-) -> RuleResult<RewardBundle> {
-    if id != RERUN || reward.item_type != "FURN" {
-        return Ok(reward.clone());
-    }
-    let Some(entries) = package
-        .replication(id)
-        .and_then(|row| row.list("ReplicateList"))
-    else {
-        return Ok(reward.clone());
-    };
-    let Some((cap, mut token)) = entries.records()
-        .find_map(|row| {
-            let item = row.table("Item")?;
-            if item.str("Id") != Some(reward.id.as_str()) {
-                return None;
-            }
-            Some((
-                item.i64("Count")?,
-                RewardBundle::from_record(package, row.table("ReplicateTokenItem")?).ok()?,
-            ))
-        })
-    else {
-        return Ok(reward.clone());
-    };
-    let path = ["dnExt", EXT, id, "replicateOwned", reward.id.as_str()];
-    let owned = match state.get_i64(&path) {
-        Some(owned) => owned,
-        None => {
-            let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"]);
-            state.set_i64(&path, owned.min(cap))?;
-            owned
-        }
-    };
-    if owned <= 0 || token.count <= 0 || token.item_type != "REP_COIN" {
-        return Ok(reward.clone());
-    }
-    state.set_i64(&path, owned.saturating_sub(reward.count))?;
-    token.count = token.count.saturating_mul(reward.count);
-    Ok(token)
 }
 
 pub(crate) mod mission_rules {
@@ -530,14 +485,6 @@ pub(crate) mod mission_rules {
         }
         let saved = saved_value(state, meta).max(0);
         let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") => (target_of(meta), saved.max(stage_progress(state, meta))),
-            ("CompleteStageAct", "1") => {
-                let passed = battle.is_some_and(|battle| {
-                    stage_matches(param_at(meta, 1), battle.stage)
-                        && battle.rank >= int_or(param_at(meta, 3), 2)
-                });
-                (target_of(meta), saved.saturating_add(i64::from(passed)))
-            }
             ("ActivityCoinGain", "0") if param_at(meta, 1) == meta.mission_group => {
                 let gained = state.get_i64_or_zero(&[
                     "dnExt", "act24side", &meta.mission_group, "gained", param_at(meta, 3),
@@ -555,7 +502,9 @@ pub(crate) mod mission_rules {
             }
             ("StageWithCondition", "0") if meta.mission_group == COLLAB_SEQUEL => {
                 let killed = qualifying_stage(meta, battle).map_or(0, |battle| {
-                    killed_count(battle.enemy_stats, param_at(meta, 2))
+                    dtnext_rules_core::battle_stats::enemy_total(
+                        battle.enemy_stats, "killed", |id| id == param_at(meta, 2),
+                    )
                 });
                 (int_or(param_at(meta, 3), 0), saved.saturating_add(killed))
             }
@@ -572,10 +521,15 @@ pub(crate) mod mission_rules {
             }
             ("StageWithCondition", "4") => {
                 let count = qualifying_stage(meta, battle)
-                    .map_or(0, |battle| simple_count(battle.extra_info, param_at(meta, 2)));
+                    .and_then(|battle| dtnext_rules_core::battle_stats::extra_total(battle.extra_info, param_at(meta, 2)))
+                    .unwrap_or_default();
                 (int_or(param_at(meta, 3), 0), saved.saturating_add(count))
             }
-            _ => return Ok(false),
+            _ => {
+                let clear = battle.map(|battle| (battle.stage, battle.rank));
+                let value = some_or!(EditionClears::CountRanked.progress(state, meta, saved, clear), return Ok(false));
+                (target_of(meta), value)
+            }
         };
         if target <= 0 {
             return Ok(false);
@@ -596,7 +550,7 @@ pub(crate) mod mission_rules {
         {
             target += 1;
             let passed = stage_cleared(state, stage)
-                || battle.is_some_and(|battle| battle.stage == stage && battle.rank >= 2);
+                || battle.is_some_and(|battle| battle.stage == stage && rank_passed(battle.rank));
             value += i64::from(passed);
         }
         for unit in param_at(meta, 3).split(';').filter(|unit| !unit.is_empty()) {
@@ -613,7 +567,7 @@ pub(crate) mod mission_rules {
             let mut recorded = state.get_i64_or_zero(&path) > 0;
             if !recorded
                 && battle.is_some_and(|battle| {
-                    battle.rank >= 2
+                    rank_passed(battle.rank)
                         && activity_battle_event_count(
                             battle.extra_info,
                             battle.enemy_stats,
@@ -634,42 +588,6 @@ pub(crate) mod mission_rules {
         meta: &MissionDef,
         battle: Option<&'a MissionBattle<'a>>,
     ) -> Option<&'a MissionBattle<'a>> {
-        battle.filter(|battle| battle.rank >= 2 && stage_matches(param_at(meta, 1), battle.stage))
-    }
-
-    fn killed_count(stats: &Value, enemy: &str) -> i64 {
-        stats.array_items()
-            .filter(|row| {
-                let key = &row["Key"];
-                key["enemyId"].as_str() == Some(enemy)
-                    && key["counterType"].as_str() == Some("HP_ZERO")
-                    && key["isInvalidKilled"].as_bool() != Some(true)
-                    && count(&key["isInvalidKilled"]).unwrap_or_default() == 0
-            })
-            .filter_map(|row| count(&row["Value"]))
-            .fold(0, i64::saturating_add)
-    }
-
-    fn stage_matches(stages: &str, stage: &str) -> bool {
-        stages.split('^').any(|id| id == stage)
-    }
-
-    fn count(value: &Value) -> Option<i64> {
-        value
-            .as_i64()
-            .or_else(|| value.as_str()?.parse().ok())
-            .filter(|number| *number >= 0)
-    }
-
-    fn simple_count(extra: &Value, event: &str) -> i64 {
-        extra.object_entries()
-            .filter_map(|(key, value)| {
-                let (_, stat) = key.strip_prefix("SIMPLE,")?.split_once(',')?;
-                if stat != event {
-                    return None;
-                }
-                count(value)
-            })
-            .fold(0, i64::saturating_add)
+        battle.filter(|battle| rank_passed(battle.rank) && stage_clear::stage_matches(meta, battle.stage))
     }
 }

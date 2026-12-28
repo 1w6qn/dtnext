@@ -1,8 +1,9 @@
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MedalDef, act38side, act44side, act46side,
-    counter_key, param_num, stage_activity, stage_activity_id, stat_number,
+    param_num, stage_activity, stage_activity_id, stat_number,
 };
 
 use crate::activities::shared::battle::MedalEvent;
@@ -107,7 +108,7 @@ fn activity_cumulative_gate(
     now: i64,
 ) -> bool {
     let count_defeat = stats.complete_state == 1 && crate::act_dp::is_activity(pkg, activity);
-    if activity.is_empty() || (stats.complete_state < 2 && !count_defeat) {
+    if activity.is_empty() || (!rank_passed(stats.complete_state) && !count_defeat) {
         return false;
     }
     if matches!(activity, activity::act44side::ORIGINAL | activity::act44side::RERUN) {
@@ -133,125 +134,9 @@ fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
     ids.peek().is_none() || ids.any(|id| id == stage_id)
 }
 
-fn exact_battle_stat(stats: &Value, event: &str) -> i64 {
-    stats.object_entries()
-        .filter(|(key, _)| key.split(',').any(|field| field == event))
-        .map(|(_, value)| stat_number(Some(value)).max(0))
-        .fold(0, i64::saturating_add)
-}
-
-fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &str) -> i64 {
-    let rows = some_or!(enemy_stats.as_array(), return 0);
-    let mut sum = 0;
-    for row in rows {
-        let key = row.get("Key");
-        let enemy_id = key
-            .and_then(|key| key.get("enemyId"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !enemy_ids.is_empty() && !enemy_ids.iter().any(|want| want == enemy_id) {
-            continue;
-        }
-        if !counter_type.is_empty() {
-            let counter = key
-                .and_then(|key| key.get("counterType"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if counter != counter_type {
-                continue;
-            }
-        }
-        sum += stat_number(row.get("Value")).max(0);
-    }
-    sum
-}
-
-/// 资源条件写作 fall_down；客户端统计用 FALLDOWN，历史战报也可能保留小写投影。
-fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
-    let native = enemy_stats.array_items()
-        .filter(|row| {
-            let key = some_or!(row.get("Key"), return false);
-            key["counterType"].as_str() == Some("FALLDOWN")
-                && (enemy_ids.is_empty()
-                    || key["enemyId"]
-                        .as_str()
-                        .is_some_and(|id| enemy_ids.iter().any(|want| want == id)))
-                && stat_number(key.get("isInvalidKilled")) == 0
-        })
-        .map(|row| stat_number(row.get("Value")).max(0))
-        .fold(0i64, i64::saturating_add);
-    // 同一场可带两种投影，不应把同一组坠落计两次。
-    native.max(enemy_stat_value(enemy_stats, enemy_ids, "fall_down"))
-}
-
-fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
-    let map = some_or!(extra_info.as_object(), return 0);
-    let mut sum = 0i64;
-    for (name, value) in map {
-        // 同一战报行即使命中多个参数也只计一次，避免重叠统计名导致双计。
-        if !stat_names
-            .iter()
-            .any(|stat| !stat.is_empty() && name.contains(stat))
-        {
-            continue;
-        }
-        let count = match value {
-            Value::Null | Value::Bool(false) => 0,
-            Value::Number(number) => number
-                .as_i64()
-                .or_else(|| number.as_f64().map(|value| value as i64))
-                .unwrap_or(0)
-                .max(0),
-            Value::String(text) => text
-                .trim()
-                .parse::<i64>()
-                .map(|value| value.max(0))
-                .unwrap_or(1),
-            _ => 1,
-        };
-        sum = sum.saturating_add(count);
-    }
-    sum
-}
-
-// 战报用「统计类型,参数」复合键，勋章参数只给裸 ID。沿用 DoctoratePy 的子串匹配，缺键计零。
-fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
-    let map = some_or!(extra_info.as_object(), return 0);
-    let needle = needle.trim();
-    if needle.is_empty() {
-        return 0;
-    }
-    map.iter()
-        .filter(|(name, _)| name.contains(needle))
-        .map(|(_, value)| stat_number(Some(value)).max(0))
-        .sum()
-}
-
-fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i64 {
-    let rows = some_or!(enemy_stats.as_array(), return 0);
-    for row in rows {
-        let key = row.get("Key");
-        let id = key
-            .and_then(|key| key.get("enemyId"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let counter = key
-            .and_then(|key| key.get("counterType"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if id == enemy_id && counter == counter_type {
-            return stat_number(row.get("Value")).max(0);
-        }
-    }
-    0
-}
-
-fn enemy_stat_hit(enemy_stats: &Value, enemy_id: &str) -> bool {
-    let rows = some_or!(enemy_stats.as_array(), return false);
-    rows.iter().any(|row| {
-        row.get("Key")
-            .and_then(|key| key.get("enemyId"))
-            .and_then(Value::as_str)
-            == Some(enemy_id)
+fn enemy_defeats(stats: &Value, ids: &str) -> Option<i64> {
+    battle_stats::required_total(stats, |key| {
+        battle_stats::enemy_killed(key)
+            && key["enemyId"].as_str().is_some_and(|id| stat_ids(ids).any(|want| want == id))
     })
 }

@@ -698,6 +698,29 @@ pub(super) fn is_rogue_6_merchant(node_type: i64) -> bool {
     matches!(node_type, EV_SHOP | EV_BATTLE_SHOP | ROGUE_6_SCRAP_SHOP)
 }
 
+pub(super) struct DiscountTarget<'a> {
+    currency: Option<&'a str>,
+    rarity: &'a str,
+}
+
+impl<'a> DiscountTarget<'a> {
+    pub(super) fn item(detail: &Record<'a>, item: &str, currency: Option<&'a str>) -> Option<Self> {
+        let rarity = detail.dict_record("Items", item)?
+            .enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity")?;
+        Some(Self { currency, rarity })
+    }
+
+    pub(super) fn good(detail: &Record<'a>, good: &'a Value) -> Option<Self> {
+        Self::item(detail, good["itemId"].as_str()?, good["priceId"].as_str())
+    }
+
+    pub(super) fn matches(&self, buff: &RelicBuff) -> bool {
+        buff.key == "shop_discount_rarity"
+            && buff.label_value("id") == self.currency
+            && buff.label_value("rarity") == Some(self.rarity)
+    }
+}
+
 const ROGUE_3_HAMMER: &str = "rogue_3_relic_legacy_58";
 
 // 只在生成货架、当场购入铁锤时调用一次，保留坍缩和密文的价格效果。
@@ -711,14 +734,8 @@ fn apply_rogue_3_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goo
             continue;
         }
         let Some(price) = good["priceCount"].as_i64().filter(|n| *n > 0) else { continue };
-        let Some(rarity) = good["itemId"].as_str()
-            .and_then(|id| detail.dict_record("Items", id))
-            .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
-        else { continue };
-        if let Some(up) = effects.iter().find(|buff| {
-            buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some("rogue_3_gold")
-                && buff.text("rarity").as_deref() == Some(rarity)
-        }).and_then(|buff| buff.num("up")) {
+        let Some(target) = DiscountTarget::good(detail, good) else { continue };
+        if let Some(up) = effects.iter().find(|buff| target.matches(buff)).and_then(|buff| buff.num("up")) {
             let discounted = ((1.0 + up) * price as f64).ceil() as i64;
             good["priceCount"] = json!(discounted.max(1));
             good["displayPriceChg"] = json!(good["priceCount"] != good["origCost"]);

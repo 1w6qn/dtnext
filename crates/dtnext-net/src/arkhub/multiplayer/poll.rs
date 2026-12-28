@@ -1,10 +1,9 @@
 use serde_json::{json, Value};
 
-use super::{clear, Game, MATCHING, OK};
-use crate::arkhub::duel_round::{BATTLE, LOADING, SETTLE};
-use crate::arkhub::messages::DUEL_STAGE_CHANGE_NOTIFY;
-use crate::arkhub::play::{joined_packet, player_alter, reward_items, settlement_items};
-use crate::arkhub::{code_body, command, packet, Context, Packet, Session};
+use super::{clear, MATCHING};
+use crate::arkhub::duel_round::{LOADING, SETTLE};
+use crate::arkhub::play::joined_packet;
+use crate::arkhub::{command, Context, Packet, Session, OK};
 
 struct Settlement {
     battle_id: u64,
@@ -33,7 +32,8 @@ pub(in crate::arkhub) async fn poll(session: &mut Session, context: &Context) ->
             if duels.refresh_waiting(session, mode) {
                 return Vec::new();
             }
-            return vec![clear(session)];
+            clear(session);
+            return vec![session.mask_packet()];
         };
         game.advance(context);
         let revision = (game.stage.kind, game.stage.round);
@@ -49,14 +49,14 @@ pub(in crate::arkhub) async fn poll(session: &mut Session, context: &Context) ->
                     &game.config,
                     &game.stage,
                 ),
-                player_alter(Some(session.state_mask), None, None),
+                session.mask_packet(),
             ];
         }
         if game.stage.kind != SETTLE {
             if session.play.multiplayer_revision.replace(revision) == Some(revision) {
                 return Vec::new();
             }
-            return vec![game.stage_packet(uid, &Value::Null)];
+            return vec![game.stage.stage_packet(game.lineups())];
         }
         Settlement {
             battle_id: game.battle_id,
@@ -101,44 +101,23 @@ async fn settle(session: &mut Session, context: &Context, settlement: Settlement
         .games
         .get_mut(&battle_id)
     {
-        output.push(game.stage_packet(uid, &result));
+        let outcome = if game.terminated {
+            2
+        } else {
+            u64::from(game.winner.as_deref() == Some(uid))
+        };
+        output.push(game.stage.settlement_packet(
+            outcome,
+            game.winner.as_deref(),
+            &result,
+            &game.rounds,
+        ));
         game.players
             .get_mut(uid)
             .expect("registered duelist")
             .finished = true;
     }
     clear(session);
-    output.push(player_alter(
-        Some(session.state_mask),
-        result["coin"].as_u64(),
-        settlement_items(&result),
-    ));
+    output.push(session.settlement_alter(&result));
     output
-}
-
-impl Game {
-    fn stage_packet(&self, uid: &str, reward: &Value) -> Packet {
-        let mut body = self.stage.body();
-        if self.stage.kind == BATTLE {
-            for (uid, player) in &self.players {
-                body.bytes(5, player.lineup.battle_entry(uid).as_slice());
-            }
-        }
-        if self.stage.kind == SETTLE {
-            let mut result = code_body(if self.terminated {
-                2
-            } else {
-                u64::from(self.winner.as_deref() == Some(uid))
-            });
-            if let Some(winner) = &self.winner {
-                result.string(2, winner);
-            }
-            reward_items(&mut result, 3, reward);
-            for round in &self.rounds {
-                result.bytes(4, round.packet_body().as_slice());
-            }
-            body.bytes(6, result.as_slice());
-        }
-        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
-    }
 }

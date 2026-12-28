@@ -1,12 +1,6 @@
 use super::super::*;
 
-pub(super) fn action_target_index(template: &str) -> usize {
-    match template {
-        "Rlv2PassZone" => 2,
-        "Rlv2FinishBattleWithSpecChar" => 3,
-        _ => 1,
-    }
-}
+use dtnext_rules_core::medal::rlv2_action_target_index;
 
 pub(super) fn theme_progress(
     pkg: &Package,
@@ -24,12 +18,6 @@ pub(super) fn theme_progress(
         ("Rlv2CollectRelic", _) => row.relics_owned,
         ("Rlv2GetTeamReward", _) => row.team_rewards,
         ("Rlv2BpLevel", _) => rlv2_bp_level(pkg, theme, row.bp_point),
-        ("Rlv2PassNode", "rogue_4") => {
-            match counter_progress(&ctx.baselines, state, template, param, target) {
-                Some(Derived::Progress { progress, .. }) => row.stage_sum.max(progress),
-                _ => row.stage_sum,
-            }
-        }
         ("Rlv2PassNode", "rogue_2") => row
             .stage_sum
             .max(rlv2::rogue_2_progress_value(state, "passedNodes")),
@@ -66,7 +54,7 @@ pub(super) fn rogue_2_action(
         "Rlv2Recruit" => "recruits",
         _ => "highmoreWins",
     };
-    let target = positive_param(param, action_target_index(template))?;
+    let target = positive_param(param, rlv2_action_target_index(template))?;
     Some((rlv2::rogue_2_progress_value(state, key), target))
 }
 

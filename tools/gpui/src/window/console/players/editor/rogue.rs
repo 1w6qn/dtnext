@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::input::InputEvent;
 
 mod items;
 mod operators;
@@ -185,8 +184,7 @@ pub(super) struct Rogue {
     themes: Vec<(String, Vec<Number>)>,
     selected: usize,
     collection: Collection,
-    query: Entity<InputState>,
-    page: usize,
+    query: Search,
 }
 
 impl Rogue {
@@ -206,16 +204,7 @@ impl Rogue {
             .map(|(id, data)| (id.clone(), Number::load(data, GROWTH, w, cx)))
             .collect();
         let selected = themes.iter().position(|(id, _)| id == active).unwrap_or(0);
-        let query = field("筛选难度或图鉴 ID", w, cx);
-        cx.subscribe(&query, |app, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(form) = Self::current(app)
-            {
-                form.page = 0;
-                cx.notify();
-            }
-        })
-        .detach();
+        let query = Search::new("筛选难度或图鉴 ID", 6, |app| Some(&mut Self::current(app)?.query), w, cx);
         Self {
             section: if run.is_empty() { Section::Outer } else { Section::Resources },
             catalog,
@@ -228,7 +217,6 @@ impl Rogue {
             selected,
             collection: Collection::Grade,
             query,
-            page: 0,
         }
     }
 
@@ -245,7 +233,6 @@ impl Rogue {
             self.selected = index;
             self.collection = previous.collection;
             self.query = previous.query;
-            self.page = previous.page;
         }
     }
 
@@ -380,8 +367,7 @@ impl Rogue {
                 move |app, w, c| {
                     if let Some(form) = Self::current(app) {
                         form.selected = i;
-                        form.page = 0;
-                        form.query.update(c, |input, c| input.set_value("", w, c));
+                        form.query.clear(w, c);
                     }
                 },
             ));
@@ -410,18 +396,16 @@ impl Rogue {
 
     fn archive(&self, theme: &str, outer: &Value, p: Palette, cx: &Context<Console>) -> Div {
         use Collection::*;
-        const PAGE_SIZE: usize = 6;
         let mut tabs = row().gap(px(6.)).flex_wrap();
         for (kind, title) in [(Grade, "常规难度"), (Band, "分队"), (Relic, "藏品")] {
             tabs = tabs.child(command(title, "", title, self.collection == kind, p, cx, move |app, w, c| {
                 if let Some(form) = Self::current(app) {
                     form.collection = kind;
-                    form.page = 0;
-                    form.query.update(c, |input, c| input.set_value("", w, c));
+                    form.query.clear(w, c);
                 }
             }));
         }
-        let term = self.query.read(cx).value().trim().to_ascii_lowercase();
+        let term = self.query.term(cx);
         let path = self.collection.path();
         let mut items: Vec<_> = outer
             .pointer(path)
@@ -434,11 +418,9 @@ impl Rogue {
         if self.collection == Grade {
             items.sort_by_key(|(key, _)| key.parse::<i64>().ok());
         }
-        let pages = items.len().div_ceil(PAGE_SIZE);
-        let page = self.page.min(pages.saturating_sub(1));
         let mut body = col()
             .gap(px(6.))
-            .child(tabs.child(div().min_w(px(160.)).flex_1().child(Input::new(&self.query))))
+            .child(tabs.child(div().min_w(px(160.)).flex_1().child(Input::new(&self.query.input))))
             .child(div().text_size(px(13.)).text_color(p.muted).child(
                 "仅修改已有图鉴状态，通关记录与奖励保持不变。重新进入玩法时，已达成的解锁条件可能再次生效。",
             ));
@@ -450,7 +432,8 @@ impl Rogue {
             ));
         }
         let choices = self.collection.choices(theme);
-        for (i, (id, state)) in items.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate() {
+        let (page, items) = self.query.page(items);
+        for (i, (id, state)) in items {
             let title = if self.collection == Grade { format!("难度 {id}") } else { id.clone() };
             let mut line = row().gap(px(6.)).child(label(title, 14., p.text).truncate().flex_1());
             if !choices.iter().any(|&(s, _)| s == state) {
@@ -469,19 +452,7 @@ impl Rogue {
             }
             body = body.child(line);
         }
-        let mut footer =
-            row().gap(px(6.)).child(label(format!("第 {} / {pages} 页", page + 1), 13., p.muted).flex_1());
-        for (name, target) in
-            [("上一页", page.checked_sub(1)), ("下一页", (page + 1 < pages).then_some(page + 1))]
-        {
-            if let Some(target) = target {
-                footer = footer.child(command(name, "", name, false, p, cx, move |app, _, _| {
-                    if let Some(form) = Self::current(app) {
-                        form.page = target;
-                    }
-                }));
-            }
-        }
-        body.child(footer)
+        let count = format!("第 {} / {} 页", page.index + 1, page.pages);
+        body.child(page.footer(count, p, cx))
     }
 }

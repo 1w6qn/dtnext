@@ -1,3 +1,4 @@
+use dtnext_rules_core::battle_stats;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -574,14 +575,10 @@ fn battle_counters(report: &Value) -> BattleCounters {
         ("charStats", "charId", "born"),
     ] {
         for (key, count) in counter_rows(&stats[field]) {
-            let kind = &key["counterType"];
             let valid = if event == "killed" {
-                (matches!(kind.as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                    || matches!(kind.as_i64(), Some(0 | 1)))
-                    && !matches!(key["isInvalidKilled"].as_bool(), Some(true))
-                    && key["isInvalidKilled"].as_i64().unwrap_or(0) == 0
+                battle_stats::enemy_killed(key)
             } else {
-                kind == "SPAWN" || kind == 0
+                battle_stats::char_counter(key) == Some("SPAWN")
             };
             if let Some(unit) = key[id].as_str().filter(|_| valid) {
                 let total = counters
@@ -628,8 +625,5 @@ fn counter_rows(value: &Value) -> impl Iterator<Item = (&Value, i64)> {
 }
 
 fn stat_count(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|count| (0..=10_000).contains(count))
+    battle_stats::nonnegative_stat(value).filter(|count| *count <= 10_000)
 }

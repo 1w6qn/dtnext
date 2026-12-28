@@ -109,10 +109,9 @@ impl ShardWorker {
             (dtnext_rules::act32side::ID, &outcome.trap_unlocks),
             (dtnext_rules::act46side::TRAP_DOMAIN, &outcome.snow_trap_unlocks),
         ] {
-            messages.extend(traps.iter().map(|trap| json!({
-                "path": "templateTrapUnlock",
-                "payload": {"domainId": domain, "trapId": trap.id, "isFirst": trap.is_first},
-            })));
+            messages.extend(traps.iter().map(|trap| {
+                push::template_trap_unlock(domain, &trap.id, trap.is_first)
+            }));
         }
         messages.extend(push::activity_unlock("act29sideUnlockSystem", outcome.tuning_unlock.as_deref()));
         if !outcome.act36side_unlock.is_empty() {

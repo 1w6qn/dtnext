@@ -1,7 +1,7 @@
 //! 狂弹要塞、泰拉投资大师课与黑色博士坠落的战斗结算。
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use super::{dict, entry, fun_data, grant, stage_state};
+use super::{count, dict, entry, fun_data, grant, stage_state};
 
 const RANK_SIZE: usize = 20;
 
@@ -32,7 +32,7 @@ pub(super) fn finish(
             let listed = data
                 .list("StageRewardList")
                 .is_some_and(|list| (0..list.len()).any(|i| list.str(i) == Some(stage)));
-            let rewards = if complete >= 2 && previous < 2 && listed {
+            let rewards = if rank_passed(complete) && !rank_passed(previous) && listed {
                 stage_rewards(package, stage)?
             } else {
                 Vec::new()
@@ -73,7 +73,7 @@ fn act3(
     let mut breakdown = [0; 6];
     let mut score = 0;
     let mut in_rank = false;
-    if complete >= 2 {
+    if rank_passed(complete) {
         let kills = report
             .pointer("/battleData/stats/killedEnemiesCnt")
             .and_then(count)
@@ -112,7 +112,7 @@ fn act3(
         })
         .map(|(_, score)| *score)
         .collect::<Vec<_>>();
-    let first_rewards = if complete >= 2 && previous < 2 {
+    let first_rewards = if rank_passed(complete) && !rank_passed(previous) {
         grant(state, package, now, &stage_rewards(package, stage)?)?
     } else {
         Vec::new()
@@ -126,13 +126,6 @@ fn extra(report: &Value) -> Option<&serde_json::Map<String, Value>> {
     report
         .pointer("/battleData/stats/extraBattleInfo")
         .and_then(Value::as_object)
-}
-
-fn count(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|n| (0..=i32::MAX as i64).contains(n))
 }
 
 fn bet_data(package: &Package) -> RuleResult<(dtnext_data::Record<'_>, dtnext_data::Record<'_>)> {
@@ -158,7 +151,7 @@ fn act5(
     previous: i64,
 ) -> RuleResult<(Value, i64)> {
     let (data, constants) = bet_data(package)?;
-    let passed = complete >= 2;
+    let passed = rank_passed(complete);
     let max_fund = constants.i64("MaxFund").filter(|v| *v > 0).or_internal("缺少竞猜金额上限")?;
     let is_bet = constants.str("BetStageId") == Some(stage);
     let rounds = constants

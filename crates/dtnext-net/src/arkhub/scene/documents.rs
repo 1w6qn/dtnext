@@ -1,16 +1,27 @@
 use super::actor::{feature_flags, task};
 use super::*;
 
-pub(super) fn avatar(hub: &Value) -> ProtoBuilder {
+impl SceneState {
+    pub(super) fn set_outlook(&mut self, uid: &str, profile: &Value) {
+        self.brief = player_brief(uid, profile).into_bytes();
+        self.avatar = avatar(&profile["hub"]).into_bytes();
+    }
+}
+
+fn write_outlook(body: &mut ProtoBuilder, first: u32, hub: &Value) {
+    put_text(body, first, &hub["secretary"]);
+    put_text(body, first + 1, &hub["secretarySkinId"]);
+    body.varint(first + 2, flag(&hub["secretarySkinSp"]));
+}
+
+fn avatar(hub: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     body.string(1, "ICON").string(2, "avatar_dyn_04");
-    put_text(&mut body, 3, &hub["secretary"]);
-    put_text(&mut body, 4, &hub["secretarySkinId"]);
-    body.varint(5, flag(&hub["secretarySkinSp"]));
+    write_outlook(&mut body, 3, hub);
     body
 }
 
-pub(super) fn player_brief(uid: &str, profile: &Value) -> ProtoBuilder {
+fn player_brief(uid: &str, profile: &Value) -> ProtoBuilder {
     let hub = &profile["hub"];
     let mut brief = ProtoBuilder::new();
     brief.string(1, uid);
@@ -19,9 +30,7 @@ pub(super) fn player_brief(uid: &str, profile: &Value) -> ProtoBuilder {
     brief
         .varint(4, profile["level"].as_u64().unwrap_or(1))
         .varint(5, 1);
-    put_text(&mut brief, 6, &hub["secretary"]);
-    put_text(&mut brief, 7, &hub["secretarySkinId"]);
-    brief.varint(8, flag(&hub["secretarySkinSp"]));
+    write_outlook(&mut brief, 6, hub);
     brief
 }
 
@@ -36,7 +45,7 @@ pub(super) fn card(uid: &str, profile: &Value) -> ProtoBuilder {
     let dex = &profile["dex"];
     let mut creatures = ProtoBuilder::new();
     put_number(&mut creatures, 1, &dex["creatureCollected"]);
-    for row in rows(&dex["creatures"]) {
+    for row in play::rows(dex, "creatures") {
         if row["uniqueId"] == dex["followingCreatureUniqueId"] {
             creatures.bytes(2, play::creature_brief(row).as_slice());
         }
@@ -48,27 +57,20 @@ pub(super) fn card(uid: &str, profile: &Value) -> ProtoBuilder {
         }
     }
     card.bytes(2, creatures.as_slice());
-    if let Some(settings) = profile["local"]["settings"].as_object() {
-        for (key, value) in settings {
-            if let (Ok(key), Some(value)) = (key.parse::<u32>(), value.as_i64()) {
-                card.bytes(3, int_pair(u64::from(key), value as u64).as_slice());
-            }
-        }
+    for (id, value) in player_settings(&profile["local"]["settings"]) {
+        card.bytes(3, int_pair(id, value).as_slice());
     }
     card
 }
 
 pub(super) fn scene_hello(
-    session: &Session,
+    uid: &str,
     map: i32,
-    room: &Room,
-    position: [f32; 3],
-    brief: &ProtoBuilder,
+    scene: &SceneState,
     profile: &Value,
-    guide: &BTreeMap<String, u64>,
     now: i64,
 ) -> ProtoBuilder {
-    let hub = &profile["hub"];
+    let room = &scene.room;
     let mut hall = ProtoBuilder::new();
     hall.varint(1, u64::from(room.id))
         .varint(2, signed(map))
@@ -80,19 +82,17 @@ pub(super) fn scene_hello(
         let mut options = ProtoBuilder::new();
         options
             .string(1, &room.code)
-            .varint(2, u64::from(room.owner == session.uid))
+            .varint(2, u64::from(room.owner == uid))
             .string(3, &room.owner)
             .string(4, &room.owner_name);
         hall.bytes(7, options.as_slice());
     }
 
     let mut player = ProtoBuilder::new();
-    player
-        .bytes(1, brief.as_slice())
-        .bytes(2, avatar(hub).as_slice());
-    player_documents(&mut player, Layout::Enter, profile, guide, now);
-    let mut location = code_body(unit_id(&session.uid));
-    location.bytes(2, vector(position).as_slice());
+    player.bytes(1, &scene.brief).bytes(2, &scene.avatar);
+    player_documents(&mut player, Layout::Enter, profile, &scene.guide_flags, &scene.pixel, now);
+    let mut location = code_body(unit_id(uid));
+    location.bytes(2, vector(scene.position).as_slice());
     let mut result = ProtoBuilder::new();
     result
         .bytes(1, hall.as_slice())
@@ -111,6 +111,7 @@ pub(super) fn player_documents(
     layout: Layout,
     profile: &Value,
     guide: &BTreeMap<String, u64>,
+    display: &pixel::Display,
     now: i64,
 ) {
     let [task_id, attr_id, creature_id, item_id, pixel_id, buff_id, feature_id] = match layout {
@@ -143,9 +144,15 @@ pub(super) fn player_documents(
         .bytes(attr_id, attrs.as_slice())
         .bytes(creature_id, creature_doc(dex).as_slice())
         .bytes(item_id, items.as_slice())
-        .bytes(pixel_id, pixel::document(profile, now).as_slice())
+        .bytes(pixel_id, pixel::document(profile, display, now).as_slice())
         .bytes(buff_id, buffs.as_slice())
         .bytes(feature_id, features.as_slice());
+}
+
+fn player_settings(settings: &Value) -> impl Iterator<Item = (u64, u64)> + '_ {
+    settings.as_object().into_iter().flatten().filter_map(|(key, value)| {
+        Some((u64::from(key.parse::<u32>().ok()?), value.as_i64()? as u64))
+    })
 }
 
 fn attributes(hub: &Value, settings: &Value) -> ProtoBuilder {
@@ -157,13 +164,9 @@ fn attributes(hub: &Value, settings: &Value) -> ProtoBuilder {
             .map_or(default, |value| value as u64);
         attrs.bytes(1, int_pair(id, value).as_slice());
     }
-    if let Some(settings) = settings.as_object() {
-        for (id, value) in settings {
-            if let (Ok(id), Some(value)) = (id.parse::<u32>(), value.as_i64()) {
-                if !matches!(id, 4 | 5 | 9) {
-                    attrs.bytes(1, int_pair(u64::from(id), value as u64).as_slice());
-                }
-            }
+    for (id, value) in player_settings(settings) {
+        if !matches!(id, 4 | 5 | 9) {
+            attrs.bytes(1, int_pair(id, value).as_slice());
         }
     }
     attrs
@@ -171,10 +174,8 @@ fn attributes(hub: &Value, settings: &Value) -> ProtoBuilder {
 
 fn item_doc(dex: &Value) -> ProtoBuilder {
     let mut items = code_body(dex["coin"].as_u64().unwrap_or_default());
-    for row in rows(&dex["items"]) {
-        if let (Some(id), Some(count)) = (row["itemId"].as_u64(), row["count"].as_u64()) {
-            items.bytes(2, int_pair(id, count).as_slice());
-        }
+    for (id, count) in play::item_counts(dex, "items") {
+        items.bytes(2, int_pair(id, count).as_slice());
     }
     items
 }
@@ -197,7 +198,7 @@ fn unlocked_features(guide: &BTreeMap<String, u64>) -> ProtoBuilder {
 
 fn creature_doc(dex: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
-    for row in rows(&dex["creatures"]) {
+    for row in play::rows(dex, "creatures") {
         let Some(id) = row["uniqueId"].as_u64() else {
             continue;
         };
@@ -213,11 +214,11 @@ fn creature_doc(dex: &Value) -> ProtoBuilder {
         );
         body.bytes(1, creature.as_slice());
     }
-    for species in rows(&dex["collection"]) {
+    for species in play::rows(dex, "collection") {
         let Some(template) = species["templateId"].as_u64() else {
             continue;
         };
-        for persona in rows(&species["personas"]).filter_map(Value::as_u64) {
+        for persona in play::rows(species, "personas").filter_map(Value::as_u64) {
             body.bytes(2, play::discovered(template, persona).as_slice());
         }
     }
@@ -226,10 +227,6 @@ fn creature_doc(dex: &Value) -> ProtoBuilder {
     put_number(&mut body, 5, &dex["trade"]["wanting"]);
     put_number(&mut body, 6, &dex["trade"]["giving"]);
     body
-}
-
-fn rows(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
 }
 
 fn put_number(body: &mut ProtoBuilder, field: u32, value: &Value) {

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::tables::ITEM_TABLE;
 use crate::grant::grant_rewards;
 
@@ -14,7 +14,7 @@ const MAX_CUSTOM_MEDALS: usize = 40;
 
 #[derive(Debug, Clone, Default)]
 pub struct MedalRewardOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub finished: bool,
 }
 
@@ -62,12 +62,12 @@ fn grant_medal_rewards(
     package: &Package,
     now: i64,
     rewards: &[RewardBundle],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut items = Vec::new();
     for reward in rewards {
         if reward.item_type == "VOUCHER_PICK" {
             grant_permanent_voucher(state, package, reward)?;
-            dtnext_rules_core::reward::merge_item(&mut items, crate::grant::granted_item(reward));
+            dtnext_rules_core::reward::merge_item(&mut items, reward.clone());
         } else if dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
             // 当前勋章表只有永久选择券；其它消耗品未核验期限时不能退回空实例键。
             return Err(RuleError::internal("勋章奖励消耗品缺少已核验的实例期限"));
@@ -100,9 +100,7 @@ fn grant_permanent_voucher(
     {
         return Err(RuleError::internal("勋章选择券缺少已核验的永久期限定义"));
     }
-    consumable::grant(
-        state, item, &reward.item_type, reward.count, -1, GrantSource::Medal,
-    )
+    consumable::grant(state, item, &reward.item_type, reward.count, -1)
 }
 
 fn normalize_custom_layout(raw: &Value) -> Value {

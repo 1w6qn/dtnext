@@ -7,13 +7,13 @@ use dtnext_rules_core::report::{
 use dtnext_rules_core::stage::{
     stage_conditions_satisfied, unlock_activity_stages, COMPLETE_STATE, FAIL_STATE,
 };
-use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use super::{
     credit, entries, item_list, missions, production, roster, strings,
     Content, Progress, Settlement, EXT,
 };
-use crate::activities::shared::stages::{self, resolve_stage_at};
+use crate::activities::shared::stages::resolve_stage_at;
+use crate::combat::stage_progress;
 use crate::activities::shared::battle::{BattleSlot, Report};
 
 const SLOT: BattleSlot<'static> = BattleSlot::new([EXT, "pendingBattle"], [EXT, "battleReceipt"]);
@@ -134,7 +134,7 @@ pub(super) fn start(
         forms,
     };
     SLOT.start(state, &battle)?;
-    stages::record_start(state, stage)?;
+    stage_progress::record_start(state, stage)?;
     Ok(json!({"battleId": battle_id}))
 }
 
@@ -223,7 +223,7 @@ pub(super) fn finish(
     let (_, rank, _) = report_fields(&report);
     let tutorial = content.constants.str("TutorialStageId") == Some(battle.stage.as_str());
     let clear =
-        !aborted && (info.boss_state == 2 || tutorial && info.battle_process == 100 && rank >= 2);
+        !aborted && (info.boss_state == 2 || tutorial && info.battle_process == 100 && rank_passed(rank));
 
     let mut rate = BTreeMap::new();
     for (id, config) in entries(stage.list("ProductionData")) {
@@ -257,29 +257,25 @@ pub(super) fn finish(
         }
     }
     let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
-    let best_state = entry.get(DungeonStageField::State);
+    let stage_rank = if clear { COMPLETE_STATE } else { FAIL_STATE };
+    let previous = stage_progress::apply_result(&mut entry, stage_rank);
     let mut first_rewards = Vec::new();
-    if clear {
-        let count = entry.get(DungeonStageField::CompleteTimes);
-        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
-        if best_state < 2 {
-            let diamond = package
-                .stage(&battle.stage)
-                .or_internal("次生预案缺少支点关卡")?
-                .require_i64("DiamondOnceDrop")?;
-            if diamond > 0
-                && crate::grant_reward(
-                    state,
-                    Some(package),
-                    now,
-                    &RewardBundle::new("4002", diamond, "DIAMOND"),
-                )?
-            {
-                first_rewards.push(json!({"id": "4002", "type": "DIAMOND", "count": diamond}));
-            }
+    if clear && !rank_passed(previous) {
+        let diamond = package
+            .stage(&battle.stage)
+            .or_internal("次生预案缺少支点关卡")?
+            .require_i64("DiamondOnceDrop")?;
+        if diamond > 0
+            && crate::grant_reward(
+                state,
+                Some(package),
+                now,
+                &RewardBundle::new("4002", diamond, "DIAMOND"),
+            )?
+        {
+            first_rewards.push(json!({"id": "4002", "type": "DIAMOND", "count": diamond}));
         }
     }
-    entry.set(DungeonStageField::State, best_state.max(if clear { COMPLETE_STATE } else { FAIL_STATE }));
     state.put_dungeon_stage_entry(entry)?;
     let boss_state = if aborted && info.boss_state == 2 {
         1

@@ -6,18 +6,17 @@ mod production;
 mod roster;
 mod tech;
 
-use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
+use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use crate::reward_claim::{Batch, Selection};
 use roster::{Recruit, Troop};
 
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const ID: &str = "act1vhalfidle";
 const TYPE: &str = "HALFIDLE_VERIFY1";
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
@@ -172,10 +171,6 @@ pub enum Action {
 }
 
 pub use crate::reward_claim::Claim;
-
-fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
 
 fn load(state: &mut PlayerState) -> RuleResult<Progress> {
     state
@@ -423,25 +418,11 @@ pub(crate) fn elite_pack_contents(
     if reward.id != ELITE_PACK || reward.item_type != "ITEM_PACK" {
         return Err(invalid());
     }
-    let contents = package
-        .item_pack(ELITE_PACK)
-        .filter(|row| row.str("PackId") == Some(ELITE_PACK))
-        .and_then(|row| row.list("Content"))
-        .filter(|rows| !rows.is_empty())
-        .ok_or_else(invalid)?;
-    (0..contents.len())
-        .map(|index| {
-            let row = contents.table(index).ok_or_else(invalid)?;
-            let mut item = RewardBundle::from_record(package, row)?;
-            if !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM" {
-                return Err(invalid());
-            }
-            item.count = item.count.checked_mul(reward.count)
-                .filter(|count| *count > 0)
-                .ok_or_else(invalid)?;
-            Ok(item)
-        })
-        .collect()
+    let contents = reward.unpack(package)?;
+    if contents.iter().any(|item| !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM") {
+        return Err(invalid());
+    }
+    Ok(contents)
 }
 
 pub(crate) fn grant_activity_item(

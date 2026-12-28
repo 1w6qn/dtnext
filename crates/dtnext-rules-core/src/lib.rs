@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod backflow;
+pub mod battle_stats;
 pub mod gallery;
 pub mod calendar;
 pub mod reset;

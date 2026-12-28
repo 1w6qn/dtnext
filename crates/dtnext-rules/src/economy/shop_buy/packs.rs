@@ -1,16 +1,8 @@
 //! Store gear packs, verified cash fulfillment, and timed reward/instance delivery.
 
 use super::*;
+use crate::shop::find_gp_pack;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
-
-fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
-    let info = state.get(&["shop", "GP", sub, "info"]).unwrap_or_default();
-    info
-        .array_items()
-        .filter(|row| row.field_str("id") == Some(good_id))
-        .filter_map(|row| row.field_i64("count"))
-        .fold(0, i64::max)
-}
 
 pub(in crate::economy) fn gp_purchase_limit_reached(
     state: &mut PlayerState,
@@ -19,35 +11,7 @@ pub(in crate::economy) fn gp_purchase_limit_reached(
     pack: &Value,
 ) -> bool {
     pack.field_i64("availCount")
-        .is_some_and(|limit| limit > 0 && gp_purchase_count(state, sub, good_id) >= limit)
-}
-
-fn find_gp_pack<'a>(gp: &'a Value, good_id: &str) -> Option<(&'a Value, &'static str)> {
-    for (sub, group) in [("weekly", "weeklyGroup"), ("monthly", "monthlyGroup")] {
-        if let Some(pack) = gp
-            .get(group)
-            .and_then(|value| value.get("packages"))
-            .and_then(|packages| packages.get(good_id))
-        {
-            return Some((pack, sub));
-        }
-    }
-    for (sub, key) in [
-        ("monthlySub", "monthlySub"),
-        ("level", "levelGP"),
-        ("oneTime", "oneTimeGP"),
-        ("choose", "chooseGroup"),
-        ("backflow", "condtionTriggerGroup"),
-    ] {
-        let list = some_or!(gp.get(key).and_then(Value::as_array), continue);
-        if let Some(pack) = list
-            .iter()
-            .find(|pack| pack.field_str("goodId") == Some(good_id))
-        {
-            return Some((pack, sub));
-        }
-    }
-    None
+        .is_some_and(|limit| limit > 0 && PurchaseHistory::pack_count(state, sub, good_id) >= limit)
 }
 
 pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<RewardBundle> {
@@ -232,14 +196,9 @@ pub(in crate::economy) fn buy_gp_good(
                         "VOUCHER_CGACHA",
                         1,
                         expiry,
-                        dtnext_rules_core::item::consumable::GrantSource::Shop,
                     )?;
                     PurchaseHistory::record_pack(next, offer.ledger(), good_id)?;
-                    Ok(BuyOutcome::accepted(vec![GrantedItem {
-                        id: voucher.to_owned(),
-                        ty: "VOUCHER_CGACHA".into(),
-                        count: 1,
-                    }]))
+                    Ok(BuyOutcome::accepted(vec![RewardBundle::new(voucher, 1, "VOUCHER_CGACHA")]))
                 });
             }
         }
@@ -352,11 +311,10 @@ pub(in crate::economy) fn buy_gp_good(
 }
 
 pub(crate) mod shop_items {
-    use dtnext_rules_core::item::consumable::{self, GrantSource};
+    use dtnext_rules_core::item::consumable;
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
+    use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
     use dtnext_rules_core::tables::{ITEM_TABLE, SHOP_CLIENT_TABLE};
-    use std::collections::BTreeMap;
 
     const MAX_COUNT: i64 = i32::MAX as i64;
 
@@ -372,40 +330,14 @@ pub(crate) mod shop_items {
         if amount == 0 {
             return Ok(true);
         }
-        let selected = match inst_id {
-            Some(id) => match i32::try_from(id).ok().filter(|id| *id > 0) {
-                Some(id) => Some(id),
-                None => return Ok(false),
-            },
-            None => None,
-        };
-        let mut instances = consumable::shop_payment_instances(state, item_id)?;
-        // 原生按 ts 升序使用，同期限按实例数值升序保证结果确定。
-        instances.retain(|instance| {
-            instance.count > 0
-                && (instance.ts < 0 || instance.ts > now)
-                && selected.map_or(true, |id| instance.id == id)
-        });
-        instances.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.id.cmp(&b.id)));
-        let mut remaining = amount;
-        let mut plan = Vec::new();
-        for instance in instances {
-            let debit = remaining.min(instance.count);
-            plan.push((instance.key, instance.count - debit));
-            remaining -= debit;
-            if remaining == 0 {
-                break;
-            }
-        }
-        if remaining != 0 {
+        if inst_id.is_some_and(|id| id <= 0) {
             return Ok(false);
         }
-        state.try_update(|next| {
-            for (key, count) in plan {
-                next.set_i64(&["consumable", item_id, &key, "count"], count)?;
-            }
-            Ok(true)
-        })
+        let Some(payment) = consumable::payment(state, now, item_id, inst_id, amount)? else {
+            return Ok(false);
+        };
+        payment.apply(state)?;
+        Ok(true)
     }
 
     /// 原生改名商品按其物品 ID 的期限发放实例，不以停售日作为到期日。
@@ -524,35 +456,8 @@ pub(crate) mod shop_items {
         if reward.item_type == "UNI_COLLECTION" {
             RuleError::internal_if(depth >= 8, "商店家具收藏包嵌套过深")?;
             let package = package.or_internal("商店家具收藏包需要内容包")?;
-            let contents = package
-                .collection_info(&reward.id)
-                .and_then(|record| record.list("UniqueItem"))
-                .filter(|list| !list.is_empty())
-                .or_internal("商店家具收藏包内容缺失或为空")?;
-            for index in 0..contents.len() {
-                let nested = contents
-                    .table(index)
-                    .or_internal("商店家具收藏包条目无效")?;
-                let id = nested
-                    .nonempty_str("Id")
-                    .or_internal("商店家具收藏包物品 ID 缺失")?;
-                let item_type = nested
-                    .enum_name("Type", ITEM_TYPE_ENUM)
-                    .or_internal("商店家具收藏包奖励类型无效")?;
-                let count = nested
-                    .i64("Count")
-                    .filter(|count| *count > 0)
-                    .and_then(|count| count.checked_mul(reward.count))
-                    .filter(|count| *count <= MAX_COUNT)
-                    .or_internal("商店家具收藏包奖励数量无效或溢出")?;
-                plan_reward(
-                    Some(package),
-                    None,
-                    &RewardBundle::new(id, count, item_type),
-                    None,
-                    depth + 1,
-                    plan,
-                )?;
+            for nested in reward.unpack(package)? {
+                plan_reward(Some(package), None, &nested, None, depth + 1, plan)?;
             }
             return Ok(());
         }
@@ -586,7 +491,7 @@ pub(crate) mod shop_items {
         package: Option<&Package>,
         now: i64,
         rewards: &[RewardBundle],
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         grant_rewards_with_voucher(state, package, None, now, rewards)
     }
 
@@ -596,7 +501,7 @@ pub(crate) mod shop_items {
         voucher: Option<&crate::VoucherTable>,
         now: i64,
         rewards: &[RewardBundle],
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         issue_rewards(state, package, voucher, now, rewards, None)
     }
 
@@ -606,7 +511,7 @@ pub(crate) mod shop_items {
         now: i64,
         rewards: &[RewardBundle],
         gift_good: Option<&str>,
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         let gift = gift_good.map(|good_id| PackClaim { good_id, now });
         issue_rewards(state, package, None, now, rewards, gift)
     }
@@ -618,52 +523,19 @@ pub(crate) mod shop_items {
         now: i64,
         rewards: &[RewardBundle],
         gift: Option<PackClaim<'_>>,
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         let mut plan = Vec::new();
         for reward in rewards {
             plan_reward(package, voucher, reward, gift, 0, &mut plan)?;
         }
-        let mut totals = BTreeMap::<(&str, &str), i64>::new();
-        for planned in &plan {
-            let reward = &planned.reward;
-            let total = totals
-                .entry((reward.item_type.as_str(), reward.id.as_str()))
-                .or_default();
-            *total = total
-                .checked_add(reward.count)
-                .filter(|count| *count <= MAX_COUNT)
-                .or_internal("商店合并奖励数量超出 Int32")?;
-        }
+        crate::grant::checked_totals(state, plan.iter().map(|row| &row.reward))
+            .filter(|totals| totals.values().all(|&count| count <= MAX_COUNT))
+            .or_internal("商店合并奖励数量或库存溢出")?;
         state.try_update(|next| {
             let mut items = Vec::new();
             for planned in plan {
-                let reward = planned.reward;
-                if let Some(expiry) = planned.expiry {
-                    consumable::grant(next, &reward.id, &reward.item_type, reward.count, expiry, GrantSource::Shop)?;
-                    merge_item(
-                        &mut items,
-                        GrantedItem {
-                            id: reward.id,
-                            count: reward.count,
-                            ty: reward.item_type,
-                        },
-                    );
-                } else {
-                    let granted = crate::grant::grant_rewards(
-                        next,
-                        package,
-                        now,
-                        std::slice::from_ref(&reward),
-                    )?;
-                    if granted.len() != 1
-                        || granted[0].id != reward.id
-                        || granted[0].ty != reward.item_type
-                        || granted[0].count != reward.count
-                    {
-                        return Err(RuleError::internal("商店奖励未完整发放"));
-                    }
-                    merge_items(&mut items, granted);
-                }
+                crate::grant::grant_exact(next, package, now, &planned.reward, planned.expiry)?;
+                merge_item(&mut items, planned.reward);
             }
             Ok(items)
         })

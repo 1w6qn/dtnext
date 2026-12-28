@@ -1,3 +1,4 @@
+use crate::activities::push;
 use crate::*;
 use dtnext_rules as rules;
 
@@ -83,13 +84,7 @@ player_operation! { |uid, now|
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法解锁密录"))?;
             let medals = rules::addon_story_unlock(&mut player.player, package, now, &char_id, &story_id)?;
             operation_info!("player::progression", char_id, story_id, medals = ?medals, "addonStoryUnlock");
-            let push = if medals.is_empty() {
-                b"[]".to_vec()
-            } else {
-                serde_json::to_vec(
-                    &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": medals } }]),
-                )?
-            };
+            let push = serde_json::to_vec(push::medal_finish(&medals).as_slice())?;
             Ok(player.delta_reply(|delta| response::operators_char_build_addon_story_unlock_body(&push, delta)))
         });
     RetroUnlockBlock { retro_id: String } [Ordinary] =>

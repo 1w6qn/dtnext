@@ -18,10 +18,10 @@ pub use dtnext_rules_core::medal::{
     record_workshop_group, settle_collection_medals, workshop_group_progress,
 };
 use dtnext_rules_core::medal::{
-    Derived, MedalDef, MedalDefs, Rlv2ActionCounter, SavedMedal, StageList,
+    Derived, MedalDef, MedalDefs, Rlv2ActionCounter, RosterRule, SavedMedal, StageList,
     activity_consumption,
-    apply_derived, bump_counter, counter_key, counter_progress, counter_value, entry_done,
-    ensure_medal_entry, finish_refresh, freeze_baselines, medal_defs, param_num,
+    apply_derived, bump_counter, counter_definition, entry_done,
+    finish_refresh, freeze_baselines, medal_defs, param_num, write_medal_progress,
     pending_finished, saved_progress, saved_target, settle_collection_defs, story_ids,
 };
 
@@ -129,7 +129,7 @@ mod scope {
                 }
                 Self::Ids(ids) => ids.contains(&def.id.as_str()),
                 Self::Activity(scope) => scope.includes(pkg, def, consumption),
-                Self::CounterTemplate(name) => template == name && def.counter_key.is_some(),
+                Self::CounterTemplate(name) => template == name && def.counter.is_some(),
                 Self::CrisisV1(season) => first == Some(season) && matches!(template,
                     "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime" | "CrisisTaskSome"
                     | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist"),
@@ -139,7 +139,7 @@ mod scope {
                 Self::Rl02Progress => first == Some("rogue_2"),
                 Self::Rl06Ending => first == Some("rogue_6")
                     && matches!(template, "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade"),
-                Self::Rlv2ActionProgress(keys) => def.counter_key.as_deref().is_some_and(|key| keys.contains(&key)),
+                Self::Rlv2ActionProgress(keys) => def.counter.as_ref().is_some_and(|counter| keys.contains(&counter.key.as_str())),
                 Self::SandboxV2(topic) => template.starts_with("Sbv2") && first == Some(topic),
             }
         }
@@ -168,7 +168,7 @@ mod scope {
             ("Rlv2PassNode", passed_nodes),
         ];
         for (template, delta) in counters {
-            bump_counter(state, &format!("{template}|rogue_4"), delta);
+            bump_counter(state, &format!("{template}|rogue_4"), delta)?;
         }
         refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
         Ok(())
@@ -181,7 +181,7 @@ mod scope {
         let mut keys = [""; Rlv2ActionCounter::ALL.len()];
         let mut count = 0;
         for counter in Rlv2ActionCounter::ALL {
-            if let Some(key) = counter.record(state, theme, mode, record) {
+            if let Some(key) = counter.record(state, theme, mode, record)? {
                 keys[count] = key;
                 count += 1;
             }
@@ -205,7 +205,7 @@ mod scope {
     }
 
     pub(crate) fn record_recruit_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<String>> {
-        record_recruit(state);
+        record_recruit(state)?;
         settle_event_counter_medals(state, pkg, now, counters::RECRUIT_COUNT)
     }
 
@@ -217,7 +217,7 @@ mod scope {
         shop_id: &str,
         cost: i64,
     ) -> RuleResult<Vec<String>> {
-        record_activity_coin(state, shop_id, cost);
+        record_activity_coin(state, shop_id, cost)?;
         match pkg {
             Some(pkg) if cost > 0 => settle_activity_coin_medals(state, pkg, now, shop_id),
             _ => Ok(Vec::new()),
@@ -344,7 +344,6 @@ struct MedalChar {
     phase: i64,
     potential: i64,
     skill_level: i64,
-    highest_spec: Option<i64>,
     favor_points: i64,
 }
 
@@ -357,7 +356,6 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
             phase: row.get_i64("evolvePhase").unwrap_or(0),
             potential: row.get_i64("potentialRank").unwrap_or(0),
             skill_level: row.get_i64("mainSkillLvl").unwrap_or(0),
-            highest_spec: super::highest_specialization(&row),
             favor_points: super::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)),
         }).collect();
     }
@@ -368,9 +366,32 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
         phase: item["evolvePhase"].i64_or_zero(),
         potential: item["potentialRank"].i64_or_zero(),
         skill_level: item["mainSkillLvl"].i64_or_zero(),
-        highest_spec: super::highest_specialization_value(&item["skills"]),
         favor_points: super::favor::whole_points(item["favorPoint"].as_f64().unwrap_or(0.0)),
     }).collect()
+}
+
+fn skill_specializations(state: &mut PlayerState) -> Vec<i64> {
+    let path = &["troop", "chars"];
+    if let Some(rows) = state.object_rows(path) {
+        return rows.flat_map(|(_, row)| super::mission_progress::operator_profiles(row))
+            .flat_map(|profile| super::specialization_levels(profile.data))
+            .collect();
+    }
+    let Some(Value::Array(items)) = state.get(path) else { return Vec::new() };
+    let mut levels = Vec::new();
+    for item in &items {
+        let Some(operator) = item.as_object() else { continue };
+        let Some(base) = operator.field_str("charId") else { continue };
+        let others = item["tmpl"].object_entries().map(|(id, _)| id.as_str()).filter(|id| *id != base);
+        for id in std::iter::once(base).chain(others) {
+            if let Some(skills) = dtnext_rules_core::character::ProfileRef::for_selection(operator, id)
+                .and_then(|profile| profile.data.get("skills"))
+            {
+                levels.extend(super::specialization_levels_value(skills));
+            }
+        }
+    }
+    levels
 }
 
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
@@ -378,6 +399,7 @@ struct Ctx<'a> {
     defs: &'a MedalDefs,
     editions: Editions<'a>,
     chars: std::cell::OnceCell<Vec<MedalChar>>,
+    specializations: Option<Vec<i64>>,
     first_gain: Option<HashMap<String, i64>>,
     claimed: HashSet<String>,
     favor: Option<Vec<(i64, i64)>>,
@@ -427,7 +449,7 @@ impl Ctx<'_> {
             Selection::Override(params) => evaluate(pkg, self, state, def, &params, now),
             Selection::Table => {
                 let mut compute = || evaluate(pkg, self, state, def, &def.params, now);
-                if let (Some(roster), Some(slot)) = (roster, def.roster_slot) {
+                if let (Some(roster), Some((_, slot))) = (roster, def.roster) {
                     *roster.values[slot].get_or_init(compute)
                 } else {
                     compute()
@@ -587,6 +609,7 @@ fn refresh_with_defs(
     let mut ctx = Ctx {
         defs,
         chars: std::cell::OnceCell::new(),
+        specializations: None,
         first_gain: None,
         claimed: claimed_missions(state),
         favor: None,
@@ -623,23 +646,28 @@ fn refresh_with_defs(
     finish_refresh(state, defs, now, newly_finished, scope.is_full(), out)
 }
 
-fn write_event_progress(
+pub(crate) fn settle_capped_medals(
     state: &mut PlayerState,
+    package: &Package,
     now: i64,
-    id: &str,
-    value: Option<(i64, i64)>,
-    completed: bool,
-    finished: &mut Vec<String>,
-) -> RuleResult {
-    ensure_medal_entry(state, id)?;
-    if let Some((progress, target)) = value {
-        state.set_value(&["medal", "medals", id, "val"], json!([[progress, target]]))?;
+    activity: &str,
+    progress: impl Fn(&mut PlayerState, &MedalDef) -> Option<(i64, i64)>,
+) -> RuleResult<Vec<String>> {
+    let defs = medal_defs(package, now);
+    let mut finished = Vec::new();
+    for def in defs.iter().filter(|def| def.params.first().is_some_and(|id| id == activity)) {
+        if entry_done(state, &def.id) {
+            continue;
+        }
+        let (current, target) = some_or!(progress(state, def), continue);
+        if target > 0 {
+            write_medal_progress(
+                state, now, &def.id, Some((current.min(target), target)), current >= target, &mut finished,
+            )?;
+        }
     }
-    if completed {
-        state.set_i64(&["medal", "medals", id, "fts"], now)?;
-        finished.push(id.to_owned());
-    }
-    Ok(())
+    finish_event_medals(state, &defs, now, &mut finished)?;
+    Ok(finished)
 }
 
 // 集齐章与最后一枚前置章在同一事件内达成，事件回执保留本次达成顺序。
@@ -672,7 +700,7 @@ pub(crate) fn record_car_accessory(
             continue;
         }
         let after = saved_progress(state, id).saturating_add(1);
-        write_event_progress(state, now, id, Some((after, target)), after >= target, &mut finished)?;
+        write_medal_progress(state, now, id, Some((after, target)), after >= target, &mut finished)?;
     }
     finish_event_medals(state, &defs, now, &mut finished)
 }

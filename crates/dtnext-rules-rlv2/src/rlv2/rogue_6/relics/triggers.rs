@@ -1,4 +1,5 @@
 use dtnext_rules_core::some_or;
+use crate::rlv2::inventory::layers::bump_layer;
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
@@ -21,18 +22,6 @@ fn active_entries(pkg: &Package, current: &Value, key: &str) -> Vec<(String, Str
 
 fn set_layer(current: &mut Value, slot: &str, layer: i64) {
     current["inventory"]["relic"][slot]["layer"] = json!(layer.max(0));
-}
-
-fn bump_layer(current: &mut Value, slot: &str, effect: &RelicBuff, delta: i64) -> i64 {
-    let current_layer = current["inventory"]["relic"][slot]["layer"]
-        .as_i64()
-        .unwrap_or_else(|| effect.num("init").unwrap_or(0.) as i64);
-    let layer = current_layer.saturating_add(delta).clamp(
-        0,
-        effect.num("max").map_or(i64::MAX, |max| max as i64).max(0),
-    );
-    set_layer(current, slot, layer);
-    layer
 }
 
 fn positive(effect: &RelicBuff, key: &str) -> i64 {

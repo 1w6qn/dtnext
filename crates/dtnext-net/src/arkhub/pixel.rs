@@ -6,6 +6,7 @@ use dtnext_shard::{arkhub_pixel_publish_period, ARKHUB_PIXEL_PUBLISH_LIMIT};
 use serde_json::{json, Value};
 
 use super::messages::PIXEL_ART_ALTER_NOTIFY;
+use super::play::number as num;
 use super::wire::ProtoBuilder;
 use super::{command, packet, Context, Packet, Session};
 
@@ -78,9 +79,8 @@ pub(super) fn notify_review(state: &crate::ServerState, uid: &str, id: u64, imag
         .notify(uid, packet(PIXEL_ART_ALTER_NOTIFY, body));
 }
 
-pub(super) fn document(profile: &Value, now: i64) -> ProtoBuilder {
+pub(super) fn document(profile: &Value, display: &Display, now: i64) -> ProtoBuilder {
     let local = &profile["local"];
-    let display = Display::profile(profile, now);
     let mut doc = ProtoBuilder::new();
     if let Some(album) = local["album"].as_object() {
         for (key, value) in album {
@@ -136,9 +136,6 @@ fn collection(id: u64, row: &Value) -> ProtoBuilder {
     body
 }
 
-fn num(row: &Value, name: &str) -> u64 {
-    row[name].as_u64().unwrap_or_default()
-}
 fn text<'a>(row: &'a Value, name: &str) -> &'a str {
     row[name].as_str().unwrap_or_default()
 }

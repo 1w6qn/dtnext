@@ -557,31 +557,13 @@ pub fn claim(
     let points = state.get_i64_or_zero(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"]);
     let reached = Request::one_or_all(milestone_id, points, now)
         .milestones(activity.milestones, "结业奖励不存在或经验不足")?;
-    let original_got = if activity.is_replicate {
-        milestone_got(state, "act35side")?
-    } else {
-        Vec::new()
-    };
-    reached.prepare(&got, |key, reward| {
-        let converted = original_got.iter().any(|id| id == key)
-            .then(|| repeat_reward(&reward.id)).flatten();
-        Ok([converted.unwrap_or(reward)])
-    })?.grant_recorded(state, package, now, &got_path, got, Medals::None)
+    reached.direct(&got)?
+        .grant_recorded(state, package, now, &got_path, got, Medals::None)
 }
 
 fn milestone_got(state: &mut PlayerState, activity_id: &str) -> RuleResult<Vec<String>> {
     reward_claim::claimed(state, &["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
         .map_err(invalid_save)
-}
-
-fn repeat_reward(id: &str) -> Option<RewardBundle> {
-    let count = match id {
-        "furni_citizengarden_ceilingplant_01" => 65,
-        "furni_citizengarden_sink_01" => 100,
-        "furni_citizengarden_bench_01" | "furni_citizengarden_jewelcat_01" => 125,
-        _ => return None,
-    };
-    Some(RewardBundle::new("REP_COIN", count, "REP_COIN"))
 }
 
 fn invalid_save(error: serde_json::Error) -> RuleError {

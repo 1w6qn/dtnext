@@ -3,11 +3,11 @@ pub(crate) mod training;
 
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, report_fields,
 };
-use dtnext_state::DungeonStageField;
+use crate::combat::stage_progress;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
@@ -17,7 +17,6 @@ use crate::BattleMedalStats;
 pub use content::is_activity;
 use content::{cups, stage_open, Cup, TYPE};
 
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const TRAP_DOMAIN: &str = "template_trap_1football";
 const EXT: &str = "football";
 
@@ -65,10 +64,6 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
         .is_some_and(|(id, _)| id.ends_with("football") && is_activity(package, id))
 }
 
-fn entry_open(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
-
 fn initialize(state: &mut PlayerState, cup: &Cup<'_>) -> RuleResult {
     let path = ["activity", TYPE, cup.id];
     if state.get(&path).is_none_or(|value| value.is_null()) {
@@ -100,7 +95,7 @@ fn unlock_stages(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
-    if entry_open(state) {
+    if main_entry_cleared(state) {
         for cup in cups(package).filter(|cup| cup.rewarding(now)) {
             initialize(state, &cup)?;
             stages.extend(unlock_stages(state, package, &cup, now)?);
@@ -123,7 +118,7 @@ pub fn start(
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.playing(now))
         .filter(|cup| cup.stage(stage_id).is_some())
-        .filter(|_| entry_open(state) && stage_open(state, package, stage_id, now))
+        .filter(|_| main_entry_cleared(state) && stage_open(state, package, stage_id, now))
         .or_bad_request("阵地足球关卡未开放")?;
     let predefined = package
         .stage(stage_id)
@@ -142,10 +137,7 @@ pub fn start(
     initialize(state, &cup)?;
     unlock_stages(state, package, &cup, now)?;
     training::refresh(state, package, &cup)?;
-    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id)?;
-    let count = stage.get(DungeonStageField::StartTimes);
-    stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
-    state.put_dungeon_stage_entry(stage)?;
+    stage_progress::record_start(state, stage_id)?;
     ext_write(state, &[EXT, activity_id, "pending"], &battle)?;
     Ok(())
 }
@@ -222,7 +214,7 @@ pub fn finish(
     let score = score_from_report(&stats["extraBattleInfo"], battle.predefined || aborted)?;
     let clear = !aborted
         && if battle.predefined {
-            rank > FAIL_STATE
+            rank_passed(rank)
         } else {
             score.net() > 0
         };
@@ -230,9 +222,10 @@ pub fn finish(
     let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
     let score_path = ["activity", TYPE, activity_id, "stage", &battle.stage];
     let previous = state.get(&score_path).map(serde_json::from_value::<Score>).transpose()?;
-    let previous_state = entry.get(DungeonStageField::State);
+    let stage_state = if clear { COMPLETE_STATE } else { FAIL_STATE };
+    let previous_state = stage_progress::apply_result(&mut entry, stage_state);
     let first =
-        clear && previous_state < 2 && previous.as_ref().is_none_or(|score| score.net() <= 0);
+        clear && !rank_passed(previous_state) && previous.as_ref().is_none_or(|score| score.net() <= 0);
     let new_record = !aborted
         && previous
             .as_ref()
@@ -268,12 +261,6 @@ pub fn finish(
     if milestone_add > 0 {
         state.set_i64(&point_path, milestone_before + milestone_add)?;
     }
-    if clear {
-        let count = entry.get(DungeonStageField::CompleteTimes);
-        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
-    }
-    let stage_state = if clear { COMPLETE_STATE } else { FAIL_STATE };
-    entry.set(DungeonStageField::State, previous_state.max(stage_state));
     state.put_dungeon_stage_entry(entry)?;
     let unlock_stages = unlock_stages(state, package, &cup, now)?;
     let trap_unlocks = training::refresh(state, package, &cup)?;
@@ -385,7 +372,7 @@ pub fn claim(
 ) -> RuleResult<Claim> {
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.rewarding(now))
-        .filter(|_| entry_open(state)).or_bad_request("阵地足球锦标奖杯未开放")?;
+        .filter(|_| main_entry_cleared(state)).or_bad_request("阵地足球锦标奖杯未开放")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let got = reward_claim::claimed(state, &got_path)?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);

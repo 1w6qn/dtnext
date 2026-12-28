@@ -1,5 +1,5 @@
 use dtnext_rules_core::some_or;
-use dtnext_rules_core::activity::is_boss_rush;
+use dtnext_rules_core::activity::{is_boss_rush, main_entry_cleared};
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 use super::*;
 use crate::reward_claim::Selection;
@@ -9,7 +9,6 @@ use crate::medal_progress::settle_activity_medals;
 
 mod act11d0_claims {
     use super::*;
-    use crate::act11d0::RERUN;
     use crate::activities::missions::act11d0::{inherited_diary, unlocked};
 
     pub(super) fn claim(
@@ -31,14 +30,7 @@ mod act11d0_claims {
         if !claimable_progress(state, pkg, meta) {
             return Ok(());
         }
-        let mut rewards = Vec::new();
-        for reward in &meta.rewards {
-            if meta.mission_group == RERUN && reward.item_type == "FURN" {
-                rewards.extend(crate::act11d0::replicate_furniture(state, pkg, reward)?);
-            } else {
-                rewards.push(reward.clone());
-            }
-        }
+        let rewards = activity_rewards(state, pkg, meta)?;
         grant_mission_rewards(state, pkg, now, &rewards, out, ACTIVITY_MISSION_TYPE)?;
         mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
         complete_rewardless_activity_group(state, &meta.mission_group, group)?;
@@ -110,7 +102,7 @@ mod act5d0_claims {
         mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
         complete_rewardless_activity_group(state, id, group)?;
 
-        rewards::record_item(&mut out.items, &mut out.reward_items, reward);
+        crate::grant::record_item(&mut out.items, &mut out.reward_items, reward.clone());
         out.changed = true;
         Ok(())
     }
@@ -195,7 +187,7 @@ mod halfidle_claims {
             !granted
                 .items
                 .iter()
-                .any(|item| item.id == reward.id && item.ty == reward.item_type && item.count >= reward.count)
+                .any(|item| item.id == reward.id && item.item_type == reward.item_type && item.count >= reward.count)
         }) {
             return Err(RuleError::internal("次生预案任务奖励未完整发放"));
         }
@@ -207,99 +199,27 @@ mod halfidle_claims {
     }
 }
 
-mod payout {
-    use super::{act9d0, default_activity, mission_only};
-    use crate::{act19side, act20side, act21side, act27side, act29side, act38side, act44side, act46side};
-    use crate::act42side::{content as gunsmith, economy as pacifier};
-    use dtnext_rules_core::activity::act25side as lone_trail;
-    use dtnext_rules_core::mission::MissionDef;
-    use dtnext_rules_core::prelude::*;
-    use std::borrow::Cow;
-
-    pub(super) fn rewards<'a>(
-        state: &mut PlayerState,
-        pkg: &Package,
-        meta: &'a MissionDef,
-        generic_act9d0: bool,
-    ) -> RuleResult<Cow<'a, [RewardBundle]>> {
-        if generic_act9d0 {
-            return act9d0::claim_rewards(state, pkg, meta).map(Cow::Owned);
+fn activity_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    meta: &MissionDef,
+) -> RuleResult<Vec<RewardBundle>> {
+    // 愚人号任务解锁宝箱，奖励在开箱时单独结算。
+    RuleError::internal_if(
+        meta.rewards.is_empty()
+            && !matches!(meta.mission_group.as_str(), crate::act17side::ORIGINAL | crate::act17side::REISSUE),
+        "活动任务缺少奖励定义",
+    )?;
+    let mut rewards = meta.rewards.clone();
+    // 早期活动用 NONE 表示未标注类型，数量为零的展示项已在读取任务时剔除。
+    for reward in &mut rewards {
+        if matches!(reward.item_type.as_str(), "NONE" | "DEFAULT") {
+            reward.item_type = dtnext_rules_core::item::reward_type_name(package, &reward.id)
+                .ok_or_else(|| RuleError::internal(format!("活动任务奖励缺少定义：{}", reward.id)))?;
         }
-        let edition = meta.mission_group.as_str();
-        let rerun = match edition {
-            crate::default_activity::ID => return Ok(Cow::Owned(default_activity::rewards(meta))),
-            mission_only::ID => return mission_only::task_rewards(pkg, meta).map(Cow::Owned),
-            crate::act13d5::RERUN => {
-                return Ok(Cow::Owned(meta.rewards.iter().cloned()
-                    .flat_map(|reward| crate::act13d5::rerun_rewards(pkg, state, reward))
-                    .collect()));
-            }
-            act19side::ORIGINAL | act19side::RERUN => edition == act19side::RERUN,
-            act21side::ORIGINAL | act21side::RERUN => {
-                RuleError::internal_if(meta.rewards.is_empty(), "宴会菜单缺少奖励定义")?;
-                edition == act21side::RERUN
-            }
-            lone_trail::ORIGINAL | lone_trail::RERUN => {
-                RuleError::internal_if(meta.rewards.is_empty(), "孤星指令目录缺少奖励定义")?;
-                edition == lone_trail::RERUN
-            }
-            act29side::ORIGINAL | act29side::RERUN => edition == act29side::RERUN,
-            gunsmith::ORIGINAL | gunsmith::RERUN => {
-                RuleError::internal_if(meta.rewards.is_empty(), "哄睡指标缺少奖励定义")?;
-                edition == gunsmith::RERUN
-            }
-            act20side::RERUN | act27side::RERUN | act38side::RERUN | act44side::RERUN | act46side::RERUN => true,
-            _ => return Ok(Cow::Borrowed(&meta.rewards)),
-        };
-        let mut grants = Vec::with_capacity(meta.rewards.len());
-        for mut reward in meta.rewards.iter().cloned() {
-            resolve_type(pkg, edition, &mut reward)?;
-            if rerun && reward.item_type == "FURN" {
-                grants.extend(match edition {
-                    act21side::RERUN => act21side::economy::replicate_furniture(state, pkg, &reward)?,
-                    lone_trail::RERUN => crate::act25side::replicate_furniture(state, pkg, &reward)?,
-                    _ => dtnext_rules_core::reward::replicate_furniture(state, pkg, edition, &reward)?,
-                });
-            } else {
-                grants.push(reward);
-            }
-        }
-        Ok(Cow::Owned(grants))
     }
-
-    // 历史任务表沿用旧物品类型编号，按各期奖励目录还原。
-    fn resolve_type(pkg: &Package, edition: &str, reward: &mut RewardBundle) -> RuleResult {
-        use act21side::economy::{ORIGINAL_COIN, RERUN_COIN};
-        let id = reward.id.as_str();
-        reward.item_type = match (edition, id) {
-            (act19side::ORIGINAL | act19side::RERUN, _) => match id {
-                "char_135_halo" => "CHAR".into(),
-                _ if id.starts_with("furni_") => "FURN".into(),
-                _ => dtnext_rules_core::item::item_type_name(pkg, id)
-                    .ok_or_else(|| RuleError::internal(format!("绿野幻梦任务奖励定义缺失：{id}")))?,
-            },
-            (act21side::ORIGINAL | act21side::RERUN, ORIGINAL_COIN | RERUN_COIN)
-            | (act29side::ORIGINAL | act29side::RERUN, "act29side_token_erin" | "act29side_token_erin_rep_1")
-            | (lone_trail::ORIGINAL | lone_trail::RERUN, lone_trail::ORIGINAL_COIN | lone_trail::RERUN_COIN)
-            | (gunsmith::ORIGINAL | gunsmith::RERUN, pacifier::ORIGINAL_COIN | pacifier::RERUN_COIN) => {
-                "ACTIVITY_ITEM".into()
-            }
-            (lone_trail::ORIGINAL | lone_trail::RERUN, "char_1031_slent2")
-            | (gunsmith::ORIGINAL | gunsmith::RERUN, "char_4194_rmixer") => "CHAR".into(),
-            (lone_trail::ORIGINAL | lone_trail::RERUN | gunsmith::ORIGINAL | gunsmith::RERUN, _) => match id {
-                "mod_unlock_token" => "MATERIAL".into(),
-                _ if id.starts_with("furni_") => "FURN".into(),
-                _ if matches!(edition, lone_trail::ORIGINAL | lone_trail::RERUN) => {
-                    return Err(RuleError::internal("孤星指令目录奖励类型无效"));
-                }
-                _ => return Err(RuleError::internal("哄睡指标奖励类型无效")),
-            },
-            _ => return Ok(()),
-        };
-        Ok(())
-    }
+    dtnext_rules_core::reward::replicate_rewards(state, package, &meta.mission_group, rewards)
 }
-
 
 fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
     pkg.activity_info(activity_id)
@@ -567,15 +487,12 @@ fn confirm_loaded_activity_mission(
     let dorothy = act19side::is_edition(id);
     let available = match id {
         mission_only::ID => mission_only::reward_open(pkg, now) && mission_only::objective_complete(state, meta),
-        crate::act54side::ID => crate::act54side::entered(state),
-        crate::act32side::ID => crate::act32side::unlocked(state),
-        crate::act36side::ID => crate::act36side::entered(state),
-        crate::act45side::ID => crate::act45side::entered(state),
+        crate::act54side::ID | crate::act32side::ID | crate::act36side::ID | crate::act45side::ID => {
+            main_entry_cleared(state)
+        }
         crate::arkodc::ACTIVITY_ID => act53side::claim_open(state, pkg, now),
-        _ if collab => crate::act24side::entered(state),
-        _ if volcano => crate::act27side::event::entered(state),
+        _ if collab || volcano || informant => main_entry_cleared(state),
         _ if gunsmith => act42side::claim_open(state, pkg, now, id),
-        _ if informant => act44side::entry_unlocked(state),
         _ => true,
     };
     if !available {
@@ -599,13 +516,11 @@ fn confirm_loaded_activity_mission(
         _ => false,
     };
     if !claimable_progress(state, pkg, meta)
-        || (siracusano && !act21side::unlocked(state))
-        || (tuning && !stage_cleared(state, "main_01-10"))
-        || (lone_trail && !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE))
+        || ((siracusano || tuning || lone_trail) && !main_entry_cleared(state))
     {
         return Ok(());
     }
-    let rewards = payout::rewards(state, pkg, meta, generic_act9d0)?;
+    let rewards = activity_rewards(state, pkg, meta)?;
     mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty)?;

@@ -1,11 +1,10 @@
 use crate::battle::activity::{DropRound, Drops};
+pub use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
 
 pub const ID: &str = "1stact";
-pub const MAIN_ENTRY: &str = "main_01-10";
 const PLAYER: [&str; 3] = ["activity", "DEFAULT", ID];
 const HISTORY: [&str; 3] = ["dnExt", "defaultActivity", ID];
 const COIN: [&str; 4] = ["activity", "DEFAULT", ID, "coin"];
@@ -41,10 +40,6 @@ pub fn playing(package: &Package, now: i64) -> bool {
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
     in_window(package, ActivityPeriod::Claim, now)
-}
-
-pub fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
@@ -170,7 +165,7 @@ pub(crate) fn adjust_drops(
     }
     first.retain(|item| item.id != RERUN_COIN);
     normal.retain(|item| item.id != RERUN_COIN);
-    if MAIN_STAGES.contains(&stage.stage_id.as_str()) && rank >= 2 {
+    if MAIN_STAGES.contains(&stage.stage_id.as_str()) && rank_passed(rank) {
         // 首开三星代币为理智的十倍。二星沿用现有活动的折半规则。
         let full = stage.ap_cost * 10;
         let count = if rank == COMPLETE_STATE {
@@ -328,17 +323,5 @@ pub(crate) mod mission_rules {
             act9d0::update_mission(state, package, meta, playing, battle)?;
         }
         Ok(())
-    }
-
-    pub(crate) fn rewards(meta: &MissionDef) -> Vec<RewardBundle> {
-        let mut rewards = meta.rewards.clone();
-        for reward in &mut rewards {
-            if reward.id == event::ID {
-                reward.item_type = "ACTIVITY_COIN".to_owned();
-            } else if reward.item_type == "NONE" && reward.id.starts_with("furni_") {
-                reward.item_type = "FURN".to_owned();
-            }
-        }
-        rewards
     }
 }

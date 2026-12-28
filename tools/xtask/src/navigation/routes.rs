@@ -74,8 +74,13 @@ pub(super) fn examples(keyword: &str, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+fn endpoint_key(key: &str) -> (&str, &str) {
+    let key = key.trim();
+    key.split_once(' ').unwrap_or(("", key))
+}
+
 fn find<'a>(contracts: &'a Contracts, key: &str) -> Result<Option<Route<'a>>> {
-    let (method, name) = key.trim().split_once(' ').unwrap_or(("", key.trim()));
+    let (method, name) = endpoint_key(key);
     let mut matches = contracts.routes().filter(|r| {
         (method.is_empty() || r.method.eq_ignore_ascii_case(method))
             && (r.path == name
@@ -237,8 +242,25 @@ fn function(ts: &[Token]) -> Option<&[Token]> {
         .map(|body| body.inner.as_slice())
 }
 
+fn walk_calls<'a>(body: &'a [Token], mut visit: impl FnMut(&'a [Token], usize)) {
+    walk(body, "", &mut |ts, i, _| {
+        if word(ts, i + 1) == "("
+            && ts[i].word.starts_with(char::is_lowercase)
+            && word(ts, i.wrapping_sub(1)) != "."
+        {
+            visit(ts, i);
+        }
+    });
+}
+
 // 动作来自绑定表达式或契约。找不到对应分支时保留函数入口。
-fn action_arm<'a>(body: &'a [Token], variant: &str) -> Option<(usize, &'a [Token])> {
+fn action_arm<'a>(
+    body: &'a [Token],
+    variant: Option<&str>,
+    file: &File,
+    report: &mut Report,
+) -> Option<&'a [Token]> {
+    let variant = variant?;
     let mut found = None;
     walk(body, "", &mut |ts, i, _| {
         if word(ts, i) != "match" {
@@ -253,7 +275,9 @@ fn action_arm<'a>(body: &'a [Token], variant: &str) -> Option<(usize, &'a [Token
             found = Some((line, scope));
         }
     });
-    found
+    let (line, arm) = found?;
+    report.add("branch", format!("Action::{variant}"), &file.path, line);
+    Some(arm)
 }
 
 fn variant_arm<'a>(arms: &'a [Token], family: &str, variant: &str) -> Option<(usize, &'a [Token])> {

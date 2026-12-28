@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_state::WalletCurrency;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use super::{ManufactCost, ManufactFormula, path};
@@ -112,12 +111,6 @@ pub(super) fn mark_ready(state: &mut PlayerState, slot: &str, produced: i64) -> 
     write(state, slot, &entry)
 }
 
-#[derive(Debug, Ord, PartialOrd, Eq, PartialEq)]
-enum Balance<'a> {
-    Gold,
-    Item(&'a str),
-}
-
 /// 旧计划未完成部分的退款须与新计划扣款一并校验。
 pub(super) fn exchange(
     state: &mut PlayerState,
@@ -128,34 +121,27 @@ pub(super) fn exchange(
     for (entry, sign) in [(old, 1i128), (new, -1i128)] {
         if let Some(entry) = entry {
             for cost in &entry.costs {
-                let key = if cost.ty == "GOLD" { Balance::Gold } else { Balance::Item(&cost.id) };
                 let amount = i128::from(cost.count) * i128::from(entry.remaining);
-                let current = net.entry(key).or_insert(0i128);
+                let current = net.entry(cost.resource()).or_insert(0i128);
                 *current = current.checked_add(sign * amount).or_internal("制造原料预留收支溢出")?;
             }
         }
     }
     let mut balances = Vec::new();
-    for (key, diff) in net {
+    for (resource, diff) in net {
         if diff == 0 {
             continue;
         }
-        let balance = match key {
-            Balance::Gold => state.wallet_balance(WalletCurrency::Gold),
-            Balance::Item(item) => state.inventory_count(item),
-        };
+        let balance = resource.balance(state);
         let next = i128::from(balance).checked_add(diff).or_internal("制造原料预留余额溢出")?;
         if next < 0 {
             return Ok(false);
         }
-        balances.push((key, i64::try_from(next)
+        balances.push((resource, i64::try_from(next)
             .map_err(|_| RuleError::internal("制造原料预留余额溢出"))?));
     }
-    for (key, balance) in balances {
-        match key {
-            Balance::Gold => { state.wallet_set(WalletCurrency::Gold, balance)?; }
-            Balance::Item(item) => { state.inventory_set(item, balance)?; }
-        }
+    for (resource, balance) in balances {
+        resource.set(state, balance)?;
     }
     Ok(true)
 }

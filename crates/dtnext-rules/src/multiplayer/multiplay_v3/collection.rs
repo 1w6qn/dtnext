@@ -129,23 +129,48 @@ pub(super) fn change_title(
     Ok(json!({}))
 }
 
-fn week_reward<'a>(season: &'a Season, week: &str, now: i64) -> RuleResult<&'a Value> {
+fn week_album<'a>(
+    state: &mut PlayerState,
+    season: &'a Season,
+    week: &str,
+    now: i64,
+) -> RuleResult<(&'a Value, Value)> {
     let reward = &season.data["PhotoWeeklyRewardDataDict"][week];
-    RuleError::reject_if(!reward.is_object() || now < number(reward, "UnlockTime"), "促融共竞影集档期未开放")?;
-    Ok(reward)
+    let unlock = reward["UnlockTime"].as_i64().or_bad_request("促融共竞影集档期无效")?;
+    RuleError::reject_if(now < unlock, "促融共竞影集档期未开放")?;
+    let albums = state.get(&season.collection_path("photo", "album")).or_internal("缺少促融共竞影集记录")?;
+    Ok((reward, albums))
 }
 
 fn used_photo(albums: &Value, template: &str, photo: &str) -> bool {
-    albums.object_entries().any(|(_, entry)| {
-        entry["commit"].as_bool() == Some(true) && entry["slot"][template].as_str() == Some(photo)
-    })
+    albums.object_values().any(|entry| entry["commit"] == true && entry["slot"][template] == photo)
 }
 
 fn available_photo(
     state: &mut PlayerState, id: &str, albums: &Value, template: &str, photo: &str,
 ) -> bool {
-    !used_photo(albums, template, photo)
+    !photo.is_empty() && !used_photo(albums, template, photo)
         && state.contains(&["activity", FAMILY, id, "collection", "photo", "template", template, photo])
+}
+
+fn set_slot(state: &mut PlayerState, id: &str, week: &str, template: &str, photo: &str) -> RuleResult {
+    state.set_value(
+        &["activity", FAMILY, id, "collection", "photo", "album", week, "slot", template],
+        json!(photo),
+    )?;
+    Ok(())
+}
+
+fn clear_drafts(
+    state: &mut PlayerState, id: &str, albums: &Value,
+    template: &str, photo: &str, keep: Option<&str>,
+) -> RuleResult {
+    for (week, entry) in albums.object_entries() {
+        if Some(week.as_str()) != keep && entry["commit"] != true && entry["slot"][template] == photo {
+            set_slot(state, id, week, template, "")?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn change_photo(
@@ -157,17 +182,13 @@ pub(super) fn change_photo(
     let week = string(args, "weekRewardId")?;
     let template = string(args, "templateId")?;
     let photo = args["photoInstId"].as_str().or_bad_request("无效的促融共竞照片编号")?;
-    week_reward(season, week, now)?;
+    let (_, albums) = week_album(state, season, week, now)?;
     let id = season.id.as_str();
-    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
     RuleError::reject_if(!season.data["PhotoTypeDataDict"][template].is_object()
         || albums[week]["commit"] == true, "影集或照片样式不可修改")?;
     RuleError::reject_if(!photo.is_empty() && !available_photo(state, id, &albums, template, photo),
         "照片不存在或已归档")?;
-    state.set_value(
-        &["activity", FAMILY, id, "collection", "photo", "album", week, "slot", template],
-        json!(photo),
-    )?;
+    set_slot(state, id, week, template, photo)?;
     Ok(json!({}))
 }
 
@@ -179,29 +200,30 @@ pub(super) fn commit_album(
     args: &Value,
 ) -> RuleResult<Value> {
     let week = string(args, "weekRewardId")?;
-    let reward = week_reward(season, week, now)?;
+    let (reward, albums) = week_album(state, season, week, now)?;
     let id = season.id.as_str();
-    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
+    let receipt = [EXT, id, "albumReceipts", week];
     if albums[week]["commit"] == true {
-        let items = ext_get(state, &[EXT, id, "albumReceipts", week]).unwrap_or_else(|| json!([]));
+        let items = ext_get(state, &receipt).unwrap_or_else(|| json!([]));
         return Ok(json!({"items":items}));
     }
     let templates = season.data["PhotoTypeDataDict"]
         .as_object().filter(|rows| !rows.is_empty()).or_internal("缺少促融共竞照片样式")?;
+    let mut selected = Vec::with_capacity(templates.len());
     for template in templates.keys() {
         let photo = albums[week]["slot"][template]
             .as_str()
-            .filter(|id| !id.is_empty());
-        RuleError::reject_if(
-            !photo.is_some_and(|photo| available_photo(state, id, &albums, template, photo)),
-            "影集需要每种样式各一张未归档照片",
-        )?;
+            .filter(|photo| available_photo(state, id, &albums, template, photo))
+            .or_bad_request("影集需要每种样式各一张未归档照片")?;
+        selected.push((template, photo));
     }
     let rewards = progression::rewards(&reward["Rewards"])?;
-    grant_rewards_with_chars(state, package, now, &rewards)?;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.items;
+    for (template, photo) in selected {
+        clear_drafts(state, id, &albums, template, photo, Some(week))?;
+    }
     state.set_value(&["activity", FAMILY, id, "collection", "photo", "album", week, "commit"], json!(true))?;
-    let items = json!(rewards);
-    ext_set(state, &[EXT, id, "albumReceipts", week], items.clone())?;
+    ext_set(state, &receipt, json!(items))?;
     let medals = progression::medals(state, package, season, now)?;
     crate::system_push::enqueue_medals(state, medals)?;
     Ok(json!({"items":items}))
@@ -343,24 +365,28 @@ pub(super) fn record_photo(
     }
     let id = season.id.as_str();
     let path = ["activity", FAMILY, id, "collection", "photo", "template", template];
-    let mut stored = state
-        .get(&path)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let Some(Value::Object(mut stored)) = state.get(&path) else {
+        return Err(RuleError::internal("促融共竞照片记录无效"));
+    };
     if stored.contains_key(scene) {
         return Ok(Some(scene.to_owned()));
     }
-    let albums = state.get(&season.collection_path("photo", "album")).unwrap_or_default();
-    while stored.len() as i64 >= cap {
-        let Some(oldest) = stored
+    if stored.len() as i64 >= cap {
+        let albums = state.get(&season.collection_path("photo", "album")).or_internal("缺少促融共竞影集记录")?;
+        let needed = stored.len() + 1 - cap as usize;
+        let mut candidates: Vec<_> = stored
             .iter()
             .filter(|(id, _)| !used_photo(&albums, template, id))
-            .min_by_key(|(id, row)| (number(row, "ts"), id.as_str()))
-            .map(|(id, _)| id.clone())
-        else {
+            .map(|(id, row)| (number(row, "ts"), id.clone()))
+            .collect();
+        if candidates.len() < needed {
             return Ok(None);
-        };
-        stored.remove(&oldest);
+        }
+        candidates.sort_unstable();
+        for (_, oldest) in candidates.into_iter().take(needed) {
+            clear_drafts(state, id, &albums, template, &oldest, None)?;
+            stored.remove(&oldest);
+        }
     }
     let mine = &players["mine"];
     let mate = &players["mate"];

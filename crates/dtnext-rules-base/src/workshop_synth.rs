@@ -14,7 +14,7 @@ use crate::workshop::to_buff_type;
 
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
-const WORKSHOP_ROOM: &str = "WORKSHOP";
+pub(crate) const WORKSHOP_ROOM: &str = "WORKSHOP";
 const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
 const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThresholdFixAt"];
 const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"];
@@ -56,20 +56,14 @@ pub(crate) fn iron_group_workshop_skill(buff_id: &str) -> bool {
     )
 }
 
-fn workshop_skill_matches_formula(
+fn skill_matches_item(
     buff: &ActiveBuff,
     formula: &WorkshopFormula,
     fixed: bool,
 ) -> bool {
     // 合成时对适用物品的限制独立于基建时钟。
-    (!fixed
-        || (buff.targets.is_empty()
-            || buff
-                .targets
-                .iter()
-                .any(|target| to_buff_type(target) == formula.buff_type))
-            && (!crystal_workshop_skill(&buff.buff_id)
-                || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145")))
+    (!fixed || !crystal_workshop_skill(&buff.buff_id)
+        || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145"))
         && (!iron_group_workshop_skill(&buff.buff_id) || formula.item_id == "30043")
 }
 
@@ -177,7 +171,6 @@ pub(crate) struct CostRule {
     pub(crate) need: f64,
     pub(crate) threshold: bool,
     pub(crate) amount: f64,
-    group: String,
 }
 
 fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
@@ -212,7 +205,6 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
         need,
         threshold,
         amount: first_tag_number_after(description, anchor)?,
-        group: buff_group_key(buff_id).to_string(),
     })
 }
 
@@ -236,9 +228,9 @@ fn collect_cost_rules(
     ctx: &WorkshopProbContext,
     fixed: bool,
 ) -> Vec<CostRule> {
-    let mut by_group: BTreeMap<String, CostRule> = BTreeMap::new();
+    let mut by_group: BTreeMap<&str, CostRule> = BTreeMap::new();
     for buff in buffs {
-        if !workshop_skill_matches_formula(buff, formula, fixed) || !cost_targets_match(buff, formula) {
+        if !skill_matches_item(buff, formula, fixed) || !cost_targets_match(buff, formula) {
             continue;
         }
         if buff.description.contains("宿舍内每有") {
@@ -248,12 +240,13 @@ fn collect_cost_rules(
             }
         }
         let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed), continue);
-        let better = by_group.get(&rule.group).is_none_or(|prev| {
+        let group = buff_group_key(&buff.buff_id);
+        let better = by_group.get(group).is_none_or(|prev| {
             (rule.kind == CostRuleKind::Absolute, rule.need)
                 > (prev.kind == CostRuleKind::Absolute, prev.need)
         });
         if better {
-            by_group.insert(rule.group.clone(), rule);
+            by_group.insert(group, rule);
         }
     }
     by_group.into_values().collect()
@@ -497,24 +490,23 @@ pub fn ws_bonus_threshold(bonus_id: &str) -> i64 {
         .unwrap_or(16)
 }
 
-fn ws_bonus_matches_active_skill(
-    buffs: &[ActiveBuff],
-    bonus_id: &str,
-    formula: &WorkshopFormula,
-) -> bool {
-    let (skill, eligible_cost) = match bonus_id {
-        "ws_bonus1_40" => (
-            "workshop_formula_bonus1",
-            (1..=4 * AP_PER_POINT).contains(&formula.ap_cost),
-        ),
-        "ws_bonus2_80" => ("workshop_formula_bonus2", formula.ap_cost == 8 * AP_PER_POINT),
-        _ => return false,
-    };
-    let kind = formula_type(formula);
-    eligible_cost
-        && buffs
-            .iter()
-            .any(|buff| buff_group_key(&buff.buff_id) == skill && targets_match(buff, &kind))
+pub(crate) struct ChargeSkill {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub ap: std::ops::RangeInclusive<i64>,
+}
+
+const CHARGE_SKILLS: &[ChargeSkill] = &[
+    ChargeSkill {
+        id: "ws_bonus1_40", group: "workshop_formula_bonus1", ap: 1..=4 * AP_PER_POINT,
+    },
+    ChargeSkill {
+        id: "ws_bonus2_80", group: "workshop_formula_bonus2", ap: 8 * AP_PER_POINT..=8 * AP_PER_POINT,
+    },
+];
+
+pub(crate) fn charge_skill(id: &str) -> Option<&'static ChargeSkill> {
+    CHARGE_SKILLS.iter().find(|skill| skill.id == id)
 }
 
 fn first_tag_number(text: &str) -> Option<f64> {
@@ -670,7 +662,7 @@ fn extra_outcome_multiplier_with_fix(
     let formula_type = formula_type(formula);
     let mut best: BTreeMap<String, f64> = BTreeMap::new();
     for buff in buffs {
-        if !workshop_skill_matches_formula(buff, formula, fixed) {
+        if !skill_matches_item(buff, formula, fixed) || (fixed && !cost_targets_match(buff, formula)) {
             continue;
         }
         let anchor = some_or!(buff.description.find("副产品的产出概率"), continue);
@@ -789,7 +781,6 @@ pub fn plan_workshop_synthesis(
     } else {
         (formula.ap_cost.max(0), formula.gold_cost.max(0))
     };
-    let mut affordable = times;
     // 手续费和配方中的龙门币共用余额，重复材料也按合计消耗计算。
     let inputs = formula.costs.iter().map(|cost| {
         (crate::item::Resource::material(&cost.id, cost.ty == ITEM_TYPE_GOLD), cost.count)
@@ -797,9 +788,7 @@ pub fn plan_workshop_synthesis(
     let fee = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::Gold);
     let per_batch = crate::item::Resource::totals(inputs.chain([(fee, gold_cost_per)]))
         .or_bad_request("加工成本溢出")?;
-    for (resource, per) in per_batch {
-        affordable = affordable.min(resource.balance(state).max(0) / per);
-    }
+    let mut affordable = crate::formula::affordable_batches(state, times, per_batch);
     if let Some((_, _, ap)) = &workshop_char {
         if ap_cost_per > 0 {
             // 单次消耗是整数 raw AP；仅计算可合成次数时舍去不足 1 raw AP 的部分。
@@ -810,18 +799,18 @@ pub fn plan_workshop_synthesis(
         return Ok(None);
     }
     let ftype = formula_type(formula);
-    let charge_skill_active = can_bonus
-        && buffs.iter().any(|buff| {
-            matches!(
-                buff_group_key(&buff.buff_id),
-                "workshop_formula_bonus1" | "workshop_formula_bonus2"
-            )
-        });
+    let charge_skill_active = buffs.iter().any(|buff| {
+        CHARGE_SKILLS.iter().any(|skill| skill.group == buff_group_key(&buff.buff_id))
+    });
     let bonus_ids: Vec<_> = working
         .and_then(|(_, operator, _)| catalog.bonus.get(&operator.id))
         .into_iter()
         .flatten()
-        .filter(|id| !formula.extra_outcome_group.is_empty() && ws_bonus_matches_active_skill(&buffs, id, formula))
+        .filter(|id| !formula.extra_outcome_group.is_empty() && charge_skill(id).is_some_and(|skill| {
+            skill.ap.contains(&formula.ap_cost) && buffs.iter().any(|buff| {
+                buff_group_key(&buff.buff_id) == skill.group && targets_match(buff, &ftype)
+            })
+        }))
         .cloned()
         .collect();
     let bonus_active = if charge_skill_active {
@@ -879,20 +868,12 @@ pub fn plan_workshop_synthesis(
         }
         let mut gained = false;
         if guaranteed || natural {
-            let total_weight: i64 = formula
-                .extra_outcome_group
-                .iter()
-                .map(|item| item.weight)
-                .sum();
-            let mut pick = rng.next_f64() * total_weight as f64;
-            for item in &formula.extra_outcome_group {
-                pick -= item.weight as f64;
-                if pick <= 0.0 {
-                    let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), &catalog.items);
-                    push_item(&mut bonus, &item_id, item.item_count);
-                    gained = true;
-                    break;
-                }
+            if let Some(item) = crate::random::weighted_product(
+                &formula.extra_outcome_group, |item| item.weight, rng.next_f64(),
+            ) {
+                let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), &catalog.items);
+                crate::item::merge_count(&mut bonus, &item_id, item.item_count);
+                gained = true;
             }
         }
         if !gained {
@@ -961,14 +942,6 @@ pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &Item
     }
 }
 
-fn push_item(items: &mut Vec<(String, i64)>, item_id: &str, count: i64) {
-    if let Some(entry) = items.iter_mut().find(|(id, _)| id == item_id) {
-        entry.1 += count;
-        return;
-    }
-    items.push((item_id.to_string(), count));
-}
-
 pub fn apply_workshop_synthesis(
     state: &mut PlayerState,
     package: &Package,
@@ -1003,12 +976,11 @@ pub fn apply_workshop_synthesis(
         }
     }
     let gained = plan.item_count.checked_mul(plan.applied).or_bad_request("加工产出溢出")?;
-    if gained > 0 {
-        crate::item::Resource::Inventory(&plan.item_id).credit(state, gained)?;
-    }
-    for (item_id, count) in &plan.bonus {
-        if *count > 0 {
-            crate::item::Resource::Inventory(item_id).credit(state, *count)?;
+    let products = std::iter::once((&plan.item_id, gained))
+        .chain(plan.bonus.iter().map(|(id, count)| (id, *count)));
+    for (id, count) in products {
+        if count > 0 {
+            crate::item::Resource::Inventory(id).credit(state, count)?;
         }
     }
     if plan.update_bonus {

@@ -71,12 +71,10 @@ impl Platform {
 
     pub(super) fn components(self) -> Result<Vec<Component>> {
         let mut components = Vec::new();
-        for tool in tool_catalog::tools() {
-            if (self == Self::Service && !tool.service)
-                || (self == Self::Gpui) != (tool.id == "gui")
-            {
-                continue;
-            }
+        for tool in tool_catalog::tools().filter(|tool| match self {
+            Self::Gpui => tool.id == "gui",
+            _ => tool.in_core(self == Self::Service),
+        }) {
             let path = if self == Self::Linux {
                 let Some(path) = tool.unix else { continue };
                 path

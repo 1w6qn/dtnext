@@ -4,14 +4,14 @@ use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::prelude::*;
 use crate::building_skills::{buff_group_key, Operator};
 use crate::workshop_synth::{
-    crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
+    charge_skill, crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
     fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
-    parse_cost_rule, ws_bonus_threshold, CostRuleKind, WorkshopCatalog, WorkshopProbContext,
+    parse_cost_rule, ws_bonus_threshold, CostRule, CostRuleKind, WorkshopCatalog, WorkshopProbContext,
+    WORKSHOP_ROOM,
 };
 use crate::ActiveBuff;
 use crate::skill_text::skill_values;
 
-const WORKSHOP_ROOM: &str = "WORKSHOP";
 pub const FORMULA_WIRE: ActivationFlag = ActivationFlag(&["building", "workshopFormulaWireSince"]);
 
 pub fn neutral_workshop_buff() -> Value {
@@ -126,88 +126,71 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         }
         return;
     }
-    if fixed_ap_cost && !description.contains("宿舍内每有") {
-        // 配方专属成本不能用只有单一配方类型的成本字段表达；宿舍投影保留旧路径。
+    let rule = if fixed_ap_cost && !description.contains("宿舍内每有") {
+        // 配方专属成本不能用单一配方类型表达。
         if crystal_workshop_skill(&buff.buff_id) {
             return;
         }
-        let rule = some_or!(parse_cost_rule(description, &buff.buff_id, true), return);
-        match rule.kind {
-            CostRuleKind::Absolute => {
-                out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(rule.amount))});
-            }
-            CostRuleKind::Divide => {
-                out["costDevide"] = json!({
-                    "type": first_type,
-                    "limit": ap_raw(rule.need).round() as i64,
-                    "denominator": json_number(rule.amount),
-                });
-            }
-            CostRuleKind::Delta if rule.threshold => {
-                out["costRe"] = json!({
-                    "type": first_type,
-                    "from": ap_raw(rule.need).round() as i64,
-                    "change": json_number(ap_raw(rule.amount)),
-                });
-            }
-            CostRuleKind::Delta => {
-                out["cost"] = json!({
-                    "type": first_type,
-                    "limit": ap_raw(rule.need).round() as i64,
-                    "reduction": json_number(ap_raw(rule.amount.abs())),
-                });
-            }
+        parse_cost_rule(description, &buff.buff_id, true)
+    } else {
+        legacy_display_cost(description)
+    };
+    let Some(rule) = rule else { return };
+    match rule.kind {
+        CostRuleKind::Absolute => {
+            out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(rule.amount))});
         }
-        return;
-    }
-    if description.contains("心情消耗恒定为") {
-        if let Some(cost) = first_tag_number(
-            &description[description.find("心情消耗恒定为").unwrap_or(0)..],
-            "<@cc.vup>",
-        ) {
-            out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(cost))});
-        }
-        return;
-    }
-    if description.contains("全部除以") {
-        let denominator = first_tag_number(
-            &description[description.find("全部除以").unwrap_or(0)..],
-            "<@cc.vup>",
-        );
-        let limit = tag_number_before(description, "以上", "<@cc.kw>");
-        if let (Some(denominator), Some(limit)) = (denominator, limit) {
+        CostRuleKind::Divide => {
             out["costDevide"] = json!({
                 "type": first_type,
-                "limit": ap_raw(limit).round() as i64,
-                "denominator": json_number(denominator),
+                "limit": ap_raw(rule.need).round() as i64,
+                "denominator": json_number(rule.amount),
             });
         }
-        return;
-    }
-    if let Some(exact) = description.find("心情消耗为") {
-        let limit = first_tag_number(&description[exact..], "<@cc.kw>");
-        let change_at = description[exact..].find("全部").map(|i| i + exact);
-        if let (Some(limit), Some(change_at)) = (limit, change_at) {
-            let between = &description[exact..change_at];
-            let change = first_tag_number(&description[change_at..], "<@cc.vup>")
-                .or_else(|| first_tag_number(&description[change_at..], "<@cc.vdown>"));
-            if let Some(change) = change {
-                if between.contains("以上") {
-                    out["costRe"] = json!({
-                        "type": first_type,
-                        "from": ap_raw(limit).round() as i64,
-                        "change": json_number(ap_raw(change)),
-                    });
-                } else {
-                    out["cost"] = json!({
-                        "type": first_type,
-                        "limit": ap_raw(limit).round() as i64,
-                        "reduction": json_number(ap_raw(change.abs())),
-                    });
-                }
-            }
+        CostRuleKind::Delta if rule.threshold => {
+            out["costRe"] = json!({
+                "type": first_type,
+                "from": ap_raw(rule.need).round() as i64,
+                "change": json_number(ap_raw(rule.amount)),
+            });
+        }
+        CostRuleKind::Delta => {
+            out["cost"] = json!({
+                "type": first_type,
+                "limit": ap_raw(rule.need).round() as i64,
+                "reduction": json_number(ap_raw(rule.amount.abs())),
+            });
         }
     }
+}
+
+// 旧展示和宿舍投影按指定标签读取数值，保留与合成规则不同的匹配范围。
+fn legacy_display_cost(description: &str) -> Option<CostRule> {
+    if let Some((_, rest)) = description.split_once("心情消耗恒定为") {
+        return Some(CostRule {
+            kind: CostRuleKind::Absolute,
+            amount: first_tag_number(rest, "<@cc.vup>")?,
+            need: 0.0,
+            threshold: false,
+        });
+    }
+    if let Some((_, rest)) = description.split_once("全部除以") {
+        return Some(CostRule {
+            kind: CostRuleKind::Divide,
+            amount: first_tag_number(rest, "<@cc.vup>")?,
+            need: tag_number_before(description, "以上", "<@cc.kw>")?,
+            threshold: true,
+        });
+    }
+    let (_, cost) = description.split_once("心情消耗为")?;
+    let (condition, change) = cost.split_once("全部")?;
+    Some(CostRule {
+        kind: CostRuleKind::Delta,
+        need: first_tag_number(cost, "<@cc.kw>")?,
+        threshold: condition.contains("以上"),
+        amount: first_tag_number(change, "<@cc.vup>")
+            .or_else(|| first_tag_number(change, "<@cc.vdown>"))?,
+    })
 }
 
 pub(crate) fn workshop_operator(state: &mut PlayerState, slot: &str) -> Option<(i64, Operator, f64)> {
@@ -282,19 +265,9 @@ fn active_bonus_projection(
     };
     let mut projected = serde_json::Map::new();
     for bonus_id in bonus_ids {
-        let (skill, ap_cond) = match bonus_id.as_str() {
-            "ws_bonus1_40" => (
-                "workshop_formula_bonus1",
-                4 * crate::mood::MOOD_AP_PER_POINT,
-            ),
-            "ws_bonus2_80" => (
-                "workshop_formula_bonus2",
-                8 * crate::mood::MOOD_AP_PER_POINT,
-            ),
-            _ => continue,
-        };
+        let Some(skill) = charge_skill(bonus_id) else { continue };
         let active = buffs.iter().any(|buff| {
-            buff_group_key(&buff.buff_id) == skill
+            buff_group_key(&buff.buff_id) == skill.group
                 && ["F_BUILDING", "F_EVOLVE", "F_ASC", "F_SKILL"]
                     .iter()
                     .all(|target| {
@@ -307,10 +280,10 @@ fn active_bonus_projection(
             continue;
         }
         projected
-            .entry(skill.to_string())
+            .entry(skill.group.to_string())
             .or_insert_with(|| json!({}))[bonus_id] = json!([{
             "formulaType": "all",
-            "apCond": ap_cond,
+            "apCond": skill.ap.end(),
             "bonusNeed": ws_bonus_threshold(bonus_id),
         }]);
     }

@@ -1,27 +1,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
+use dtnext_rules_core::activity::window::ActivityWindow;
 use super::{FAMILY, ID, stage_score};
 
-pub(super) struct Window {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
-
-pub(super) fn window(package: &Package) -> Option<Window> {
-    let activity = package.activity_info(ID)?;
-    if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity.i64("Type")?)? != FAMILY {
-        return None;
-    }
-    let start = activity.i64("StartTime")?;
-    let end = activity.i64("EndTime")?;
-    let reward_end = activity.i64("RewardEndTime")?;
-    (start < end && end <= reward_end).then_some(Window {
-        start,
-        end,
-        reward_end,
-    })
+pub(super) fn window(package: &Package) -> Option<ActivityWindow> {
+    ActivityWindow::for_activity(package, ID, FAMILY)
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -110,24 +94,11 @@ pub(super) struct Content {
     pub mile_stone_list: Vec<Milestone>,
     pub const_data: Constants,
     pub report_data_list: Vec<ReportReason>,
-    pub temp_char_data_list: Vec<TempCharacter>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct ReportReason {
     pub id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct TempCharacter {
-    pub char_id: String,
-    pub level: i64,
-    pub evolve_phase: String,
-    pub main_skill_level: i64,
-    pub specialize_level: i64,
-    pub potential_rank: i64,
-    pub favor_point: i64,
 }
 
 impl Content {
@@ -163,10 +134,14 @@ impl Content {
     }
 }
 
+pub(super) fn detail(package: &Package) -> RuleResult<Record<'_>> {
+    super::super::native_activity(package, ID, "MapTypeDatas")
+        .or_bad_request("当前原包没有罗德岛促融共竞的历史玩法表，请选择该期原包")
+}
+
 pub(super) fn load(package: &Package) -> RuleResult<Arc<Content>> {
     package.cached_projection(|| -> RuleResult<Arc<Content>> {
-        let row = super::super::autochess_verify1::native_activity(package, ID, "MapTypeDatas")
-            .or_bad_request("当前原包没有罗德岛促融共竞的历史玩法表，请选择该期原包")?;
+        let row = detail(package)?.json().or_internal("促融共竞活动表无法读取")?;
         serde_json::from_value::<Content>(row).map(Arc::new)
             .map_err(|err| RuleError::bad_request(format!("原包促融共竞内容不完整：{err}")))
     }).as_ref().clone()

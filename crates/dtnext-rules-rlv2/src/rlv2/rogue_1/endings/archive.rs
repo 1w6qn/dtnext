@@ -19,10 +19,7 @@ mod observations {
     const ROSTER: &[&str] = &["rlv2", "run", "archiveRoster"];
     const NON_BATTLE: &[&str] = &["rlv2", "run", "archiveNonBattleVisits"];
     const HANDBOOK: &str = "enemy_handbook_table";
-    const PROFESSIONS: [(&str, &str); 8] = [
-        ("先锋", "PIONEER"), ("近卫", "WARRIOR"), ("重装", "TANK"), ("辅助", "SUPPORT"),
-        ("医疗", "MEDIC"), ("狙击", "SNIPER"), ("术师", "CASTER"), ("特种", "SPECIAL"),
-    ];
+    use dtnext_rules_core::character::OperatorProfession;
 
     #[derive(Default, Deserialize, Serialize)]
     #[serde(default)]
@@ -68,7 +65,7 @@ mod observations {
                 let Some(id) = common::member_form_id(member) else { continue; };
                 let Some(row) = pkg.character_or_patch(id) else { continue; };
                 if !dtnext_rules_core::character::record_profession(pkg, &row)
-                    .is_some_and(|role| PROFESSIONS.iter().any(|pair| pair.1 == role))
+                    .is_some_and(|role| OperatorProfession::by_code(&role).is_some())
                 { continue; }
                 match row.i64("Position").and_then(|n| pkg.enum_name("enum__Torappu_BuildableType", n)) {
                     Some("MELEE") => roster.melee += 1,
@@ -167,7 +164,7 @@ mod observations {
         facts: &mut Totals, clear: bool,
     ) -> RuleResult {
         let counter = |state: &mut PlayerState, id: &str| {
-            crate::ext::ext_get_i64(state, &["rlv2", "run", id]).unwrap_or(0).max(0)
+            common::run_count(state, id).max(0)
         };
         // Castle records ordinary/mercenary and borrowed hires in disjoint counters.
         facts.recruits = facts.recruits.saturating_add(counter(state, "hiredChars"))
@@ -233,7 +230,7 @@ mod observations {
             }
             for (id, amount) in battle.deployments {
                 if dtnext_rules_core::character::char_profession(pkg, &id)
-                    .is_some_and(|role| PROFESSIONS.iter().any(|pair| pair.1 == role))
+                    .is_some_and(|role| OperatorProfession::by_code(&role).is_some())
                 { run_deployments = run_deployments.saturating_add(amount); }
             }
         }
@@ -298,7 +295,7 @@ mod observations {
             if let Some((number, role)) = between(condition, "携带不小于", "干员胜利一场战斗")
                 .and_then(|tail| tail.split_once('名'))
             {
-                let native = PROFESSIONS.iter().find(|pair| pair.0 == role)?.1;
+                let native = OperatorProfession::by_label(role)?.code;
                 return Some((self.victory_professions.get(native).copied().unwrap_or(0), count(number)?));
             }
             for (prefix, elite) in [("在不损失目标生命的情况下胜利战斗【", false), ("在不损失目标生命的情况下胜利紧急作战【", true)] {

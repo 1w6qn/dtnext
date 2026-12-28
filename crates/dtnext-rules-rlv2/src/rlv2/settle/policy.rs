@@ -119,7 +119,7 @@ mod rogue_3 {
 }
 mod rogue_4 {
     use super::*;
-    use crate::rlv2::rogue_4::{progress, rescue};
+    use crate::rlv2::{development, rogue_4::{mechanics, progress, rescue}};
 
     struct Rogue4;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {
@@ -136,7 +136,8 @@ mod rogue_4 {
             progress::settle(p.state, p.pkg, p.outer, p.current, p.brief, p.success, p.now)
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
-            Ok(SampleMultiplier::percent(progress::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
+            let percent = development::sample_efficiency(pkg, mechanics::THEME, &current["game"], outer.pointer("/buff/unlocked"));
+            Ok(SampleMultiplier::percent(percent, mode == "NORMAL"))
         }
         fn failure_ending(&self, state: &mut PlayerState) -> &'static str { rescue::fail_ending(state) }
     }
@@ -295,7 +296,8 @@ mod rogue_6 {
             trader::credit_bank_bonus(outer, detail, bonus)
         }
         fn sample_multiplier(&self, _state: &mut PlayerState, pkg: &Package, current: &Value, outer: &Value, mode: &str) -> RuleResult<SampleMultiplier> {
-            Ok(SampleMultiplier::percent(development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked")), mode == "NORMAL"))
+            let percent = development::sample_efficiency(pkg, "rogue_6", &current["game"], outer.pointer("/buff/unlocked"));
+            Ok(SampleMultiplier::percent(percent, mode == "NORMAL"))
         }
         fn verified_ending(&self, state: &mut PlayerState, pkg: &Package, current: &Value, zone: i64) -> RuleResult<Option<String>> {
             // The prediction can change; the finishing stage, not the prediction, decides the ending.
@@ -545,10 +547,10 @@ pub(in crate::rlv2) mod predefined {
                 "rogue_3" => Vec::new(),
                 _ => {
                     let progress = if theme == "rogue_1" {
-                        let (_, value, target) = some_or!(
+                        let (task, value) = some_or!(
                             rogue_1_opening::challenge_progress(state, &row, &current["player"]), return Ok(None)
                         );
-                        json!([value, target])
+                        json!([value, task.target])
                     } else {
                         brief["innerMissionProcess"].clone()
                     };

@@ -1,4 +1,6 @@
+use crate::activities::missions::stage_records;
 use crate::battle::activity::{DropRound, Drops};
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 
 pub(crate) fn adjust_stage_drops(round: DropRound<'_>, drops: &mut Drops) {
@@ -35,37 +37,21 @@ fn daily_matches(
     if stage != stage_id || !minimum_stars.parse::<i64>().is_ok_and(|min| stars >= min) {
         return false;
     }
-    let targets = targets.split('^');
     match (condition.as_str(), rest) {
-        ("8" | "9", [event, threshold]) => {
-            let Ok(threshold) = threshold.parse::<i64>() else {
-                return false;
-            };
-            let at_least = condition == "8";
-            let total = targets.into_iter().try_fold(0i64, |sum, target| {
-                let count = event_count(stats, target, event)?;
-                (!at_least || count > 0).then(|| sum.saturating_add(count))
-            });
-            total.is_some_and(|count| {
-                if at_least {
-                    count >= threshold
-                } else {
-                    count <= threshold
-                }
-            })
-        }
-        ("12", []) => targets
-            .into_iter()
-            .all(|target| char_count(stats, target, "DEAD", 1) == Some(0)),
+        ("8" | "9", [event, threshold]) => stage_records::event_threshold(
+            &stats["extraBattleInfo"], &stats["enemyStats"], targets, event, threshold, condition == "8",
+        ),
+        ("12", []) => targets.split('^')
+            .all(|target| char_count(stats, target, "DEAD") == Some(0)),
         ("13", [threshold]) => {
             let Ok(threshold) = threshold.parse::<i64>() else {
                 return false;
             };
-            let total = targets.into_iter().try_fold(0i64, |sum, target| {
+            let total = targets.split('^').try_fold(0i64, |sum, target| {
                 // 助战不在开战凭证的自有编队槽位中。
                 let owned = own_squad.iter().any(|(id, _, _)| id == target);
                 let count = if owned {
-                    char_count(stats, target, "SPAWN", 0)?
+                    char_count(stats, target, "SPAWN")?
                 } else {
                     0
                 };
@@ -77,44 +63,8 @@ fn daily_matches(
     }
 }
 
-fn event_count(stats: &Value, target: &str, event: &str) -> Option<i64> {
-    let extra = stats["extraBattleInfo"].as_object();
-    if let Some(value) = extra.and_then(|info| info.get(&format!("SIMPLE,{target},{event}"))) {
-        return value.as_i64().filter(|count| *count >= 0);
-    }
-    if event == "killed" && target.starts_with("enemy_") {
-        // 部分敌人的死亡只记在敌人计数器中。地形击杀也计入，漏怪不计入。
-        if let Some(rows) = stats["enemyStats"].as_array() {
-            return rows
-                .iter()
-                .filter(|row| {
-                    let key = &row["Key"];
-                    let counter = &key["counterType"];
-                    key["enemyId"].as_str() == Some(target)
-                        && (matches!(counter.as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                            || matches!(counter.as_i64(), Some(0 | 1)))
-                })
-                .try_fold(0i64, add_row_count);
-        }
-    }
-    // 一份完整事件表中没有该事件表示 0 次，缺整张表则无法证明零次。
-    extra.map(|_| 0)
-}
-
-fn char_count(stats: &Value, target: &str, event: &str, counter_id: i64) -> Option<i64> {
-    stats["charStats"]
-        .as_array()?
-        .iter()
-        .filter(|row| {
-            let key = &row["Key"];
-            let counter = &key["counterType"];
-            key["charId"].as_str() == Some(target)
-                && (counter.as_str() == Some(event) || counter.as_i64() == Some(counter_id))
-        })
-        .try_fold(0i64, add_row_count)
-}
-
-fn add_row_count(sum: i64, row: &Value) -> Option<i64> {
-    let value = row["Value"].as_i64().filter(|count| *count >= 0)?;
-    Some(sum.saturating_add(value))
+fn char_count(stats: &Value, target: &str, event: &str) -> Option<i64> {
+    battle_stats::required_total(&stats["charStats"], |key| {
+        key["charId"] == target && battle_stats::char_counter(key) == Some(event)
+    })
 }

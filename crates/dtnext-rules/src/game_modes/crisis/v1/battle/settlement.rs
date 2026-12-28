@@ -130,7 +130,7 @@ impl Pending {
             social["assistCnt"] = json!(json_i64(social, "assistCnt")
                 .saturating_add(1)
                 .min(MAX_CLIENT));
-            crate::medal_progress::record_crisis_assist(state, "CrisisUseAssist", &self.season_id);
+            crate::medal_progress::record_crisis_assist(state, "CrisisUseAssist", &self.season_id)?;
         }
         Ok(())
     }

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::{
     activity_seed, game_day_key, orundum_receipt, require_dyn_act_config, require_type, response_field,
 };
-use crate::random::next_u64;
+use crate::random;
 
 const GRID_WIDTH: u8 = 10;
 const BOARD_SIZE: u64 = (GRID_WIDTH as u64) * (GRID_WIDTH as u64);
@@ -162,11 +162,11 @@ impl Payouts {
     fn draw(self, vein: bool, seed: &mut u64) -> (u8, i64) {
         if vein {
             (VEIN, self.grand)
-        } else if next_u64(seed) % 100 < self.critical_percent {
+        } else if random::uniform(seed, 100) < self.critical_percent {
             let steps = (self.critical_max - self.critical_min) / 100 + 1;
             (
                 1,
-                self.critical_min + 100 * (next_u64(seed) % steps as u64) as i64,
+                self.critical_min + 100 * random::uniform(seed, steps as u64) as i64,
             )
         } else {
             (0, self.normal)
@@ -202,26 +202,22 @@ fn add_veins(
     opened: Option<Position>,
     seed: &mut u64,
 ) -> Vec<Position> {
-    let mut candidates: Vec<_> = (0..BOARD_SIZE)
+    let candidates: Vec<_> = (0..BOARD_SIZE)
         .map(Position::from_cell)
         .filter(|position| Some(*position) != opened && !matrix.contains(position))
         .collect();
-    let new_positions: Vec<_> = (0..count.min(candidates.len()))
-        .map(|_| {
-            let index = (next_u64(seed) % candidates.len() as u64) as usize;
-            candidates.swap_remove(index)
-        })
-        .collect();
+    let new_positions: Vec<_> = crate::activities::sample_without_replacement(
+        candidates, count, |n| random::index(seed, n),
+    ).collect();
     matrix.extend(&new_positions);
     new_positions
 }
 
 fn open_cell(matrix: &[Position], guaranteed: bool, seed: &mut u64) -> Position {
-    let roll = next_u64(seed);
     if guaranteed {
-        matrix[(roll % matrix.len() as u64) as usize]
+        matrix[random::index(seed, matrix.len())]
     } else {
-        Position::from_cell(roll % BOARD_SIZE)
+        Position::from_cell(random::uniform(seed, BOARD_SIZE))
     }
 }
 
@@ -406,7 +402,7 @@ pub(super) fn claim(
 fn original_response(
     activity: &OriginalState,
     progress: &OriginalProgress,
-    items: &[GrantedItem],
+    items: &[RewardBundle],
 ) -> Map<String, Value> {
     let mut response = response_field("rewards", items);
     let added = progress

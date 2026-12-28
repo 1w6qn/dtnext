@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 use super::{
-    bag, list, number, stage, string, BagSlot, Context, GAME_FINISH, GAP_REPORT, INIT_GAP,
+    bag, list, number, stage, string, Context, GAME_FINISH, GAP_REPORT, INIT_GAP,
     IN_BATTLE, NORM_GAP,
 };
 
@@ -297,12 +297,7 @@ fn battle_bag(ctx: &Context<'_>, snapshot: &Value) -> Result<Value> {
         if count == 0 {
             continue;
         }
-        let slot = BagSlot::for_label(kind).with_context(|| format!("建设物资类型无效 {kind}"))?;
-        if slot.is_collection() {
-            super::add_unique(&mut bag[slot.key()], json!(id))?;
-        } else {
-            bag[slot.key()][id] = json!(count);
-        }
+        bag::add(&mut bag, kind, id, count)?;
     }
     let order = &snapshot["relicItemOrder"];
     if !order.is_null() {

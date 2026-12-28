@@ -5,9 +5,8 @@ use serde_json::{json, Map, Value};
 
 use crate::bindings::PlayerResponse;
 use crate::server::{
-    bad_request, json_ok, json_value, send_to_shard, service_unavailable, PostContext,
+    bad_request, json_ok, json_value, service_unavailable, PostContext,
 };
-use crate::state::ServerState;
 
 use crate::multiplay::RoomCommand;
 
@@ -25,24 +24,25 @@ pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
 crate::bindings::json_commands! {
     multiplay => operation Multiplay(Action);
-    manual [
-        battle_start, create_team, get_friend_team_list, join_team,
-        upload_client_log, query_match, start_match,
-    ];
+    manual [battle_start, create_team, upload_client_log, start_match];
     via status [battle_finish, get_forbidden_status];
+    handle join_team(ctx, req) =>
+        admission(&ctx, req.activity_id, Admission::Join(req.team_id)).await;
+    handle get_friend_team_list(ctx, req) =>
+        lobby_status(&ctx, req.activity_id, Action::GetFriendTeamList, false).await;
+    handle query_match(ctx, req) =>
+        lobby_status(&ctx, req.activity_id, Action::QueryMatch, req.need_leave == Some(1)).await;
 }
 
 pub(crate) async fn create_team(
     ctx: PostContext<'_>,
     request: request::Act17D1CreateTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     if !matches!(request.pos, 1 | 2) || !matches!(request.is_public, 0 | 1) {
         return bad_request();
     }
     admission(
         &ctx,
-        now,
         request.activity_id,
         Admission::Create {
             stage: request.stage_id,
@@ -53,40 +53,10 @@ pub(crate) async fn create_team(
     .await
 }
 
-pub(crate) async fn join_team(
-    ctx: PostContext<'_>,
-    request: request::Act17D1JoinTeamRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    admission(
-        &ctx,
-        now,
-        request.activity_id,
-        Admission::Join(request.team_id),
-    )
-    .await
-}
-
-pub(crate) async fn get_friend_team_list(
-    ctx: PostContext<'_>,
-    request: request::Act17D1GetFriendTeamListRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    lobby_status(
-        &ctx,
-        now,
-        request.activity_id,
-        Action::GetFriendTeamList,
-        false,
-    )
-    .await
-}
-
 pub(crate) async fn start_match(
     ctx: PostContext<'_>,
     request: request::StartMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     let Value::Array(pairs) = request.match_pair_list else {
         return bad_request();
     };
@@ -102,22 +72,7 @@ pub(crate) async fn start_match(
             Some((stage, position as i32))
         })
         .collect();
-    admission(&ctx, now, request.activity_id, Admission::Match(choices)).await
-}
-
-pub(crate) async fn query_match(
-    ctx: PostContext<'_>,
-    request: request::QueryMatchRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    lobby_status(
-        &ctx,
-        now,
-        request.activity_id,
-        Action::QueryMatch,
-        request.need_leave == Some(1),
-    )
-    .await
+    admission(&ctx, request.activity_id, Admission::Match(choices)).await
 }
 
 pub(crate) async fn battle_start(
@@ -152,7 +107,6 @@ pub(crate) async fn upload_client_log(
     ctx: PostContext<'_>,
     request: request::UploadLogRequest,
 ) -> PlayerResponse {
-    let now = ctx.now;
     let uid = ctx.uid.as_str();
     let state = ctx.state;
     if request.data.trim().is_empty() {
@@ -162,8 +116,7 @@ pub(crate) async fn upload_client_log(
         return service_unavailable();
     };
     let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-    if let Err(response) = command_fields(state, uid, now, Action::UploadClientLog, args).await
-    {
+    if let Err(response) = command_fields(&ctx, Action::UploadClientLog, args).await {
         return response;
     }
     if !sink
@@ -178,13 +131,11 @@ pub(crate) async fn upload_client_log(
 }
 
 async fn command_fields(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
+    ctx: &PostContext<'_>,
     action: Action,
     args: Value,
 ) -> Result<Map<String, Value>, PlayerResponse> {
-    let result = send_to_shard(state, uid, now, Multiplay { action, args }).await;
+    let result = ctx.player().dispatch(Multiplay { action, args }).await;
     super::decode_reply(result, Some("无效的罗德岛防御协议分片响应"))
 }
 
@@ -200,7 +151,6 @@ enum Admission {
 
 async fn admission(
     ctx: &PostContext<'_>,
-    now: i64,
     activity: String,
     request: Admission,
 ) -> PlayerResponse {
@@ -215,7 +165,7 @@ async fn admission(
     let policy = &state.multiplay_policy;
     if activity == dtnext_rules::multiplay::ID
         && (policy.close
-            || policy.forbidden_for(uid, now) != 0
+            || policy.forbidden_for(uid, ctx.now) != 0
             || (policy.match_close && action == Action::StartMatch))
     {
         let mut fields = json!({"result":1,"playerDataDelta":{"modified":{},"deleted":{}}});
@@ -233,7 +183,7 @@ async fn admission(
         String::new()
     };
     let args = json!({"activityId": activity});
-    let mut fields = match command_fields(state, uid, now, action, args).await {
+    let mut fields = match command_fields(ctx, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
@@ -306,7 +256,6 @@ fn stage_eligible(stage: &Value) -> bool {
 
 async fn lobby_status(
     ctx: &PostContext<'_>,
-    now: i64,
     activity: String,
     action: Action,
     leave: bool,
@@ -314,7 +263,7 @@ async fn lobby_status(
     let state = ctx.state;
     let uid = ctx.uid.as_str();
     let args = json!({"activityId": activity});
-    let fields = match command_fields(state, uid, now, action, args).await {
+    let fields = match command_fields(ctx, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
@@ -358,13 +307,12 @@ async fn lobby_status(
 
 async fn status(
     ctx: &PostContext<'_>,
-    now: i64,
     action: Action,
     args: Value,
 ) -> PlayerResponse {
     let state = ctx.state;
     let uid = ctx.uid.as_str();
-    let mut fields = match command_fields(state, uid, now, action, args).await {
+    let mut fields = match command_fields(ctx, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
@@ -386,7 +334,7 @@ async fn status(
         return json_ok(
             dtnext_contract::response::multiplay_get_forbidden_status_body(
                 fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),
-                policy.forbidden_for(uid, now),
+                policy.forbidden_for(uid, ctx.now),
                 closed,
                 closed || policy.match_close,
                 state.multiplay_client_logs.is_none(),

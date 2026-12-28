@@ -49,7 +49,7 @@ fn operator(package: Option<&Package>, old: &Value, new: &Value) -> Result<()> {
     let record = package.and_then(|p| p.record(character::CHARACTER_TABLE, character::CHARS_CONTAINER, id));
     let phases = record.as_ref().and_then(|r| r.list("Phases"));
     let max_phase = phases.as_ref().map(|list| list.len() as i64 - 1).unwrap_or(2);
-    let max_level = phases.and_then(|list| list.table(new["evolvePhase"].as_u64()? as usize)?.i64("MaxLevel"));
+    let max_level = phases.and_then(|list| character::phase_max_level(list, new["evolvePhase"].as_u64()?));
     let potential = record.as_ref().and_then(character::max_potential_rank);
     let main_skill = record.as_ref().and_then(|r| r.list("AllSkillLvlup")).map(|list| list.len() as i64 + 1);
     integer(old, new, "evolvePhase", 0, max_phase)?;

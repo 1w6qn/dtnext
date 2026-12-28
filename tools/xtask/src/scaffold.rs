@@ -102,14 +102,14 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         let domain = &plan.domain;
         let op = &plan.operation;
         if plan.mode == Mode::Ordinary {
-            endpoint::render(&contract, domain, &plan.action, None, &mut rule)?;
+            endpoint::render(&contract, domain, &plan.action, None, &mut rule);
             registration.push_str(&format!(
                 "\n// {domain} 的普通写入共用 {op}，契约生成命令和响应，字段转换写在 body.fields[].command。\n"
             ));
         } else {
             let (net, policy) = register_binding(&mut registration, domain, plan.group, op)?;
             let binding =
-                endpoint::render(&contract, domain, &plan.action, Some(&policy), &mut rule)?;
+                endpoint::render(&contract, domain, &plan.action, Some(&policy), &mut rule);
             draft
                 .files
                 .push(("binding.rs", format!("// {net}\n{binding}")));

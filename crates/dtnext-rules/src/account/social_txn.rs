@@ -2,6 +2,7 @@
 
 pub mod social_ops {
     use std::collections::HashSet;
+    use crate::social_credit::YESTERDAY_REWARD;
     use dtnext_data::record::strings;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::{
@@ -14,6 +15,11 @@ pub mod social_ops {
     pub use dtnext_rules_core::tables::MEDAL_TABLE;
 
     const ASSIST_LIST: &[&str] = &["social", "assistCharList"];
+    pub(crate) const MEDAL_BOARD: &[&str] = &["social", "medalBoard"];
+    pub(crate) const MEDAL_BOARD_LIST: &[&str] = &["social", "medalBoardList"];
+    pub(crate) const MEDAL_BOARD_FIELDS: [(&str, &str); 2] = [
+        ("customIndex", "custom"), ("templateGroupId", "template"),
+    ];
 
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct AssistOutcome {
@@ -224,6 +230,98 @@ pub mod social_ops {
         pub medal_ids: Vec<String>,
     }
 
+    #[derive(Clone, Copy)]
+    pub(crate) enum MedalBoard<'a> {
+        Empty,
+        Custom(&'a str),
+        Template(&'a str),
+    }
+
+    impl<'a> MedalBoard<'a> {
+        fn parse(kind: &str, custom: Option<&'a str>, template: Option<&'a str>) -> Option<Self> {
+            match kind {
+                "EMPTY" => Some(Self::Empty),
+                "CUSTOM" => custom.map(Self::Custom),
+                "TEMPLATE" => template.map(Self::Template),
+                _ => None,
+            }
+        }
+
+        fn saved_type(row: &Value) -> &str {
+            match row["type"].as_i64() {
+                Some(0) => "EMPTY",
+                Some(1) => "CUSTOM",
+                Some(2) => "TEMPLATE",
+                _ => row["type"].str_or_empty(),
+            }
+        }
+
+        pub(crate) fn legacy(row: &'a Value) -> Self {
+            let [custom, group] = MEDAL_BOARD_FIELDS.map(|(stored, wire)| {
+                row.get(stored).or_else(|| row.get(wire)).and_then(Value::as_str)
+            });
+            Self::parse(Self::saved_type(row), custom, Some(group.unwrap_or_default())).unwrap_or(Self::Empty)
+        }
+
+        pub(crate) fn listed(row: &'a Value) -> Option<Self> {
+            let [custom, group] = MEDAL_BOARD_FIELDS.map(|(stored, wire)| {
+                [wire, stored].into_iter().find_map(|key| row[key].as_str().filter(|id| !id.is_empty()))
+            });
+            Self::parse(Self::saved_type(row), custom, group)
+        }
+
+        // 显式空板在列表中占位，旧存档的单个空板则表示没有选择。
+        pub(crate) fn legacy_selection(self) -> Option<Self> {
+            match self {
+                Self::Empty | Self::Custom("") | Self::Template("") => None,
+                _ => Some(self),
+            }
+        }
+
+        fn fields(self) -> (&'static str, Option<&'a str>, &'a str) {
+            match self {
+                Self::Empty => ("EMPTY", None, ""),
+                Self::Custom(index) => ("CUSTOM", Some(index), ""),
+                Self::Template(group) => ("TEMPLATE", None, group),
+            }
+        }
+
+        fn entry(self) -> Value {
+            let (kind, index, group) = self.fields();
+            json!({"type":kind, "customIndex":index.unwrap_or_default(), "templateGroupId":group})
+        }
+
+        fn snapshot(self, medal_ids: &[String]) -> Value {
+            let (kind, index, group) = self.fields();
+            json!({"type":kind, "custom":index, "template":group, "templateMedalList":medal_ids})
+        }
+
+        fn resolve(
+            state: &mut PlayerState,
+            package: Option<&Package>,
+            kind: &str,
+            custom: &'a str,
+            template: &'a str,
+        ) -> RuleResult<(Self, Vec<String>)> {
+            let board = Self::parse(kind, Some(custom), Some(template))
+                .ok_or_else(|| RuleError::bad_request(format!("未知名片勋章板类型: {kind}")))?;
+            let ids = match board {
+                Self::Empty => Vec::new(),
+                Self::Custom(index) => {
+                    validate_custom_medals(state, index)?;
+                    Vec::new()
+                }
+                Self::Template(group) => {
+                    let package = package.or_internal("内容包未加载，无法校验勋章模板")?;
+                    owned_template_medals(state, package, group).ok_or_else(|| {
+                        RuleError::bad_request(format!("未知名片勋章模板组: {group}"))
+                    })?
+                }
+            };
+            Ok((board, ids))
+        }
+    }
+
     pub fn set_card_show_medal(
         state: &mut PlayerState,
         package: Option<&Package>,
@@ -231,8 +329,8 @@ pub mod social_ops {
         custom_index: &str,
         template_group: &str,
     ) -> RuleResult<MedalOutcome> {
-        let (board, medal_ids) = resolve_medal_board(state, package, board_type, custom_index, template_group)?;
-        state.set_value(&["social", "medalBoard"], board)?;
+        let (board, medal_ids) = MedalBoard::resolve(state, package, board_type, custom_index, template_group)?;
+        state.set_value(MEDAL_BOARD, board.snapshot(&medal_ids))?;
         Ok(MedalOutcome { medal_ids })
     }
 
@@ -249,37 +347,22 @@ pub mod social_ops {
         choices: &[MedalBoardChoice],
     ) -> RuleResult {
         let mut list = Vec::with_capacity(choices.len());
-        let mut first = json!({ "type":"EMPTY", "custom":null, "template":"", "templateMedalList":[] });
-        for (i, entry) in choices.iter().enumerate() {
-            let (board, _) = resolve_medal_board(
-                state, package, &entry.board_type, &entry.custom_index, &entry.template_group,
+        let mut first = None;
+        for choice in choices {
+            let (board, ids) = MedalBoard::resolve(
+                state, package, &choice.board_type, &choice.custom_index, &choice.template_group,
             )?;
-            if i == 0 { first = board; }
-            list.push(json!({
-                "type": entry.board_type,
-                "customIndex": if entry.board_type == "CUSTOM" { entry.custom_index.as_str() } else { "" },
-                "templateGroupId": if entry.board_type == "TEMPLATE" { entry.template_group.as_str() } else { "" },
-            }));
+            first.get_or_insert_with(|| board.snapshot(&ids));
+            list.push(board.entry());
         }
-        state.set_value(&["social", "medalBoardList"], Value::Array(list))?;
-        state.set_value(&["social", "medalBoard"], first)?;
+        state.set_value(MEDAL_BOARD_LIST, Value::Array(list))?;
+        state.set_value(MEDAL_BOARD, first.unwrap_or_else(|| MedalBoard::Empty.snapshot(&[])))?;
         Ok(())
     }
 
-    /// 旧存档只有单套投影时，初始化新列表而不覆盖显式的空列表。
     pub(crate) fn legacy_medal_board_list(social: &Map<String, Value>) -> Vec<Value> {
-        let Some(board) = social.field_object("medalBoard") else { return Vec::new() };
-        let custom = board.get("customIndex").or_else(|| board.get("custom"))
-            .and_then(Value::as_str).unwrap_or_default();
-        let group = board.get("templateGroupId").or_else(|| board.get("template"))
-            .and_then(Value::as_str).unwrap_or_default();
-        match board.get("type") {
-            Some(v) if (v.as_str() == Some("CUSTOM") || v.as_i64() == Some(1)) && !custom.is_empty() =>
-                vec![json!({"type":"CUSTOM","customIndex":custom,"templateGroupId":""})],
-            Some(v) if (v.as_str() == Some("TEMPLATE") || v.as_i64() == Some(2)) && !group.is_empty() =>
-                vec![json!({"type":"TEMPLATE","customIndex":"","templateGroupId":group})],
-            _ => Vec::new(),
-        }
+        social.get("medalBoard").map(MedalBoard::legacy).and_then(MedalBoard::legacy_selection)
+            .into_iter().map(MedalBoard::entry).collect()
     }
 
     pub(crate) fn owned_template_medals(
@@ -303,37 +386,12 @@ pub mod social_ops {
         Some(ids)
     }
 
-    fn resolve_medal_board(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        board_type: &str,
-        custom_index: &str,
-        template_group: &str,
-    ) -> RuleResult<(Value, Vec<String>)> {
-        let (custom, template, medal_ids) = match board_type {
-            "EMPTY" => (None, "", Vec::new()),
-            "CUSTOM" => {
-                validate_custom_medals(state, custom_index)?;
-                (Some(custom_index), "", Vec::new())
-            }
-            "TEMPLATE" => {
-                let package = package.or_internal("内容包未加载，无法校验勋章模板")?;
-                let ids = owned_template_medals(state, package, template_group).ok_or_else(|| {
-                    RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
-                })?;
-                (None, template_group, ids)
-            }
-            _ => return Err(RuleError::bad_request(format!("未知名片勋章板类型: {board_type}"))),
-        };
-        let board = json!({
-            "type": board_type, "custom": custom, "template": template, "templateMedalList": medal_ids,
-        });
-        Ok((board, medal_ids))
+    pub(crate) fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Option<Value> {
+        state.get(&["medal", "custom", "customs", index])
     }
 
     fn validate_custom_medals(state: &mut PlayerState, custom_index: &str) -> RuleResult {
-        let layout = state
-            .get(&["medal", "custom", "customs", custom_index]).or_bad_request("名片自定义勋章布局不存在")?;
+        let layout = custom_medal_layout(state, custom_index).or_bad_request("名片自定义勋章布局不存在")?;
         let entries = layout["layout"].as_array().or_bad_request("名片自定义勋章布局无效")?;
         for entry in entries {
             let id = entry["id"].as_str().filter(|id| !id.is_empty()).or_bad_request("名片自定义勋章 id 无效")?;
@@ -371,7 +429,7 @@ pub mod social_ops {
         state: &mut PlayerState,
         package: Option<&Package>,
     ) -> RuleResult<SocialPointOutcome> {
-        let Some(Value::Object(mut reward)) = state.get(&["social", "yesterdayReward"]) else {
+        let Some(Value::Object(mut reward)) = state.get(YESTERDAY_REWARD) else {
             return Ok(SocialPointOutcome::default());
         };
         if reward.get("canReceive") != Some(&Value::Bool(true)) {
@@ -383,7 +441,7 @@ pub mod social_ops {
             point = point.saturating_add(amount.max(0));
         }
         reward.insert("canReceive".into(), json!(false));
-        state.set_value(&["social", "yesterdayReward"], Value::Object(reward))?;
+        state.set_value(YESTERDAY_REWARD, Value::Object(reward))?;
         if point > 0 {
             dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, point)?;
             // ReceiveSocialPoint 只统计领取昨日信用，不统计其他信用来源。
@@ -485,12 +543,8 @@ pub(crate) mod social_events {
                     manual,
                 )?;
                 gift["uid"] = json!(sender_uid);
-                gift["name"] = json!(state.get_str(&["status", "nickName"]).unwrap_or_default());
-                gift["nickNum"] = match state.get(&["status", "nickNumber"]) {
-                    Some(Value::String(number)) => json!(number),
-                    Some(Value::Number(number)) => json!(number.to_string()),
-                    _ => json!(""),
-                };
+                gift["name"] = json!(crate::social_profile::nickname(state));
+                gift["nickNum"] = json!(crate::social_profile::nickname_number(state));
                 let event = format!("clue:{uid}:{target}:{id}");
                 // 玩家各自生成的裸 id 可能相同；接收盒 id 必须在跨玩家投递后仍唯一且稳定。
                 gift["id"] = json!(event);

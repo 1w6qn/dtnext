@@ -8,6 +8,23 @@ pub(super) fn field(
     cx.new(|cx| InputState::new(w, cx).placeholder(placeholder))
 }
 
+pub(super) fn search_field(
+    placeholder: &'static str,
+    w: &mut Window,
+    cx: &mut Context<Console>,
+    search: fn(&mut Console, &mut Window, &mut Context<Console>),
+) -> Entity<InputState> {
+    use gpui_component::input::InputEvent;
+    let query = field(placeholder, w, cx);
+    cx.subscribe_in(&query, w, move |app, _, event: &InputEvent, w, cx| {
+        if matches!(event, InputEvent::PressEnter { .. }) {
+            search(app, w, cx);
+        }
+    })
+    .detach();
+    query
+}
+
 pub(super) fn command(
     id: impl Into<ElementId>,
     key: &'static str,
@@ -310,50 +327,18 @@ impl Console {
 
     fn modal(&self, dialog: &Confirmation, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
-        row()
-            .absolute()
-            .inset_0()
-            .justify_center()
-            .bg(black().opacity(0.56))
-            .occlude()
-            .child(
-                panel(p)
-                    .w(px(462.))
-                    .max_h(relative(0.86))
-                    .shadow_xl()
-                    .p(px(21.))
-                    .gap(px(16.))
-                    .child(bold(dialog.title.clone(), 21., p.text))
-                    .child(
-                        div()
-                            .id("confirmation-detail")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(dialog.detail.clone()),
-                    )
-                    .child(
-                        row()
-                            .justify_end()
-                            .flex_shrink_0()
-                            .gap(px(10.))
-                            .child(command("cancel", "", "取消", false, p, cx, |a, _, _| {
-                                a.confirmation = None
-                            }))
-                            .child(command(
-                                "submit",
-                                "",
-                                dialog.submit,
-                                true,
-                                p,
-                                cx,
-                                |app, w, c| {
-                                    if let Some(dialog) = app.confirmation.take() {
-                                        (dialog.action)(app, w, c);
-                                    }
-                                },
-                            )),
-                    ),
-            )
+        let panel = modal_panel(462., p).child(bold(dialog.title.clone(), 21., p.text));
+        let actions = modal_actions()
+            .flex_shrink_0()
+            .child(command("cancel", "", "取消", false, p, cx, |app, _, _| {
+                app.confirmation = None
+            }))
+            .child(command("submit", "", dialog.submit, true, p, cx, |app, w, c| {
+                if let Some(dialog) = app.confirmation.take() {
+                    (dialog.action)(app, w, c);
+                }
+            }));
+        modal_overlay(0., panel, "confirmation-detail", div().child(dialog.detail.clone()), Some(actions))
     }
 }
 

@@ -20,7 +20,7 @@ fn operator(theme: &str) -> Option<&'static str> {
 pub(super) fn snapshot(state: &mut PlayerState, pkg: &Package, theme: &str) -> RuleResult {
     let id = some_or!(operator(theme), return Ok(()));
     let levels = dtnext_rules_core::special_operator::mastery_levels(state, pkg, id);
-    let character = dtnext_rules_core::special_operator::owned_instance(state, id)
+    let character = state.character_key(id)
         .and_then(|inst| state.get(&["troop", "chars", &inst]));
     crate::ext::ext_set(
         state,

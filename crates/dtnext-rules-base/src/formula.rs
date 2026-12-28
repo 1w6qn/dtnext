@@ -5,6 +5,17 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use self::formula_unlock::{RoomRequirement, StageRequirement};
 
+/// 同一余额的成本须先合并，制造和加工均按能付清的整批数结算。
+pub(super) fn affordable_batches<'a>(
+    state: &mut PlayerState,
+    requested: i64,
+    costs: impl IntoIterator<Item = (crate::item::Resource<'a>, i64)>,
+) -> i64 {
+    costs.into_iter().fold(requested, |batches, (resource, cost)| {
+        batches.min(resource.balance(state).max(0) / cost)
+    })
+}
+
 pub struct Fields<C> {
     pub formula_id: String,
     pub item_id: String,
@@ -100,30 +111,24 @@ pub mod formula_unlock {
 
     pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
         let mut snapshot = RoomUnlockSnapshot::default();
-        if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
-            for slot_id in slot_ids {
-                let room_id = some_or!(state.get_str(&["building", "roomSlots", &slot_id, "roomId"]), continue);
+        if let Some(slots) = state.object_rows(&["building", "roomSlots"]) {
+            for (_, slot) in slots {
+                let room_id = some_or!(slot.get_str("roomId"), continue);
                 let flag = some_or!(room_type_flag(&room_id), continue);
-                let raw_level = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "level"]);
-                let status = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "state"]);
-                let level = crate::construction::completed_slot_level(status, raw_level);
+                let level = crate::construction::completed_level(slot).unwrap_or_default();
                 if level == 0 {
                     continue;
                 }
                 *snapshot.counts.entry(flag).or_insert(0) += 1;
                 let best = snapshot.max_levels.entry(flag).or_insert(0);
-                if level > *best {
-                    *best = level;
-                }
+                *best = (*best).max(level);
             }
         }
         for room_id in ext_object_keys(state, &["building", "maxLevelReached"]) {
             let flag = some_or!(room_type_flag(&room_id), continue);
             let reached = ext_get_i64(state, &["building", "maxLevelReached", &room_id]).unwrap_or(0);
             let best = snapshot.max_levels.entry(flag).or_insert(0);
-            if reached > *best {
-                *best = reached;
-            }
+            *best = (*best).max(reached);
         }
         snapshot
     }

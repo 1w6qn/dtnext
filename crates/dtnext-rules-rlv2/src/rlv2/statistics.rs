@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 
-use super::common::run_counter_add;
+use super::common::{run_count as count, run_counter_add};
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 const EXPLORING: &[&str] = &["rlv2", "run", "exploring"];
@@ -28,10 +28,6 @@ pub(super) fn record_recruit(state: &mut PlayerState, ticket: &Value, upgrade: b
         run_counter_add(state, &[counter], 1);
     }
     initial
-}
-
-fn count(state: &mut PlayerState, key: &str) -> i64 {
-    ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
 }
 
 pub(super) struct RunStatistics {

@@ -49,14 +49,9 @@ impl AutoChessData {
                 shared,
                 seasons,
                 Some(package),
-                |id| {
-                    let row = package.activity_info(id)?;
-                    Some((
-                        row.i64("StartTime")?,
-                        row.i64("EndTime")?,
-                        row.i64("RewardEndTime")?,
-                    ))
-                },
+                |id| Some(dtnext_rules_core::activity::window::ActivityWindow::from_fields(
+                    package.activity_info(id)?
+                )?.bounds()),
             );
         }
         Self::from_current(package.content_hash.clone(), shared, seasons)

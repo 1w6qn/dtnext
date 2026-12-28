@@ -16,7 +16,7 @@ fn invalid_reward() -> RuleError {
 
 #[derive(Debug, Clone, Default)]
 pub struct CrisisEmptyOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
 }
 
 pub fn v2_confirm_missions(

@@ -21,14 +21,13 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
 pub use crate::activities::shared::battle::BattleStarted;
-use crate::activities::shared::stages;
+use crate::combat::stage_progress;
 use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 use content::{Activity, Actor, Content, Operation};
 
 pub const ACTIVITY_ID: &str = "act53side";
 const ACTIVITY_TYPE: &str = "TYPE_ACT53SIDE";
-pub const MAIN_STAGE: &str = "main_01-10";
 pub(crate) const SHOP_ID: &str = "shop_act53side";
 const COIN_PATH: [&str; 4] = ["activity", ACTIVITY_TYPE, ACTIVITY_ID, "actCoin"];
 const ROOT: &str = "arkodc";
@@ -390,7 +389,7 @@ pub fn ark_odc_battle_start(
         started_at: now,
         origins,
     };
-    stages::record_start(state, stage_id)?;
+    stage_progress::record_start(state, stage_id)?;
     SLOT.start(state, &battle)?;
     ext_set_i64(state, &[ROOT, "sequence"], sequence)?;
     Ok(BattleStarted { battle_id: id })
@@ -460,7 +459,7 @@ pub fn ark_odc_battle_finish(
     });
     if !aborted {
         initialize_topic(state, &activity)?;
-        stages::record_result(state, &battle.stage_id, rank)?;
+        stage_progress::record_result(state, &battle.stage_id, rank)?;
         if let Some(effect) = story::battle_effect(&origin.actor_id, rank) {
             let (key, before, after) = effect;
             if variable(state, &battle.topic_id, key) == before {

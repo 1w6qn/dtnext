@@ -5,6 +5,7 @@ pub(crate) mod economy;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
+use dtnext_rules_core::activity::{main_entry_cleared, MAIN_ENTRY as ENTRY_STAGE};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
@@ -19,7 +20,6 @@ pub(crate) const ORIGINAL: &str = "act21side";
 pub(crate) const RERUN: &str = "act21sre";
 const RETRO: &str = "permanent_sidestory_17_Il_Siracusano";
 const MAP: &str = "siracusaMap";
-const ENTRY_STAGE: &str = "main_01-10";
 
 const DOING: i64 = 1;
 const DONE: i64 = 2;
@@ -40,7 +40,7 @@ fn retro_unlocked(state: &mut PlayerState) -> bool {
 }
 
 fn context(state: &mut PlayerState, package: &Package, now: i64) -> Option<&'static str> {
-    if !stage_clear(state, ENTRY_STAGE) {
+    if !main_entry_cleared(state) {
         return None;
     }
     edition_at(package, now, true)
@@ -242,7 +242,7 @@ fn sync_map(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    if stage_clear(state, ENTRY_STAGE) {
+    if main_entry_cleared(state) {
         economy::sync_activity(state, package, now)?;
     }
     let mode = some_or!(context(state, package, now), return Ok(()));
@@ -568,6 +568,7 @@ pub fn siracusa_map_task_ring_gain_reward(
 }
 
 pub(crate) mod mission_rules {
+    pub(crate) use dtnext_rules_core::activity::main_entry_cleared as unlocked;
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
 
@@ -580,55 +581,15 @@ pub(crate) mod mission_rules {
         pub squad: &'a Value,
     }
 
-    pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
-        stage_cleared(state, "main_01-10")
-    }
-
     pub fn refresh_siracusano(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let edition = some_or!(crate::act21side::edition_at(pkg, now, true), return Ok(()));
         if !unlocked(state) {
             return Ok(());
         }
         for meta in activity_definitions(pkg, edition, false) {
-            if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0
-                && conditions_met(state, pkg, &meta)
-            {
-                set_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), 0)?;
-            }
+            stage_clear::initialize_mission(state, pkg, &meta)?;
         }
         Ok(())
-    }
-
-    fn combat_count(rows: &Value, id_field: &str, id: &str, counter: &str) -> i64 {
-        rows.array_items()
-            .filter_map(|row| {
-                let key = row.get("Key")?;
-                (key.get(id_field)?.as_str()? == id && key.get("counterType")?.as_str()? == counter)
-                    .then(|| dtnext_rules_core::medal::stat_number(row.get("Value")).max(0))
-            })
-            .fold(0, i64::saturating_add)
-    }
-
-    fn extra_count(stats: &Value, enemy: &str, counter: &str) -> Option<i64> {
-        if enemy.is_empty() || counter.is_empty() {
-            return None;
-        }
-        Some(
-            stats
-                .as_object()?
-                .iter()
-                .filter_map(|(key, value)| {
-                    let parts = key.split(',');
-                    if !parts.clone().any(|part| part == counter)
-                        || parts.clone().any(|part| part.starts_with("enemy_"))
-                            && !parts.clone().any(|part| part == enemy)
-                    {
-                        return None;
-                    }
-                    Some(dtnext_rules_core::medal::stat_number(Some(value)).max(0))
-                })
-                .fold(0, i64::saturating_add),
-        )
     }
 
     fn deployed_owned_char(
@@ -636,7 +597,7 @@ pub(crate) mod mission_rules {
         battle: &SiracusanoBattle<'_>,
         char_id: &str,
     ) -> i64 {
-        let deployment = combat_count(battle.char_stats, "charId", char_id, "SPAWN");
+        let deployment = dtnext_rules_core::battle_stats::char_total(battle.char_stats, "SPAWN", |id| id == char_id);
         if deployment == 0 {
             return 0;
         }
@@ -660,50 +621,18 @@ pub(crate) mod mission_rules {
         battle: &SiracusanoBattle<'_>,
     ) -> bool {
         let number = |index| param_at(meta, index).parse::<i64>().ok();
-        let stages = || {
-            param_at(meta, 1)
-                .split('^')
-                .any(|stage| stage == battle.stage)
-        };
         let branch = param_at(meta, 0);
         match (meta.template.as_str(), branch) {
-            ("CompleteAnyStage", "0") => stages() && number(2).is_some_and(|rank| battle.rank >= rank),
-            ("CompleteStageAct", "0") => stages(),
-            ("CompleteStageAct", "1") => stages() && number(3).is_some_and(|rank| battle.rank >= rank),
-            ("CompleteStageCondition", _)
-                if param_at(meta, 2) == battle.stage
-                    && number(1).is_some_and(|rank| battle.rank >= rank) =>
-            {
-                let target_id = param_at(meta, 3);
-                let counter = param_at(meta, 4);
-                match branch {
-                    "8" | "9" => {
-                        let enemy_counter = if counter == "killed" {
-                            "HP_ZERO"
-                        } else {
-                            counter
-                        };
-                        let count = [
-                            extra_count(battle.extra_info, target_id, counter),
-                            battle.enemy_stats.is_array().then(|| {
-                                combat_count(battle.enemy_stats, "enemyId", target_id, enemy_counter)
-                            }),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .max();
-                        number(5).zip(count).is_some_and(|(target, count)| {
-                            if branch == "8" {
-                                count >= target
-                            } else {
-                                count <= target
-                            }
-                        })
-                    }
-                    "13" => number(4)
-                        .is_some_and(|count| deployed_owned_char(state, battle, target_id) >= count),
-                    _ => false,
-                }
+            ("CompleteAnyStage" | "CompleteStageAct", _) => {
+                stage_clear::matches_clear(meta, battle.stage, battle.rank, None)
+            }
+            ("CompleteStageCondition", "8" | "9") => stage_records::battle_threshold(
+                meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats,
+            ),
+            ("CompleteStageCondition", "13") => {
+                param_at(meta, 2) == battle.stage
+                    && number(1).is_some_and(|rank| battle.rank >= rank)
+                    && number(4).is_some_and(|n| deployed_owned_char(state, battle, param_at(meta, 3)) >= n)
             }
             _ => false,
         }

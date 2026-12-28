@@ -342,12 +342,10 @@ pub(super) fn settle(
         let bond_layers: Vec<_> = peaks.iter().map(|(id, &layers)| (id.as_str(), layers)).collect();
         let mission = mission_facts(run, &active_bonds);
         progression::update_missions(&mut next, package, ACTIVITY_ID, run.end_ts, Some(&mission))?;
-        medals::record_perm(
-            &mut next, package, run.end_ts, &run.activity_id, season,
-            medals::PermFacts {
-                cleared_mode: if mission.cleared { &run.mode_id } else { "" },
+        medals::record_simulation(
+            &mut next, package, run.end_ts, &run.activity_id, season, &mission,
+            medals::Simulation::Permanent {
                 upgrades: run.economy.title_counters().map_or(0, |c| c.character_promotions as i64),
-                active_bonds: &active_bonds,
                 bond_layers: &bond_layers,
             },
         )?;

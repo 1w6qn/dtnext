@@ -207,7 +207,8 @@ impl Route<'_> {
                 "id": npc_id, "instId": inst_id, "enable": true,
                 "badge": data["questLineData"][line]["questLineBadgeType"], "dialog": dialogs,
             }),
-        )
+        )?;
+        Ok(())
     }
 }
 

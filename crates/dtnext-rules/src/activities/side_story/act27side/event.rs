@@ -1,4 +1,5 @@
 use crate::battle::activity::{DropRound, Drops};
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
 use crate::activities::shared::sidestory::{self, Archive};
@@ -19,10 +20,6 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_488_buildr",
     "char_4106_bryota",
 ];
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    super::passed(state, super::MAIN_ENTRY)
-}
 
 crate::activities::shared::sidestory::story_stages! {
     "act27side_", [RERUN, ORIGINAL], Archive::ListedStage(RETRO);
@@ -53,22 +50,9 @@ pub(crate) fn apply_original_challenge(
 }
 
 crate::activities::shared::currency::edition_shops! {
-    grant_currency;
+    grant_currency, sync_currency;
     [(ORIGINAL, ORIGINAL_SHOP, ORIGINAL_COIN), (RERUN, RERUN_SHOP, RERUN_COIN)]
     => |state, edition, shop, _item, gain| credit_shop_coin(state, TYPE, edition, shop, gain)
-}
-
-pub(super) fn sync_currency(state: &mut PlayerState, id: &str) -> RuleResult {
-    let shop = if id == ORIGINAL { ORIGINAL_SHOP } else { RERUN_SHOP };
-    credit_shop_coin(state, TYPE, id, shop, 0)
-}
-
-pub(crate) fn convert_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
@@ -147,31 +131,15 @@ pub(crate) mod mission_rules {
             return Ok(false);
         }
         let saved = saved_value(state, meta);
-        let param = |index| param_at(meta, index);
-        let (target, value) = match (meta.template.as_str(), param(0)) {
-            ("CompleteAnyStage", "0") => (1, saved.max(stage_progress(state, meta))),
-            ("CompleteStageAct", "0" | "1") => {
-                let rank = if param(0) == "0" {
-                    2
-                } else {
-                    int_or(param(3), 2)
-                };
-                let passed = battle.is_some_and(|battle| {
-                    battle.rank >= rank && param(1).split('^').any(|stage| stage == battle.stage)
-                });
-                (target_of(meta), saved.saturating_add(i64::from(passed)))
-            }
-            ("CompleteStageCondition", "8") => {
-                let reached = battle.is_some_and(|battle| {
-                    stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
-                });
-                (1, saved.max(i64::from(reached)))
-            }
-            _ => return Ok(false),
+        let value = if meta.template == "CompleteStageCondition" && param_at(meta, 0) == "8" {
+            let reached = battle.is_some_and(|battle| {
+                stage_records::battle_threshold(meta, battle.stage, battle.rank, battle.extra_info, battle.enemy_stats)
+            });
+            saved.max(i64::from(reached))
+        } else {
+            let clear = battle.map(|battle| (battle.stage, battle.rank));
+            some_or!(EditionClears::CountAll.progress(state, meta, saved, clear), return Ok(false))
         };
-        if target <= 0 {
-            return Ok(false);
-        }
-        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+        set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
     }
 }

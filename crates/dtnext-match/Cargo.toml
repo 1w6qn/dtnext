@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 dtnext-multiplay-types.workspace = true
+dtnext-rules-core.workspace = true
 dtnext-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

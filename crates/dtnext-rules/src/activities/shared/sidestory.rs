@@ -35,6 +35,7 @@ macro_rules! story_stages {
 pub(in crate::activities) use story_stages;
 
 use super::battle::BattleStage;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::activity::wallet::ActivityWallet;
 use dtnext_rules_core::prelude::*;
 use crate::{act54side, act55side, arkodc};
@@ -72,7 +73,6 @@ pub(crate) struct SideStory {
     pub allow_retro: bool,
     pub wallet: ActivityWallet<'static>,
     rewarding: fn(&Package, i64) -> bool,
-    entered: fn(&mut PlayerState) -> bool,
 }
 
 const STORIES: &[SideStory] = &[
@@ -84,7 +84,6 @@ const STORIES: &[SideStory] = &[
         allow_retro: false,
         wallet: arkodc::WALLET,
         rewarding: arkodc::rewarding,
-        entered: arkodc::entered,
     },
     SideStory {
         kind: BattleStage::Act54Side,
@@ -94,7 +93,6 @@ const STORIES: &[SideStory] = &[
         allow_retro: true,
         wallet: act54side::WALLET,
         rewarding: act54side::rewarding,
-        entered: act54side::entered,
     },
     SideStory {
         kind: BattleStage::Act55Side,
@@ -104,7 +102,6 @@ const STORIES: &[SideStory] = &[
         allow_retro: false,
         wallet: act55side::WALLET,
         rewarding: act55side::rewarding,
-        entered: act55side::entered,
     },
 ];
 
@@ -119,7 +116,7 @@ impl SideStory {
     }
 
     pub fn can_start(&self, state: &mut PlayerState, stage: &str) -> bool {
-        self.standard_stage(stage) && (self.entered)(state)
+        self.standard_stage(stage) && main_entry_cleared(state)
     }
 
     pub fn for_shop(shop: &str) -> Option<&'static Self> {
@@ -127,7 +124,7 @@ impl SideStory {
     }
 
     pub fn can_purchase(&self, state: &mut PlayerState, package: Option<&Package>, now: i64) -> bool {
-        package.is_some_and(|package| (self.rewarding)(package, now)) && (self.entered)(state)
+        package.is_some_and(|package| (self.rewarding)(package, now)) && main_entry_cleared(state)
     }
 
     pub fn grant(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {

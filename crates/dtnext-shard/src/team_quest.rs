@@ -21,7 +21,7 @@ pub(super) fn refresh_player(
     now: i64,
 ) -> Result<(), ShardError> {
     for content in resources.team_quest_contents.values() {
-        if (content.start..=content.reward_end).contains(&now) && rules::eligible(state, content) {
+        if (content.start..=content.reward_end).contains(&now) && rules::eligible(state) {
             project(
                 state,
                 resources,
@@ -43,7 +43,7 @@ pub(super) fn public_view(
     now: i64,
 ) -> Option<Value> {
     let content = resources.team_quest_contents.get(id)?;
-    if !(content.start..=content.reward_end).contains(&now) || !rules::eligible(state, content) {
+    if !(content.start..=content.reward_end).contains(&now) || !rules::eligible(state) {
         return None;
     }
     resources
@@ -165,7 +165,7 @@ impl ShardWorker {
         let claim = matches!(command, TeamQuestCommand::Claim { .. });
         let apply =
             |player: &mut super::PlayerWorker, package: Option<&dtnext_data::Package>| {
-                if !rules::eligible(&mut player.player, content) {
+                if !rules::eligible(&mut player.player) {
                     return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());
                 }
                 let outcome = project(&mut player.player, &resources, content, uid, now, &command)?;

@@ -235,7 +235,7 @@ macro_rules! json_commands {
         $ctx.player().execute($op { action: $action, args: $args }).await
     };
     (@call $ctx:ident, $call:ident, $action:expr, $args:expr) => {
-        $call(&$ctx, $ctx.now, $action, $args).await
+        $call(&$ctx, $action, $args).await
     };
 }
 pub(crate) use json_commands;

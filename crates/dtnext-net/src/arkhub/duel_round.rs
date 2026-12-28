@@ -1,14 +1,29 @@
 use dtnext_rules::arkhub::DuelLineup;
+use serde_json::Value;
 use std::io;
 use std::time::{Duration, Instant};
 
+use super::messages::{DUEL_STAGE_CHANGE_NOTIFY, START_DUEL_RESP};
+use super::play::{reward_items, rows};
 use super::wire::ProtoBuilder;
-use super::{fields, Context, Fields};
+use super::{code_body, fields, packet, sequenced, Context, Fields, Packet, Session, OK};
 
+pub(super) const DUEL_UNAVAILABLE: u64 = 204;
+pub(super) const DUEL_FINISHED: u64 = 205;
+pub(super) const DUEL_BATTLE: u64 = 0x800;
 pub(super) const LOADING: u64 = 1;
 pub(super) const PREPARE: u64 = 2;
 pub(super) const BATTLE: u64 = 3;
 pub(super) const SETTLE: u64 = 5;
+
+pub(super) fn start_response(sequence: &[u8], code: u64) -> Packet {
+    sequenced(START_DUEL_RESP, sequence, code_body(code))
+}
+
+pub(super) fn started(session: &mut Session, sequence: &[u8]) -> Vec<Packet> {
+    session.state_mask |= DUEL_BATTLE;
+    vec![start_response(sequence, OK), session.mask_packet()]
+}
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,14 +74,47 @@ impl DuelStage {
             .varint(4, self.seed);
         body
     }
+
+    pub(super) fn stage_packet<'a>(
+        &self,
+        lineups: impl IntoIterator<Item = (&'a str, &'a Lineup)>,
+    ) -> Packet {
+        let mut body = self.body();
+        if self.kind == BATTLE {
+            for (uid, lineup) in lineups {
+                body.bytes(5, lineup.battle_entry(uid).as_slice());
+            }
+        }
+        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
+    }
+
+    pub(super) fn settlement_packet(
+        &self,
+        outcome: u64,
+        winner: Option<&str>,
+        reward: &Value,
+        rounds: &[RoundResult],
+    ) -> Packet {
+        let mut result = code_body(outcome);
+        if let Some(winner) = winner {
+            result.string(2, winner);
+        }
+        reward_items(&mut result, 3, reward);
+        for round in rounds {
+            result.bytes(4, round.packet_body().as_slice());
+        }
+        let mut body = self.body();
+        body.bytes(6, result.as_slice());
+        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct Lineup(DuelLineup);
 
 impl Lineup {
-    pub(super) fn from_player(player: &serde_json::Value, limit: usize) -> Self {
-        let available = player["creatures"].as_array().into_iter().flatten()
+    pub(super) fn from_player(player: &Value, limit: usize) -> Self {
+        let available = rows(player, "creatures")
             .filter_map(|creature| creature["uniqueId"].as_u64());
         Self(DuelLineup::new(available, limit))
     }
@@ -78,7 +126,7 @@ impl Lineup {
         }))
     }
 
-    pub(super) fn battle_entry(&self, uid: &str) -> ProtoBuilder {
+    fn battle_entry(&self, uid: &str) -> ProtoBuilder {
         let mut lineup = ProtoBuilder::new();
         for &(id, row, column) in self.0.deployed() {
             let mut slot = ProtoBuilder::new();
@@ -120,7 +168,7 @@ impl RoundResult {
         }
     }
 
-    pub(super) fn packet_body(&self) -> ProtoBuilder {
+    fn packet_body(&self) -> ProtoBuilder {
         let mut body = ProtoBuilder::new();
         if let Some(winner) = &self.winner {
             body.string(1, winner);

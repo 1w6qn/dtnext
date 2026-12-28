@@ -30,16 +30,12 @@ mod battle {
         let excavation = event_units(&constants, "ShadvrTrapIds");
         let died = constants.nonempty_str("ShadvrDieEventId");
         let exited = constants.nonempty_str("ShadvrAliveEventId");
-        let info = &report["battleData"]["stats"]["extraBattleInfo"];
-        let keyed = info.object_entries()
-            .map(|(k, v)| (k.as_str(), v));
-        let pairs = info.array_items()
-            .filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
-        for (key, value) in keyed.chain(pairs) {
+        use crate::rlv2::battle::facts::{extra_events, simple_event_key};
+        for (key, value) in extra_events(report) {
             if !value.as_i64().is_some_and(|count| count > 0) {
                 continue;
             }
-            let (unit, event) = some_or!(key.strip_prefix("SIMPLE,").and_then(|s| s.split_once(',')), continue);
+            let (unit, event) = some_or!(simple_event_key(key), continue);
             if Some(event) == exited && excavation.contains(&unit) {
                 facts.excavated = true;
             } else if Some(event) == died && first.contains(&unit) {

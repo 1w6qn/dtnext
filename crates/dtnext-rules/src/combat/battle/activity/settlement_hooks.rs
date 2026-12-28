@@ -166,7 +166,7 @@ pub mod granted {
                 },
             )?;
             outcome.medals = medal_outcome.achieved;
-            if complete_state >= 2 {
+            if rank_passed(complete_state) {
                 if stage.zone_id == year5::ZONE_ID {
                     outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
                         state,
@@ -256,7 +256,7 @@ pub mod progress {
                         stage_id: &stage.stage_id,
                         stars: complete_state,
                         kills,
-                        clears: i64::from(complete_state >= 2),
+                        clears: i64::from(rank_passed(complete_state)),
                         extra_info: &extra_info,
                         accessories: &accessories,
                     },
@@ -289,7 +289,7 @@ pub mod progress {
                     package,
                     now,
                     &stage.stage_id,
-                    i64::from(complete_state >= 2),
+                    i64::from(rank_passed(complete_state)),
                     entry.ticket_cost - refund,
                 )?;
             }
@@ -369,11 +369,11 @@ pub mod progress {
             let stage = self.stage;
             let (report, victory_state) = (self.report, self.rank);
             let (complete_state, kills) = (outcome.complete_state, outcome.kills);
-            if complete_state >= 2 || outcome.campaign {
+            if rank_passed(complete_state) || outcome.campaign {
                 outcome.carving_unlock =
                     crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
             }
-            if complete_state >= 2 {
+            if rank_passed(complete_state) {
                 crate::quest::record_zone_mission(
                     state,
                     package,
@@ -392,10 +392,9 @@ pub mod progress {
                         victory_state,
                         &report["battleData"]["stats"],
                     )?;
-                } else if stage.stage_id == crate::act5d0::MAIN_ENTRY && state_before < 2 {
-                    crate::act5d0::refresh(state, package, now)?;
                 }
-                if stage.stage_id == crate::act19side::MAIN_ENTRY && state_before < 2 {
+                if stage.stage_id == crate::MAIN_ENTRY && !rank_passed(state_before) {
+                    crate::act5d0::refresh(state, package, now)?;
                     crate::act19side::refresh(state, package, now)?;
                 }
                 if activities.kind == BattleStage::Act19Side {
@@ -445,10 +444,10 @@ pub mod progress {
                 )?;
             }
             self.record_dossoles(state, outcome)?;
-            if stage.stage_id == "act20side_tr01" && complete_state >= 2 {
+            if stage.stage_id == "act20side_tr01" && rank_passed(complete_state) {
                 act20side::refresh_workshop(state, package, now)?;
             }
-            if state_before < 2 && complete_state >= 2 && !outcome.campaign {
+            if !rank_passed(state_before) && rank_passed(complete_state) && !outcome.campaign {
                 act20side::notify_workshop_unlock(state, package, &stage.stage_id, now)?;
             }
             if outcome.complete_times_delta > 0 && !outcome.campaign {
@@ -460,7 +459,7 @@ pub mod progress {
                     started_at,
                     stage,
                     self.battle_id,
-                    outcome.complete_times_delta - i64::from(state_before < 2),
+                    outcome.complete_times_delta - i64::from(!rank_passed(state_before)),
                 )?;
                 if crate::act54side::stage_belongs(&stage.stage_id) {
                     crate::activities::missions::refresh_act54side_missions(state, package, started_at)?;
@@ -497,17 +496,15 @@ pub mod progress {
             let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
             let stage = self.stage;
             let victory_state = self.rank;
-            if stage.stage_id == crate::default_activity::MAIN_ENTRY
-                && crate::default_activity::rewarding(package, now)
-            {
+            let main_entry = stage.stage_id == crate::MAIN_ENTRY;
+            let unlocked = main_entry && !rank_passed(state_before);
+            if main_entry && crate::default_activity::rewarding(package, now) {
                 crate::default_activity::refresh(state, package, now)?;
                 crate::activities::missions::refresh_default_activity_missions(state, package, now)?;
             }
-            if activities.kind == BattleStage::ArkOdc
-                || (stage.stage_id == crate::arkodc::MAIN_STAGE && state_before < 2)
-            {
+            if activities.kind == BattleStage::ArkOdc || unlocked {
                 outcome.arkodc_push =
-                    crate::arkodc::on_stage_clear(state, package, now, &stage.stage_id, state_before < 2)?;
+                    crate::arkodc::on_stage_clear(state, package, now, &stage.stage_id, !rank_passed(state_before))?;
             }
             outcome.firework_unlocks = crate::act38side::refresh(state, package, now, Some(&stage.stage_id))?;
             crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
@@ -517,17 +514,15 @@ pub mod progress {
                 now,
                 &stage.stage_id,
             )?);
-            if stage.stage_id == act32side::MAIN_ENTRY {
+            if main_entry {
                 act32side::refresh(state, package, now)?;
             }
-            if stage.stage_id == crate::act36side::MAIN_ENTRY
-                && state_before < 2
-                && crate::act36side::rewarding(package, now)
-            {
+            if unlocked && crate::act36side::rewarding(package, now) {
                 crate::act36side::refresh(state, package, now)?;
                 outcome.act36side_entered = true;
             }
-            if crate::act45side::stage_belongs(&stage.stage_id) {
+            let act45 = crate::act45side::stage_belongs(&stage.stage_id);
+            if act45 {
                 crate::activities::missions::record_act45side_battle(
                     state,
                     package,
@@ -535,11 +530,10 @@ pub mod progress {
                     &stage.stage_id,
                     victory_state,
                 )?;
-            } else if stage.stage_id == crate::act45side::MAIN_ENTRY {
+            } else if main_entry {
                 crate::activities::missions::refresh_act45side_missions(state, package, now)?;
             }
-            if crate::act45side::stage_belongs(&stage.stage_id) || stage.stage_id == crate::act45side::MAIN_ENTRY
-            {
+            if act45 || main_entry {
                 outcome.act45side_push = crate::act45side::refresh(state, package, now)?;
             }
             self.act13side_victory = outcome.complete_times_delta > 0

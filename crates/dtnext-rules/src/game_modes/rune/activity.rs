@@ -1,4 +1,4 @@
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::prelude::*;
 use dtnext_state::ObjectRow;
 use super::{archive_root, effects, record_best, Rotation, Rune, Stage, StageKind, Tables};
@@ -50,13 +50,9 @@ impl Economy {
     }
 }
 
-fn gate_passed(state: &mut PlayerState) -> bool {
-    stage_cleared(state, "main_01-10")
-}
-
 pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> RuleResult {
     RuleError::reject_if(activity_id != ACTIVITY_ID, "未知初代危机合约活动")?;
-    RuleError::reject_if(!gate_passed(state), "初代危机合约需要先通关主线 1-10")?;
+    RuleError::reject_if(!main_entry_cleared(state), "初代危机合约需要先通关主线 1-10")?;
     Ok(())
 }
 
@@ -156,7 +152,7 @@ pub fn buy_rune(
 }
 
 pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
-    let day = some_or!(tables.day().filter(|_| gate_passed(state)), return Ok(()));
+    let day = some_or!(tables.day().filter(|_| main_entry_cleared(state)), return Ok(()));
     let root = archive_root(state)?;
     let [activity, kind, id] = ACTIVITY_PATH;
     for currency in ["coin", "pt"] {

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::random::{SeededRng, RandomSource};
+use dtnext_rules_core::item::{merge_count, Resource};
+use dtnext_rules_core::random::{weighted_product, RandomSource, SeededRng};
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 const MAX_BYPRODUCT_PERCENTAGE: i64 = 100;
@@ -269,7 +270,7 @@ pub fn decompose_furniture(
     state.set_i64(&["building", "furniture", furni_id, "count"], remaining)?;
     let total = per.saturating_mul(times);
     if total > 0 {
-        dtnext_rules_core::item::Resource::Inventory(product_id).credit(state, total)?;
+        Resource::Inventory(product_id).credit(state, total)?;
     }
     out.applied = true;
     out.remaining = remaining;
@@ -288,12 +289,10 @@ pub fn decompose_furniture(
             if rng.next_f64() >= chance {
                 continue;
             }
-            let (item_id, item_count) = some_or!(weighted_byproduct(&mut rng, group), continue);
-            if item_count <= 0 {
-                continue;
-            }
-            dtnext_rules_core::item::Resource::Inventory(&item_id).credit(state, item_count)?;
-            merge_bundle(&mut gained, item_id, item_count);
+            let item = weighted_product(group, |item| item.weight, rng.next_f64())
+                .or_internal("家具分解副产物抽样越界")?;
+            Resource::Inventory(&item.item_id).credit(state, item.item_count)?;
+            merge_count(&mut gained, &item.item_id, item.item_count);
         }
         crate::ext::ext_set_i64(state, DECOMPOSE_SEQ_PATH, counter.saturating_add(1))?;
         out.byproduct = gained;
@@ -303,28 +302,4 @@ pub fn decompose_furniture(
 
 fn decompose_seed(counter: i64, furni_id: &str, times: i64) -> u64 {
     crate::random::fnv1a(&[&counter.to_le_bytes(), furni_id.as_bytes(), &times.to_le_bytes()])
-}
-
-fn weighted_byproduct(rng: &mut SeededRng, group: &[ByProductItem]) -> Option<(String, i64)> {
-    if group.is_empty() {
-        return None;
-    }
-    let total_weight: i64 = group.iter().map(|item| item.weight.max(1)).sum();
-    let mut pick = rng.next_f64() * total_weight as f64;
-    for item in group {
-        pick -= item.weight.max(1) as f64;
-        if pick <= 0.0 {
-            return Some((item.item_id.clone(), item.item_count.max(1)));
-        }
-    }
-    let last = group.last()?;
-    Some((last.item_id.clone(), last.item_count.max(1)))
-}
-
-fn merge_bundle(list: &mut Vec<(String, i64)>, item_id: String, item_count: i64) {
-    if let Some(entry) = list.iter_mut().find(|(id, _)| *id == item_id) {
-        entry.1 += item_count;
-    } else {
-        list.push((item_id, item_count));
-    }
 }

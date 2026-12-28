@@ -43,11 +43,12 @@ pub mod push {
 mod definitions;
 use counters::baseline_keys;
 pub use counters::{
-    Rlv2ActionCounter, bump_counter, counter_key, counter_progress, counter_value, freeze_baselines,
+    MedalCounter, Rlv2ActionCounter, bump_counter, counter_definition, counter_value, freeze_baselines,
+    rlv2_action_target_index,
     record_manufacture, record_recycle, record_workshop_group, workshop_group_progress,
 };
 pub use definitions::{
-    medal_defs, story_ids, MedalActivity, MedalDef, MedalDefs, SavedMedal, StageList,
+    medal_defs, story_ids, MedalActivity, MedalDef, MedalDefs, RosterRule, SavedMedal, StageList,
 };
 
 pub use crate::tables::{MEDAL_CONTAINER, MEDAL_TABLE};
@@ -179,6 +180,26 @@ pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> RuleResult
     Ok(())
 }
 
+/// 事件保留达成顺序，回算只需收集去重后的集齐章前置。
+pub fn write_medal_progress(
+    state: &mut PlayerState,
+    now: i64,
+    id: &str,
+    value: Option<(i64, i64)>,
+    completed: bool,
+    finished: &mut impl Extend<String>,
+) -> RuleResult {
+    ensure_medal_entry(state, id)?;
+    if let Some((progress, target)) = value {
+        state.set_value(&["medal", "medals", id, "val"], json!([[progress, target]]))?;
+    }
+    if completed {
+        state.set_i64(&["medal", "medals", id, "fts"], now)?;
+        finished.extend([id.to_owned()]);
+    }
+    Ok(())
+}
+
 fn note_finished(out: &mut MedalRefresh, def: &MedalDef) {
     if def.has_reward_group {
         out.finished_ids.push(def.id.clone());
@@ -224,10 +245,8 @@ pub fn settle_collection_defs(
                 .filter(|ts| *ts > 0)
                 .max()
                 .unwrap_or(now);
-            ensure_medal_entry(state, &def.id)?;
-            state.set_i64(&["medal", "medals", &def.id, "fts"], finished_ts)?;
+            write_medal_progress(state, finished_ts, &def.id, None, true, &mut finished)?;
             newly_finished.insert(def.id.clone());
-            finished.push(def.id.clone());
             lit_any = true;
         }
         if !lit_any {
@@ -321,9 +340,9 @@ pub fn apply_derived(
     {
         return Ok(());
     }
-    match derived {
+    let (value, completed) = match derived {
         Derived::Flag(false) => return Ok(()),
-        Derived::Flag(true) => ensure_medal_entry(state, medal_id)?,
+        Derived::Flag(true) => (None, true),
         Derived::Progress { progress, target } => {
             let val = current.as_ref().and_then(|row| row.get_value("val"));
             let existing_target = val.as_ref().and_then(|v| v[0][1].as_i64());
@@ -345,24 +364,16 @@ pub fn apply_derived(
             {
                 return Ok(());
             }
-            ensure_medal_entry(state, medal_id)?;
-            if current_progress != Some(progress) || existing_target != Some(target) {
-                state.set_value(
-                    &["medal", "medals", medal_id, "val"],
-                    json!([[progress, target]]),
-                )?;
-                out.updated += 1;
-            }
-            if progress < target {
-                return Ok(());
-            }
+            let changed = current_progress != Some(progress) || existing_target != Some(target);
+            (changed.then_some((progress, target)), progress >= target)
         }
+    };
+    write_medal_progress(state, now, medal_id, value, completed, newly_finished)?;
+    out.updated += usize::from(value.is_some()) + usize::from(completed);
+    if completed {
+        out.finished += 1;
+        note_finished(out, def);
     }
-    state.set_i64(&["medal", "medals", medal_id, "fts"], now)?;
-    newly_finished.insert(medal_id.clone());
-    out.updated += 1;
-    out.finished += 1;
-    note_finished(out, def);
     Ok(())
 }
 
@@ -408,7 +419,7 @@ pub fn settle_manufacture_medals(
     let mut matching = defs
         .iter()
         .filter(|def| {
-            def.template == "BuildingManufactureProductTimes" && def.counter_key.is_some()
+            def.template == "BuildingManufactureProductTimes" && def.counter.is_some()
         })
         .peekable();
     if matching.peek().is_none() {
@@ -418,10 +429,7 @@ pub fn settle_manufacture_medals(
     let mut out = MedalRefresh::default();
     let mut finished = HashSet::new();
     for def in matching {
-        let target = param_num(&def.params, 0, 0);
-        if let Some(derived) =
-            counter_progress(&baselines, state, &def.template, &def.params, target)
-        {
+        if let Some(derived) = def.counter_progress(&baselines, state) {
             apply_derived(state, now, def, None, derived, &mut finished, &mut out)?;
         }
     }

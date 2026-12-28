@@ -82,6 +82,13 @@ impl ShardWorker {
         }
     }
 
+    pub(super) fn find_player_mut(&mut self, uid: &str) -> ShardResult<Option<&mut PlayerWorker>> {
+        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+            return Ok(None);
+        }
+        self.player_mut(uid).map(Some).map_err(anyhow_to_shard)
+    }
+
     pub(super) fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.player_mut_timed(uid, None)
     }

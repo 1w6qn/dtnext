@@ -1,10 +1,21 @@
 use crate::*;
 use std::collections::BTreeSet;
+
+impl ShardWorker {
+    pub(super) fn require_local_save(&self, uid: &str) -> ShardResult<()> {
+        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+            return Err(ShardError {
+                status: 404,
+                body: Bytes::from_static(br#"{"code":404,"msg":"Local save not found"}"#),
+            });
+        }
+        Ok(())
+    }
+}
+
 player_operation! {
     BulletinSeen { read: Vec<String> } [Skip -> BTreeSet<String>] |worker, uid, now| {
-        if !worker.known_player(uid).map_err(anyhow_to_shard)? {
-            return Err(ShardError { status:404, body: bytes::Bytes::from_static(br#"{"code":404,"msg":"Local save not found"}"#) });
-        }
+        worker.require_local_save(uid)?;
         if read.is_empty() {
             let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
             Ok(dtnext_rules::web_portal::bulletin_seen(&mut player.player, read)?)
@@ -22,9 +33,7 @@ player_operation! {
 }
 player_operation! {
     GachaHistory {} [Skip -> Vec<serde_json::Value>] |worker, uid, _now| {
-        if !worker.known_player(uid).map_err(anyhow_to_shard)? {
-            return Err(ShardError { status:404, body: bytes::Bytes::from_static(br#"{"code":404,"msg":"Local save not found"}"#) });
-        }
+        worker.require_local_save(uid)?;
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
         Ok(crate::advanced_gacha::read_history(&mut player.player)?)
     }

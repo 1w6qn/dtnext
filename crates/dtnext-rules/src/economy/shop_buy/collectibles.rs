@@ -145,7 +145,7 @@ fn acquire_shop_skin(
     skin_id: &str,
     pay: impl FnOnce(&mut PlayerState) -> RuleResult<bool>,
 ) -> RuleResult<BuyOutcome> {
-    if !skin_exists(package, skin_id) || owns_skin(state, skin_id) || !pay(state)? {
+    if !skin_exists(package, skin_id) || state.owns_skin(skin_id) || !pay(state)? {
         return Ok(BuyOutcome::rejected());
     }
     let mut history = PurchaseHistory::load(state, "SKIN");
@@ -204,12 +204,20 @@ pub(super) fn buy_skin_good(
 
 pub const REVIEW_SKIN_VOUCHER: &str = "voucher_skin_2";
 
-/// 最新已生效的罗德岛风尚回顾，不使用普通商店的 isRedeem 白名单。
 pub fn review_skin_voucher_detail(
     package: Option<&Package>,
     tables: &ShopTables,
     now: i64,
 ) -> Option<Value> {
+    review_skin_voucher(package, tables, now).as_ref().map(crate::depot::detail_json)
+}
+
+/// 最新已生效的罗德岛风尚回顾，不使用普通商店的 isRedeem 白名单。
+fn review_skin_voucher(
+    package: Option<&Package>,
+    tables: &ShopTables,
+    now: i64,
+) -> Option<crate::depot::VoucherInfo> {
     let rows = tables
         .table(ShopListKind::Skin)
         .get("reviewVoucherPeriods")?
@@ -229,7 +237,7 @@ pub fn review_skin_voucher_detail(
     let (start, end) = row
         .get("validTimeInfo")
         .and_then(crate::depot::explicit_window)?;
-    if (start >= 0 && now < start) || (end >= 0 && now >= end) {
+    if !crate::depot::in_time(start, end, now) {
         return None;
     }
     let items = row["skinIds"].as_array()?;
@@ -243,14 +251,17 @@ pub fn review_skin_voucher_detail(
         if !skin_exists(Some(package), id) || !unique.insert(id) {
             return None;
         }
-        grants.push(json!({"id":id,"count":1,"type":"CHAR_SKIN"}));
+        grants.push(RewardBundle::new(id, 1, "CHAR_SKIN"));
     }
-    Some(json!({
-        "voucherType":"SKIN_VOUCHER", "pickNum":1, "voucherBgDec":"",
-        "extraDataDic":{}, "itemList":grants,
-        "validTimeInfo":{"startTs":start,"endTs":end},
-        "voucherDescDetail":row["description"].as_str().unwrap_or("")
-    }))
+    Some(crate::depot::VoucherInfo {
+        voucher_type: "SKIN_VOUCHER".into(),
+        pick_num: 1,
+        bg_desc: Some(String::new()),
+        description: row["description"].as_str().unwrap_or_default().to_owned(),
+        extra: json!({}),
+        items: grants,
+        valid_time: Some((start, end)),
+    })
 }
 
 pub fn redeem_review_skin(
@@ -262,32 +273,23 @@ pub fn redeem_review_skin(
     inst_id: Option<i64>,
 ) -> RuleResult<BuyOutcome> {
     atomic_purchase(state, |state| {
-        let permitted = review_skin_voucher_detail(package, tables, now).is_some_and(|detail| {
-            detail["itemList"]
-                .array_items()
-                .any(|item| item["id"] == skin_id)
-        });
-        if !permitted || inst_id.is_none() || owns_skin(state, skin_id) {
+        let Some(reward) = review_skin_voucher(package, tables, now)
+            .and_then(|info| info.items.into_iter().find(|item| item.id == skin_id))
+        else {
+            return Ok(BuyOutcome::rejected());
+        };
+        if inst_id.is_none() || state.owns_skin(skin_id) {
             return Ok(BuyOutcome::rejected());
         }
         if !charge_consumable(state, now, REVIEW_SKIN_VOUCHER, inst_id, 1)? {
             return Ok(BuyOutcome::rejected());
         }
-        let items = grant_rewards(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(skin_id, 1, "CHAR_SKIN")],
-        )?;
+        let items = grant_rewards(state, package, now, &[reward])?;
         if items.is_empty() {
             return Ok(BuyOutcome::rejected());
         }
         Ok(BuyOutcome::accepted(items))
     })
-}
-
-pub(in crate::economy) fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
-    state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0
 }
 
 struct Blindbox<'a> {
@@ -370,13 +372,13 @@ pub(super) fn buy_gacha_skin_good(
     );
     let mut history = PurchaseHistory::load(state, "SKIN");
     if history.exceeds(good_id, 1, cap)
-        || review_skin_voucher_detail(Some(package), tables, now).is_none()
+        || review_skin_voucher(Some(package), tables, now).is_none()
     {
         return Ok(BuyOutcome::rejected());
     }
     let eligible: Vec<_> = options
         .into_iter()
-        .filter(|(id, _)| !owns_skin(state, id))
+        .filter(|(id, _)| !state.owns_skin(id))
         .collect();
     let (skin_id, reward) = if eligible.is_empty() {
         (

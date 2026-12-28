@@ -311,7 +311,7 @@ impl Batch {
 
     #[track_caller]
     pub fn grant_recorded<T: From<String> + serde::Serialize>(
-        self,
+        mut self,
         state: &mut PlayerState,
         package: &Package,
         now: i64,
@@ -319,6 +319,9 @@ impl Batch {
         got: Vec<T>,
         medals: Medals<'_>,
     ) -> RuleResult<Claim> {
+        if let ["activity", _, edition, ..] = path {
+            self.rewards = dtnext_rules_core::reward::replicate_rewards(state, package, edition, self.rewards)?;
+        }
         self.grant(state, package, now)?
             .record(state, package, now, path, got, medals)
     }

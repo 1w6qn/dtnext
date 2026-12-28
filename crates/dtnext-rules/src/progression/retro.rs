@@ -1,7 +1,6 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_state};
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
-use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
@@ -22,6 +21,17 @@ pub fn retro_unlock_cost(package: &Package) -> RuleResult<i64> {
         .or_internal("别传解锁消耗配置无效")
 }
 
+fn blocked_by_edition(state: &mut PlayerState, package: &Package, now: i64, retro_id: &str) -> bool {
+    let active = match retro_id {
+        crate::act25side::content::RETRO => crate::act25side::content::edition_at(package, now, false),
+        crate::act44side::RETRO => crate::act44side::edition_at(package, now, false),
+        crate::act38side::RETRO => crate::act38side::edition_at(package, now, false),
+        crate::act46side::battle::RETRO => crate::act46side::edition_at(package, now, false),
+        _ => return false,
+    };
+    active.is_some() || !main_entry_cleared(state)
+}
+
 pub fn unlock_retro_block(
     state: &mut PlayerState,
     package: &Package,
@@ -31,18 +41,7 @@ pub fn unlock_retro_block(
     if !archive_open(package, retro_id, now)
         || crate::mainss::is_permanent_block(package, retro_id)
         || !state.contains(&["retro", "block", retro_id])
-        || (retro_id == crate::act25side::content::RETRO
-            && (crate::act25side::content::edition_at(package, now, false).is_some()
-                || !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE)))
-        || (retro_id == crate::act44side::RETRO
-            && (crate::act44side::edition_at(package, now, false).is_some()
-                || !crate::act44side::passed(state, crate::act44side::MAIN_ENTRY)))
-        || (retro_id == crate::act38side::RETRO
-            && (crate::act38side::edition_at(package, now, false).is_some()
-                || !crate::act38side::entry_unlocked(state)))
-        || (retro_id == crate::act46side::battle::RETRO
-            && (crate::act46side::edition_at(package, now, false).is_some()
-                || !crate::act46side::battle::entry_unlocked(state)))
+        || blocked_by_edition(state, package, now, retro_id)
     {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
@@ -129,96 +128,31 @@ fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
         .find_by_str("Key", item_id)?.i64("Value").map(|cap| cap.max(0))
 }
 
-fn owns_char(state: &mut PlayerState, char_id: &str) -> bool {
-    for key in state.object_keys(&["troop", "chars"]).unwrap_or_default() {
-        if state
-            .get_str(&["troop", "chars", &key, "charId"])
-            .as_deref()
-            == Some(char_id)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// 客户端 ItemUtil.CheckTrailItemAvail：已有干员/皮肤不可重复领，唯一家具只补足缺少的份数。
-/// 家具包按 UniCollectionInfo / UniqueInfo 展开为缺额，已齐集时不消耗领取标记。
-fn trail_reward_bundles(
+// 记录修复只补足缺少的份数。空列表表示奖励已齐集，缺失或损坏的配置不能据此记为已领。
+fn missing_restore_items(
     state: &mut PlayerState,
     package: &Package,
-    mut reward: RewardBundle,
+    reward: &RewardBundle,
 ) -> RuleResult<Vec<RewardBundle>> {
-    match reward.item_type.as_str() {
-        "CHAR" if owns_char(state, &reward.id) => return Ok(Vec::new()),
-        "CHAR_SKIN" if flag(state, &["skin", "characterSkins", &reward.id]) => return Ok(Vec::new()),
-        "UNI_COLLECTION" => {
-            let list = package
-                .collection_info(&reward.id)
-                .and_then(|record| record.list("UniqueItem"))
-                .filter(|list| !list.is_empty())
-                .or_internal("记录修复收藏包缺少物品")?;
-            let mut bundles = Vec::new();
-            for index in 0..list.len() {
-                let item = list.table(index).or_internal("记录修复收藏包条目无效")?;
-                let id = item.require_str("Id")?;
-                let ty = item.require_enum("Type", ITEM_TYPE_ENUM)?;
-                RuleError::internal_if(ty != "FURN", "记录修复收藏包包含非家具物品")?;
-                let target = item.i64("Count").filter(|n| *n > 0)
-                    .or_internal("记录修复收藏包物品数量无效")?
-                    .saturating_mul(reward.count)
-                    .min(9999);
-                let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
-                let owned = state.get_i64_or_zero(&["building", "furniture", id, "count"])
-                    .max(0);
-                let count = target.saturating_sub(owned);
-                if count > 0 {
-                    bundles.push(RewardBundle::new(id, count, ty));
-                }
-            }
-            return Ok(bundles);
-        }
-        "FURN" => {
-            if let Some(cap) = unique_item_cap(package, &reward.id) {
-                let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
-                    .max(0);
-                reward.count = reward.count.min(cap.saturating_sub(owned));
-            }
-        }
-        _ => {}
+    let mut items = match reward.item_type.as_str() {
+        "CHAR" if state.owns_character(&reward.id) => return Ok(Vec::new()),
+        "CHAR_SKIN" if state.owns_skin(&reward.id) => return Ok(Vec::new()),
+        "UNI_COLLECTION" => crate::grant::collection_rewards(package, reward)?,
+        "FURN" => vec![reward.clone()],
+        _ => return Ok(vec![reward.clone()]),
+    };
+    for item in &mut items {
+        RuleError::internal_if(item.item_type != "FURN", "记录修复收藏包包含非家具物品")?;
+        let cap = unique_item_cap(package, &item.id);
+        RuleError::internal_if(cap == Some(0), "记录修复家具上限无效")?;
+        let available = match reward.item_type.as_str() {
+            "UNI_COLLECTION" => cap.unwrap_or(item.count).min(item.count),
+            _ => some_or!(cap, continue),
+        };
+        item.count = item.count.min(available.saturating_sub(state.furniture_count(&item.id)));
     }
-    Ok(if reward.count <= 0 {
-        Vec::new()
-    } else {
-        vec![reward]
-    })
-}
-
-/// A no-op grant is only settled if the entire authoritative reward is
-/// already owned. Missing or malformed contents are not a receipt.
-fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &RewardBundle) -> bool {
-    match reward.item_type.as_str() {
-        "CHAR" => owns_char(state, &reward.id),
-        "CHAR_SKIN" => flag(state, &["skin", "characterSkins", &reward.id]),
-        "FURN" => unique_item_cap(package, &reward.id).is_some_and(|cap| {
-            cap > 0 && state.get_i64(&["building", "furniture", &reward.id, "count"])
-                .is_some_and(|count| count >= cap)
-        }),
-        "UNI_COLLECTION" => package.collection_info(&reward.id)
-            .and_then(|row| row.list("UniqueItem")).is_some_and(|items| {
-                !items.is_empty() && (0..items.len()).all(|index| {
-                    let Some(item) = items.table(index) else { return false; };
-                    let Some(id) = item.nonempty_str("Id") else { return false; };
-                    if item.enum_name("Type", ITEM_TYPE_ENUM) != Some("FURN") { return false; }
-                    let count = some_or!(item.i64("Count").filter(|count| *count > 0), return false);
-                    let target = count.saturating_mul(reward.count).min(9999);
-                    let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
-                    target > 0 && state.get_i64(&["building", "furniture", id, "count"])
-                        .is_some_and(|owned| owned >= target)
-                })
-            }),
-        _ => false,
-    }
+    items.retain(|item| item.count > 0);
+    Ok(items)
 }
 
 pub fn claim_earned_retro_trails(
@@ -245,7 +179,7 @@ pub fn claim_earned_retro_trails(
 
 #[derive(Default)]
 pub struct RestoreRewardOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub push_messages: Vec<serde_json::Value>,
 }
 
@@ -255,7 +189,10 @@ pub(crate) fn grant_restore_reward(
     now: i64,
     reward: &RewardBundle,
 ) -> RuleResult<Option<RestoreRewardOutcome>> {
-    let ranks = (reward.item_type == FULL_POTENTIAL_TYPE && reward.count > 0)
+    if reward.count <= 0 || reward.id.is_empty() {
+        return Ok(None);
+    }
+    let ranks = (reward.item_type == FULL_POTENTIAL_TYPE)
         .then(|| full_potential_target(state, Some(package), &reward.id, None))
         .flatten()
         .and_then(|inst| crate::char_ops::potential_ranks(state, package, inst));
@@ -266,18 +203,21 @@ pub(crate) fn grant_restore_reward(
             "payload": {"itemId": reward.id, "count": reward.count, "reason": "FULL_POTENTIAL"},
         });
         RestoreRewardOutcome {
-            items: vec![crate::grant::granted_item(reward)],
+            items: vec![reward.clone()],
             push_messages: vec![message],
         }
     } else {
-        let bundles = trail_reward_bundles(state, package, reward.clone())?;
+        let bundles = missing_restore_items(state, package, reward)?;
+        if bundles.is_empty() {
+            return Ok(Some(RestoreRewardOutcome::default()));
+        }
         RestoreRewardOutcome {
             items: crate::grant::grant_rewards(state, Some(package), now, &bundles)?,
             push_messages: Vec::new(),
         }
     };
     if outcome.items.is_empty() {
-        return Ok(restore_already_owned(state, package, reward).then_some(outcome));
+        return Ok(None);
     }
     if ranks.is_some_and(|(current, _)| current > 0) {
         crate::medal_progress::record_full_potential_overflow(state, package, now)?;
@@ -365,8 +305,8 @@ pub use super::retro_pass::retro_pass_reward;
 
 pub mod retro_pass {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::activity::tables::dictionary;
     use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
+    use dtnext_rules_core::activity::tables::dictionary;
 
     use crate::act9d0::{self, retro_pass::HISTORY};
 
@@ -377,7 +317,7 @@ pub mod retro_pass {
         now: i64,
         retro_id: &str,
         activity_id: &str,
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         if retro_id.is_empty() || activity_id.is_empty() {
             return Ok(Vec::new());
         }

@@ -16,7 +16,6 @@ use dtnext_rules_core::tables::{
 mod collectibles;
 mod packs;
 pub(crate) use collectibles::blindbox_open;
-pub(super) use collectibles::owns_skin;
 use collectibles::{buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_skin_good};
 pub use collectibles::{
     decompose_potential_item, redeem_review_skin, review_skin_voucher_detail, use_voucher_skin,
@@ -262,9 +261,7 @@ mod transaction {
             if before.shares_partition(after, key) {
                 continue;
             }
-            let mut ids = before.object_keys(&[key]).unwrap_or_default();
-            ids.sort_unstable();
-            for id in ids {
+            for id in before.object_keys(&[key]).unwrap_or_default() {
                 if amounts.len() > 8 {
                     return amounts;
                 }
@@ -348,7 +345,7 @@ pub use transaction::net_debits;
 #[derive(Debug, Clone, Default)]
 pub struct BuyOutcome {
     pub accepted: bool,
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub reward_items: Vec<Value>,
     /// 中坚甄选合同对应原生 RewardItemModel.charGet。
     pub selected_char: Option<crate::char_grant::CharGetOutcome>,
@@ -364,7 +361,7 @@ impl BuyOutcome {
         }
     }
 
-    fn accepted(items: Vec<GrantedItem>) -> Self {
+    fn accepted(items: Vec<RewardBundle>) -> Self {
         Self {
             accepted: true,
             items,
@@ -397,9 +394,7 @@ impl Currency {
 }
 
 fn item_type_of(package: Option<&Package>, item_id: &str) -> Option<String> {
-    package?.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?
-        .enum_name("ItemType", ITEM_TYPE_ENUM)
-        .map(str::to_owned)
+    dtnext_rules_core::item::item_type_name(package?, item_id)
 }
 
 fn charge(
@@ -1012,11 +1007,7 @@ fn buy_progress_tier(
         if !charge(candidate, package, now, &currency, price)? {
             return Ok(BuyOutcome::rejected());
         }
-        let next = if (order as usize) < tiers.len() {
-            json!({ "order": order + 1, "count": bought_times })
-        } else {
-            json!({ "order": order, "count": bought_times + 1 })
-        };
+        let next = crate::shop::history::Progress::from_order(order + 1, tiers.len()).value();
         set_store_entry(candidate, &["shop", store, "progressInfo"], progress_good_id, next)?;
         let outcome = grant_single_shop_reward(
             candidate,

@@ -715,8 +715,7 @@ pub(in crate::rlv2) fn discount_shop(
     pkg: &Package, detail: &Record<'_>, current: &Value, goods: &mut [Value], rng: &mut SeededRng,
 ) {
     let discounts = |buff: &RelicBuff| buff.key == "shop_discount_rarity";
-    let fixed: Vec<_> = current["inventory"]["relic"].as_object().into_iter()
-        .flat_map(serde_json::Map::values)
+    let fixed: Vec<_> = current["inventory"]["relic"].object_values()
         .filter(|row| row["used"] != true)
         .filter_map(|row| row["id"].as_str())
         .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
@@ -729,14 +728,9 @@ pub(in crate::rlv2) fn discount_shop(
     let mut offers = Vec::new();
     for (index, good) in goods.iter_mut().enumerate() {
         let Some(base) = good["origCost"].as_i64().filter(|cost| *cost > 0) else { continue };
-        let Some(rarity) = good["itemId"].as_str()
-            .and_then(|id| detail.dict_record("Items", id))
-            .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RoguelikeGameItemRarity"))
-        else { continue };
+        let Some(target) = shop::DiscountTarget::good(detail, good) else { continue };
         let quote = |buff: &RelicBuff| {
-            if buff.text("id").as_deref() != good["priceId"].as_str()
-                || buff.text("rarity").as_deref() != Some(rarity)
-            {
+            if !target.matches(buff) {
                 return None;
             }
             let rate = 1.0 + buff.num("up")?;
@@ -1197,11 +1191,6 @@ pub struct Rogue5BattleFacts {
 
 pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value, matched_battle: bool) -> Rogue5BattleFacts {
     let traps = pkg.rogue_detail(THEME).as_ref().map(super::super::battle::chest_traps).unwrap_or_default();
-    let extra = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = extra.object_entries()
-        .map(|(k, v)| (k.as_str(), v));
-    let pairs = extra.array_items()
-        .filter_map(|entry| Some((entry["Key"].as_str()?, &entry["Value"])));
     let mut survivors = BTreeSet::new();
     let mut challengers = BTreeSet::new();
     let mut facts = Rogue5BattleFacts::default();
@@ -1210,7 +1199,7 @@ pub(in crate::rlv2) fn battle_report(pkg: &Package, report: &Value, matched_batt
             report, super::combat::SCULPTURE, "rgdysm_be_killed",
         ).unwrap_or_default();
     }
-    for (key, count) in keyed.chain(pairs).filter_map(|(key, value)| {
+    for (key, count) in crate::rlv2::battle::facts::extra_events(report).filter_map(|(key, value)| {
         value.as_i64().filter(|count| *count > 0).map(|count| (key, count.min(1_000)))
     }) {
         let mut parts = key.split(',');

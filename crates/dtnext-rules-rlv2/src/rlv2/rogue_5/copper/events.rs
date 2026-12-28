@@ -53,10 +53,7 @@ pub(in crate::rlv2) mod agent {
 
 
     fn weighted<'a>(rows: &'a [WeightedChoice], rng: &mut SeededRng) -> Option<&'a str> {
-        let mut roll = rng_below(rng, total(rows)?);
-        rows.iter().find_map(|WeightedChoice(id, weight)| {
-            if roll < *weight { Some(id.as_str()) } else { roll -= *weight; None }
-        })
+        crate::random::weighted_pick(rng, total(rows)?, rows.iter().map(|WeightedChoice(id, w)| (id.as_str(), *w)))
     }
 
     pub(in crate::rlv2) fn grant_node_rewards(

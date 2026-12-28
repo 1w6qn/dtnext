@@ -27,14 +27,13 @@ pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
 
 pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
-pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
-pub const TRAINING_ROOM_TYPE: &str = "TRAINING";
+pub use crate::room::{TRAINING_ROOMS_FIELD, TRAINING_ROOM as TRAINING_ROOM_TYPE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecCond {
     pub lvl_up_time: i64,
-    pub costs: Vec<crate::CharCostItem>,
-    pub phase_need: i64,
+    pub costs: Vec<crate::RewardBundle>,
+    pub required_grade: (i64, i64),
 }
 
 /// 原生客户端只传技能下标。
@@ -123,12 +122,12 @@ pub fn spec_cond(
     let data = skill.list("SpecializeLevelUpData")?;
     let entry = data.table((target_level - 1) as usize)?;
     let lvl_up_time = entry.i64("LvlUpTime").filter(|value| *value > 0)?;
-    let phase_need = entry.table("UnlockCond")?.enum_value("Phase")?;
+    let required_grade = crate::character::upgrade_requirement(entry)?;
     let costs = crate::character::cost_items(package, entry.list("LevelUpCost")?).ok()?;
     Some(SpecCond {
         lvl_up_time,
         costs,
-        phase_need,
+        required_grade,
     })
 }
 

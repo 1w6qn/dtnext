@@ -685,11 +685,7 @@ pub(in crate::rlv2) fn consume_by_kind(
     RuleError::reject_if(ids.len() < count, "可用零件不足")?;
     ids.sort_unstable();
     if let Some(seed) = seed {
-        let mut rng = SeededRng::new(seed);
-        for i in 0..count {
-            let j = i + rng_below(&mut rng, ids.len() - i);
-            ids.swap(i, j);
-        }
+        crate::random::shuffle_prefix(&mut SeededRng::new(seed), &mut ids, count);
     }
     let mut active_removed = false;
     for (_, inst) in ids.into_iter().take(count) {

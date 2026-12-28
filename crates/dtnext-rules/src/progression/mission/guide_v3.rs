@@ -5,7 +5,7 @@ use super::{
 use crate::open_server::v3;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{GrantOutcome, merge_items};
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER, zone_with_type};
 
 pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
@@ -107,22 +107,18 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
             let current_phase = character.get_i64("evolvePhase").unwrap_or(0);
             let current_level = character.get_i64("level").unwrap_or(0);
             if let Some((phase, level)) = phase {
-                current_phase > phase || current_phase == phase && current_level >= level
+                (current_phase, current_level) >= (phase, level)
             } else {
                 base_level.is_some_and(|level| {
                     current_level >= level
                         || current_phase > 0
                             && character
                                 .get_str("charId")
-                                .and_then(|id| {
-                                    package.character(&id)
-                                })
+                                .and_then(|id| package.character(&id))
                                 .and_then(|record| record.list("Phases"))
                                 .is_some_and(|phases| {
                                     (0..(current_phase as usize).min(phases.len())).any(|phase| {
-                                        phases
-                                            .table(phase)
-                                            .and_then(|phase| phase.i64("MaxLevel"))
+                                        dtnext_rules_core::character::phase_max_level(phases, phase)
                                             .is_some_and(|max_level| max_level >= level)
                                     })
                                 })
@@ -231,13 +227,10 @@ fn challenge_done(
     let Some(zone) = anchor.nonempty_str("ZoneId") else {
         return false;
     };
-    let agrees = package
-        .record("zone_table", "Zones", zone)
-        .is_some_and(|row| {
-            row.enum_name("Type", "enum__Torappu_ZoneType") == Some("MAINLINE")
-                && row.str("ZoneNameTitleCurrent") == Some(episode)
-        });
-    agrees
+    let Some(("MAINLINE", chapter)) = zone_with_type(package, zone) else {
+        return false;
+    };
+    chapter.str("ZoneNameTitleCurrent") == Some(episode)
         && package
             .cached_projection(|| GuideStages::load(package))
             .challenges
@@ -274,9 +267,7 @@ fn building_done(state: &mut PlayerState, description: &str) -> bool {
         && state
             .object_rows(&["troop", "chars"])
             .is_some_and(|mut chars| {
-                chars.any(|(_, row)| {
-                    crate::progression::highest_specialization(&row).is_some_and(|level| level > 0)
-                })
+                chars.any(|(_, row)| super::common::has_specialization(row, 1))
             })
 }
 
@@ -466,11 +457,7 @@ pub(super) fn confirm(
             .push(json!({ "id": point.id, "type": POINT_TYPE, "count": point.count }));
         merge_items(
             &mut out.items,
-            vec![GrantedItem {
-                id: point.id,
-                ty: POINT_TYPE.into(),
-                count: point.count,
-            }],
+            vec![RewardBundle::new(point.id, point.count, POINT_TYPE)],
         );
     }
     out.reward_items.extend(granted.reward_items);

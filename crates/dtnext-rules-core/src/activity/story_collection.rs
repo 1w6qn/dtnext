@@ -1,4 +1,4 @@
-use super::stage_cleared;
+pub use super::{main_entry_cleared as entered, MAIN_ENTRY};
 use super::tables::{detail_list, first_detail};
 use super::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use super::window::ActivityPeriod;
@@ -64,13 +64,8 @@ pub mod legacy {
 }
 
 pub const TYPE: &str = "MINISTORY";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub const LEGACY_IDS: [&str; 3] = ["act4d0", "act6d5", "act7d5"];
 const DETAILS: &str = "DefaultMiniStoryData";
-
-pub fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
 
 pub fn modern_basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     super::tables::verified_basic(package, id, TYPE)

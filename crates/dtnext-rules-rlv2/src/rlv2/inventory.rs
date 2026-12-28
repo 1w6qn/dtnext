@@ -197,13 +197,22 @@ pub(super) fn add_explore_tool(state: &mut PlayerState, current: &mut Value, id:
 pub(in crate::rlv2) mod layers {
     use dtnext_rules_core::prelude::*;
 
-    use crate::rlv2::content;
+    use crate::rlv2::{content, RelicBuff};
+
+    pub(in crate::rlv2) fn bump_layer(current: &mut Value, slot: &str, buff: &RelicBuff, delta: i64) -> i64 {
+        let layer = &mut current["inventory"]["relic"][slot]["layer"];
+        let old = layer.as_i64().unwrap_or_else(|| buff.num("init").unwrap_or_default() as i64);
+        let cap = buff.num("max").map_or(i64::MAX, |max| max as i64).max(0);
+        let next = old.saturating_add(delta).clamp(0, cap);
+        *layer = json!(next);
+        next
+    }
 
     /// Held, unspent relic instances are the owners of their authored counters.
     /// Collect changes first: dispatch borrows the current run.
     pub(in crate::rlv2) fn advance(
         pkg: &Package, current: &mut Value, theme: &str, key: &str,
-        mut delta: impl FnMut(&str, &crate::rlv2::RelicBuff) -> Option<i64>,
+        mut delta: impl FnMut(&str, &RelicBuff) -> Option<i64>,
     ) -> bool {
         let changes: Vec<_> = content::active_relic_buffs(pkg, current, theme)
             .filter_map(|(slot, buffs)| {

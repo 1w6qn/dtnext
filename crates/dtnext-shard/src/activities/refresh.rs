@@ -100,7 +100,7 @@ macro_rules! refresh {
     };
     (unlock $op:ident, $activity:ident) => {
         Refresh {
-            stages: &[rules::$activity::MAIN_ENTRY],
+            stages: &[rules::MAIN_ENTRY],
             apply: rules::$activity::refresh,
             ..refresh!($op, rules::$activity::refresh)
         }
@@ -111,20 +111,20 @@ const ACTIVITIES: &[Refresh] =
     &[refresh!(unlock OP_ACT_FOOTBALL, football), refresh!(unlock OP_HALFIDLE, halfidle)];
 const MODES: &[Refresh] = &[refresh!(unlock OP_BOSS_RUSH, boss_rush), refresh!(unlock OP_ACT_DP, act_dp)];
 const EVENT_ENTRIES: &[Refresh] = &[
-    refresh!(OP_ACT42D0, rules::act42d0::refresh).entries(&[rules::act42d0::MAIN_ENTRY]),
-    refresh!(OP_ACT12D6, rules::act12d6::refresh).entries(&["main_03-08", "act12d0_01"]),
+    refresh!(OP_ACT42D0, rules::act42d0::refresh).entries(&[rules::STAGE_3_8]),
+    refresh!(OP_ACT12D6, rules::act12d6::refresh).entries(&[rules::STAGE_3_8, "act12d0_01"]),
 ];
 
 const MONSTER_HUNT: Refresh =
-    refresh!(OP_ACT24SIDE, rules::act24side::refresh).entries(&[rules::act24side::MAIN_ENTRY]);
-const ARCADE: Refresh = refresh!(OP_ARCADE, rules::arcade::refresh).entries(&[rules::arcade::MAIN_ENTRY]);
+    refresh!(OP_ACT24SIDE, rules::act24side::refresh).entries(&[rules::MAIN_ENTRY]);
+const ARCADE: Refresh = refresh!(OP_ARCADE, rules::arcade::refresh).entries(&[rules::MAIN_ENTRY]);
 
 pub(crate) fn entry_unlocks() -> impl Iterator<Item = &'static Refresh> {
     MODES.iter().chain(ACTIVITIES).chain(EVENT_ENTRIES)
 }
 
 pub(crate) const INTERLOCK: Refresh = refresh!(OP_INTERLOCK, rules::interlock::refresh)
-    .entries(&[rules::interlock::MAIN_ENTRY])
+    .entries(&[rules::MAIN_ENTRY])
     .needed(rules::interlock::needs_refresh);
 
 const ONBOARDING: Refresh = refresh!(OP_NEW_ROLE_SYNC, rules::onboarding::initialize)
@@ -204,7 +204,7 @@ impl ShardWorker {
         now: i64,
         outcome: &rules::StandardBattleFinishOutcome,
     ) {
-        if !outcome.applied || outcome.is_practice || outcome.complete_state < 2 {
+        if !outcome.applied || outcome.is_practice || !dtnext_rules::rank_passed(outcome.complete_state) {
             return;
         }
         let stage = outcome.stage_id.as_deref();

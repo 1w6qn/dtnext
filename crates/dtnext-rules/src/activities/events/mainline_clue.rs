@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use crate::reward_claim::{mark, Selection};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state as stage_rank;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::medal::stat_number;
-use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
+use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 pub use dtnext_rules_core::tables::ACTIVITY_TABLE;
@@ -60,7 +60,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     let gate = some_or!(unlock_stage(data), return Ok(()));
     let zone = some_or!(stage_zone(package, gate), return Ok(()));
     if !terminal_unlocked(state) {
-        if stage_rank(state, gate) <= FAIL_STATE {
+        if !stage_cleared(state, gate) {
             return Ok(());
         }
         if state.get(&["mainline", "clue"]).is_none() {
@@ -249,7 +249,7 @@ pub fn claim_mainline_clue_rewards(
     package: &Package,
     now: i64,
     record_ids: &[String],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     if record_ids.is_empty() {
         return Ok(Vec::new());
     }

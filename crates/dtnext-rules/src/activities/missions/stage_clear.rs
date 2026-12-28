@@ -2,6 +2,35 @@ use super::*;
 use dtnext_rules_core::prelude::*;
 use crate::{act38side, act42side::content as gunsmith, act46side};
 
+pub(in crate::activities) fn stage_matches(meta: &MissionDef, stage: &str) -> bool {
+    param_at(meta, 1).split('^').any(|id| id == stage)
+}
+
+pub(in crate::activities) fn meets_rank(meta: &MissionDef, rank: i64, fallback: Option<i64>) -> bool {
+    let index = match (meta.template.as_str(), param_at(meta, 0)) {
+        ("CompleteAnyStage", "0") => 2,
+        ("CompleteStageAct", "0") => return rank_passed(rank),
+        ("CompleteStageAct", "1") => 3,
+        _ => return false,
+    };
+    param_at(meta, index).parse::<i64>().ok().or(fallback).is_some_and(|min| rank >= min)
+}
+
+pub(in crate::activities) fn matches_clear(
+    meta: &MissionDef, stage: &str, rank: i64, fallback: Option<i64>,
+) -> bool {
+    meets_rank(meta, rank, fallback) && stage_matches(meta, stage)
+}
+
+pub(in crate::activities) fn initialize_mission(
+    state: &mut PlayerState, pkg: &Package, meta: &MissionDef,
+) -> RuleResult {
+    if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0 && conditions_met(state, pkg, meta) {
+        set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), 0)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageMissionActivity {
     Firework,
@@ -24,13 +53,11 @@ impl StageMissionActivity {
         now: i64,
         include_reward: bool,
     ) -> Option<&'static str> {
-        match self {
-            Self::Firework => {
-                act38side::edition_at(pkg, now, include_reward).filter(|_| act38side::entry_unlocked(state))
-            }
-            Self::Rebuild => act46side::edition_at(pkg, now, include_reward)
-                .filter(|_| stage_cleared(state, act46side::MAIN_ENTRY)),
-        }
+        let edition = match self {
+            Self::Firework => act38side::edition_at(pkg, now, include_reward),
+            Self::Rebuild => act46side::edition_at(pkg, now, include_reward),
+        };
+        edition.filter(|_| dtnext_rules_core::activity::main_entry_cleared(state))
     }
 
     pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
@@ -50,7 +77,7 @@ impl StageMissionActivity {
             Self::Firework => act38side::stage_belongs(stage),
             Self::Rebuild => act46side::stage_belongs(stage),
         };
-        if rank < 2 || !belongs {
+        if !rank_passed(rank) || !belongs {
             return Ok(());
         }
         let edition = some_or!(self.open_edition(state, pkg, started_at, false), return Ok(()));
@@ -90,29 +117,20 @@ impl ClearRule {
                 self.record(state, pkg, meta, stage, rank)?;
             } else if self != Self::LoneTrail {
                 refresh_mission(state, pkg, meta)?;
-            } else if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0 && conditions_met(state, pkg, meta) {
-                set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), 0)?;
+            } else {
+                initialize_mission(state, pkg, meta)?;
             }
         }
         Ok(())
     }
 
     fn record(self, state: &mut PlayerState, pkg: &Package, meta: &MissionDef, stage: &str, rank: i64) -> RuleResult {
-        let required = |index| param_at(meta, index).parse::<i64>().ok().or(match self {
+        let fallback = match self {
             Self::Ranked => None,
             Self::LoneTrail => Some(3),
             Self::Informant => Some(2),
-        });
-        let minimum = match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") => required(2),
-            ("CompleteStageAct", "0") => Some(2),
-            ("CompleteStageAct", "1") => required(3),
-            _ => None,
         };
-        if minimum.is_none_or(|minimum| rank < minimum)
-            || !param_at(meta, 1).split('^').any(|id| id == stage)
-            || !mission_active(state, pkg, meta)
-        {
+        if !matches_clear(meta, stage, rank, fallback) || !mission_active(state, pkg, meta) {
             return Ok(());
         }
         if self == Self::Informant {

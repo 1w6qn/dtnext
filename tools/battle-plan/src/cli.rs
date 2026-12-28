@@ -436,13 +436,14 @@ impl Solved {
         self.improvements = r.improvements;
         self.stop = stop(r.stop);
         if let Some(v) = r.best {
-            self.quality = Some(quality(v.quality));
-            self.model_clear = v.quality.is_complete();
             self.use_plan(&prep.stage, v.plan)?;
         }
         Ok(())
     }
     fn use_plan(&mut self, stage: &Stage, plan: Plan) -> Result<()> {
+        let tier = plan.outcome.end.quality();
+        self.quality = Some(quality(tier));
+        self.model_clear = tier.is_complete();
         let mut guide = Vec::with_capacity(plan.actions.len());
         for action in &plan.actions {
             let op = stage.operator(&action.operator)?;

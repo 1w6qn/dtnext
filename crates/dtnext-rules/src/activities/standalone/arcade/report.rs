@@ -1,3 +1,4 @@
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 
 const GACHA: &str = "trap_187_arcgacha";
@@ -21,18 +22,14 @@ impl BattleStats {
             .pointer("/extraBattleInfo/gamecity_score")
             .and_then(json_integer).filter(|value| *value >= 0).or_bad_request("视相博物馆战报缺少有效得分")?;
         // 演化的每关扭蛋池都有无限库存，自动触发一次技能即获得一张道具卡。
-        let gacha = count(stats, "skillTrigStats", |key| {
+        let gacha = battle_stats::total(&stats["skillTrigStats"], |key| {
             key["charId"].str_or_empty() == GACHA && key["skillId"].str_or_empty() == GACHA_SKILL
         });
-        let enemies_defeated = count(stats, "enemyStats", |key| {
-            matches!(key["enemyId"].str_or_empty(), BANK | THIEF)
-                && matches!(key["counterType"].str_or_empty(), "HP_ZERO" | "FALLDOWN")
-                && key["isInvalidKilled"].as_bool() != Some(true)
-                && json_integer(&key["isInvalidKilled"]).unwrap_or_default() == 0
+        let enemies_defeated = battle_stats::total(&stats["enemyStats"], |key| {
+            matches!(key["enemyId"].str_or_empty(), BANK | THIEF) && battle_stats::enemy_killed(key)
         });
-        let phones_deployed = count(stats, "charStats", |key| {
-            matches!(key["charId"].str_or_empty(), PHONE_BOOTH | MENU_PHONE)
-                && key["counterType"].str_or_empty() == "SPAWN"
+        let phones_deployed = battle_stats::char_total(&stats["charStats"], "SPAWN", |id| {
+            matches!(id, PHONE_BOOTH | MENU_PHONE)
         });
         Ok(Self {
             score,
@@ -50,12 +47,4 @@ impl BattleStats {
             _ => 0,
         }
     }
-}
-
-fn count(stats: &Value, name: &str, matches: impl Fn(&Value) -> bool) -> i64 {
-    stats[name].array_items()
-        .filter(|row| matches(&row["Key"]))
-        .filter_map(|row| json_integer(&row["Value"]))
-        .filter(|value| *value > 0)
-        .fold(0, i64::saturating_add)
 }

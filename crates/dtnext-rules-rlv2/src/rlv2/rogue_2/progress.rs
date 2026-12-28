@@ -172,30 +172,16 @@ pub(in crate::rlv2) fn sync_upgraded_bands(state: &mut PlayerState, pkg: &Packag
     Ok(())
 }
 
-fn normal_clear(outer: &Value) -> bool {
-    outer["record"]["endingCnt"]["NORMAL"]
-        .as_object()
-        .is_some_and(|endings| {
-            endings
-                .values()
-                .any(|count| count.i64_or_zero() > 0)
-        })
-}
-
 fn sync_collect(pkg: &Package, outer: &mut Value, detail: &Record<'_>, now: i64) {
     let unlocked = outer["buff"]["unlocked"].clone();
-    let normal_clear = normal_clear(outer);
+    let normal_clear = common::has_normal_ending(outer);
     let normal_started =
         normal_clear || outer["collect"]["mode"]["MONTH_TEAM"]["state"].as_i64() == Some(1);
     let highest = best_normal_grade(outer);
-    let existing_highest = outer["collect"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, row)| row["state"].as_i64() == Some(2))
-        .filter_map(|(grade, _)| grade.parse::<i64>().ok())
-        .max();
     let available = highest
         .map(|grade| grade + 1)
         .into_iter()
-        .chain(existing_highest)
+        .chain(common::cleared_normal_grades(outer))
         .max()
         .unwrap_or(i64::from(normal_clear));
     let collect = &mut outer["collect"];
@@ -373,7 +359,7 @@ pub(crate) fn settle(
             .saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
         add_progress(state, "passedNodes", visited)?;
         for key in ["passedZone3", "recruits", "highmoreWins"] {
-            let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0);
+            let delta = common::run_count(state, key);
             add_progress(state, key, delta)?;
         }
     }
@@ -402,12 +388,7 @@ pub(in crate::rlv2) fn support_available(state: &mut PlayerState, record: &Value
 }
 
 pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    let grade_count = outer["record"]["modeGrade"]["NORMAL"].object_entries()
-        .filter(|(_, count)| count.i64_or_zero() > 0)
-        .filter_map(|(grade, _)| grade.parse::<i64>().ok())
-        .max();
-    grade_count
-        .into_iter()
+    common::recorded_normal_grades(outer)
         .chain(common::band_grades(outer).map(|(_, grade)| grade))
         .max()
 }
@@ -420,9 +401,6 @@ fn settle_bands(
     brief: &Value,
     success: bool,
 ) -> RuleResult {
-    let read = |state: &mut PlayerState, key| {
-        crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-    };
     let band = &mut outer["collect"]["band"];
     let open = |band: &mut Value, id, ready| {
         let row = &mut band[format!("rogue_2_band_{id}")];
@@ -430,9 +408,9 @@ fn settle_bands(
             *row = json!({"state":1,"progress":null});
         }
     };
-    open(band, 2, read(state, "passedZone3") > 0);
+    open(band, 2, common::run_count(state, "passedZone3") > 0);
     for (id, key, target) in [(3, "goldEarned", 200), (9, "expEarned", 1000)] {
-        let delta = read(state, key);
+        let delta = common::run_count(state, key);
         let path = ["rlv2", "progress", THEME, key];
         let total = crate::ext::ext_get_i64(state, &path)
             .unwrap_or(0)

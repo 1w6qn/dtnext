@@ -2,10 +2,10 @@
 
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::{
-    full_potential_target, is_consumable_type, item_type_name, status_field, Resource,
+    consumable, full_potential_target, is_consumable_type, item_type_name, reward_type_name,
 };
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::{GrantOutcome, ITEM_TYPE_ENUM};
+use dtnext_rules_core::reward::GrantOutcome;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
@@ -18,16 +18,16 @@ mod material_vouchers {
 
     use dtnext_data::Package;
 
-    use super::{item_type_name, VoucherItem, ITEMS_CONTAINER, ITEM_TABLE};
+    use super::{item_type_name, RewardBundle, ITEMS_CONTAINER, ITEM_TABLE};
     use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
     pub(super) struct MaterialVoucherPools {
-        pools: HashMap<String, Vec<VoucherItem>>,
+        pools: HashMap<String, Vec<RewardBundle>>,
     }
 
     impl MaterialVoucherPools {
         pub(super) fn compile(package: &Package) -> Option<Self> {
-            let mut candidates: HashMap<String, Vec<(i64, VoucherItem)>> = HashMap::new();
+            let mut candidates: HashMap<String, Vec<(i64, RewardBundle)>> = HashMap::new();
             let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
             for (item_id, row) in package.records(ITEM_TABLE, ITEMS_CONTAINER) {
                 let Some(relations) = row.list("VoucherRelateList") else {
@@ -51,11 +51,7 @@ mod material_vouchers {
                     }
                     candidates.entry(voucher_id.to_owned()).or_default().push((
                         sort_id,
-                        VoucherItem {
-                            id: item_id.to_owned(),
-                            count: 1,
-                            ty: reward_type.to_owned(),
-                        },
+                        RewardBundle::new(item_id, 1, reward_type),
                     ));
                 }
             }
@@ -69,7 +65,7 @@ mod material_vouchers {
             Some(Self { pools })
         }
 
-        pub(super) fn items(&self, voucher_id: &str) -> &[VoucherItem] {
+        pub(super) fn items(&self, voucher_id: &str) -> &[RewardBundle] {
             self.pools.get(voucher_id).map_or(&[], Vec::as_slice)
         }
     }
@@ -77,26 +73,14 @@ mod material_vouchers {
 
 pub use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VoucherItem {
-    pub id: String,
-    pub count: i64,
-    pub ty: String,
-}
-
-impl VoucherItem {
-    pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "count": self.count, "type": self.ty })
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct VoucherInfo {
     pub voucher_type: String,
     pub pick_num: i64,
     pub bg_desc: Option<String>,
+    pub description: String,
     pub extra: Value,
-    pub items: Vec<VoucherItem>,
+    pub items: Vec<RewardBundle>,
     pub valid_time: Option<(i64, i64)>,
 }
 
@@ -114,7 +98,7 @@ impl VoucherTable {
                 || (voucher.voucher_type == "CHAR_VOUCHER"
                     && voucher.pick_num == 1
                     && !voucher.items.is_empty()
-                    && voucher.items.iter().all(|item| item.ty == "CHAR")
+                    && voucher.items.iter().all(|item| item.item_type == "CHAR")
                     && voucher
                         .valid_time
                         .is_none_or(|(start, end)| start > 0 && end > start))
@@ -145,11 +129,7 @@ impl VoucherTable {
             let Some(items) = obj.field_array("itemList").and_then(|rows| {
                 rows.iter()
                     .map(|r| {
-                        Some(VoucherItem {
-                            id: r["id"].as_str()?.to_owned(),
-                            count: r["count"].as_i64().filter(|&n| n > 0)?,
-                            ty: r["type"].as_str()?.to_owned(),
-                        })
+                        Some(RewardBundle::new(r["id"].as_str()?, r["count"].as_i64().filter(|&n| n > 0)?, r["type"].as_str()?))
                     })
                     .collect::<Option<Vec<_>>>()
             }) else {
@@ -162,6 +142,7 @@ impl VoucherTable {
                     voucher_type,
                     pick_num,
                     bg_desc,
+                    description: obj.field_str("voucherDescDetail").unwrap_or_default().to_owned(),
                     extra,
                     items,
                     valid_time,
@@ -193,7 +174,7 @@ impl VoucherTable {
                         .iter()
                         .all(|row| row["type"] == "CHAR" && row["count"] == 1)
             })
-            && info.items.iter().all(|item| item.ty == "CHAR")
+            && info.items.iter().all(|item| item.item_type == "CHAR")
     }
 
     pub fn get(&self, item_id: &str) -> Option<&VoucherInfo> {
@@ -216,14 +197,6 @@ pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) ->
 /// 单次请求的资源上限，不推断游戏经济规则；库存检查发生在分配抽样数组之前。
 const MAX_VOUCHER_BATCH: i64 = 10_000;
 
-fn real_type(package: &Package, id: &str) -> Option<String> {
-    item_type_name(package, id).or_else(|| {
-        package
-            .character(id)
-            .map(|_| "CHAR".to_string())
-    })
-}
-
 pub(super) fn explicit_window(raw: &Value) -> Option<(i64, i64)> {
     let (s, e) = (raw.field_i64("startTs")?, raw.field_i64("endTs")?);
     ((s == -1 || s >= 0) && (e == -1 || e > 0) && (s == -1 || e == -1 || s < e)).then_some((s, e))
@@ -236,32 +209,8 @@ fn redeemable_at(info: &VoucherInfo, now: i64) -> RuleResult<bool> {
     Ok(in_time(start, end, now))
 }
 
-fn in_time(start: i64, end: i64, now: i64) -> bool {
+pub(super) fn in_time(start: i64, end: i64, now: i64) -> bool {
     (start <= 0 || now >= start) && (end <= 0 || now < end)
-}
-
-/// 原生请求的实例 0 对应默认实例；只兼容发奖器确实存在的空键，不回退到 inventory。
-fn stock_instance(
-    state: &mut PlayerState,
-    id: &str,
-    inst: Option<&str>,
-    now: i64,
-    count: i64,
-) -> Option<String> {
-    if !(1..=MAX_VOUCHER_BATCH).contains(&count) {
-        return None;
-    }
-    let mut key = match inst.unwrap_or("") {
-        "" => String::new(),
-        raw if raw.bytes().all(|ch| ch.is_ascii_digit()) => raw.parse::<i64>().ok()?.to_string(),
-        _ => return None,
-    };
-    if key == "0" && !state.contains(&["consumable", id, "0"]) {
-        key.clear();
-    }
-    let owned = state.get_i64(&["consumable", id, &key, "count"])?;
-    let ts = state.get_i64(&["consumable", id, &key, "ts"])?;
-    (owned >= count && (ts == -1 || ts > now)).then_some(key)
 }
 
 fn redeem_voucher<T>(
@@ -272,15 +221,19 @@ fn redeem_voucher<T>(
     count: i64,
     grant: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
 ) -> RuleResult<Option<T>> {
-    let inst = some_or!(stock_instance(state, id, inst, now, count), return Ok(None));
+    if !(1..=MAX_VOUCHER_BATCH).contains(&count) {
+        return Ok(None);
+    }
+    let Some(payment) = consumable::selected_payment(state, now, id, inst, count)? else {
+        return Ok(None);
+    };
     state.try_update(|next| {
-        Resource::Consumable(id, &inst).debit(next, None, id, count)?;
-        let out = grant(next)?;
-        Ok(Some(out))
+        payment.apply(next)?;
+        grant(next).map(Some)
     })
 }
 
-fn material_pool(package: &Package, voucher_id: &str) -> Option<Vec<VoucherItem>> {
+fn material_pool(package: &Package, voucher_id: &str) -> Option<Vec<RewardBundle>> {
     let pools = package.cached_projection(|| material_vouchers::MaterialVoucherPools::compile(package));
     Some(pools.as_ref().as_ref()?.items(voucher_id).to_vec())
 }
@@ -304,7 +257,7 @@ pub fn voucher_info(
 
 // Some original CN descriptions enumerate all candidates by name. Only accept
 // this closed sentence shape and resolve every name uniquely in this package.
-fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec<VoucherItem>>> {
+fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec<RewardBundle>>> {
     let (names, count) = description
         .strip_prefix("可从")?
         .strip_suffix("名干员之中选择其一。")?
@@ -354,11 +307,7 @@ fn named_char_choices(package: &Package, description: &str) -> Option<Option<Vec
         names
             .into_iter()
             .map(|name| {
-                Some(VoucherItem {
-                    id: by_name.0.get(name)?.clone()?,
-                    count: 1,
-                    ty: "CHAR".into(),
-                })
+                Some(RewardBundle::new(by_name.0.get(name)?.clone()?, 1, "CHAR"))
             })
             .collect()
     };
@@ -425,6 +374,7 @@ fn pick_info(
             voucher_type: kind.into(),
             pick_num: 1,
             bg_desc: linked.and_then(|info| info.bg_desc.clone()),
+            description: linked.map(|info| info.description.clone()).unwrap_or_default(),
             extra: linked
                 .map(|info| info.extra.clone())
                 .unwrap_or_else(|| json!({})),
@@ -445,7 +395,7 @@ fn pick_info(
         if item.count <= 0 || !seen.insert(item.id.as_str()) {
             return None;
         }
-        if real_type(package, &item.id)?.as_str() != item.ty {
+        if reward_type_name(package, &item.id)?.as_str() != item.item_type {
             return None;
         }
     }
@@ -456,8 +406,8 @@ pub fn detail_json(info: &VoucherInfo) -> Value {
     let mut preview = json!({
         "voucherType": info.voucher_type, "pickNum": info.pick_num,
         "voucherBgDec": info.bg_desc, "extraDataDic": info.extra,
-        "itemList": info.items.iter().map(VoucherItem::to_json).collect::<Vec<_>>(),
-        "voucherDescDetail": "",
+        "itemList": info.items,
+        "voucherDescDetail": info.description,
     });
     if let Some((start, end)) = info.valid_time {
         preview["validTimeInfo"] = json!({"startTs":start,"endTs":end});
@@ -524,7 +474,7 @@ pub fn material_info_json_with_table(
         let rolls = observed_material_pool(package, id)?;
         let pool = rolls.items.iter().map(|(entry, _)| {
             let sort = package.item(&entry.id)?.i64("SortId")?;
-            Some(json!({"itemId":entry.id,"itemType":entry.ty,"itemNum":entry.count,
+            Some(json!({"itemId":entry.id,"itemType":entry.item_type,"itemNum":entry.count,
                 "groupId":"1","sortId":sort}))
         }).collect::<Option<Vec<_>>>()?;
         json!({"voucherId":id,"pickNum":1,"pool":pool})
@@ -539,60 +489,24 @@ pub fn material_info_json_with_table(
 
 fn expand_reward(
     package: &Package,
-    item: &VoucherItem,
+    item: &RewardBundle,
     depth: usize,
-    out: &mut Vec<VoucherItem>,
+    out: &mut Vec<RewardBundle>,
 ) -> RuleResult {
     RuleError::reject_if(
         depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize,
         "凭证奖励配置过大或非法",
     )?;
-    let (container, content_field) = match item.ty.as_str() {
-        "UNI_COLLECTION" => ("UniCollectionInfo", "UniqueItem"),
-        "ITEM_PACK" => ("ItemPackInfos", "Content"),
-        _ => {
-            out.push(item.clone());
-            return Ok(());
-        }
-    };
-    let pack = package
-        .record(ITEM_TABLE, container, &item.id)
-        .or_bad_request("凭证奖励包配置缺失")?;
-    RuleError::reject_if(
-        item.ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()),
-        "凭证奖励包标识不匹配",
-    )?;
-    let list = pack
-        .list(content_field)
-        .or_bad_request("凭证奖励包内容配置缺失")?;
-    RuleError::reject_if(
-        list.is_empty() || list.len() > MAX_VOUCHER_BATCH as usize,
-        "凭证奖励包内容为空或过大",
-    )?;
-    for index in 0..list.len() {
-        let row = list.table(index).or_bad_request("收藏包内容非法")?;
-        let id = row.str("Id").or_bad_request("收藏包物品不存在")?;
-        let count = row
-            .i64("Count")
-            .and_then(|count| count.checked_mul(item.count))
-            .filter(|count| *count > 0)
-            .or_bad_request("收藏包数量溢出或非法")?;
-        let ty = real_type(package, id).or_bad_request("收藏包物品不存在")?;
-        let declared_type = row.enum_name("Type", ITEM_TYPE_ENUM);
-        RuleError::reject_if(
-            declared_type != Some(ty.as_str()),
-            "凭证奖励包内容类型不匹配",
-        )?;
-        expand_reward(
-            package,
-            &VoucherItem {
-                id: id.to_string(),
-                count,
-                ty,
-            },
-            depth + 1,
-            out,
-        )?;
+    if !matches!(item.item_type.as_str(), "UNI_COLLECTION" | "ITEM_PACK") {
+        out.push(item.clone());
+        return Ok(());
+    }
+    let contents = item.unpack(package).map_err(|_| RuleError::bad_request("凭证奖励包配置无效"))?;
+    RuleError::reject_if(contents.len() > MAX_VOUCHER_BATCH as usize, "凭证奖励包内容过大")?;
+    for nested in contents {
+        let ty = reward_type_name(package, &nested.id).or_bad_request("收藏包物品不存在")?;
+        RuleError::reject_if(nested.item_type != ty, "凭证奖励包内容类型不匹配")?;
+        expand_reward(package, &nested, depth + 1, out)?;
     }
     Ok(())
 }
@@ -602,42 +516,20 @@ fn grant_voucher_rewards<'a>(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    picks: impl IntoIterator<Item = &'a VoucherItem>,
+    picks: impl IntoIterator<Item = &'a RewardBundle>,
 ) -> RuleResult<GrantOutcome> {
     let mut rewards = Vec::new();
     let mut char_count = 0i64;
-    let mut totals: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut expanded = Vec::new();
     for item in picks {
         expand_reward(package, item, 0, &mut expanded)?;
     }
-    for item in expanded {
-        let total = totals.entry((item.id, item.ty)).or_default();
-        *total = total
-            .checked_add(item.count)
-            .or_bad_request("凭证奖励数量溢出")?;
-    }
+    let totals = crate::grant::checked_totals(state, &expanded).or_bad_request("凭证奖励数量或库存溢出")?;
     for ((id, ty), count) in totals {
-        let current = if let Some(field) = status_field(&ty) {
-            Some(state.get_i64_or_zero(&["status", field]))
-        } else if is_consumable_type(&ty) {
-            Some(dtnext_rules_core::item::consumable::permanent_count(
-                state, &id,
-            ))
-        } else if ty == "FURN" {
-            Some(state.get_i64_or_zero(&["building", "furniture", &id, "count"]))
-        } else if !matches!(
-            ty.as_str(),
-            "CHAR" | "CHAR_SKIN" | "PLAYER_AVATAR" | "HOME_BACKGROUND" | "AP_GAMEPLAY"
-        ) {
-            Some(state.inventory_count(&id))
-        } else {
-            None
-        };
-        RuleError::reject_if(
-            current.is_some_and(|current| current.checked_add(count).is_none()),
-            "凭证奖励库存溢出",
-        )?;
+        if is_consumable_type(ty) {
+            consumable::permanent_count(state, id)?
+                .checked_add(count).or_bad_request("凭证奖励库存溢出")?;
+        }
         if ty == "CHAR" {
             char_count = char_count
                 .checked_add(count)
@@ -646,7 +538,7 @@ fn grant_voucher_rewards<'a>(
             let mut remain = count;
             while remain > 0 {
                 let batch = remain.min(MAX_CHAR_GRANTS_PER_BUNDLE);
-                rewards.push(RewardBundle::new(&id, batch, &ty));
+                rewards.push(RewardBundle::new(id, batch, ty));
                 remain -= batch;
             }
         } else {
@@ -680,7 +572,7 @@ pub fn voucher_gacha_with_items(
     let pick = some_or!(
         info.items
             .iter()
-            .find(|item| item.id == char_id && item.ty == "CHAR"),
+            .find(|item| item.id == char_id && item.item_type == "CHAR"),
         return Ok(None)
     );
     redeem_voucher(state, item_id, inst_id, now, 1, |next| {
@@ -689,7 +581,7 @@ pub fn voucher_gacha_with_items(
 }
 
 struct WeightedPool {
-    items: Vec<(VoucherItem, u64)>,
+    items: Vec<(RewardBundle, u64)>,
     total: u64,
 }
 
@@ -703,17 +595,13 @@ fn observed_material_pool(pkg: &Package, id: &str) -> Option<WeightedPool> {
     let mut ids = std::collections::BTreeSet::new();
     for (weight, item, qty) in rows {
         let item = item.as_ref()?;
-        let ty = real_type(pkg, item)?;
+        let ty = reward_type_name(pkg, item)?;
         if *qty != 1 || ty != "MATERIAL" || !ids.insert(item.as_str()) {
             return None;
         }
         total = total.checked_add(*weight)?;
         items.push((
-            VoucherItem {
-                id: item.clone(),
-                ty,
-                count: *qty,
-            },
+            RewardBundle::new(item.clone(), *qty, ty),
             total,
         ));
     }
@@ -778,7 +666,7 @@ fn redemption_pool(
             offered.iter().any(|row| {
                 row.field_str("itemId") == Some(candidate.id.as_str())
                     && row.field_i64("itemNum") == Some(candidate.count)
-                    && row.field_str("itemType") == Some(candidate.ty.as_str())
+                    && row.field_str("itemType") == Some(candidate.item_type.as_str())
             })
         })
     {
@@ -823,7 +711,7 @@ fn weighted_pool(package: &Package, info: &Value, kind: GachaKind) -> Option<Wei
         } else {
             row.get("itemNum")?.as_i64()?
         };
-        let ty = real_type(package, id)?;
+        let ty = reward_type_name(package, id)?;
         if count <= 0 || (char_pool && ty != "CHAR") {
             return None;
         }
@@ -839,11 +727,7 @@ fn weighted_pool(package: &Package, info: &Value, kind: GachaKind) -> Option<Wei
             return None;
         }
         items.push((
-            VoucherItem {
-                id: id.to_string(),
-                count,
-                ty,
-            },
+            RewardBundle::new(id, count, ty),
             total,
         ));
     }
@@ -851,8 +735,8 @@ fn weighted_pool(package: &Package, info: &Value, kind: GachaKind) -> Option<Wei
 }
 
 impl WeightedPool {
-    fn draw(&self, seed: &mut u64) -> &VoucherItem {
-        let value = crate::random::next_u64(seed) % self.total;
+    fn draw(&self, seed: &mut u64) -> &RewardBundle {
+        let value = crate::random::uniform(seed, self.total);
         let index = self.items.partition_point(|(_, end)| *end <= value);
         &self.items[index].0
     }
@@ -988,11 +872,7 @@ pub fn use_option_voucher_with_items(
                 return Ok(None);
             }
         }
-        rewards.push(VoucherItem {
-            id: choice,
-            count,
-            ty: pool.ty.clone(),
-        });
+        rewards.push(RewardBundle::new(choice, count, pool.item_type.clone()));
     }
     if actual != required {
         return Ok(None);

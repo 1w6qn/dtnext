@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 
 use super::{
     handler_variant, is_rust_ident, BodyRow, CheckDef, CommandField, CommandRead, EndpointDef, Envelope, FieldDef,
-    FieldRead, FieldRow, FieldTy, GenBodyMode, HandlerDecl, HandlerInput, Method, PostInput,
+    FieldRead, FieldRow, FieldTy, HandlerDecl, HandlerInput, Method, PostInput,
     RespKind, ResponseFieldRow, Row,
 };
 
@@ -178,7 +178,7 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
     if endpoint.request.is_none() {
         bail!("endpoint {path} declares a body but no request type");
     }
-    let mode = GenBodyMode::parse(&body.mode)?;
+    let mode = body.mode;
     let mut fields = Vec::with_capacity(body.fields.len());
     let mut names = BTreeSet::new();
     let mut command_names = BTreeSet::new();
@@ -195,7 +195,7 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
         if let Some(other) = &command.or {
             let fallback = body.fields.iter().find(|f| &f.name == other);
             if !matches!(command.via, CommandRead::Direct | CommandRead::OrDefault)
-                || field.required || field.ty == "json"
+                || field.required || field.ty == FieldTy::Json
                 || !fallback.is_some_and(|f| !f.required && f.ty == field.ty && f.command.via == CommandRead::Skip)
             {
                 bail!("expected a skipped optional field of the same type for {name} or {other} in {path}");
@@ -229,7 +229,7 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
 
 fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
     let name = &field.name;
-    let ty = FieldTy::parse(&field.ty)?;
+    let ty = field.ty;
     match field.command.via {
         CommandRead::NonZero if ty != FieldTy::I64 => {
             bail!("non-zero for {name} in {path} requires an integer field");
@@ -239,17 +239,17 @@ fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
         {
             bail!("JSON command projection for {name} in {path} requires a JSON field");
         }
-        CommandRead::Parse if !matches!(ty, FieldTy::StrOrNumber | FieldTy::StrOrInteger | FieldTy::Str | FieldTy::NullableStr) => {
+        CommandRead::Parse if !matches!(ty, FieldTy::StringOrNumber | FieldTy::StringOrInteger | FieldTy::String | FieldTy::StringOrNull) => {
             bail!("parse for {name} in {path} requires a string field");
         }
         CommandRead::OrDefault | CommandRead::Required
-            if ty == FieldTy::Json || (field.required && ty != FieldTy::NullableStr) =>
+            if ty == FieldTy::Json || (field.required && ty != FieldTy::StringOrNull) =>
         {
             bail!("command projection for {name} in {path} requires an optional field");
         }
         _ => {}
     }
-    if field.required && ty == FieldTy::StrOrNumber {
+    if field.required && ty == FieldTy::StringOrNumber {
         bail!("required string-or-number field is not supported: {name}");
     }
     if field.read == FieldRead::Project {
@@ -281,7 +281,7 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
         return Ok(());
     }
     match ty {
-        FieldTy::StrOrNumber | FieldTy::StrOrInteger => {
+        FieldTy::StringOrNumber | FieldTy::StringOrInteger => {
             bail!(
                 "body field {name} in {path} has multiple wire types; value checks are not supported"
             );
@@ -291,7 +291,7 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
                 bail!("body field {name} in {path} is numeric but declares string checks");
             }
         }
-        FieldTy::Str | FieldTy::NullableStr => {
+        FieldTy::String | FieldTy::StringOrNull => {
             if check.has_integer_bounds() {
                 bail!("body field {name} in {path} is a string but declares min/max");
             }
@@ -343,7 +343,7 @@ fn response_fields(
         if !names.insert(name) {
             bail!("duplicate response field in {path}: {name}");
         }
-        let kind = RespKind::parse(&field.kind)?;
+        let kind = field.kind;
         let wire = field.wire.as_deref().unwrap_or(name);
         if wire.is_empty() {
             bail!("response field {name} in {path} has an empty wire name");

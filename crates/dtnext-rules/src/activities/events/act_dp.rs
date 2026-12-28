@@ -2,10 +2,11 @@ use super::{BattleActivity as Activity, Schedule};
 use std::collections::BTreeSet;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state as stage_rank;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_state as stage_rank};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
-use crate::activities::shared::stages::{self, resolve_stage_at};
+use crate::activities::shared::stages::resolve_stage_at;
+use crate::combat::stage_progress;
 use crate::activities::shared::battle::{BattleSlot, Report};
 use crate::reward_claim::{claimed_values, Medals, Selection};
 use crate::BattleMedalStats;
@@ -14,7 +15,6 @@ use dtnext_rules_core::report::{
 };
 
 const TYPE: &str = "ACT_DP";
-pub const MAIN_ENTRY: &str = "main_01-10";
 const SLOT: BattleSlot<'static> = BattleSlot::new(["actDp", "pending"], ["actDp", "receipt"]);
 
 #[derive(Serialize, Deserialize)]
@@ -139,7 +139,7 @@ fn unlock_stages(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
-    if stage_rank(state, MAIN_ENTRY) >= 2 {
+    if main_entry_cleared(state) {
         for activity in activities(package).filter(|a| a.schedule.rewarding(now)) {
             initialize(state, activity.id)?;
             unlocked.extend(unlock_stages(state, package, &activity, now)?);
@@ -176,7 +176,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     let stage_id = request.stage_id;
     let id = stage_activity_id(stage_id);
     let activity = activities(package)
-        .find(|activity| id == Some(activity.id) && stage_rank(state, MAIN_ENTRY) >= 2)
+        .find(|activity| id == Some(activity.id) && main_entry_cleared(state))
         .or_bad_request("逐影集趣未解锁")?;
     let config = activity.detail.dict_record("StageAdditionDataMap", stage_id)
         .filter(|_| open_stage(state, package, &activity, stage_id, now).is_some())
@@ -193,7 +193,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     };
     initialize(state, activity.id)?;
     unlock_stages(state, package, &activity, now)?;
-    stages::record_start(state, stage_id)?;
+    stage_progress::record_start(state, stage_id)?;
     SLOT.start(state, &battle)
 }
 
@@ -263,7 +263,7 @@ fn settle_points(
 ) -> RuleResult<i64> {
     let drop = some_or!(activity.detail.dict_record("StageDropDataMap", stage_id), return Ok(0));
     let mut points = drop.require_i64("RetryCount")?.max(0);
-    if previous < 2 {
+    if !rank_passed(previous) {
         points += drop.require_i64("FirstCount")?.max(0);
     }
     if rank >= 3 {
@@ -373,7 +373,7 @@ pub fn finish(
         activity_id: activity.id.to_owned(),
         ..Finish::default()
     };
-    let previous = stages::record_result(state, &battle.stage_id, rank)?;
+    let previous = stage_progress::record_result(state, &battle.stage_id, rank)?;
     merge_activity_battle_stats(&mut report, Some(request.battle_data));
     let (_, _, kills) = report_fields(&report);
     let stats = &report["battleData"]["stats"];
@@ -387,7 +387,7 @@ pub fn finish(
         extra.insert("breakvase".to_owned(), json!(opened));
         has_cloud_count = true;
     }
-    if rank >= 2 {
+    if rank_passed(rank) {
         outcome.reward_pt = settle_points(state, &activity, &battle.stage_id, rank, previous)?;
         outcome.unlocked_stages = unlock_stages(state, package, &activity, now)?;
         let open_time = all_clouds_opened_at(&extra).or(tracked_open_time);
@@ -396,7 +396,7 @@ pub fn finish(
             state, package, now, &battle.stage_id, rank, kills, battle.has_assist,
         )?;
     }
-    if rank >= 2 || has_cloud_count {
+    if rank_passed(rank) || has_cloud_count {
         let medal_stats = BattleMedalStats {
             extra_info: &Value::Object(extra),
             ..BattleMedalStats::from_stats(&battle.stage_id, rank, stats)
@@ -415,7 +415,7 @@ pub fn claim(
 ) -> RuleResult<Claim> {
     let activity = activities(package)
         .find(|a| a.id == id && a.schedule.rewarding(now))
-        .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
+        .filter(|_| main_entry_cleared(state)).or_bad_request("逐影之礼未开放")?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let selection = Selection::one_or_all(milestone_id);
     let mut available = Vec::new();

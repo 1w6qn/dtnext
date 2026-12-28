@@ -217,7 +217,7 @@ pub(super) fn battle_finish(
 ) -> RuleResult<(Value, i64)> {
     let data = data(pkg)?;
     let constants = constant(data)?;
-    let materials = if complete_state >= 2 {
+    let materials = if rank_passed(complete_state) {
         materials_from_report(pkg, data, stage_id, battle_id, report)?
     } else {
         Vec::new()
@@ -236,9 +236,9 @@ pub(super) fn battle_finish(
     }
     // liveTimes / posts 属于直播完成计数，拍照战斗结束并不推进任务。
     // 主播 U 客户端将 PASS 和 COMPLETE 都视为完成拍摄教学。
-    let training = stage_id == study && complete_state >= 2
-        && state.get_i64_or_zero(&[USER[0], USER[1], "stages", stage_id, "state"]) < 2;
-    let complete_state = if stage_id == study && complete_state == 2 {
+    let training = stage_id == study && rank_passed(complete_state)
+        && !rank_passed(state.get_i64_or_zero(&[USER[0], USER[1], "stages", stage_id, "state"]));
+    let complete_state = if stage_id == study && complete_state == dtnext_rules_core::stage::PASS_STATE {
         3
     } else {
         complete_state

@@ -1,7 +1,6 @@
 use dtnext_data::Package;
-use serde_json::Value;
 
-use super::{edition_params, stat_number};
+use super::edition_params;
 use crate::activity::act44side::{ORIGINAL, RERUN};
 
 pub fn is_medal(id: &str) -> bool {
@@ -40,19 +39,4 @@ pub fn original_params(pkg: &Package, id: &str, params: &mut [String]) {
 pub fn is_battle_stat(activity: &str, event: &str) -> bool {
     matches!(activity, ORIGINAL | RERUN)
         && matches!(event, "pckstp_manual_active" | "trap_boxnma_killed")
-}
-
-pub fn battle_stat(extra_info: &Value, event: &str) -> i64 {
-    let Some(stats) = extra_info.as_object() else {
-        return 0;
-    };
-    // 客户端复合键按主体分组。裸键可由结算上报提供相同总量，避免两者累加。
-    let compound = stats.iter().filter_map(|(key, value)| {
-        let payload = key.strip_prefix("SIMPLE,")?;
-        let name = payload.split_once(',').map_or(payload, |(_, name)| name);
-        (name == event).then(|| stat_number(Some(value)).max(0))
-    });
-    compound
-        .reduce(i64::saturating_add)
-        .unwrap_or_else(|| stat_number(stats.get(event)).max(0))
 }

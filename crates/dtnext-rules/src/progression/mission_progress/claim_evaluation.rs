@@ -150,7 +150,9 @@ pub(super) mod claims {
             return Ok(out);
         }
         let group = some_or!(load_group(pkg, group_id), return Ok(out));
-        if !group_unlocked(state, &group) || !group.is_open(now) || !group_tasks_claimed(state, pkg, &group) {
+        if !group_unlocked(state, &group) || !group.is_open(now)
+            || !group_tasks_claimed(state, &mission_index(pkg), &group.mission_ids)
+        {
             return Ok(out);
         }
         (rules.grant)(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
@@ -201,7 +203,7 @@ pub(super) mod claims {
             TierClaim::AlreadyClaimed => {
                 // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。
                 for reward in &reward_def.rewards {
-                    merge_item(&mut out.items, crate::grant::granted_item(reward));
+                    merge_item(&mut out.items, reward.clone());
                 }
                 return Ok(out);
             }
@@ -216,43 +218,40 @@ pub(super) mod claims {
 
 pub(super) mod evaluation {
     use dtnext_rules_core::some_or;
-    use dtnext_rules_core::character::assist_rarity_limit;
+    use dtnext_rules_core::character::{assist_rarity_limit, char_profession, char_rarity};
     use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
     use super::super::*;
 
-    fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
-        let rec = some_or!(pkg.character(char_id), return 0);
-        // 内容包的 Rarity 是整数枚举（TIER_1=0 … TIER_6=5），任务参数用 1 基星级（4/5/6）。
-        if let Some(rarity) = rec.i64("Rarity") {
-            return rarity + 1;
-        }
-        let rarity = some_or!(rec.str("Rarity"), return 0);
-        match rarity.rsplit_once('_') {
-            Some((_, digits)) => digits.parse::<i64>().unwrap_or(0),
-            None => 0,
-        }
-    }
-
-    fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
-        if meta.param.len() < 5 {
-            return -1;
-        }
-        let need_phase = int_or(&meta.param[2], 0);
-        let need_level = int_or(&meta.param[3], 1);
-        let need_rarity = int_or(&meta.param[4], -1);
-        let profession = meta.param.get(5).map_or("ALL", String::as_str);
+    fn growth_count(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
+        let (phase, level, rarity, profession) = match meta.template.as_str() {
+            "HasChar" if meta.param.len() >= 5 => (
+                int_or(&meta.param[2], 0), int_or(&meta.param[3], 1), int_or(&meta.param[4], -1),
+                meta.param.get(5).map_or("ALL", String::as_str),
+            ),
+            "UpgradeChar" | "EvolveChar" if param_at(meta, 0) == "1" => {
+                let Ok(phase) = param_at(meta, 2).parse::<i64>() else { return -1 };
+                let level = if meta.template == "UpgradeChar" {
+                    let Ok(level) = param_at(meta, 3).parse::<i64>() else { return -1 };
+                    level
+                } else {
+                    0
+                };
+                (phase, level, -1, "ALL")
+            }
+            _ => return -1,
+        };
+        let default_level = if meta.template == "HasChar" { 0 } else { 1 };
         let Some(chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
         chars.filter(|(_, row)| {
-            let level = row.get_i64("level").unwrap_or_default();
-            let phase = row.get_i64("evolvePhase").unwrap_or_default();
             // 精英化后等级归 1；更高阶段已跨过低阶段的等级门槛。
-            if (phase, level) < (need_phase, need_level) {
+            let current_level = row.get_i64("level").unwrap_or(default_level);
+            if (row.get_i64_or_zero("evolvePhase"), current_level) < (phase, level) {
                 return false;
             }
-            let Some(id) = row.get_str("charId") else { return false };
+            let Some(id) = row.get_str("charId").filter(|id| !id.is_empty()) else { return false };
             // 三星养成返还指定的是三星干员，四/五星不能代替。
-            (need_rarity <= 0 || char_rarity(pkg, &id) == need_rarity)
-                && (profession == "ALL" || dtnext_rules_core::character::char_profession(pkg, &id).as_deref() == Some(profession))
+            (rarity <= 0 || char_rarity(pkg, &id) == Some(rarity - 1))
+                && (profession == "ALL" || char_profession(pkg, &id).as_deref() == Some(profession))
         }).count() as i64
     }
 
@@ -271,23 +270,25 @@ pub(super) mod evaluation {
                 continue;
             }
             let char_id = some_or!(row.get_str("charId"), continue);
-            let rarity = char_rarity(pkg, &char_id);
-            if !rarities.is_empty() && !rarities.contains(&rarity) {
+            if !rarities.is_empty() && !char_rarity(pkg, &char_id).is_some_and(|r| rarities.contains(&(r + 1))) {
                 continue;
             }
-            let equip = some_or!(row.get_value("equip"), continue);
-            for (equip_id, entry) in equip.object_entries() {
-                if entry.field_i64("locked") != Some(0) {
-                    continue;
-                }
-                let def = some_or!(pkg.equipment(equip_id), continue);
-                // INITIAL 是精二默认的干员证章；只有真正解锁的 ADVANCED 模组才计数。
-                if def.i64("Type") != Some(1) || def.str("CharId") != Some(char_id.as_ref()) {
-                    continue;
-                }
-                let level = entry["level"].i64_or_zero();
-                if levels.is_empty() || levels.contains(&level) {
-                    matched += 1;
+            for profile in operator_profiles(row) {
+                let Some(equips) = profile.data.member("equip") else { continue };
+                for (equip_id, entry) in equips.entries() {
+                    if entry.get_i64("locked") != Some(0)
+                        || !levels.is_empty() && !levels.contains(&entry.get_i64_or_zero("level"))
+                    {
+                        continue;
+                    }
+                    let Some(def) = pkg.equipment(equip_id) else { continue };
+                    // 初始证章不计数，职业专属模组只在对应职业下计一次。
+                    if def.i64("Type") == Some(1)
+                        && def.str("CharId") == Some(char_id.as_ref())
+                        && def.nonempty_str("TmplId").unwrap_or(&char_id) == profile.id()
+                    {
+                        matched += 1;
+                    }
                 }
             }
         }
@@ -327,9 +328,8 @@ pub(super) mod evaluation {
             return value;
         }
         match meta.template.as_str() {
-            "UpgradeChar" | "EvolveChar" if param_at(meta, 0) == "1" => growth_count(state, meta),
+            "HasChar" | "UpgradeChar" | "EvolveChar" => growth_count(state, pkg, meta),
             "UpgradeSpecialization" if param_at(meta, 0) == "1" => mastery_attained(state, meta),
-            "HasChar" => has_char_value(state, pkg, meta),
             "HasRoom" => has_room_value(state, meta),
             "SetAssistCharList" if param_at(meta, 0) == "1" => {
                 configured_assist_count(state, pkg).min(target_of(meta))
@@ -338,8 +338,7 @@ pub(super) mod evaluation {
             "CharIntimacy" => char_intimacy_value(state, pkg, meta),
             "HasEquipment" => has_equipment_value(state, pkg, meta),
             "UpgradePlayer" if meta.param.len() >= 2 => state.get_i64_or_zero(&["status", "level"])
-                .max(0)
-                .min(int_or(&meta.param[1], 1).max(1)),
+                .clamp(0, target_of(meta)),
             "GainTeamChar" => completed_power_count(state, pkg),
             _ => -1,
         }
@@ -362,44 +361,15 @@ pub(super) mod evaluation {
             .sum()
     }
 
-    fn growth_count(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-        let Ok(phase) = param_at(meta, 2).parse::<i64>() else { return -1 };
-        let level = if meta.template == "UpgradeChar" {
-            let Ok(level) = param_at(meta, 3).parse::<i64>() else { return -1 };
-            level
-        } else {
-            0
-        };
-        let Some(chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
-        chars.filter(|(_, row)| {
-            row.get_str("charId").is_some_and(|id| !id.is_empty())
-                && (row.get_i64("evolvePhase").unwrap_or(0), row.get_i64("level").unwrap_or(1))
-                    >= (phase, level)
-        }).count() as i64
-    }
-
     /// 专精等级链可能在训练结束后才解锁，切换职业也不应丢失其他模板上的专精。
     fn mastery_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         let Ok(need) = param_at(meta, 1).parse::<i64>() else { return -1 };
         if need <= 0 || saved_value(state, meta) > 0 {
             return -1;
         }
-        let reached = |skills: &Value| {
-            skills.as_array().is_some_and(|entries| entries.iter().any(|skill| {
-                skill.field_i64("specializeLevel").is_some_and(|rank| rank >= need)
-            }))
-        };
         let Some(mut chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
         i64::from(chars.any(|(_, row)| {
-            if row.get_i64("evolvePhase").unwrap_or(0) < 2 {
-                return false;
-            }
-            if let Some(Value::Object(profiles)) = row.get_value("tmpl") {
-                if !profiles.is_empty() {
-                    return profiles.values().any(|profile| profile.get("skills").is_some_and(reached));
-                }
-            }
-            row.get_value("skills").as_ref().is_some_and(reached)
+            row.get_i64_or_zero("evolvePhase") >= 2 && has_specialization(row, need)
         }))
     }
 }

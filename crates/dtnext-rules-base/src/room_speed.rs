@@ -1,7 +1,7 @@
 //! 官服贸易站 slot_14 的加成为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
 use crate::building_timeline::ActivationFlag;
-use crate::room::RoomSlot;
+use crate::room::{RoomSlot, DORMITORY_ROOM};
 use crate::specialization::seat_path;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{char_row, ProfileRow};
@@ -437,7 +437,7 @@ fn sub_profession_name(package: &Package, sub_profession_id: &str) -> Option<Str
 
 fn training_base_roster_value(description: &str, context: &RoomMemberContext<'_>) -> Option<f64> {
     let term = description_term_id(description)?;
-    let names = term_member_names(context.package, &term);
+    let names = term_member_names(context.package, term);
     if names.is_empty() {
         return None;
     }
@@ -539,13 +539,12 @@ fn training_speed_value(
     Some(value)
 }
 
-fn description_term_id(description: &str) -> Option<String> {
-    let term = crate::skill_text::cc_terms(description).next()?;
-    (term.starts_with("g.") || term.starts_with("tag.") || term.starts_with("nation."))
-        .then(|| format!("cc.{term}"))
+pub(crate) fn description_term_id(description: &str) -> Option<&str> {
+    description_cc_tag(description).filter(|term| {
+        term.starts_with("cc.g.") || term.starts_with("cc.tag.") || term.starts_with("cc.nation.")
+    })
 }
 
-/// 未启用作用域校验时沿用描述中第一个 cc 标签。
 fn description_cc_tag(description: &str) -> Option<&str> {
     let start = description.find("<$cc.")? + 2;
     description[start..].split_once('>').map(|(term, _)| term)
@@ -652,7 +651,7 @@ fn manufacture_member_speed_value(
         return None;
     };
     let names = term_member_names(context.package, term);
-    if description_term_id(description).as_deref() != Some(term) || names.is_empty() {
+    if description_term_id(description) != Some(term) || names.is_empty() {
         return None;
     }
     let count = named_member_count(context.room_chars, context.package, &names)?;
@@ -752,19 +751,25 @@ fn rooms_with_term(
         .count() as i64
 }
 
-/// 「工作场所」口径：输出型设施，不含宿舍/私人房间。
+// 中枢技能同时提及多个房间时，依次匹配，控制中枢最后考虑。
+const SKILL_ROOMS: &[(&str, &str)] = &[
+    ("制造站", "MANUFACTURE"),
+    ("贸易站", "TRADING"),
+    ("会客室", "MEETING"),
+    ("发电站", "POWER"),
+    ("宿舍", DORMITORY_ROOM),
+    ("办公室", "HIRE"),
+    ("训练室", "TRAINING"),
+    ("加工站", "WORKSHOP"),
+    ("控制中枢", "CONTROL"),
+];
+
+pub(crate) fn room_name_to_type(text: &str) -> Option<&'static str> {
+    SKILL_ROOMS.iter().find_map(|&(name, room)| text.contains(name).then_some(room))
+}
+
 fn is_work_place(room_type: &str) -> bool {
-    matches!(
-        room_type,
-        "CONTROL"
-            | "POWER"
-            | "MANUFACTURE"
-            | "TRADING"
-            | "MEETING"
-            | "HIRE"
-            | "TRAINING"
-            | "WORKSHOP"
-    )
+    room_type != DORMITORY_ROOM && SKILL_ROOMS.iter().any(|&(_, room)| room == room_type)
 }
 
 fn name_in_work_place(context: &RoomMemberContext<'_>, name: &str) -> bool {
@@ -825,7 +830,7 @@ fn power_links<'a>(
                         .filter(|other| other.slot_id != station.slot_id)
                         .flat_map(|slot| &slot.members)
                         .filter_map(|inst| char_ids.get(inst));
-                    if term_count(others, package, &term) == 0 {
+                    if term_count(others, package, term) == 0 {
                         links.extra_facilities = links
                             .extra_facilities
                             .max(number_after(desc, "额外").unwrap_or(0));
@@ -865,7 +870,7 @@ fn partner_speed_value(
                 .filter_map(|other| context.stationed.get(other));
             (
                 0.0,
-                term_count(others, context.package, &term) > 0,
+                term_count(others, context.package, term) > 0,
                 percent_after(desc, desc.find("则")?)?,
             )
         }
@@ -893,7 +898,7 @@ fn partner_speed_value(
             let term = description_term_id(condition)?;
             (
                 parse_percent_values(base).first().copied()?,
-                term_count(context.room_chars, context.package, &term) > 0,
+                term_count(context.room_chars, context.package, term) > 0,
                 percent_after(condition, condition.find("订单获取效率额外")?)?,
             )
         }
@@ -933,7 +938,7 @@ fn conditional_speed_value(
             context.slots,
             context.stationed,
             context.package,
-            &term,
+            term,
             context.activity_room_exclusion && description.contains("活动室"),
         ))
     };
@@ -971,12 +976,12 @@ fn conditional_speed_value(
     }
     if description.contains("每有一个") && description.contains("干员进驻贸易站") {
         let term = description_term_id(description)?;
-        let count = term_count(context.working_room_chars, context.package, &term);
+        let count = term_count(context.working_room_chars, context.package, term);
         return Some(first * count as f64);
     }
     if description.contains("同个贸易站中每有") {
         let term = description_term_id(description)?;
-        let count = term_count(context.working_room_chars, context.package, &term);
+        let count = term_count(context.working_room_chars, context.package, term);
         let mut value = first * count as f64;
         if description.contains("当与") {
             if let Some(name) = keyword_after(description, "当与") {
@@ -998,7 +1003,7 @@ fn conditional_speed_value(
         let term = description_term_id(description)?;
         let rooms = rooms_with_term(
             context,
-            &term,
+            term,
             context.activity_room_exclusion && description.contains("活动室"),
         );
         let cap = number_after(description, "最多").unwrap_or(rooms).max(0);
@@ -1011,7 +1016,7 @@ fn conditional_speed_value(
         && (description.contains("同一个制造站") || description.contains("同一个贸易站"))
     {
         let matched = if let Some(term) = description_term_id(description) {
-            term_count(context.working_room_chars, context.package, &term) > 0
+            term_count(context.working_room_chars, context.package, term) > 0
         } else if let Some(name) = keyword_after(description, "当与") {
             room_has_name(context.package, context.room_chars, name)
         } else {
@@ -1302,7 +1307,7 @@ fn bottle_bound(package: &Package, roster: &[String], buff: &ActiveBuff) -> Opti
             return None;
         }
         let term = description_term_id(tail)?;
-        ctx.control_factions.insert(term.clone(), term_count(roster, package, &term));
+        ctx.control_factions.insert(term.to_owned(), term_count(roster, package, term));
     }
     let points = crate::resource_points::resource_point_produce(std::slice::from_ref(buff), &ctx, None);
     Some(points.get("bd_tachanka").copied().unwrap_or(0).max(0))
@@ -1600,7 +1605,7 @@ struct RoomSpeed {
     trade_stock_limit: Option<i64>,
 }
 
-fn round4(value: f64) -> f64 {
+pub(crate) fn round4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
@@ -1699,7 +1704,7 @@ impl<'a> RoomEfficiency<'a> {
                     .flat_map(|slot| &slot.members)
                     .filter_map(|inst| context.stationed.get(inst));
                 let step = number_after(desc, "每有")?.max(1);
-                let count = term_count(stationed, context.package, &term);
+                let count = term_count(stationed, context.package, term);
                 Variable(if buff_targets_match(&buff.targets, context.formula_type) {
                     percent_after(desc, 0)? * (count / step) as f64
                 } else {

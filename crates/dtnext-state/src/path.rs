@@ -252,6 +252,30 @@ impl PlayerState {
         })
     }
 
+    pub fn owns_skin(&mut self, id: &str) -> bool {
+        self.object_row(&["skin", "characterSkins", id]).is_some_and(|value| {
+            value.as_bool() == Some(true) || value.as_i64().is_some_and(|n| n > 0)
+        })
+    }
+
+    pub fn furniture_count(&mut self, id: &str) -> i64 {
+        self.get_i64_or_zero(&["building", "furniture", id, "count"]).max(0)
+    }
+
+    pub fn character_key(&mut self, char_id: &str) -> Option<String> {
+        self.object_rows(&["troop", "chars"])?
+            .filter(|(_, row)| row.get_str("charId").as_deref() == Some(char_id))
+            .map(|(inst, _)| inst.as_ref())
+            .min()
+            .map(str::to_owned)
+    }
+
+    pub fn owns_character(&mut self, char_id: &str) -> bool {
+        self.find_map_str_field(&["troop", "chars"], "charId", |_, id| {
+            (id == char_id).then_some(())
+        }).is_some()
+    }
+
     /// 只看名册中是否出现指定干员或模板，不校验实例号与皮肤所有权。
     pub fn has_character_or_template(&mut self, char_id: &str) -> bool {
         let Some(chars) = self.object_at(&["troop", "chars"]) else { return false };

@@ -123,8 +123,7 @@ pub(super) fn pray_claim(
     let mut revealed = Vec::with_capacity(choices.len());
     let mut best = (0, -1);
     for index in choices {
-        let roll = random::next_u64(&mut seed);
-        let amount = PRAY_AMOUNTS[(roll % PRAY_AMOUNTS.len() as u64) as usize];
+        let amount = PRAY_AMOUNTS[random::index(&mut seed, PRAY_AMOUNTS.len())];
         revealed.push(json!({ "index": index, "count": amount }));
         if amount > best.0 {
             best = (amount, index);
@@ -154,20 +153,6 @@ pub(super) fn pray_claim(
     Ok(response_field("rewards", &items))
 }
 
-pub(super) fn refresh_unique(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
-) -> RuleResult {
-    activity_window(package, activity_id, now)?;
-    let path = ["activity", UNIQUE, activity_id, "reward"];
-    if !state.contains(&path) {
-        state.set_i64(&path, HISTORY.ready)?;
-    }
-    Ok(())
-}
-
 fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
     let id = reward.id.as_str();
     let item_type = reward.item_type.as_str();
@@ -175,12 +160,9 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
         return state.get_i64_or_zero(&["status", field]) > 0;
     }
     match item_type {
-        "CHAR" => dtnext_rules_core::special_operator::owned_instance(state, id).is_some(),
-        "FURN" => {
-            state.get_i64_or_zero(&["building", "furniture", id, "count"])
-                > 0
-        }
-        "CHAR_SKIN" => state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0,
+        "CHAR" => state.owns_character(id),
+        "FURN" => state.furniture_count(id) > 0,
+        "CHAR_SKIN" => state.owns_skin(id),
         "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
         "MAGAZINE_LEAF" => state.contains(&["gallery", "leafMap", id]),
         "STICKER" => state.contains(&["gallery", "stickerMap", id]),
@@ -198,18 +180,34 @@ pub(super) enum Login {
     Unique,
 }
 
+impl Login {
+    fn family(self) -> &'static str {
+        match self {
+            Self::Standard => "LOGIN_ONLY",
+            Self::Unique => UNIQUE,
+        }
+    }
+}
+
+pub(super) fn refresh_login(state: &mut PlayerState, event: Event<'_>, login: Login) -> RuleResult {
+    if let Login::Unique = login {
+        activity_window(event.package, event.id, event.now)?;
+    }
+    let path = ["activity", login.family(), event.id, "reward"];
+    if !state.contains(&path) {
+        state.set_i64(&path, HISTORY.ready)?;
+    }
+    Ok(())
+}
+
 pub(super) fn login_claim(
     state: &mut PlayerState,
     event: Event<'_>,
     login: Login,
 ) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id } = event;
-    let (family, rule) = match login {
-        Login::Standard => ("LOGIN_ONLY", "领取活动登录奖励"),
-        Login::Unique => (UNIQUE, "按持有情况领取唯一登录奖励"),
-    };
-    require_type(package, id, family)?;
-    activity_window(package, id, now)?;
+    let Event { package, id, .. } = event;
+    let family = login.family();
+    event.require_reward(family)?;
     let path = ["activity", family, id, "reward"];
     let marker = match login {
         Login::Standard => state.get_i64(&path),
@@ -219,14 +217,15 @@ pub(super) fn login_claim(
     if marker == Some(HISTORY.claimed) {
         return Ok(response_field("reward", &[]));
     }
-    let items = match login {
+    let (items, rule) = match login {
         Login::Standard => {
             let config = detail(package, "DefaultLoginData", id)
                 .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有登录奖励配置")))?;
             let rewards = rewards_from_record(package, config, "ItemList")?;
-            granted_json(&event.grant(state, &rewards, Some(&flat_expiries(config)))?)
+            let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
+            (granted_json(&items), "领取活动登录奖励")
         }
-        Login::Unique => grant_unique(state, event)?,
+        Login::Unique => (grant_unique(state, event)?, "按持有情况领取唯一登录奖励"),
     };
     crate::reward_claim::mark(state, &path, HISTORY.claimed, rule)?;
     Ok(Map::from_iter([("reward".into(), items)]))

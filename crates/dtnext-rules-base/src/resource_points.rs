@@ -85,32 +85,32 @@ fn step_after_phrase(text: &str, phrase: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-fn faction_term(text: &str) -> Option<String> {
-    let tag = cc_terms(text).next()?;
-    (tag.starts_with("g.") || tag.starts_with("tag.")).then(|| format!("cc.{tag}"))
+fn faction_term(text: &str) -> Option<&str> {
+    crate::room_speed::description_term_id(text)
+        .filter(|term| !term.starts_with("cc.nation."))
 }
 
-fn control_faction_term(description: &str) -> Option<String> {
+fn control_faction_term(description: &str) -> Option<&str> {
     faction_term(description.split_once("中枢内每有")?.1)
 }
 
-fn external_faction_term(description: &str) -> Option<String> {
+fn external_faction_term(description: &str) -> Option<&str> {
     if description.contains("中枢内每有") || description.contains("宿舍和活动室以外") {
         return None;
     }
     faction_term(description.split_once("每有")?.1)
 }
 
-fn work_facility_term(description: &str) -> Option<String> {
+fn work_facility_term(description: &str) -> Option<&str> {
     let (head, _) = description.split_once("宿舍和活动室以外")?;
     faction_term(&head[head.rfind("<$cc.")?..])
 }
 
-fn term_counts(
+fn term_counts<'a>(
     state: &mut PlayerState,
     package: &Package,
     members: &[i64],
-    terms: impl Iterator<Item = String>,
+    terms: impl Iterator<Item = &'a str>,
 ) -> HashMap<String, i64> {
     if members.is_empty() {
         return HashMap::new();
@@ -129,7 +129,7 @@ fn term_counts(
     terms
         .into_iter()
         .filter_map(|term| {
-            let roster = super::skill_text::term_member_names(package, &term);
+            let roster = super::skill_text::term_member_names(package, term);
             if roster.is_empty() {
                 return None;
             }
@@ -137,7 +137,7 @@ fn term_counts(
                 .iter()
                 .filter(|&&name| roster.iter().any(|member| member == name))
                 .count();
-            Some((term, count as i64))
+            Some((term.to_owned(), count as i64))
         })
         .collect()
 }
@@ -332,7 +332,7 @@ pub(crate) fn production_ceiling<'a>(
             }
         }
     }
-    let mut counts = |term: fn(&str) -> Option<String>| {
+    let mut counts = |term: fn(&str) -> Option<&str>| {
         let terms = sources
             .iter()
             .flat_map(|(_, _, buffs, _)| buffs)
@@ -570,7 +570,7 @@ fn produce_for_room(
             // 中枢专属句式也匹配后面的通用派系条件，必须先处理。
             if cleaned.contains("中枢内每有") {
                 let term = some_or!(control_faction_term(cleaned), continue);
-                let count = ctx.control_factions.get(&term).copied().unwrap_or(0);
+                let count = ctx.control_factions.get(term).copied().unwrap_or(0);
                 let step = some_or!(step_after_phrase(cleaned, "中枢内每有"), continue);
                 if step <= 0 || count <= 0 {
                     continue;
@@ -585,7 +585,7 @@ fn produce_for_room(
                     .max(0);
                 let count = ctx
                     .work_tag_counts
-                    .get(&term)
+                    .get(term)
                     .copied()
                     .unwrap_or(0)
                     .min(cap);
@@ -614,7 +614,7 @@ fn produce_for_room(
             }
             if cleaned.contains("每有") && cleaned.contains("名<$cc.") {
                 let term = some_or!(external_faction_term(cleaned), continue);
-                let count = ctx.external_factions.get(&term).copied().unwrap_or(0);
+                let count = ctx.external_factions.get(term).copied().unwrap_or(0);
                 let step = some_or!(step_after_phrase(cleaned, "每有").filter(|step| *step > 0), continue);
                 let cap = plain_number_after(cleaned, "最多")
                     .unwrap_or(i64::MAX)

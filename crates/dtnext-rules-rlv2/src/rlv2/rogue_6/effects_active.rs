@@ -608,19 +608,10 @@ pub(in crate::rlv2) mod difficulty {
         if let Some(&count) = enemy_exits.get(hound) {
             return count;
         }
-        // Legacy clients that produce the explicit report counter instead of
-        // enemyStats still work. Never add the same exit from two encodings.
-        let event = &report["battleData"]["stats"]["extraBattleInfo"];
-        let matches = |key: &str| {
-            key.strip_prefix("SIMPLE,").and_then(|key| key.split_once(',')) == Some((hound, DOG_EXIT_EVENT))
-        };
-        let keyed = event.object_entries()
-            .filter(|(key, _)| matches(key))
-            .filter_map(|(_, value)| value.as_i64());
-        let pairs = event.array_items()
-            .filter(|row| row["Key"].as_str().is_some_and(matches))
-            .filter_map(|row| row["Value"].as_i64());
-        keyed.chain(pairs).max().unwrap_or(0).max(0)
+        // 旧版战报可能只记录显式事件，同一次离场只计一次。
+        use crate::rlv2::battle::facts::{max_event_count, simple_event_key};
+        max_event_count(report, |key| simple_event_key(key) == Some((hound, DOG_EXIT_EVENT)))
+            .unwrap_or(0)
     }
 
     pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Value, dog_exits: i64) {

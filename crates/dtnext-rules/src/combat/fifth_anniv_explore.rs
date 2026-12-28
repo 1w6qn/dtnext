@@ -6,7 +6,7 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use serde::{Deserialize, Serialize};
 use crate::{
     activity_checkin::year5, fifth_anniv::{check_open, Rewards}, grant::grant_rewards,
-    random::next_u64, GrantedItem, PlayerEdit, RuleError,
+    random::next_u64, RewardBundle, PlayerEdit, RuleError,
 };
 
 const PATH: &[&str] = &["mainline", "explore"];
@@ -362,7 +362,7 @@ fn update_broadcasts(game: &mut Game, content: &Content<'_>, rng: &mut u64) {
     if !matching.is_empty() {
         game.state
             .broadcast
-            .push(matching[(next_u64(rng) % matching.len() as u64) as usize].clone());
+            .push(matching[crate::random::index(rng, matching.len())].clone());
     }
 }
 
@@ -539,7 +539,7 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> RuleResult<N
         }
     }
     while events.len() < 3 && !candidates.is_empty() {
-        let index = (next_u64(rng) % candidates.len() as u64) as usize;
+        let index = crate::random::index(rng, candidates.len());
         events.push(candidates.swap_remove(index));
     }
     let mut choices = Vec::new();
@@ -562,7 +562,7 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> RuleResult<N
             options.retain(|id| !flexible.contains(id));
             options.insert(
                 1,
-                flexible[(next_u64(rng) % flexible.len() as u64) as usize].clone(),
+                flexible[crate::random::index(rng, flexible.len())].clone(),
             );
         }
         let mut event_choices = Vec::new();
@@ -850,7 +850,7 @@ fn claim(
     outer: &mut Outer,
     content: &Content<'_>,
     ids: &[String],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::new();
     let mut claimed = BTreeSet::new();
     for id in ids {
@@ -1005,7 +1005,7 @@ pub fn explore_single(
     package: &Package,
     now: i64,
     command: ExploreSingle,
-) -> RuleResult<Rewards<GrantedItem>> {
+) -> RuleResult<Rewards<RewardBundle>> {
     update_explore(player, package, now, true, |explore, state, content| {
         let reward = claim(state, package, now, &mut explore.outer, content, &[command.id])?;
         Ok(Rewards { reward })
@@ -1021,7 +1021,7 @@ pub fn explore_all(
     package: &Package,
     now: i64,
     command: ExploreAll,
-) -> RuleResult<Rewards<GrantedItem>> {
+) -> RuleResult<Rewards<RewardBundle>> {
     update_explore(player, package, now, true, |explore, state, content| {
         RuleError::reject_if(command.id_list.len() > content.missions.len(), "战线任务 ID 列表无效")?;
         let reward = claim(state, package, now, &mut explore.outer, content, &command.id_list)?;

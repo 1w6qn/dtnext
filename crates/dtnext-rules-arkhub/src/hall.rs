@@ -1,5 +1,5 @@
 use super::*;
-use dtnext_rules_core::activity::stage_state;
+use dtnext_rules_core::activity::main_entry_cleared;
 
 pub(super) fn check_entry(
     state: &mut PlayerState,
@@ -7,10 +7,7 @@ pub(super) fn check_entry(
     now: i64,
     reward_period: bool,
 ) -> RuleResult {
-    RuleError::reject_if(
-        stage_state(state, "main_01-10") < 3,
-        "奇象巡展需要通关主线 1-10",
-    )?;
+    RuleError::reject_if(!main_entry_cleared(state), "奇象巡展需要通关主线 1-10")?;
     let package = package.or_internal("奇象巡展活动日历未加载")?;
     let event = package
         .activity_info(ACTIVITY_ID)

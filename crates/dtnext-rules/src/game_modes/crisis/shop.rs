@@ -6,8 +6,8 @@ use dtnext_rules_core::prelude::*;
 
 use super::{v1, v2, CrisisTables};
 use catalog::{Catalog, Good, Shelf};
-pub use contracts::refresh_contracts;
-pub(crate) use contracts::shared_contract_order;
+pub use contracts::{refresh_contracts, refresh_firework_exchange};
+pub(crate) use contracts::{erato_order, shared_contract_order, ERATO_PROGRESS};
 use settlement::Ledger;
 
 const CURRENCY_TRANSFER: i64 = 1_720_512_000;

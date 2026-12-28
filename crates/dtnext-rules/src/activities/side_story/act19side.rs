@@ -4,6 +4,7 @@ use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::window::ActivityPeriod;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
@@ -12,17 +13,12 @@ use crate::activities::shared::sidestory::{self, Archive};
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
 pub(crate) const RETRO: &str = "permanent_sidestory_15_Dorothy's_Vision";
-pub const MAIN_ENTRY: &str = "main_01-10";
 const TYPE: &str = "TYPE_ACT9D0";
 const ORIGINAL_COIN: &str = "act19side_token_reagents";
 const RERUN_COIN: &str = "act19side_token_reagents_rep_1";
 const FAVOR: [&str; 3] = ["char_4048_doroth", "char_1027_greyy2", "char_135_halo"];
 // 首开内容表从 12:00 预载，官方公告和版本维护结束时间均为 16:00。
 const ORIGINAL_OPEN: i64 = 1_657_008_000;
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    sidestory::stage_cleared(state, MAIN_ENTRY)
-}
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
@@ -208,7 +204,7 @@ pub(crate) mod mission_rules {
             return Ok(false);
         }
         let saved = saved_value(state, meta).max(0);
-        let value = some_or!(stage_records::edition_progress(state, meta, saved, battle), return Ok(false));
+        let value = some_or!(EditionClears::RankOnce.progress(state, meta, saved, battle), return Ok(false));
         write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
     }
 

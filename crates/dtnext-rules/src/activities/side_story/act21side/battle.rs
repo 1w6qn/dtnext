@@ -1,17 +1,18 @@
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::Archive;
 use super::content::{self, TaskKind};
 use super::{
     DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at,
-    retro_unlocked, stage_clear, sync_map, task_path,
+    main_entry_cleared, retro_unlocked, sync_map, task_path,
 };
 
 crate::activities::shared::sidestory::story_stages! {
     "act21side_", [RERUN, ORIGINAL], Archive::Activity(RETRO);
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: |state| stage_clear(state, ENTRY_STAGE),
+    entered: main_entry_cleared,
     allowed: |state, _, archived| !archived || retro_unlocked(state),
 }
 
@@ -128,18 +129,6 @@ enum Objective {
     VendettaAtMost(i64),
 }
 
-fn enemy_count(rows: &[Value], id: &str, name: &str, discriminant: i64) -> i64 {
-    rows.iter()
-        .filter(|row| {
-            let key = &row["Key"];
-            key["enemyId"] == id
-                && (key["counterType"] == name || key["counterType"] == discriminant)
-                && key["isInvalidKilled"] != true
-        })
-        .map(|row| dtnext_rules_core::medal::stat_number(row.get("Value")).max(0))
-        .fold(0, i64::saturating_add)
-}
-
 fn meets_objective(stage: &str, rank: i64, stats: &Value) -> bool {
     use Objective::*;
     // 现行内容包保留了护卫任务说明，结构化条件字段为空。
@@ -160,18 +149,17 @@ fn meets_objective(stage: &str, rank: i64, stats: &Value) -> bool {
     if rank < minimum {
         return false;
     }
-    let Some(rows) = stats.field_array("enemyStats")
-        .filter(|rows| !rows.is_empty())
-    else {
+    let rows = &stats["enemyStats"];
+    if rows.as_array().is_none_or(Vec::is_empty) {
         return false;
-    };
+    }
+    let enemy_count = |id: &str, kind| battle_stats::enemy_total(rows, kind, |enemy| enemy == id);
     match objective {
-        Defeat(id, target) => enemy_count(rows, id, "HP_ZERO", 0) >= target,
+        Defeat(id, target) => enemy_count(id, "killed") >= target,
         SaveCivilians(target) => {
             const CIVILIAN: &str = "enemy_3004_speople";
-            let encountered = enemy_count(rows, CIVILIAN, "ENCOUNTER", 3);
-            let lost = enemy_count(rows, CIVILIAN, "HP_ZERO", 0)
-                .saturating_add(enemy_count(rows, CIVILIAN, "FALLDOWN", 1));
+            let encountered = enemy_count(CIVILIAN, "ENCOUNTER");
+            let lost = enemy_count(CIVILIAN, "killed");
             encountered.saturating_sub(lost) >= target
         }
         VendettaAtMost(target) => {
@@ -183,7 +171,7 @@ fn meets_objective(stage: &str, rank: i64, stats: &Value) -> bool {
                     .reduce(i64::saturating_add)
             });
             // 这三个关卡没有固定灭迹人。清算每触发一次就会召唤一名。
-            triggers.unwrap_or_else(|| enemy_count(rows, "enemy_1283_sgkill", "ENCOUNTER", 3))
+            triggers.unwrap_or_else(|| enemy_count("enemy_1283_sgkill", "ENCOUNTER"))
                 <= target
         }
     }

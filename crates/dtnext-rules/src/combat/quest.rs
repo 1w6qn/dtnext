@@ -160,7 +160,7 @@ fn normalize_bundle(
 pub struct FinishStoryOutcome {
     /// 内部判定码（0 = 成功；1 = 关卡不存在或资格不满足，不写档），不属于客户端响应字段。
     pub result: i64,
-    pub rewards: Vec<GrantedItem>,
+    pub rewards: Vec<RewardBundle>,
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub firework_unlocks: crate::act38side::Unlocks,
@@ -237,7 +237,7 @@ pub fn finish_story_stage(
     let mut activity_push = crate::act25side::on_stage_clear(&mut draft, package, now, stage_id)?;
     if crate::arkodc::stage_belongs(stage_id) {
         activity_push.extend(crate::arkodc::on_stage_clear(
-            &mut draft, package, now, stage_id, current < 2,
+            &mut draft, package, now, stage_id, !rank_passed(current),
         )?);
     }
     if stage_id == "act25side_st04" {
@@ -253,7 +253,7 @@ pub fn finish_story_stage(
         now,
         &first_rewards,
     )?;
-    if stage_id == crate::story_collection::MAIN_ENTRY {
+    if stage_id == crate::MAIN_ENTRY {
         crate::story_collection::refresh(&mut draft, package, now)?;
     }
     crate::act13d5::on_stage_clear(&mut draft, package, now, stage_id)?;
@@ -284,7 +284,7 @@ pub fn cow_level_reward(
     package: Option<&Package>,
     now: i64,
     stage_id: &str,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let package = some_or!(package, return Ok(Vec::new()));
     if crate::mainss::is_special_story(package, stage_id)
         && (crate::mainss::stage_open(package, stage_id, now) != Some(true)
@@ -459,7 +459,7 @@ pub fn mainline_cache(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let Some(Value::Array(entries)) = state.get(&["mainline", "cache"]) else {
         return Ok(Vec::new());
     };

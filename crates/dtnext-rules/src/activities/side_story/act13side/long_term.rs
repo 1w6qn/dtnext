@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use super::{
     content::{Activity, LongMission, LongRequirement},
-    give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
+    give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::mission::{
     ACTIVITY_MISSION_TYPE, MissionProgress, saved_value_at, state_of, write_mission_node,
@@ -156,48 +156,11 @@ fn claim(
     id: &str,
     mission: &LongMission,
 ) -> RuleResult<(Vec<Value>, [i64; 2])> {
-    let rewards = mission
-        .rewards
-        .iter()
-        .map(|reward| {
-            rerun_reward(state, package, &activity.id, id, &reward.id)
-                .unwrap_or_else(|| reward.clone())
-        })
-        .collect::<Vec<_>>();
-    let result = give_rewards(state, package, now, activity, &mission.org_id, &rewards)?;
+    let result = give_rewards(state, package, now, activity, &mission.org_id, &mission.rewards)?;
     let target = target(&mission.requirement);
     write_act13side_mission(state, id, MISSION_STATE_CLAIMED, MissionProgress { target, value: target })?;
     state.record_rule("提交已完成的长期事务并领取奖励");
     Ok(result)
-}
-
-fn rerun_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    activity_id: &str,
-    mission_id: &str,
-    item_id: &str,
-) -> Option<RewardBundle> {
-    if activity_id != RERUN {
-        return None;
-    }
-    let suffix = mission_id.strip_prefix("13sreActivity_")?;
-    let original_id = format!("13sideActivity_{suffix}");
-    if state_of(state, ACTIVITY_MISSION_TYPE, &original_id) != MISSION_STATE_CLAIMED {
-        return None;
-    }
-    let entries = package
-        .replication(RERUN)?
-        .list("ReplicateList")?;
-    entries.records()
-        .find_map(|row| {
-            let item = row.table("Item")?;
-            if item.str("Id") != Some(item_id) {
-                return None;
-            }
-            let reward = RewardBundle::from_record(package, row.table("ReplicateTokenItem")?).ok()?;
-            (reward.id == "REP_COIN" && reward.count > 0).then_some(reward)
-        })
 }
 
 fn after_claim(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleResult {

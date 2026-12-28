@@ -29,6 +29,7 @@ use crate::listeners::GameListener;
 use crate::{user_accounts::GameSession, ServerState};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+const OK: u64 = 100;
 
 pub(super) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let context = Arc::new(Context { state, clock });

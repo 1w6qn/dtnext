@@ -10,15 +10,7 @@ const INVESTIGATION: &str = "CHALLENGE";
 const INTERVIEW_CHAR: &[&str] = &["rlv2", "run", "samiInterviewCharacter"];
 
 pub(in crate::rlv2) fn investigation(current: &Value) -> Option<u8> {
-    let game = &current["game"];
-    if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some(INVESTIGATION) {
-        return None;
-    }
-    game["predefined"]
-        .as_str()?
-        .strip_prefix("rogue_3_challenge_")?
-        .parse()
-        .ok()
+    common::challenge_number(&current["game"], THEME)
 }
 
 pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, count: i64) {
@@ -29,12 +21,7 @@ pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, c
 }
 
 fn has_ending(outer: &Value) -> bool {
-    outer["record"]["endingCnt"]["NORMAL"]
-        .as_object()
-        .is_some_and(|rows| {
-            rows.values()
-                .any(|value| value.as_i64().is_some_and(|n| n > 0))
-        })
+    common::has_normal_ending(outer)
         || outer["record"]["bandGrade"]
             .as_object()
             .is_some_and(|rows| !rows.is_empty())
@@ -75,12 +62,8 @@ pub(in crate::rlv2) fn sync_outer(
         return;
     }
     for (id, row) in key_values(detail.list("Challenges")) {
-        let done = common::challenge_completed(outer, id);
-        let open = common::challenge_requirement_met(detail, &row, |prerequisite| {
-            common::challenge_completed(outer, prerequisite)
-        });
-        let field = &mut outer["challenge"]["grade"][id];
-        *field = json!(if done { 2 } else { field.i64_or_zero().max(i64::from(open)) });
+        let open = common::challenge_requirement_met(detail, &row, outer);
+        common::sync_challenge_grade(outer, id, open);
     }
 }
 
@@ -482,11 +465,8 @@ pub(in crate::rlv2) fn refresh_investigation_tasks(
     let Some(current) = state.get(&["rlv2", "current"]) else { return Ok(()) };
     let Some(detail) = pkg.rogue_detail(THEME) else { return Ok(()) };
     record_vision(state, &current)?;
-    let tasks = json!(challenge_tasks(state, pkg, &current, &detail));
-    if tasks != current["player"]["innerMission"] {
-        state.set_value(&["rlv2", "current", "player", "innerMission"], tasks)?;
-    }
-    Ok(())
+    let tasks = challenge_tasks(state, pkg, &current, &detail);
+    common::save_missions(state, Value::Array(tasks))
 }
 
 pub(in crate::rlv2) fn challenge_tasks(
@@ -501,13 +481,7 @@ pub(in crate::rlv2) fn challenge_tasks(
     list.sort_by_key(|(id, _)| *id);
     list.into_iter()
         .filter_map(|(id, task)| {
-            let kind = task.str("CompletionClass")?;
-            let params = task.list("CompletionParams")?;
-            let target: i64 = params.str(0)?.parse().ok()?;
-            let arg = params.str(1).unwrap_or_default();
-            let count = |state: &mut PlayerState, key| {
-                ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-            };
+            let common::ChallengeTask { kind, target, param: arg } = common::ChallengeTask::read(&task)?;
             let value = match kind {
                 "LEVEL_REACH" => current["player"]["property"]["level"].i64_or_zero(),
                 "CERTAIN_ZONE_ENTER" => {
@@ -524,22 +498,18 @@ pub(in crate::rlv2) fn challenge_tasks(
                             .is_some_and(|rarity| arg.split(',').any(|id| id.parse() == Ok(rarity)))
                     })
                     .count() as i64,
-                "NODE_ENTER" => arg
-                    .split(',')
-                    .filter_map(|kind| {
-                        ext_get_i64(state, &["rlv2", "run", "visitedNodeTypes", kind])
-                    })
-                    .fold(0_i64, i64::saturating_add),
+                "NODE_ENTER" => common::run_counts(state, "visitedNodeTypes", arg.split(','))
+                    .fold(0, i64::saturating_add),
                 "VISION_REACH" => i64::from(
                     exploration::vision_value(&current["module"])
-                        .max(count(state, "samiMaxVision"))
+                        .max(common::run_count(state, "samiMaxVision"))
                         >= arg.parse().unwrap_or(i64::MAX),
                 ),
-                "ITEM_GET" if arg == "GOLD" => count(state, "samiGold"),
-                "ITEM_GET" if arg == "RELIC" => count(state, "samiRelics"),
-                "BATTLE_STATE" => count(state, "samiPerfect"),
-                "ENEMY_KILL" => count(state, "samiKills"),
-                "TOTEM_USE" => count(state, "totemsUsed"),
+                "ITEM_GET" if arg == "GOLD" => common::run_count(state, "samiGold"),
+                "ITEM_GET" if arg == "RELIC" => common::run_count(state, "samiRelics"),
+                "BATTLE_STATE" => common::run_count(state, "samiPerfect"),
+                "ENEMY_KILL" => common::run_count(state, "samiKills"),
+                "TOTEM_USE" => common::run_count(state, "totemsUsed"),
                 _ => 0,
             };
             Some(json!({"taskId":id,"tmpl":kind,"progress":[value.clamp(0,target.max(0)),target]}))

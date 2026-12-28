@@ -26,8 +26,9 @@ pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> V
             let id = profile.base_id.as_ref();
             let Some(row) = rows.get_mut(id) else { continue };
             if let Some(definition) = pkg.character(id) {
-                row["skillCap"] = json!(skill_cap(&definition,
-                    op.get_i64("evolvePhase").unwrap_or(0), op.get_i64("level").unwrap_or(0)));
+                row["skillCap"] = json!(dtnext_rules_core::character::main_skill_cap(
+                    definition, dtnext_rules_core::character::grade(op),
+                ));
             }
             for skill in profile.skills().into_iter().flatten() {
                 let Some(key) = skill["skillId"].as_str() else { continue };
@@ -95,29 +96,18 @@ fn remove(state: &mut PlayerState, pkg: &Package, now: i64, current: &Value, ins
     Ok(())
 }
 
-fn skill_cap(row: &Record<'_>, phase: i64, level: i64) -> Option<i64> {
-    let mut cap = 1;
-    for entry in row.records("AllSkillLvlup") {
-        if let Some(cond) = entry.table("UnlockCond") {
-            if (phase, level) < (cond.enum_value("Phase")?, cond.i64("Level")?) {
-                break;
-            }
-        }
-        cap += 1;
-    }
-    Some(cap)
-}
-
 fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleResult {
-    let level = row.list("Phases").and_then(|phases| phases.table(usize::try_from(target).ok()?))
-        .and_then(|data| data.i64("MaxLevel")).filter(|&level| level > 0)
+    let level = row.list("Phases")
+        .and_then(|phases| dtnext_rules_core::character::phase_max_level(phases, target))
         .or_bad_request("干员不支持该精英阶段")?;
     op["evolvePhase"] = json!(target);
     op["level"] = json!(level);
     op["exp"] = json!(0);
     op["upgradePhase"] = json!(i64::from(target == 2));
     op["upgradeLimited"] = json!(target < 2 && row.list("Phases").is_some_and(|list| list.len() > 2));
-    op["mainSkillLvl"] = json!(op["mainSkillLvl"].i64_or_zero().clamp(1, skill_cap(row, target, level).or_internal("技能解锁条件无效")?));
+    let cap = dtnext_rules_core::character::main_skill_cap(*row, (target, level))
+        .or_internal("技能解锁条件无效")?;
+    op["mainSkillLvl"] = json!(op["mainSkillLvl"].i64_or_zero().clamp(1, cap));
     if target < 2 {
         recruit::project_capped_skills(pkg, op);
     } else {
@@ -142,7 +132,7 @@ fn phase(pkg: &Package, row: &Record<'_>, op: &mut Value, target: i64) -> RuleRe
 
 fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target: i64) -> RuleResult {
     let phase = op["evolvePhase"].i64_or_zero();
-    let cap = skill_cap(row, phase, op["level"].i64_or_zero()).or_internal("技能解锁条件无效")?;
+    let cap = dtnext_rules_core::character::main_skill_cap(*row, (phase, op["level"].i64_or_zero())).or_internal("技能解锁条件无效")?;
     if action["op"] == "level" {
         RuleError::reject_if(!(1..=cap).contains(&target), &format!("当前技能等级须为 1 到 {cap}"))?;
         if target < cap {

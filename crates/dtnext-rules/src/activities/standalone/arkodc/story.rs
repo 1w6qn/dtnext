@@ -1,3 +1,4 @@
+use dtnext_rules_core::stage::rank_passed;
 use super::{FIRST_BATTLE, SECOND_BATTLE};
 
 // 内容表声明角色出现条件和操作。推进值由下一角色的出现条件和任务追踪条件确定。
@@ -74,7 +75,7 @@ pub(super) fn replay_condition(stage: &str) -> Option<(&'static str, i64)> {
 pub(super) fn battle_effect(actor: &str, rank: i64) -> Option<(&'static str, i64, i64)> {
     match actor {
         "q001_mdw_a_bat_p1" => Some(("q001_prog", 4, 5)),
-        "q003_bpm_bat_p2" if rank >= 2 => Some(("q003_prog", 2, 3)),
+        "q003_bpm_bat_p2" if rank_passed(rank) => Some(("q003_prog", 2, 3)),
         _ => None,
     }
 }

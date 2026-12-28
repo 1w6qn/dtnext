@@ -1,7 +1,8 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::activity::window::ActivityPeriod;
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
-    GrantedItem, RuleError,
+    RewardBundle, RuleError,
 };
 
 use super::super::multiplay_battle::{
@@ -9,7 +10,7 @@ use super::super::multiplay_battle::{
 };
 use super::{
     content::{self, Content, Difficulty, Mode, Project},
-    entered, progression, refresh, stage_score, EXT, ID, ROOT,
+    progression, refresh, stage_score, EXT, ID, ROOT,
 };
 
 pub(super) fn start(
@@ -21,67 +22,20 @@ pub(super) fn start(
     args: &Value,
     training: bool,
 ) -> RuleResult<Value> {
-    let blocked = || json!({"result":1,"battleId":""});
-    let (pending_key, scene, partner) = if training {
-        (GUIDE_PENDING, "", "")
-    } else {
-        let scene = string(args, "sceneId")?;
-        if args.get("stageId").is_none() {
-            // 会话已结束时网关只传对局 ID，允许取回原战斗号，不再创建战斗。
-            return match ext_get(state, &[EXT, MULTI_PENDING]).filter(|row| row["sceneId"] == scene) {
-                Some(row) => Ok(json!({"result":0,"battleId":string(&row, "battleId")?})),
-                None => Ok(blocked()),
-            };
-        }
-        let partner = string(args, "partnerUid")?;
-        if partner == uid {
-            return Ok(blocked());
-        }
-        (MULTI_PENDING, scene, partner)
-    };
-    let stage = string(args, "stageId")?;
-    let (mode_id, mode) = stage_mode(data, stage)?;
-    let window =
-        content::window(package).or_bad_request("罗德岛促融共竞未开放")?;
-    if !(window.start..=window.end).contains(&now)
-        || !entered(state)
-        || !data.stage_open(package, stage, now)
-        || training != (mode.difficulty == Difficulty::Training)
-        || !data.mode_unlocked(state, mode_id)
-        || (!training && args["modeId"] != mode_id)
-    {
-        return Ok(blocked());
-    }
-
-    let login_time = dtnext_rules_core::report::login_time_of(state);
-    if let Some(pending) = ext_get(state, &[EXT, pending_key]) {
-        let same = if training {
-            pending["stageId"] == stage && pending["loginTime"] == login_time
-        } else {
-            pending["sceneId"] == scene
-                && pending["stageId"] == stage
-                && pending["partnerUid"] == partner
-        };
-        if same {
-            return Ok(json!({"result":0,"battleId":string(&pending, "battleId")?}));
-        }
-    }
-    if !training && ext_get(state, &[EXT, MULTI_RECEIPT]).is_some_and(|row| row["sceneId"] == scene)
-    {
-        return Ok(blocked());
-    }
-
-    let battle_id = multiplay_battle::next_battle_id(state, EXT, uid)?;
-    let pending = json!({
-        "battleId":battle_id,"stageId":stage,"modeId":mode_id,"sceneId":scene,
-        "partnerUid":partner,"loginTime":login_time,"startTs":now,
-        "mentor":args["mentor"]==true,"randomStage":args["randomStage"]==true,
-    });
-
-    let path = [ROOT[0], ROOT[1], ROOT[2], "stage", stage, "startTimes"];
-    increment(state, &path)?;
-    ext_set(state, &[EXT, pending_key], pending)?;
-    Ok(json!({"result":0,"battleId":battle_id}))
+    multiplay_battle::start(
+        state, &[EXT], uid, now, args, training,
+        |state, stage| {
+            let (mode_id, mode) = stage_mode(data, stage)?;
+            let open = data.stage_open(package, stage, now)
+                && training == (mode.difficulty == Difficulty::Training)
+                && data.mode_unlocked(state, mode_id);
+            Ok(open.then_some(mode_id))
+        },
+        |state, stage, pending| {
+            pending["randomStage"] = json!(args["randomStage"] == true);
+            increment(state, &[ROOT[0], ROOT[1], ROOT[2], "stage", stage, "startTimes"])
+        },
+    )
 }
 
 fn stage_mode<'a>(data: &'a Content, stage: &str) -> RuleResult<(&'a str, &'a Mode)> {
@@ -226,9 +180,9 @@ fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> RuleRe
     pending
         .filter(|pending| {
             pending["startTs"].as_i64().is_some_and(|start| {
-                (window.start..=window.end).contains(&start)
+                window.allows(ActivityPeriod::Play, start)
                     && start <= now
-                    && now <= window.reward_end
+                    && window.allows(ActivityPeriod::Claim, now)
             })
         }).or_bad_request("没有待结算的促融共竞比赛")
 }
@@ -247,7 +201,7 @@ fn first_clear(
     now: i64,
     stage: &str,
     complete: bool,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     let cleared = [EXT, "firstClear", stage];
     if !complete || ext_get(state, &cleared) == Some(Value::Bool(true)) {
         return Ok(None);
@@ -278,56 +232,16 @@ impl Score {
         let bad_result = || RuleError::bad_request("无效的促融共竞项目成绩");
         let (score, detail) = match mode.project {
             Project::Normal => {
-                let targets: &[Value] = if gave_up {
-                    &[]
-                } else {
-                    result["targets"]
-                        .as_array()
-                        .filter(|targets| targets.len() <= 3)
-                        .ok_or_else(bad_result)?
-                };
-                let fail = result["fail"].i64_or_zero();
-                let mut progress = Vec::with_capacity(3);
-                let mut completed = 0;
-                for target in targets {
-                    let complete = target["complete"].as_bool().ok_or_else(bad_result)?;
-                    completed += i64::from(complete);
-                    let values = target["progress"].as_array().ok_or_else(bad_result)?;
-                    let mut shown = [String::new(), String::new()];
-                    let mut numeric = [0.0; 2];
-                    for (index, value) in values.iter().take(2).enumerate() {
-                        let (text, number) = progress_value(value).ok_or_else(bad_result)?;
-                        shown[index] = text;
-                        numeric[index] = number;
-                    }
-                    progress.push(
-                        json!({"complete":complete,"progressShow":shown,"progressValue":numeric}),
-                    );
-                }
-                progress.resize(
-                    3,
-                    json!({"complete":false,"progressShow":["",""],"progressValue":[0.0,0.0]}),
-                );
-                let score = (completed - i64::from(fail >= 2)).max(0);
+                let mut normal = multiplay_battle::normal_result(result, gave_up)?;
+                normal.targets.resize_with(3, Default::default);
                 (
-                    score,
-                    json!({"score":score,"failTip":fail>=2,"targets":progress}),
+                    normal.score,
+                    json!({"score":normal.score,"failTip":normal.fail_tip,"targets":normal.targets}),
                 )
             }
             Project::Football => {
-                let goal = if gave_up {
-                    [0, 0]
-                } else {
-                    let goal = result["goal"]
-                        .as_array()
-                        .filter(|goal| goal.len() == 2)
-                        .ok_or_else(bad_result)?;
-                    [goal_value(&goal[0])?, goal_value(&goal[1])?]
-                };
-                (
-                    (goal[0] - goal[1]).max(0),
-                    json!({"goalMine":goal[0],"goalOther":goal[1]}),
-                )
+                let ([mine, other], score) = multiplay_battle::football_result(result, gave_up)?;
+                (score, json!({"goalMine":mine,"goalOther":other}))
             }
             Project::Defence => {
                 let maximum = match mode.difficulty {
@@ -387,28 +301,6 @@ impl Score {
         response[project_key(self.project)] = detail;
         response
     }
-}
-
-fn goal_value(value: &Value) -> RuleResult<i64> {
-    value
-        .as_i64()
-        .filter(|value| (0..=i64::from(i32::MAX)).contains(value)).or_bad_request("无效的促融共竞进球数")
-}
-
-fn progress_value(value: &Value) -> Option<(String, f64)> {
-    if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
-        return Some((number.to_string(), number));
-    }
-    let text = value.as_str()?;
-    let number = text
-        .trim()
-        .trim_end_matches('%')
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|number| number.is_finite())
-        .unwrap_or(0.0);
-    Some((text.to_owned(), number))
 }
 
 fn result_labels(value: &Value, own_result: &Value) -> Value {

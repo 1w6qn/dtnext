@@ -1,6 +1,6 @@
 mod editions;
-pub(crate) use editions::act38side;
-use editions::{act13side, mainss, preview};
+use editions::act38side;
+use editions::{mainss, preview};
 
 // 仅 shop_act39side 的配置已逐字段核对官服目录抓包。allPriceDict.maxPrice 含义未确认，保留原值。
 // 八月集市按 PRTS 两期货单顺序补编号，甜梦会堂首开按 PRTS「众生行记」r448226 和复刻编号恢复。
@@ -10,16 +10,17 @@ mod settlement;
 use crate::act45side;
 use crate::act46side::currency as act46side;
 
-pub use act38side::refresh_firework_exchange;
+pub use crate::crisis::shop::refresh_firework_exchange;
 
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
+use crate::shop::history::{bought_count, record_bought, Progress};
 use crate::{ConfigBlobs, PlayerEdit};
 use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
-use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleared};
+use dtnext_rules_core::activity::{act25side as lone_trail, main_entry_cleared};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::reward::{matching_replication_items, replication_entries};
+use dtnext_rules_core::reward::{Replication, replicate_rewards};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,8 +29,6 @@ const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 pub const ROOT: &str = "tshop";
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
-const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
-const ACT12_RERUN_SHOP_ID: &str = "shop_act12sre";
 const ACT44_RERUN_SHOP_ID: &str = "shop_act44sre";
 const ACT44_ORIGINAL_SHOP_ID: &str = "shop_act44side";
 const ACT29_RERUN_SHOP_ID: &str = "shop_act29sre";
@@ -440,12 +439,6 @@ pub fn purchase_template_shop_good(
     tables.buy_good(player.state, package, now, purchase, None)
 }
 
-fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBundle> {
-    let reward = RewardBundle::from_record(package, token).ok()?;
-    (reward.id == "REP_COIN" && reward.item_type == "REP_COIN" && reward.count > 0)
-        .then_some(reward)
-}
-
 /// 活动按 BasicInfo.RewardEndTime 截止兑换。复刻可能共用 TemplateShopId，任一期开放即可营业。
 struct ShopWindows {
     windows: HashMap<String, Vec<ShopWindow>>,
@@ -519,8 +512,7 @@ fn open_for_edition(shop: &Value, now: i64, edition: Option<&ShopWindow>) -> boo
 
 fn shop_time_open(shop: &Value, now: i64) -> bool {
     // 未单独指定开放区间的分组沿用商店档期。
-    shop.get("startTime").is_none_or(|value| value.as_i64().is_some_and(|start| start <= 0 || now >= start))
-        && shop.get("endTime").is_none_or(|value| value.as_i64().is_some_and(|end| end <= 0 || now <= end))
+    crate::shop::in_window(shop, &["startTime"], &["endTime"], now)
 }
 
 fn coin_mirrors(
@@ -605,77 +597,6 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
     })
 }
 
-fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
-    entry
-        .field_array("info")
-        .into_iter()
-        .flatten()
-        .find(|record| record.field_str("id") == Some(good_id))
-        .and_then(|record| record.field_i64("count"))
-        .unwrap_or(0)
-}
-
-fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
-    let list = entry
-        .get_mut("info")
-        .and_then(Value::as_array_mut)
-        .expect("validated purchase history");
-    if let Some(row) = list
-        .iter_mut()
-        .find(|row| row.field_str("id") == Some(good_id))
-    {
-        row["count"] = json!(total);
-    } else {
-        list.push(json!({ "id": good_id, "count": total }));
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Progress {
-    order: i64,
-    count: i64,
-}
-
-impl Progress {
-    fn read(entry: &Map<String, Value>, id: &str) -> Self {
-        let record = entry.get("progressInfo").and_then(|info| info.get(id));
-        Self {
-            order: record.and_then(|row| row.field_i64("order")).unwrap_or(1),
-            count: record.and_then(|row| row.field_i64("count")).unwrap_or(0),
-        }
-    }
-
-    fn for_purchase(entry: &Map<String, Value>, id: &str) -> RuleResult<Self> {
-        let Some(record) = entry.get("progressInfo").and_then(|info| info.get(id)) else {
-            return Ok(Self { order: 1, count: 0 });
-        };
-        Ok(Self {
-            order: record.field_i64("order").or_internal("模板商店阶梯存档无效")?,
-            count: record.field_i64("count").or_internal("模板商店阶梯存档无效")?,
-        })
-    }
-
-    fn completed_at(self, order: i64) -> bool {
-        self.order == order && self.count == 1
-    }
-
-    fn includes(self, order: i64) -> bool {
-        order < self.order || self.completed_at(order)
-    }
-
-    fn advance(self, next: Option<i64>) -> Self {
-        match next {
-            Some(order) => Self { order, count: 0 },
-            None => Self { order: self.order, count: 1 },
-        }
-    }
-
-    fn store(self, entry: &mut Map<String, Value>, id: &str) {
-        let progress = entry.get_mut("progressInfo").expect("validated progress history");
-        progress[id] = json!({ "order": self.order, "count": self.count });
-    }
-}
-
 /// 商品数值缺失或为负属于配置错误，不能降为免费商品。
 fn configured_price(value: &Value) -> RuleResult<i64> {
     value
@@ -720,26 +641,12 @@ fn local_act9d0_good_supported(
                                 .and_then(|custom| custom.dict_record("Furnitures", id))
                                 .is_some_and(|furn| furn.str("Id") == Some(id));
                     }
-                    let Some(replication) = replication_entries(package, edition) else {
-                        return false;
-                    };
-                    let mut rows = matching_replication_items(replication, id);
-                    let Some((row, item)) = rows.next() else {
-                        return false;
-                    };
-                    let Some(replacement) = row.table("ReplicateTokenItem") else {
-                        return false;
-                    };
-                    use dtnext_rules_core::item::ITEM_TYPE_ENUM;
-                    rows.next().is_none()
-                        && reward["count"].as_i64() == Some(1)
-                        && item.i64("Count").is_some_and(|limit| {
-                            limit > 0 && Some(limit) == good["availCount"].as_i64()
-                        })
-                        && item.enum_name("Type", ITEM_TYPE_ENUM) == Some("FURN")
-                        && replacement.str("Id") == Some("REP_COIN")
-                        && replacement.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN")
-                        && replacement.i64("Count").is_some_and(|value| value > 0)
+                    // 商店库存和全渠道持有上限可能不同，例如孤岛风云复刻的带铐囚椅。
+                    reward["count"].as_i64() == Some(1)
+                        && good["availCount"].as_i64().is_some_and(|n| n > 0)
+                        && package.replication(edition)
+                            .and_then(|table| Replication::find(table, id, "FURN").ok().flatten())
+                            .is_some()
                 }
                 _ => false,
             }
@@ -794,10 +701,6 @@ fn item_bundle(item: &Value) -> RuleResult<RewardBundle> {
     Ok(RewardBundle::new(id, count, ty))
 }
 
-fn template_item(item: &GrantedItem) -> Value {
-    json!({"id":item.id,"type":item.ty,"count":item.count})
-}
-
 pub(crate) fn grant_template_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -831,7 +734,7 @@ pub(crate) fn grant_template_rewards(
                 now,
                 std::slice::from_ref(reward),
             )?;
-            items.extend(granted.iter().map(template_item));
+            items.extend(granted.iter().map(RewardBundle::to_json));
         }
     }
     Ok(items)

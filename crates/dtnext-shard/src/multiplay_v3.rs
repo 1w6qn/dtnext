@@ -5,7 +5,7 @@ use dtnext_rules::{
 use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
-use super::{persist, ShardError, ShardReply, ShardResult, ShardWorker};
+use super::{persist, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn multiplay_v3_command(
@@ -34,16 +34,8 @@ impl ShardWorker {
                 let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
                 let response =
                     multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;
-                let mut reply = if matches!(action, Action::InviteReceive | Action::RecordOutcome) {
-                    ShardReply::json(&response)
-                } else {
-                    ShardReply::json_with_delta(
-                        &response,
-                        &mut player.player,
-                        &[],
-                        "无效的促融共竞响应",
-                    )
-                }?;
+                let with_delta = !matches!(action, Action::InviteReceive | Action::RecordOutcome);
+                let mut reply = player.multiplay_reply(&response, with_delta)?;
                 let staged = &mut player.player;
                 if action == Action::RecordOutcome {
                     let messages = receipt.rewards(staged)?;

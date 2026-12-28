@@ -295,7 +295,7 @@ impl<'a> Settlement<'a, cost::Cost> {
 
 impl<Phase> Settlement<'_, Phase> {
     fn passed(&self) -> bool {
-        self.outcome.complete_state >= 2
+        rank_passed(self.outcome.complete_state)
     }
 }
 

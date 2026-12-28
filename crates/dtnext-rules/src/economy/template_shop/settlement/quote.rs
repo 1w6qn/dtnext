@@ -1,6 +1,14 @@
 use super::*;
 
 impl<'a> Purchase<'a> {
+    fn rewards(&self, state: &mut PlayerState, reward: RewardBundle) -> RuleResult<Vec<RewardBundle>> {
+        let rewards = vec![reward];
+        match self.package.zip(self.edition) {
+            Some((package, edition)) => replicate_rewards(state, package, edition, rewards),
+            None => Ok(rewards),
+        }
+    }
+
     pub(super) fn quote(
         &self,
         state: &mut PlayerState,
@@ -36,7 +44,8 @@ impl<'a> Purchase<'a> {
             .and_then(Value::as_array)
             .filter(|tiers| !tiers.is_empty())
             .or_internal("模板商店阶梯定义缺失")?;
-        let mut progress = Progress::for_purchase(&listing.entry, progress_id)?;
+        let mut progress = Progress::for_purchase(&listing.entry, progress_id)
+            .or_internal("模板商店阶梯存档无效")?;
         if progress.count != 0 {
             if let (1, Some(view)) = (progress.count, preview) {
                 view.status = "已兑完";
@@ -71,8 +80,8 @@ impl<'a> Purchase<'a> {
         let reward = item_bundle(tier.get("item").or_internal("模板商店阶梯奖励缺失")?)?;
         Ok(Exchange {
             price,
-            stock: Stock::Progress { id: progress_id, next: progress.advance(next) },
-            rewards: vec![reward],
+            stock: Stock::Progress { id: progress_id, next: Progress::after_purchase(order, next) },
+            rewards: self.rewards(state, reward)?,
         })
     }
 
@@ -107,17 +116,15 @@ impl<'a> Purchase<'a> {
             .ok_or_else(purchase_rejected)?;
         let mut reward = item_bundle(good.get("item").or_internal("模板商店奖励缺失")?)?;
         let skin = reward.item_type == "CHAR_SKIN";
-        let owned_skin = skin && crate::shop_buy::owns_skin(state, &reward.id);
-        let vouchers = if owned_skin {
-            self.package.zip(self.edition).and_then(|(pkg, id)| {
-                dtnext_rules_core::reward::positive_replication_exchange(pkg, id, &reward.id)
-            }).and_then(|(limit, amount)| (limit == 1).then_some(amount))
-        } else {
-            None
-        };
-        if self.mainss_rewards.as_ref().is_some_and(|shop| shop.owned(state, &reward))
-            || skin && (count != 1 || owned_skin && vouchers.is_none())
-        {
+        let units = reward.count;
+        reward.count = units
+            .checked_mul(count)
+            .filter(|n| *n <= i64::from(i32::MAX))
+            .ok_or_else(purchase_rejected)?;
+        let exclusive = self.mainss_rewards.as_ref().is_some_and(|shop| shop.owned(state, &reward));
+        let rewards = self.rewards(state, reward)?;
+        let duplicate_skin = rewards.iter().any(|r| r.item_type == "CHAR_SKIN" && state.owns_skin(&r.id));
+        if exclusive || duplicate_skin || (skin && count != 1) {
             if let Some(view) = preview {
                 view.status = "已经拥有";
             }
@@ -129,31 +136,8 @@ impl<'a> Purchase<'a> {
             view.maximum = if skin {
                 1
             } else {
-                (cap - bought).min(bound / reward.count)
+                (cap - bought).min(bound / units)
             };
-        }
-        let amount = reward
-            .count
-            .checked_mul(count)
-            .filter(|n| *n <= i64::from(i32::MAX))
-            .ok_or_else(purchase_rejected)?;
-        let mut rewards = Vec::new();
-        if let Some(tokens) = vouchers {
-            rewards.push(RewardBundle::new("REP_COIN", tokens, "REP_COIN"));
-        } else {
-            let converted = if self.request.shop_id == ACT12_RERUN_SHOP_ID && reward.item_type == "FURN" {
-                self.act12sre_furniture_conversion(state, &reward, bought, amount)?
-            } else {
-                None
-            };
-            reward.count = amount;
-            if let Some((quantity, tokens)) = converted {
-                reward.count -= quantity;
-                rewards.push(tokens);
-            }
-            if reward.count > 0 {
-                rewards.push(reward);
-            }
         }
         Ok(Exchange { price, stock: Stock::Normal { total }, rewards })
     }

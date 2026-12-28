@@ -79,15 +79,12 @@ fn draw_task(
             }
             let target = task.list("ParamList")?.str(0)?.parse::<i64>().ok()?;
             let weight = task.i64("InnerClassWeight")?.max(0);
-            (target > 0 && weight > 0).then_some((id, target, weight, task.str("Template")?))
+            (target > 0 && weight > 0).then_some(((id, target, task.str("Template")?), weight))
         })
         .collect();
-    let total: i64 = pool.iter().map(|&(_, _, weight, _)| weight).sum();
-    let mut pick = (rng.next_f64() * total as f64) as i64;
-    let (id, target, _, template) = pool.into_iter().find(|&(_, _, weight, _)| {
-        pick -= weight;
-        pick < 0
-    })?;
+    let total: i64 = pool.iter().map(|&(_, weight)| weight).sum();
+    let pick = (rng.next_f64() * total as f64) as i64;
+    let (id, target, template) = crate::random::weighted_at(pick, pool)?;
     let class = ["NONE", "C", "B", "A"][class as usize];
     let mut mission = json!({"type":class,"id":id,"target":target,"value":0,"state":0});
     if id.starts_with("rogue_4_") {
@@ -213,10 +210,6 @@ fn mission_complete(task: &Value, theme: &str) -> bool {
         && task["value"].as_i64().zip(task["target"].as_i64()).is_some_and(|(value, target)| value >= target))
 }
 
-fn run_count(state: &mut PlayerState, key: &str) -> i64 {
-    crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
-}
-
 const CLEARED_GRID_ZONES: &[&str] = &["rlv2", "run", "monthlyClearedGridZones"];
 const HUNT_VICTORIES: &str = "monthlyHuntVictories";
 
@@ -251,11 +244,7 @@ fn task_progress(
     let args = row.list("ParamList")?;
     let parameter = args.str(1).unwrap_or("");
     let keyed = |state: &mut PlayerState, branch: &str| {
-        parameter
-            .split(',')
-            .filter(|s| !s.is_empty())
-            .map(|key| crate::ext::ext_get_i64(state, &["rlv2", "run", branch, key]).unwrap_or(0))
-            .sum()
+        common::run_counts(state, branch, parameter.split(',').filter(|s| !s.is_empty())).sum()
     };
     let template = row.str("Template")?;
     if let Some(progress) = authored::mission_fact(state, theme, record, template, parameter) {
@@ -285,7 +274,7 @@ fn task_progress(
         "PassEnding" => return Some(i64::from(won)),
         "PassFloor" if theme == THEME => return Some(crate::ext::ext_get(state, CLEARED_GRID_ZONES)
             .map_or(0, |zones| zones.object_values().filter(|fact| fact.as_i64() == Some(1)).count() as i64)),
-        "PassFloor" => return Some(run_count(state, "passedZones") + i64::from(won)),
+        "PassFloor" => return Some(common::run_count(state, "passedZones") + i64::from(won)),
         "GainItem" if parameter == "RELIC" => "gainedRelics",
         "GainItem" if parameter == "ACTIVE_TOOL" => "activeTools",
         "GainCharacter" => "hiredChars",
@@ -308,7 +297,7 @@ fn task_progress(
         "CandleCharacter" => "candledChars",
         _ => return None,
     };
-    Some(run_count(state, counter))
+    Some(common::run_count(state, counter))
 }
 
 pub(crate) fn settle_missions(

@@ -137,15 +137,20 @@ fn refresh_music(ctx: &mut Context<'_>, action: Action) -> Result<()> {
 
 fn unlock_music(ctx: &mut Context<'_>, id: &str) -> Result<()> {
     if ctx.data["archiveMusicUnlockData"][id].is_object() {
-        add_unique(&mut ctx.save["collect"]["complete"]["music"], json!(id))?;
+        archive_track(&mut ctx.save, id)?;
     }
+    Ok(())
+}
+
+fn archive_track(save: &mut Value, id: &str) -> Result<()> {
+    add_unique(&mut save["collect"]["complete"]["music"], json!(id))?;
     Ok(())
 }
 
 fn unlock_default_music(save: &mut Value, data: &Value) -> Result<()> {
     for (id, track) in rows(&data["archiveMusicUnlockData"])? {
         if track["unlockCondDesc"].is_null() {
-            add_unique(&mut save["collect"]["complete"]["music"], json!(id))?;
+            archive_track(save, id)?;
         }
     }
     Ok(())

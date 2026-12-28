@@ -1,4 +1,4 @@
-pub use crate::{reward::{GrantedItem, RewardBundle}, RuleError, RuleOptionExt, RuleResult};
+pub use crate::{reward::RewardBundle, stage::rank_passed, RuleError, RuleOptionExt, RuleResult};
 pub use dtnext_data::{Package, Record};
 pub use dtnext_json::integer as json_integer;
 pub use dtnext_state::PlayerState;

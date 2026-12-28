@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
-use dtnext_rules_core::random::{SeededRng, RandomSource};
+use dtnext_rules_core::random::{RandomSource, SeededRng, shuffle, weighted_pick};
+pub(super) use dtnext_rules_core::random::below as rng_below;
 
 const ROOT: &[&str] = &["rlv2", "run", "seed"];
 
@@ -61,14 +62,6 @@ pub(super) fn draw(state: &mut PlayerState, current: &Value, domain: &str, key: 
     Ok(keyed(state, current, domain, &format!("{n}|{key}")))
 }
 
-pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
-    if n <= 1 {
-        0
-    } else {
-        (rng.next_f64() * n as f64) as usize
-    }
-}
-
 pub(super) fn active_pool_config(
     state: &mut PlayerState,
     theme: &str,
@@ -79,8 +72,17 @@ pub(super) fn active_pool_config(
         .transpose()
 }
 
+fn weighted_index(
+    rng: &mut impl RandomSource,
+    indices: impl Iterator<Item = usize> + Clone,
+    weight: impl Fn(usize) -> usize,
+) -> Option<usize> {
+    let total = indices.clone().map(&weight).sum();
+    weighted_pick(rng, total, indices.map(weight).enumerate())
+}
+
 pub(super) fn pool_index(
-    rng: &mut SeededRng,
+    rng: &mut impl RandomSource,
     ids: &[String],
     config: Option<&RunPoolConfig>,
     kind: PoolKind,
@@ -88,27 +90,10 @@ pub(super) fn pool_index(
     if ids.is_empty() {
         return None;
     }
-    let weighted =
-        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
-    if !weighted {
-        return Some(rng_below(rng, ids.len()));
+    match config {
+        Some(config) => weighted_index(rng, 0..ids.len(), |i| usize::from(config.weight(kind, &ids[i]).unwrap_or(1))),
+        None => Some(rng_below(rng, ids.len())),
     }
-    let total: usize = ids
-        .iter()
-        .map(|id| usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1)))
-        .sum();
-    if total == 0 {
-        return None;
-    }
-    let mut selected = rng_below(rng, total);
-    for (index, id) in ids.iter().enumerate() {
-        let weight = usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1));
-        if selected < weight {
-            return Some(index);
-        }
-        selected -= weight;
-    }
-    None
 }
 
 pub(super) fn pool_pick_indices(
@@ -118,28 +103,33 @@ pub(super) fn pool_pick_indices(
     config: Option<&RunPoolConfig>,
     kind: PoolKind,
 ) -> Vec<usize> {
-    if ids.is_empty() || count == 0 {
+    let weight = config
+        .filter(|config| ids.iter().any(|id| config.weight(kind, id).is_some()))
+        .map(|config| move |i: usize| usize::from(config.weight(kind, &ids[i]).unwrap_or(1)));
+    pick_indices(rng, ids.len(), count, weight)
+}
+
+// 普通池完整洗牌，指定权重后逐次移除命中项。两种抽法都按原候选顺序展示。
+pub(super) fn pick_indices(
+    rng: &mut SeededRng, len: usize, count: usize, weight: Option<impl Fn(usize) -> usize>,
+) -> Vec<usize> {
+    let count = count.min(len);
+    if count == 0 {
         return Vec::new();
     }
-    let weighted =
-        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
-    if !weighted {
-        let mut indices: Vec<usize> = (0..ids.len()).collect();
-        for i in (1..indices.len()).rev() {
-            let j = rng_below(rng, i + 1);
-            indices.swap(i, j);
+    let mut remaining: Vec<_> = (0..len).collect();
+    let mut picked = if let Some(weight) = weight {
+        let mut picked = Vec::with_capacity(count);
+        for _ in 0..count {
+            let position = some_or!(weighted_index(rng, remaining.iter().copied(), &weight), break);
+            picked.push(remaining.remove(position));
         }
-        indices.truncate(count.min(indices.len()));
-        indices.sort_unstable();
-        return indices;
-    }
-    let mut remaining: Vec<usize> = (0..ids.len()).collect();
-    let mut picked = Vec::new();
-    for _ in 0..count.min(ids.len()) {
-        let candidates: Vec<String> = remaining.iter().map(|&index| ids[index].clone()).collect();
-        let position = some_or!(pool_index(rng, &candidates, config, kind), break);
-        picked.push(remaining.remove(position));
-    }
+        picked
+    } else {
+        shuffle(rng, &mut remaining);
+        remaining.truncate(count);
+        remaining
+    };
     picked.sort_unstable();
     picked
 }
@@ -158,7 +148,7 @@ pub(super) fn pick_pool_n(
         .collect()
 }
 
-pub(super) fn rng_chance(rng: &mut SeededRng, probability: f64) -> bool {
+pub(super) fn rng_chance(rng: &mut impl RandomSource, probability: f64) -> bool {
     rng.next_f64() < probability
 }
 
@@ -167,11 +157,7 @@ pub(super) fn pick_n(rng_seed: u64, candidates: &[String], n: usize) -> Vec<Stri
         return Vec::new();
     }
     let mut pool = candidates.to_vec();
-    let mut rng = SeededRng::new(rng_seed);
-    for i in (1..pool.len()).rev() {
-        let j = (rng.next_f64() * (i + 1) as f64) as usize;
-        pool.swap(i, j.min(i));
-    }
+    shuffle(&mut SeededRng::new(rng_seed), &mut pool);
     pool.truncate(n.min(pool.len()));
     pool
 }

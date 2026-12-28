@@ -11,10 +11,10 @@ use crate::PlayerEdit;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
-use crate::activities::shared::sidestory::stage_cleared;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reward_claim::{Medals, Request, Requirement};
-use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
+use content::{CHARM_LIST, CHARMS, IDS, ORIGINAL, TYPE};
 
 pub(crate) use battle::{
     adjust_drops, battle_charms, effective_zone, on_battle, on_battle_start, record_replay_charms,
@@ -48,8 +48,8 @@ pub struct CharmSetSquad {
 
 pub struct CharmSettlement {
     pub settles: BTreeMap<String, i64>,
-    pub coin_got: Vec<GrantedItem>,
-    pub items: Vec<GrantedItem>,
+    pub coin_got: Vec<RewardBundle>,
+    pub items: Vec<RewardBundle>,
 }
 
 pub enum Action {
@@ -150,7 +150,7 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> RuleResul
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    if !stage_cleared(state, MAIN_ENTRY) {
+    if !main_entry_cleared(state) {
         return Ok(());
     }
     if let Some(id) = reward_id(package, now) {
@@ -233,7 +233,7 @@ fn grant_coins(
     package: &Package,
     id: &str,
     amount: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     if amount == 0 {
         return Ok(Vec::new());
     }
@@ -245,15 +245,11 @@ fn grant_coins(
         .filter(|&value| value <= i64::from(i32::MAX)).or_bad_request("代金券超过可持有数量")?;
     state.set_i64(&path, balance)?;
     state.set_i64(&["activity", TYPE, id, "coin"], balance)?;
-    Ok(vec![GrantedItem {
-        id: coin_id(id).to_owned(),
-        count: amount,
-        ty: "ACTIVITY_ITEM".to_owned(),
-    }])
+    Ok(vec![RewardBundle::new(coin_id(id), amount, "ACTIVITY_ITEM")])
 }
 
 fn prepare_reward(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult {
-    if reward_id(package, now) != Some(id) || !stage_cleared(state, MAIN_ENTRY) {
+    if reward_id(package, now) != Some(id) || !main_entry_cleared(state) {
         return Err(RuleError::bad_request("多索雷斯假日领奖尚未开放"));
     }
     initialize(state, package, id)
@@ -323,7 +319,7 @@ pub fn activity_recycle_charms(
         }
         if row.bool("ObtainInRandom") == Some(true) {
             if count == 0 {
-                missing.push(charm.clone());
+                missing.push(gifts.len());
             }
             gifts.push(charm);
         }
@@ -340,20 +336,15 @@ pub fn activity_recycle_charms(
         let received_path = &[EXT, id, "recycleGifts"];
         let received = ext_get_i64(state, received_path).unwrap_or_default();
         let mut seed = crate::activities::activity_seed(state, id, received as u64);
-        let mut unowned: Vec<_> = missing.iter().map(String::as_str).collect();
-        for _ in 0..gift_count {
-            let pool_len = if unowned.is_empty() {
-                gifts.len()
-            } else {
-                unowned.len()
-            };
-            let index = (crate::random::next_u64(&mut seed) % pool_len as u64) as usize;
-            let chosen = if unowned.is_empty() {
-                &gifts[index]
-            } else {
-                unowned.swap_remove(index)
-            };
-            *items.entry(chosen).or_default() += 1;
+        let guaranteed = gift_count.min(missing.len() as i64);
+        for index in crate::activities::sample_without_replacement(missing, guaranteed as usize, |n| {
+            crate::random::index(&mut seed, n)
+        }) {
+            *items.entry(&gifts[index]).or_default() += 1;
+        }
+        for _ in guaranteed..gift_count {
+            let index = crate::random::index(&mut seed, gifts.len());
+            *items.entry(&gifts[index]).or_default() += 1;
         }
         state.set_i64(&path, stack % threshold)?;
         ext_set_i64(state, received_path, received.saturating_add(gift_count))?;
@@ -436,21 +427,8 @@ fn claim_milestone(
     });
     let reached = Request::one_or_all(requested, progress, now)
         .select(rows, "未知或尚未达成的荣誉陈列区奖励")?;
-    let originally_claimed = if id == RERUN {
-        let got = read_list(state, &["activity", TYPE, ORIGINAL, "milestone", "got"]);
-        content::milestones(package, ORIGINAL)?
-            .into_iter()
-            .filter(|row| got.iter().any(|key| key == row.id))
-            .map(|row| row.reward.id)
-            .collect::<BTreeSet<_>>()
-    } else {
-        BTreeSet::new()
-    };
-    let claim = reached.prepare(&already, |_, reward| {
-        let converted = originally_claimed.contains(&reward.id)
-            .then(|| content::repeat_reward(package, &reward.id, reward.count)).flatten();
-        Ok([converted.unwrap_or(reward)])
-    })?.grant_recorded(state, package, now, &path, already, Medals::None)?;
+    let claim = reached.direct(&already)?
+        .grant_recorded(state, package, now, &path, already, Medals::None)?;
     if !claim.milestones.is_empty() {
         settle_activity_medals(state, package, now, ActivityScope::Dossoles)?;
     }

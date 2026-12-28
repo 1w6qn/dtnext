@@ -3,7 +3,7 @@ use crate::{
     tool_catalog::{
         DESKTOP_INVENTORY_FIELD, DESKTOP_INVENTORY_VERSION, DesktopBundle, desktop_static_files,
     },
-    version_stamp::digest,
+    version_stamp::{digest, sidecar_name},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
@@ -81,17 +81,14 @@ fn copy_component(
         matches.next().is_none() && row["file"] == path,
         "无效的组件清单 {id}"
     );
-    let sidecar = format!("{path}.version.json");
+    let sidecar = sidecar_name(path);
     copy_entry(zip, stage, path)?;
     copy_entry(zip, stage, &sidecar)?;
     let stamp: Value = serde_json::from_reader(File::open(stage.join(sidecar))?)?;
     let (size, sha) = digest(&stage.join(path))?;
     ensure!(
-        stamp["schema"] == 1
+        super::matches_release(&stamp, &source.label, &source.commit)
             && stamp["id"] == id
-            && stamp["release"] == source.label
-            && stamp["commit"] == source.commit
-            && stamp["dirty"] == false
             && stamp["size"] == size
             && stamp["sha256"] == sha,
         "桌面组件来源或哈希不符 {id}"

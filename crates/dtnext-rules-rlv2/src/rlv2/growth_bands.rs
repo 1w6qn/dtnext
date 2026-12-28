@@ -1,3 +1,4 @@
+use dtnext_rules_core::character::OperatorProfession;
 use super::content::{BandRefRow, band_ref_rows};
 use super::{buff_unlocked, common, development};
 use dtnext_rules_core::prelude::*;
@@ -30,20 +31,6 @@ struct Goal {
     enroll: Option<String>,
 }
 
-fn profession(text: &str) -> Option<&'static str> {
-    Some(match text {
-        "先锋" => "PIONEER",
-        "近卫" => "WARRIOR",
-        "重装" => "TANK",
-        "辅助" => "SUPPORT",
-        "医疗" => "MEDIC",
-        "狙击" => "SNIPER",
-        "特种" => "SPECIAL",
-        "术师" => "CASTER",
-        _ => return None,
-    })
-}
-
 fn goal(theme: &str, text: &str) -> Option<Goal> {
     let normalized = text.replace(char::is_whitespace, "");
     if let Some((target, roles)) = normalized
@@ -51,7 +38,9 @@ fn goal(theme: &str, text: &str) -> Option<Goal> {
         .and_then(|rest| rest.strip_suffix("干员完成游戏结局"))
         .and_then(|rest| rest.split_once('名'))
     {
-        let roles = roles.split(['、', '或']).map(profession).collect::<Option<Vec<_>>>()?;
+        let roles = roles.split(['、', '或'])
+            .map(|label| OperatorProfession::by_label(label).map(|role| role.code))
+            .collect::<Option<Vec<_>>>()?;
         let target: i64 = target.parse().ok()?;
         return (target > 0 && !roles.is_empty()).then_some(Goal { progress: Progress::Lineup(roles), target, enroll: None });
     }

@@ -91,12 +91,12 @@ pub(super) fn claim_automatic_milestones(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    credited: &[GrantedItem],
+    credited: &[RewardBundle],
     out: &mut MissionOutcome,
 ) -> RuleResult {
     if !credited
         .iter()
-        .any(|item| matches!(item.ty.as_str(), POINT_TYPE | "ACTIVITY_ITEM"))
+        .any(|item| matches!(item.item_type.as_str(), POINT_TYPE | "ACTIVITY_ITEM"))
     {
         return Ok(());
     }
@@ -120,7 +120,7 @@ fn take_milestone(
     edition: &Edition,
     index: i64,
     row: &Milestone,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let activity_id = edition.id.as_str();
     let index = index.to_string();
     let history = ["activity", FAMILY, activity_id, "history", &index];

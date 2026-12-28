@@ -1,100 +1,42 @@
-use dtnext_contract::request;
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
 use dtnext_rules::social::Friend;
 use dtnext_shard::player_ops::autochess::{AutoChess, AutoChessVerify1};
 use serde_json::{json, Value};
 
 use crate::bindings::PlayerResponse;
-use crate::server::PostContext;
 use crate::server::{
     assist::{select_strangers, set_relationship},
-    bad_request, send_to_shard, service_unavailable, shard_reply,
+    bad_request, send_to_shard, service_unavailable, shard_reply, PostContext,
 };
-use crate::state::ServerState;
 
 pub(super) async fn invite(
-    state: &ServerState,
+    ctx: &PostContext<'_>,
     uid: &str,
     activity: &str,
-    now: i64,
     action: &'static str,
     mut args: Value,
 ) -> PlayerResponse {
+    args["phaseNow"] = json!(ctx.clock.phase_time_seconds());
     args["activityId"] = json!(activity);
     args["legacySeason"] = json!(dtnext_rules::autochess::data::is_legacy_activity(activity));
-    let result = send_to_shard(state, uid, now, AutoChess { action, args }).await;
+    let result = send_to_shard(ctx.state, uid, ctx.now, AutoChess { action, args }).await;
     shard_reply(result, 200)
 }
 
 crate::bindings::json_commands! {
     autochess => call execute(path);
-    manual [get_friend_char_assist_list, set_chess_pool_assist];
+    handle get_friend_char_assist_list(ctx, req) =>
+        AssistMode::Season.list(&ctx, &req.act_id, &req.char_id).await;
+    handle set_chess_pool_assist(ctx, req) =>
+        AssistMode::Season.set(&ctx, &req.act_id, &req.assist_chess_id, req.assist_uid).await;
 }
 
-pub(crate) async fn get_friend_char_assist_list(
-    ctx: PostContext<'_>,
-    request: request::AutoChessGetFriendAssistListRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    if request.char_id.is_empty() {
-        return bad_request();
-    }
-    let lookup = json!({
-        "actId": request.act_id,
-        "charId": request.char_id,
-        "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
-    });
-    let entries = match assist_list(ctx.state, ctx.uid.as_str(), now, &lookup).await {
-        Ok(entries) => entries,
-        Err(response) => return response,
-    };
-    let mut args = json!({"actId": request.act_id});
-    args["assistList"] = Value::Array(entries);
-    execute(&ctx, now, "getFriendCharAssistList", args).await
-}
-
-pub(crate) async fn set_chess_pool_assist(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSetFriendAssistRequest,
-) -> PlayerResponse {
-    let now = ctx.now;
-    let uid = ctx.uid.as_str();
-    let state = ctx.state;
-    let lender = &request.assist_uid;
-    let system_chess_id = system_assist_chess_id(lender);
-    let system = system_chess_id.is_some();
-    if lender == uid
-        || system_chess_id.is_some_and(|id| id != request.assist_chess_id)
-        || (!system && !state.autochess_uid_is_valid(lender))
-        || request.assist_chess_id.is_empty()
-    {
-        return bad_request();
-    }
-    let alias = friend_alias(state, uid, lender).unwrap_or_default();
-    let mut args = json!({
-        "actId": request.act_id,
-        "assistChessId": request.assist_chess_id,
-        "assistUid": lender,
-        "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
-    });
-    let (source, target) = if system {
-        (AssistSource::System, uid)
-    } else {
-        (AssistSource::Player, lender.as_str())
-    };
-    let mut candidate = match source.candidate(state, target, now, &args).await {
-        Ok(candidate) if candidate["slot"].is_object() => candidate,
-        Ok(_) => return bad_request(),
-        Err(response) => return response,
-    };
-    candidate["slot"]["assistInfo"]["alias"] = Value::String(alias);
-    args["candidate"] = candidate;
-    execute(&ctx, now, "setChessPoolAssist", args).await
+fn legacy_season(ctx: &PostContext<'_>) -> bool {
+    ctx.endpoint.path.starts_with("/activity/autochessSeason/")
 }
 
 async fn execute(
     ctx: &PostContext<'_>,
-    now: i64,
     action: &'static str,
     mut args: Value,
 ) -> PlayerResponse {
@@ -111,64 +53,141 @@ async fn execute(
         }
         _ => {}
     }
-    if ctx.endpoint.path.starts_with("/activity/autochessSeason/") {
+    if legacy_season(ctx) {
         args["legacySeason"] = json!(true);
     }
     if matches!(action, "createTeam" | "joinTeam" | "startMatch") {
         args["releaseHint"] = json!(ctx.state.observed_build(&ctx.uid));
     }
     args["phaseNow"] = json!(ctx.clock.phase_time_seconds());
-    let out = send_to_shard(ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
+    let out = ctx.player().dispatch(AutoChess { action, args }).await;
     shard_reply(out, 200)
 }
 
-pub(super) fn friend_alias(state: &ServerState, uid: &str, lender: &str) -> Option<String> {
-    state.social.read(|social| social.friend(uid, lender).map(|friend| friend.alias.clone()))
-}
-
-pub(super) fn assist_friends(state: &ServerState, uid: &str) -> Vec<Friend> {
-    state.social.read(|social| {
-        social.friends(uid).iter().filter(|friend| friend.uid != uid).cloned().collect()
-    })
-}
-
-pub(super) enum AssistSource {
-    Player,
-    System,
+#[derive(Clone, Copy)]
+pub(super) enum AssistMode {
+    Season,
     Verify1,
 }
 
-impl AssistSource {
+impl AssistMode {
+    pub(super) async fn list(
+        self,
+        ctx: &PostContext<'_>,
+        activity: &str,
+        character: &str,
+    ) -> PlayerResponse {
+        if character.is_empty() {
+            return bad_request();
+        }
+        let friends = ctx.state.social.read(|social| {
+            social.friends(&ctx.uid).iter().filter(|friend| friend.uid != ctx.uid).cloned().collect()
+        });
+        let mut query = json!({"actId": activity, "charId": character});
+        let entries = match self {
+            Self::Season => {
+                query["legacySeason"] = json!(legacy_season(ctx));
+                assist_list(ctx, friends, &query).await
+            }
+            Self::Verify1 => super::autochess_verify1::assist_list(ctx, friends, &query).await,
+        };
+        let mut args = match self {
+            Self::Season => json!({"actId": activity}),
+            Self::Verify1 => query,
+        };
+        args["assistList"] = match entries {
+            Ok(entries) => Value::Array(entries),
+            Err(response) => return response,
+        };
+        self.submit(ctx, "getFriendCharAssistList", args).await
+    }
+
+    pub(super) async fn set(
+        self,
+        ctx: &PostContext<'_>,
+        activity: &str,
+        chess: &str,
+        lender: String,
+    ) -> PlayerResponse {
+        let system_chess = match self {
+            Self::Season => system_assist_chess_id(&lender),
+            Self::Verify1 => None,
+        };
+        if lender == ctx.uid
+            || system_chess.is_some_and(|id| id != chess)
+            || (system_chess.is_none() && !ctx.state.autochess_uid_is_valid(&lender))
+            || chess.is_empty()
+        {
+            return bad_request();
+        }
+        let alias = ctx.state.social.read(|social| {
+            social.friend(&ctx.uid, &lender).map(|friend| friend.alias.clone())
+        });
+        let alias = match (self, alias) {
+            (Self::Verify1, None) => return bad_request(),
+            (_, alias) => alias.unwrap_or_default(),
+        };
+        let mut args = json!({"actId": activity, "assistChessId": chess});
+        if matches!(self, Self::Season) {
+            args["assistUid"] = json!(lender);
+            args["legacySeason"] = json!(legacy_season(ctx));
+        }
+        let player = system_chess.is_none().then_some(lender.as_str());
+        let mut candidate = match self.candidate(ctx, player, &args).await {
+            Ok(candidate) => candidate,
+            Err(response) => return response,
+        };
+        let valid = match self {
+            Self::Season => candidate["slot"].is_object(),
+            Self::Verify1 => candidate["slot"]["assistInfo"].is_object(),
+        };
+        if !valid {
+            return bad_request();
+        }
+        candidate["slot"]["assistInfo"]["alias"] = Value::String(alias);
+        match self {
+            Self::Season => args["candidate"] = candidate,
+            Self::Verify1 => {
+                args["assistUid"] = Value::String(lender);
+                args["assistSlot"] = candidate["slot"].take();
+            }
+        }
+        self.submit(ctx, "setChessPoolAssist", args).await
+    }
+
     pub(super) async fn candidate(
         self,
-        state: &ServerState,
-        uid: &str,
-        now: i64,
-        args: &Value,
+        ctx: &PostContext<'_>,
+        lender: Option<&str>,
+        query: &Value,
     ) -> Result<Value, PlayerResponse> {
-        let args = args.clone();
+        let (uid, action) = match lender {
+            Some(uid) => (uid, "assistCandidate"),
+            None => (ctx.uid.as_str(), "systemAssistCandidate"),
+        };
+        let args = query.clone();
         let result = match self {
-            Self::Verify1 => {
-                let command = AutoChessVerify1 { action: "assistCandidate", args };
-                send_to_shard(state, uid, now, command).await
-            }
-            Self::Player | Self::System => {
-                let action = if matches!(self, Self::System) { "systemAssistCandidate" } else { "assistCandidate" };
-                send_to_shard(state, uid, now, AutoChess { action, args }).await
-            }
+            Self::Season => send_to_shard(ctx.state, uid, ctx.now, AutoChess { action, args }).await,
+            Self::Verify1 => send_to_shard(ctx.state, uid, ctx.now, AutoChessVerify1 { action, args }).await,
         };
         super::decode_reply(result, None)
+    }
+
+    async fn submit(self, ctx: &PostContext<'_>, action: &'static str, args: Value) -> PlayerResponse {
+        match self {
+            Self::Season => execute(ctx, action, args).await,
+            Self::Verify1 => ctx.player().execute(AutoChessVerify1 { action, args }).await,
+        }
     }
 }
 
 async fn assist_list(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
+    ctx: &PostContext<'_>,
+    friends: Vec<Friend>,
     query: &Value,
 ) -> Result<Vec<Value>, PlayerResponse> {
-    let friends = assist_friends(state, uid);
-    let registered = state
+    let uid = ctx.uid.as_str();
+    let registered = ctx.state
         .router
         .registered_social_ids()
         .ok_or_else(service_unavailable)?;
@@ -183,7 +202,7 @@ async fn assist_list(
         .chain(public.map(|uid| (uid, false, "", false)));
     let mut entries = Vec::new();
     for (lender, friend, alias, star) in candidates {
-        let mut candidate = AssistSource::Player.candidate(state, lender, now, query).await?;
+        let mut candidate = AssistMode::Season.candidate(ctx, Some(lender), query).await?;
         if let Some(entry) = candidate.get_mut("entry") {
             set_relationship(entry, alias, friend, !friend);
             entry["isStarFriend"] = json!(star);
@@ -191,7 +210,7 @@ async fn assist_list(
         }
     }
     if entries.is_empty() {
-        let mut candidate = AssistSource::System.candidate(state, uid, now, query).await?;
+        let mut candidate = AssistMode::Season.candidate(ctx, None, query).await?;
         if let Some(entry) = candidate.get_mut("entry") {
             entries.push(entry.take());
         }

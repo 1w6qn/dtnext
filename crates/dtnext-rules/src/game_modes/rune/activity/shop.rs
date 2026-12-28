@@ -132,7 +132,7 @@ pub fn buy_goods(
         .filter(|amount| *amount <= MAX_COUNT).or_bad_request("机密圣所兑换数量超出上限")?;
     match good.item_type.as_str() {
         "CHAR_SKIN" => RuleError::reject_if(
-            state.get_i64(&["skin", "characterSkins", &good.item_id]).is_some_and(|owned| owned > 0),
+            state.owns_skin(&good.item_id),
             "已拥有该时装",
         )?,
         "GOLD" => RuleError::reject_if(
@@ -149,5 +149,5 @@ pub fn buy_goods(
     RuleError::internal_if(!grant_reward(state, package, now, &reward)?, "机密圣所商品发放失败")?;
     set_balance(state, "coin", remaining)?;
     state.set_i64(&path, total)?;
-    Ok(json!({ "id": good.item_id, "type": good.item_type, "count": amount, "charGet": null }))
+    Ok(crate::grant::reward_item_without_char(&reward))
 }

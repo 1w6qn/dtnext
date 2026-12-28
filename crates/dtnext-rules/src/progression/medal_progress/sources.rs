@@ -2,7 +2,7 @@
 
 pub(super) mod act42d0 {
     use dtnext_rules_core::prelude::*;
-    use super::super::{activity_medals, entry_done, finish_event_medals, medal_defs, saved_progress, write_event_progress};
+    use super::super::{activity_medals, saved_progress, settle_capped_medals};
 
     /// 更新勋章前，战斗结算已写回区域和创伤干预状态。
     pub(crate) fn settle_act42d0_medals(
@@ -15,23 +15,11 @@ pub(super) mod act42d0 {
             return Ok(Vec::new());
         }
 
-        let defs = medal_defs(package, now);
-        let mut finished = Vec::new();
-        for def in defs.iter().filter(|def| battle.includes(def)) {
-            let id = def.id.as_str();
-            if entry_done(state, id) {
-                continue;
-            }
-            let previous = saved_progress(state, id);
-            let (progress, target) = some_or!(battle.progress(state, def, previous), continue);
-            let progress = progress.min(target);
-            if target <= 0 || progress <= previous {
-                continue;
-            }
-            write_event_progress(state, now, id, Some((progress, target)), progress == target, &mut finished)?;
-        }
-        finish_event_medals(state, &defs, now, &mut finished)?;
-        Ok(finished)
+        settle_capped_medals(state, package, now, battle.activity_id, |state, def| {
+            let previous = saved_progress(state, &def.id);
+            let (progress, target) = battle.progress(state, def, previous)?;
+            (progress.min(target) > previous).then_some((progress, target))
+        })
     }
 }
 
@@ -42,8 +30,8 @@ pub(super) mod battle {
         BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, battle_event, cumulative_battle_delta,
     };
     use super::super::{
-        MedalDef, bump_counter, counter_key, counter_value, entry_done,
-        finish_event_medals, freeze_baselines, load_stages, medal_defs, saved_progress, saved_target, write_event_progress,
+        MedalDef, bump_counter, entry_done,
+        finish_event_medals, freeze_baselines, load_stages, medal_defs, saved_progress, saved_target, write_medal_progress,
     };
 
     pub struct BattleMedalStats<'a> {
@@ -95,7 +83,7 @@ pub(super) mod battle {
                 return Ok(());
             }
             let value = update_value.then_some((progress, target));
-            write_event_progress(state, now, id, value, progress >= target, &mut self.achieved)?;
+            write_medal_progress(state, now, id, value, progress >= target, &mut self.achieved)?;
             if update_value {
                 self.vals.push((id.clone(), progress, target));
             }
@@ -114,7 +102,7 @@ pub(super) mod battle {
         let event = some_or!(battle_event(stats, pkg, started_at, now), return Ok(out));
         let defs = medal_defs(pkg, event.time);
         for def in defs.iter() {
-            if stats.complete_state < 2 || !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
+            if !rank_passed(stats.complete_state) || !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
                 continue;
             }
             if entry_done(state, &def.id) {
@@ -122,11 +110,11 @@ pub(super) mod battle {
             }
             let award = some_or!(event.single_award(pkg, def, stats), continue);
             let value = matches!(award, SingleAward::Progress).then_some((1, 1));
-            write_event_progress(state, now, &def.id, value, true, &mut out.achieved)?;
+            write_medal_progress(state, now, &def.id, value, true, &mut out.achieved)?;
         }
         // 活动关卡章仅在活动窗口内由通关事件推进。dungeon.stages 包含常驻后的通关，无法据此回补。
         let mut stages = None;
-        for def in defs.iter().filter(|def| stats.complete_state >= 2 && def.template == "PassStageSome") {
+        for def in defs.iter().filter(|def| rank_passed(stats.complete_state) && def.template == "PassStageSome") {
             if entry_done(state, &def.id) {
                 continue;
             }
@@ -145,7 +133,7 @@ pub(super) mod battle {
         for def in defs.iter() {
             let (key, delta) = some_or!(cumulative_battle_delta(pkg, def, stats, event.time), continue);
             if seen.insert(key.clone()) {
-                bump_counter(state, &key, delta);
+                bump_counter(state, &key, delta)?;
                 out.counters.push((key, delta));
             }
         }
@@ -156,14 +144,13 @@ pub(super) mod battle {
                 {
                     continue;
                 }
-                let key = some_or!(counter_key(&def.template, &def.params), continue);
-                if !seen.contains(&key) {
+                let counter = some_or!(def.counter.as_ref(), continue);
+                if !seen.contains(&counter.key) {
                     continue;
                 }
                 let rule = some_or!(event.counter_rule(def, saved_target(state, &def.id)), continue);
-                let base = baselines.get(key.as_str()).copied().unwrap_or(0);
                 let saved = saved_progress(state, &def.id);
-                let progress = base.saturating_add(counter_value(state, &key)).max(saved);
+                let progress = counter.total(&baselines, state).max(saved);
                 out.record_progress(
                     state, now, def, progress, rule.target, rule.partial, progress > saved || rule.correct_target,
                 )?;
@@ -177,12 +164,12 @@ pub(super) mod battle {
 pub(super) mod counters {
     use super::super::*;
 
-    pub(crate) fn record_sandbox_v2(state: &mut PlayerState, topic: &str, char_id: Option<&str>) {
+    pub(crate) fn record_sandbox_v2(state: &mut PlayerState, topic: &str, char_id: Option<&str>) -> RuleResult {
         let key = match char_id {
             Some(id) => format!("Sbv2BattleFinishWithChar|{topic}|{id}"),
             None => format!("Sbv2PassRiftCount|{topic}"),
         };
-        bump_counter(state, &key, 1);
+        bump_counter(state, &key, 1)
     }
 
     pub(crate) fn record_sandbox_v2_catch(
@@ -204,35 +191,35 @@ pub(super) mod counters {
         theme: &str,
     ) -> RuleResult {
         let template = "Rlv2KillWeather";
-        bump_counter(state, &format!("{template}|{theme}"), 1);
+        bump_counter(state, &format!("{template}|{theme}"), 1)?;
         settle_event_counter_medals(state, pkg, now, template)?;
         Ok(())
     }
 
     pub(in super::super) const RECRUIT_COUNT: &str = "RecruitCount";
 
-    pub fn record_recruit(state: &mut PlayerState) {
-        bump_counter(state, RECRUIT_COUNT, 1);
+    pub fn record_recruit(state: &mut PlayerState) -> RuleResult {
+        bump_counter(state, RECRUIT_COUNT, 1)
     }
 
     /// 勋章 ActivityCoinCost：活动商店代币消耗累计（按商店 id 记账，刷新时按活动 id 汇总）。
-    pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
+    pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) -> RuleResult {
         if shop_id.is_empty() || cost <= 0 {
-            return;
+            return Ok(());
         }
-        bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost);
+        bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost)
     }
 
-    pub fn record_checkin(state: &mut PlayerState) {
-        bump_counter(state, "TotalCheckinCount", 1);
+    pub fn record_checkin(state: &mut PlayerState) -> RuleResult {
+        bump_counter(state, "TotalCheckinCount", 1)
     }
 
     // 危机合约 V1、V2 的助战次数按模板和赛季分别累计。
-    pub fn record_crisis_assist(state: &mut PlayerState, template: &str, season_id: &str) {
-        let Some(key) = counter_key(template, &[season_id.to_string()]) else {
-            return;
+    pub fn record_crisis_assist(state: &mut PlayerState, template: &str, season_id: &str) -> RuleResult {
+        let Some(counter) = counter_definition(template, &[season_id.to_string()]) else {
+            return Ok(());
         };
-        bump_counter(state, &key, 1);
+        bump_counter(state, &counter.key, 1)
     }
 
     pub(crate) fn record_rebuild_clear(
@@ -243,7 +230,7 @@ pub(super) mod counters {
     ) -> RuleResult {
         let template = activity::act46side::MEDAL_TEMPLATE;
         let key = format!("{template}|{activity_id}");
-        bump_counter(state, &key, 1);
+        bump_counter(state, &key, 1)?;
         settle_event_counter_medals(state, package, now, template)?;
         Ok(())
     }
@@ -254,8 +241,7 @@ pub(super) mod counters {
         now: i64,
     ) -> RuleResult {
         let template = "FullPotentialOverflow";
-        let next = counter_value(state, template).saturating_add(1);
-        ext::ext_set_i64(state, &["medal", "counters", template], next)?;
+        bump_counter(state, template, 1)?;
         settle_event_counter_medals(state, package, now, template)?;
         Ok(())
     }

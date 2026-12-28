@@ -39,18 +39,12 @@ pub(crate) fn refresh_mission(
     if !mission_active(state, pkg, meta) {
         return Ok(None);
     }
-    let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => (1, stage_progress(state, meta)),
-        ("CompleteStageAct", "0") => (target_of(meta), stage_completions(state, meta)),
-        (REWARD_TEMPLATE, "0") => {
-            let progress = some_or!(reward_progress(state, meta), return Ok(None));
-            progress
-        }
-        _ => return Ok(None),
+    let (target, value) = if meta.template == REWARD_TEMPLATE && param_at(meta, 0) == "0" {
+        some_or!(reward_progress(state, meta), return Ok(None))
+    } else {
+        let value = some_or!(stage_records::cleared_progress(state, meta), return Ok(None));
+        (target_of(meta), value)
     };
-    if target <= 0 {
-        return Ok(None);
-    }
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value).map(Some)
 }
 

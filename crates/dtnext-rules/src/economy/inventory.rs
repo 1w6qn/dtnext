@@ -3,12 +3,12 @@
 pub mod item {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::GAME_DATA_TABLE;
-    use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
+    use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content};
 
     pub use dtnext_rules_core::item::{
-        grant_ap, item_type_name, pack_rewards, wallet_currency, wallet_item_type,
+        grant_ap, item_type_name, wallet_currency, wallet_item_type,
     };
-    pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
+    pub use dtnext_rules_core::reward::{RewardBundle, ITEM_TYPE_ENUM};
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct UseItemRequest {
@@ -29,7 +29,7 @@ pub mod item {
 
     #[derive(Debug, Clone, Default)]
     pub struct UseItemOutcome {
-        pub items: Vec<GrantedItem>,
+        pub items: Vec<RewardBundle>,
     }
 
     pub fn use_item(
@@ -65,7 +65,7 @@ pub mod item {
         outcome: &mut UseItemOutcome,
     ) -> RuleResult {
         enum Effect {
-            Pack(Vec<GrantedItem>),
+            Pack(Vec<RewardBundle>),
             Ap(i64),
         }
 
@@ -86,17 +86,18 @@ pub mod item {
             }
             _ => return Err(RuleError::bad_request("该物品不能直接使用")),
         };
-        consumable::check_expiry(state, id, inst, now)?;
+        let payment = consumable::selected_payment(state, now, id, inst, req.count)?
+            .ok_or_else(|| RuleError::bad_request(format!("物品不足或已过期：{name}")))?;
         if let Effect::Ap(ap) = effect {
             let limit = ap_buy_threshold(pkg).or_bad_request("该物品无法使用（缺少理智上限配置）")?;
             let next = current_ap(state, Some(pkg), now).checked_add(ap).or_bad_request("理智数量溢出")?;
             RuleError::reject_if(next > limit, "使用后理智将超过上限")?;
         }
-        Resource::of(&item_type, id, inst).debit(state, Some((pkg, now)), &name, req.count)?;
+        payment.apply(state)?;
         match effect {
             Effect::Pack(pack) => {
                 for bundle in pack {
-                    grant(state, Some(pkg), now, &bundle.id, &bundle.ty, bundle.count)?;
+                    grant(state, Some(pkg), now, &bundle.id, &bundle.item_type, bundle.count)?;
                     outcome.items.push(bundle);
                 }
             }
@@ -134,7 +135,7 @@ pub mod item {
             for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
                 let expires = state.get_i64_or_zero(&["consumable", &id, &inst, "ts"]);
                 let count = state.get_i64_or_zero(&["consumable", &id, &inst, "count"]);
-                if count > 0 && expires > 0 && expires < now {
+                if count > 0 && expires > 0 && !consumable::active(expires, now) {
                     state.remove_value_with_delta(&["consumable", &id, &inst])?;
                     amount = amount.saturating_add(ap.saturating_mul(count));
                 }
@@ -301,7 +302,7 @@ pub mod reslock {
                     Self::Bag => format!("消耗品实例不存在：{item}#{id}"),
                     Self::Vault => format!("保险库内无该实例：{item}#{id}"),
                 }))?;
-                assert_active(ts, now)?;
+                RuleError::reject_if(!dtnext_rules_core::item::consumable::active(ts, now), "消耗品实例已过期")?;
             }
             if source.count < count {
                 let name = instance.map_or_else(|| item.to_owned(), |id| format!("{item}#{id}"));
@@ -317,12 +318,6 @@ pub mod reslock {
 
     fn add_count(owned: i64, count: i64) -> RuleResult<i64> {
         owned.checked_add(count).filter(|v| *v <= MAX_COUNT).or_bad_request("保险库转移后数量超出 int32")
-    }
-
-    fn assert_active(ts: i64, now: i64) -> RuleResult {
-        // 官方 ItemUtil.ConsumableInfo.IsValid: count > 0 && (ts < 0 || ts > curTs)。
-        RuleError::reject_if(ts >= 0 && ts <= now, "消耗品实例已过期")?;
-        Ok(())
     }
 
     struct Transfer {

@@ -16,10 +16,9 @@ use super::scene::int_pair;
 use super::wire::{Frame, ProtoBuilder};
 use super::{
     code_body, command, error_packet, fields, packet, sequenced, with_sequence, Context, Fields,
-    Packet, Session,
+    Packet, Session, OK,
 };
 
-const OK: u64 = 100;
 const CREATURE_GONE: u64 = 201;
 
 #[derive(Clone, Default)]
@@ -82,7 +81,7 @@ pub(super) fn number(row: &Value, key: &str) -> u64 {
     row[key].as_u64().unwrap_or_default()
 }
 
-fn rows<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn rows<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     value[key].as_array().into_iter().flatten()
 }
 
@@ -93,7 +92,21 @@ pub(super) fn reward_items(body: &mut ProtoBuilder, field: u32, info: &Value) {
     }
 }
 
-pub(super) fn player_alter(
+impl Session {
+    pub(super) fn mask_packet(&self) -> Packet {
+        packet(SYNC_ALTER_DATA_NOTIFY, code_body(self.state_mask))
+    }
+
+    pub(super) fn settlement_alter(&self, result: &Value) -> Packet {
+        player_alter(
+            Some(self.state_mask),
+            result["coin"].as_u64(),
+            item_counts(result, "itemChanges"),
+        )
+    }
+}
+
+fn player_alter(
     mask: Option<u64>,
     coin: Option<u64>,
     items: impl IntoIterator<Item = (u64, u64)>,
@@ -119,8 +132,8 @@ pub(super) fn player_alter(
     packet(SYNC_ALTER_DATA_NOTIFY, body)
 }
 
-pub(super) fn settlement_items(result: &Value) -> impl Iterator<Item = (u64, u64)> + '_ {
-    rows(result, "itemChanges")
+pub(super) fn item_counts<'a>(result: &'a Value, key: &str) -> impl Iterator<Item = (u64, u64)> + 'a {
+    rows(result, key)
         .filter_map(|item| Some((item["itemId"].as_u64()?, item["count"].as_u64()?)))
 }
 

@@ -3,7 +3,7 @@ use dtnext_rules::battle::{
     continuous::AutoDeploy, CAMPAIGN_DIAMOND_ID, CAMPAIGN_DIAMOND_TYPE, GOLD_ID, GOLD_TYPE,
 };
 use dtnext_rules::{
-    GrantedItem, StandardBattleFinishOutcome, StandardBattleStartOutcome, TrainingGroundFinish,
+    RewardBundle, StandardBattleFinishOutcome, StandardBattleStartOutcome, TrainingGroundFinish,
 };
 use serde_json::{json, Value};
 
@@ -37,7 +37,7 @@ impl Trace {
         );
         trace.rule("训练场战报与开战凭证匹配");
         for item in &out.items {
-            trace.add("训练场首通", &item.id, item.count, &item.ty);
+            trace.add("训练场首通", &item.id, item.count, &item.item_type);
         }
         trace
     }
@@ -144,12 +144,12 @@ impl Trace {
             ("狩猎首次", &out.act24side.first),
             ("狩猎餐食", &out.act24side.meal),
         ] {
-            for GrantedItem { id, count, ty } in items {
-                trace.add(source, id, *count, ty);
+            for RewardBundle { id, count, item_type } in items {
+                trace.add(source, id, *count, item_type);
             }
         }
         if let Some(item) = &out.item_return {
-            trace.add("返还", &item.id, item.count, &item.ty);
+            trace.add("返还", &item.id, item.count, &item.item_type);
         }
         trace
     }

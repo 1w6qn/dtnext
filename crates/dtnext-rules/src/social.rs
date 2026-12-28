@@ -52,10 +52,6 @@ pub fn quest_assist_epoch(package: &Package, now: i64) -> Option<i64> {
     Some(day.saturating_mul(count).saturating_add(i64::try_from(slot).ok()? - 1))
 }
 
-pub const ASSIST_PROFESSIONS: [&str; 8] = [
-    "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL",
-];
-
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QuestRefresh {
@@ -218,8 +214,8 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         {
             continue;
         }
-        let Some(level) = definition.list("Phases").and_then(|phases| phases.table(1))
-            .and_then(|phase| phase.i64("MaxLevel")).filter(|&level| level > 0) else { continue; };
+        let Some(level) = definition.list("Phases")
+            .and_then(|phases| dtnext_rules_core::character::phase_max_level(phases, 1)) else { continue; };
         let Some(profession) = char_profession(package, &id) else { continue; };
         let grade = Map::from_iter([("evolvePhase".to_owned(), json!(1)), ("level".to_owned(), json!(level))]);
         let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
@@ -325,6 +321,13 @@ pub struct SocialState {
     pub players: BTreeMap<String, PlayerSocial>,
 }
 
+#[derive(PartialEq, Eq)]
+enum FriendStatus {
+    Other = 0,
+    RequestSent = 1,
+    Friends = 2,
+}
+
 impl SocialState {
     fn player_mut(&mut self, uid: &str) -> &mut PlayerSocial {
         self.players.entry(uid.to_string()).or_default()
@@ -393,7 +396,7 @@ impl SocialState {
         let mut logs: Vec<&RequestLog> = player
             .request_log
             .iter()
-            .filter(|log| !self.has_friend(uid, &log.to) && self.has_request(&log.to, uid))
+            .filter(|log| self.relation(uid, &log.to) == FriendStatus::RequestSent)
             .collect();
         logs.sort_by_key(|log| log.ts);
         let mut out: Vec<String> = Vec::with_capacity(logs.len());
@@ -433,11 +436,10 @@ impl SocialState {
         if from == to {
             return Err(SocialReject::SelfRequest);
         }
-        if self.has_friend(from, to) {
-            return Err(SocialReject::AlreadyFriend);
-        }
-        if self.has_request(to, from) {
-            return Err(SocialReject::AlreadyRequested);
+        match self.relation(from, to) {
+            FriendStatus::Friends => return Err(SocialReject::AlreadyFriend),
+            FriendStatus::RequestSent => return Err(SocialReject::AlreadyRequested),
+            FriendStatus::Other => {}
         }
         let last = self.last_request_ts(from, to);
         let elapsed = now.saturating_sub(last);
@@ -477,31 +479,27 @@ impl SocialState {
         &mut self,
         uid: &str,
         friend_uid: &str,
-        action: i64,
+        accept: bool,
         now: i64,
         limits: Option<(usize, usize)>,
     ) -> Result<usize, SocialReject> {
-        if !matches!(action, 0 | 1) {
-            return Err(SocialReject::InvalidAction);
-        }
         if uid == friend_uid {
             return Err(SocialReject::SelfRequest);
         }
         if !self.has_request(uid, friend_uid) {
             return Err(SocialReject::RequestNotFound);
         }
-        if action == 1 {
+        if accept {
             let (uid_limit, friend_limit) = limits.ok_or(SocialReject::FriendLimit)?;
-            if (!self.has_friend(uid, friend_uid) && self.friend_count(uid) >= uid_limit)
-                || (!self.has_friend(friend_uid, uid)
-                    && self.friend_count(friend_uid) >= friend_limit)
-            {
-                return Err(SocialReject::FriendLimit);
+            for (owner, peer, limit) in [(uid, friend_uid, uid_limit), (friend_uid, uid, friend_limit)] {
+                if !self.has_friend(owner, peer) && self.friend_count(owner) >= limit {
+                    return Err(SocialReject::FriendLimit);
+                }
             }
         }
         let player = self.player_mut(uid);
         player.requests.retain(|request| request.from != friend_uid);
-        if action == 1 {
+        if accept {
             add_friend_row(player, friend_uid, now);
             let other = self.player_mut(friend_uid);
             add_friend_row(other, uid, now);
@@ -512,14 +510,10 @@ impl SocialState {
 
     pub fn delete_friend(&mut self, uid: &str, friend_uid: &str) -> bool {
         let mut removed = false;
-        if let Some(player) = self.players.get_mut(uid) {
+        for (owner, peer) in [(uid, friend_uid), (friend_uid, uid)] {
+            let Some(player) = self.players.get_mut(owner) else { continue };
             let before = player.friends.len();
-            player.friends.retain(|friend| friend.uid != friend_uid);
-            removed |= player.friends.len() != before;
-        }
-        if let Some(player) = self.players.get_mut(friend_uid) {
-            let before = player.friends.len();
-            player.friends.retain(|friend| friend.uid != uid);
+            player.friends.retain(|friend| friend.uid != peer);
             removed |= player.friends.len() != before;
         }
         removed
@@ -557,15 +551,19 @@ impl SocialState {
         applied
     }
 
-    /// 搜索结果里的好友状态：2 = 已是好友，1 = 我已发申请（对方收件箱里有我），0 = 其它。
-    pub fn friend_status(&self, uid: &str, other_uid: &str) -> i64 {
+    // 已发申请以对方的收件箱为准，申请日志在处理后仍用于冷却。
+    fn relation(&self, uid: &str, other_uid: &str) -> FriendStatus {
         if self.has_friend(uid, other_uid) {
-            return 2;
+            FriendStatus::Friends
+        } else if self.has_request(other_uid, uid) {
+            FriendStatus::RequestSent
+        } else {
+            FriendStatus::Other
         }
-        if self.has_request(other_uid, uid) {
-            return 1;
-        }
-        0
+    }
+
+    pub fn friend_status(&self, uid: &str, other_uid: &str) -> i64 {
+        self.relation(uid, other_uid) as i64
     }
 }
 

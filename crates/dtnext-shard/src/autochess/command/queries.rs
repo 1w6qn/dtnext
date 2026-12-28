@@ -70,10 +70,9 @@ impl ShardWorker {
             )?;
             return ShardReply::json(&value);
         }
-        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+        let Some(player) = self.find_player_mut(uid)? else {
             return Ok(ShardReply::plain(b"null".to_vec()));
-        }
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        };
         let value = autochess::chess_pool::assist_candidate(
             &mut player.player,
             &package,

@@ -3,9 +3,9 @@ mod report;
 
 use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::hash::{Hash, Hasher};
+use dtnext_rules_core::activity::main_entry_cleared as entry_unlocked;
 use dtnext_rules_core::prelude::*;
 use dtnext_state::ObjectRow;
-use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -13,7 +13,6 @@ use crate::reward_claim::{self, Medals, Request, Selection};
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
 
-pub const MAIN_ENTRY: &str = "main_01-10";
 const EXT: &str = "arcade";
 const IN_PROGRESS: i64 = 1;
 const UNLOCKED: i64 = 2;
@@ -47,10 +46,6 @@ pub struct Finish {
 }
 
 pub use crate::reward_claim::Claim;
-
-fn entry_unlocked(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !entry_unlocked(state) {

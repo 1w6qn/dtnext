@@ -14,7 +14,7 @@ pub(super) struct Rewards<'a> {
     root: &'a mut Value,
     season_id: &'a str,
     now: i64,
-    items: Vec<GrantedItem>,
+    items: Vec<RewardBundle>,
 }
 
 impl<'a> Rewards<'a> {
@@ -34,7 +34,7 @@ impl<'a> Rewards<'a> {
         }
     }
 
-    pub(super) fn challenges(mut self, entries: Vec<&Value>) -> RuleResult<Vec<GrantedItem>> {
+    pub(super) fn challenges(mut self, entries: Vec<&Value>) -> RuleResult<Vec<RewardBundle>> {
         for entry in entries {
             let reward = catalog::Reward::deserialize(entry)
                 .map_err(|e| RuleError::internal(format!("危机合约 V1 奖励定义损坏：{e}")))?;
@@ -50,7 +50,7 @@ impl<'a> Rewards<'a> {
     pub(super) fn bundles(
         mut self,
         rewards: impl IntoIterator<Item = RewardBundle>,
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         for reward in rewards {
             self.grant(reward)?;
         }
@@ -85,11 +85,7 @@ impl<'a> Rewards<'a> {
         }
         merge_item(
             &mut self.items,
-            GrantedItem {
-                id: currency.0.to_owned(),
-                count: amount,
-                ty: currency.1.to_owned(),
-            },
+            RewardBundle::new(currency.0, amount, currency.1),
         );
         Ok(())
     }

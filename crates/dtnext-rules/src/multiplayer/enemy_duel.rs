@@ -3,7 +3,7 @@ pub mod live;
 mod settle;
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use serde::{Deserialize, Serialize};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::reward_claim::{self, Medals, Request, Requirement};
@@ -14,7 +14,6 @@ use settle::ResultData;
 pub use content::{Mode, ModeKind};
 
 const EXT: &str = "enemyDuel";
-const MAIN_ENTRY: &str = "main_01-10";
 const RETAINED_SCENES: usize = 32;
 
 #[derive(Deserialize, Serialize)]
@@ -46,7 +45,7 @@ pub fn is_activity(package: &Package, activity_id: &str) -> bool {
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    if !entry_unlocked(state) {
+    if !main_entry_cleared(state) {
         return Ok(());
     }
     let mut ids: Vec<_> = content::details(package).map(|(id, _)| id).collect();
@@ -89,7 +88,7 @@ pub fn execute(
     } else {
         activity.end
     };
-    RuleError::reject_if(!entry_unlocked(state) || !(activity.start..=end).contains(&now), "争锋频道当前未开放")?;
+    RuleError::reject_if(!main_entry_cleared(state) || !(activity.start..=end).contains(&now), "争锋频道当前未开放")?;
     initialize(state, activity, now)?;
     daily_refresh(state, activity.id, now)?;
     match action {
@@ -115,10 +114,6 @@ fn activity<'a>(package: Option<&'a Package>, id: &str) -> RuleResult<Activity<'
     content::load(package, id).or_bad_request("未知的争锋频道活动")
 }
 
-fn entry_unlocked(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
-
 fn wire_bool(value: &Value) -> bool {
     value.as_bool().unwrap_or_else(|| value.as_i64() == Some(1))
 }
@@ -132,7 +127,7 @@ fn available_mode(
     let row = activity.mode(id).or_bad_request("未知的争锋频道模式")?;
     let start = row.require_i64("StartTs")?.max(activity.start);
     let end = row.require_i64("EndTs")?.min(activity.end);
-    RuleError::reject_if(!entry_unlocked(state) || !(start..=end).contains(&now), "争锋频道模式未开放")?;
+    RuleError::reject_if(!main_entry_cleared(state) || !(start..=end).contains(&now), "争锋频道模式未开放")?;
     if row.require_bool("IsMultiPlayer")?
         && state
             .get(&["activity", TYPE, activity.id, "globalBan"])

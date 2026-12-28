@@ -2,16 +2,7 @@ use dtnext_rules_core::some_or;
 use super::*;
 use crate::rlv2::runtime::pending::PendingQueue;
 
-const PROFESSIONS: [(&str, &str); 8] = [
-    ("先锋", "pioneer"),
-    ("近卫", "warrior"),
-    ("重装", "tank"),
-    ("狙击", "sniper"),
-    ("术师", "caster"),
-    ("医疗", "medic"),
-    ("辅助", "support"),
-    ("特种", "special"),
-];
+use dtnext_rules_core::character::OperatorProfession;
 
 const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
 pub(super) const ROGUE_6_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
@@ -20,7 +11,7 @@ const RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
 pub(in crate::rlv2) fn profession_ticket(theme: &str, id: &str) -> bool {
     let suffix = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_"));
-    PROFESSIONS.iter().any(|&(_, job)| Some(job) == suffix)
+    suffix.is_some_and(OperatorProfession::is_ticket)
 }
 
 pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>, theme: &str) -> Vec<String> {
@@ -49,9 +40,7 @@ pub(in crate::rlv2) fn battle_recruit_ticket_pool(detail: &Record<'_>, theme: &s
     ticket_pool(detail, theme)
         .into_iter()
         .filter(|suffix| {
-            PROFESSIONS
-                .iter()
-                .any(|(_, profession)| suffix == profession)
+            OperatorProfession::is_ticket(suffix)
                 || matches!(suffix.as_str(), "all" | "quad_melee" | "quad_ranged")
                 || matches!(
                     suffix.as_str(),
@@ -180,9 +169,9 @@ fn pick_recruit_tickets(
     let pool = ticket_pool(detail, theme);
     let available = |role: &str| pool.iter().any(|suffix| suffix == role);
     let random_professions = |count| {
-        let mut ids: Vec<_> = PROFESSIONS.iter()
-            .filter(|(_, role)| available(role))
-            .map(|(_, role)| ticket_id(theme, role))
+        let mut ids: Vec<_> = OperatorProfession::ALL.iter()
+            .filter(|role| available(role.ticket))
+            .map(|role| ticket_id(theme, role.ticket))
             .collect();
         ids.sort();
         pick_pool_n(rng_seed, &ids, count, pool_config, PoolKind::RecruitTicket)
@@ -208,10 +197,10 @@ fn pick_recruit_tickets(
         );
     }
     let mut hits: Vec<(usize, String)> = Vec::new();
-    for (cn, en) in PROFESSIONS {
-        if let Some(pos) = desc.find(cn) {
-            let id = ticket_id(theme, en);
-            if available(en)
+    for role in OperatorProfession::ALL {
+        if let Some(pos) = desc.find(role.label) {
+            let id = ticket_id(theme, role.ticket);
+            if available(role.ticket)
                 && pool_config.and_then(|config| config.weight(PoolKind::RecruitTicket, &id))
                     != Some(0)
             {

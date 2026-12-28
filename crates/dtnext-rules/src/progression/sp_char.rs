@@ -14,7 +14,7 @@ pub const CHAR_STORY_UNLOCK_TEMPLATE: &str = "CharStoryUnlock";
 
 #[derive(Debug, Clone, Default)]
 pub struct SpCharMissionOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub changed: bool,
 }
 

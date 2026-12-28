@@ -148,16 +148,13 @@ pub(super) fn admission(
             RuleError::reject_if(!eligible, "兼任教练资格尚未解锁")?;
         }
     }
-    let mut profile = crate::social_profile(state, uid);
-    profile["characters"] = characters;
-    profile["squads"] = squads;
+    let mut profile = multiplay_squad::lobby_profile(
+        state, package, uid, super::content::detail(package)?, squads, characters,
+    )?;
     profile["stageSelection"] = json!(stage_selection);
     profile["modeDifficulty"] = json!(mode_difficulty);
     profile["modeSquadMax"] = json!(mode_squad_max);
     profile["squadMin"] = json!(constants.squad_min_num);
-    profile["tempCharMax"] = json!(2);
-    profile["tempChars"] = temporary_operators(package, data);
-    profile["nameCard"] = state.get(&["nameCardStyle"]).unwrap_or(json!({}));
     response["profile"] = profile;
     response["stages"] = json!(stages);
     Ok(response)
@@ -169,23 +166,6 @@ pub(super) fn banned(state: &mut PlayerState, now: i64) -> bool {
         .is_some_and(|value| value == true)
         || state.get_i64_or_zero(&[MATCH[0], MATCH[1], MATCH[2], MATCH[3], "bannedUntilTs"])
             > now
-}
-
-fn temporary_operators(package: &Package, data: &Content) -> Value {
-    let chars: BTreeMap<_, _> = data.temp_char_data_list.iter().enumerate().filter_map(|(index, config)| {
-        let row = package.character(&config.char_id)?;
-        let skills = row.list("Skills").map_or(0, |skills| skills.len());
-        let phase = config.evolve_phase.strip_prefix("PHASE_")?.parse::<i64>().ok()?;
-        let instance = 1_000_000 + index;
-        Some((instance.to_string(), json!({
-            "instId": instance, "charId": config.char_id, "level": config.level, "evolvePhase": phase,
-            "mainSkillLvl": config.main_skill_level, "potentialRank": config.potential_rank, "favorPoint": config.favor_point,
-            "defaultSkillIndex": if skills == 0 { -1 } else { 0 },
-            "skills": vec![json!({"unlock":1,"specializeLevel":config.specialize_level}); skills],
-            "skin": format!("{}#1", config.char_id),
-        })))
-    }).collect();
-    json!(chars)
 }
 
 pub(super) fn report(

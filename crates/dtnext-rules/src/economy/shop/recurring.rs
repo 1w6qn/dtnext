@@ -57,16 +57,15 @@ fn grantable(pkg: &Package, item: &Value) -> bool {
     }
 }
 
-fn reward(pkg: &Package, id: &str, qty: i64) -> Option<Value> {
+fn reward(pkg: &Package, id: &str, qty: i64) -> Option<RewardBundle> {
     (qty > 0).then_some(())?;
-    let ty = item_type_name(pkg, id)?;
-    Some(json!({"id":id,"count":qty,"type":ty}))
+    Some(RewardBundle::new(id, qty, item_type_name(pkg, id)?))
 }
 
 fn rewards<'a>(
     pkg: &Package,
     items: impl Iterator<Item = (&'a String, &'a Value)>,
-) -> Option<Vec<Value>> {
+) -> Option<Vec<RewardBundle>> {
     items
         .map(|(id, count)| reward(pkg, id, count.as_i64()?))
         .collect()

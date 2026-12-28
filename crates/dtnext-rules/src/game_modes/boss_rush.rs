@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use dtnext_data::record::{rows, strings};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::base_char_id;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::activity::boss_rush::{
     fixed_team_chars, season, seasons, wave_rewards, Season, TYPE,
 };
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::DungeonStageField;
+use crate::combat::stage_progress;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
@@ -23,7 +23,6 @@ use dtnext_rules_core::report::{
 };
 use dtnext_rules_core::squad;
 
-pub const MAIN_ENTRY: &str = "main_01-10";
 const PENDING: &[&str] = &["bossRush", "pending"];
 const WAVE_STAT: &str = "SIMPLE,trap_091_brctrl,bossrush_finished_wave";
 
@@ -68,10 +67,6 @@ pub struct Finish {
 pub use crate::reward_claim::Claim;
 
 pub use dtnext_rules_core::activity::is_boss_rush as is_activity;
-
-fn entry_open(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_ENTRY)
-}
 
 fn stage_open(
     state: &mut PlayerState,
@@ -149,7 +144,7 @@ fn refresh_season(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
-    if entry_open(state) {
+    if main_entry_cleared(state) {
         for season in seasons(package).filter(|season| season.rewarding(now)) {
             stages.extend(refresh_season(state, package, &season, now)?);
         }
@@ -164,7 +159,7 @@ fn active_season<'a>(
     now: i64,
 ) -> RuleResult<Season<'a>> {
     season(package, id)
-        .filter(|season| season.rewarding(now) && entry_open(state)).or_bad_request("引航者试炼未开放")
+        .filter(|season| season.rewarding(now) && main_entry_cleared(state)).or_bad_request("引航者试炼未开放")
 }
 
 pub fn select_relic(
@@ -267,9 +262,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
         started_at: now,
         login_time: login_time_of(state),
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(request.stage_id)?;
-    entry.set(DungeonStageField::StartTimes, entry.get(DungeonStageField::StartTimes).saturating_add(1));
-    state.put_dungeon_stage_entry(entry)?;
+    stage_progress::record_start(state, request.stage_id)?;
     ext_write(state, PENDING, &battle)?;
     Ok(())
 }
@@ -311,7 +304,7 @@ pub fn finish(
         .map(|(wave, _)| wave)
         .max()
         .unwrap_or(0);
-    let clear = rank >= 2;
+    let clear = rank_passed(rank);
     let recorded_wave = stat_number(stats["extraBattleInfo"].get(WAVE_STAT));
     if max_wave <= 0 || !(0..=max_wave).contains(&recorded_wave) {
         return Ok(Finish::default());
@@ -320,8 +313,8 @@ pub fn finish(
     let wave = if clear { max_wave } else { recorded_wave };
 
     let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
-    let previous = entry.get(DungeonStageField::State);
-    let first = clear && previous < 2;
+    let previous = stage_progress::apply_result(&mut entry, rank);
+    let first = clear && !rank_passed(previous);
     let mut rewards = Vec::new();
     let mut first_rewards = Vec::new();
     if let Some((_, drop)) = season.drops(&battle.stage).find(|(key, _)| *key == wave) {
@@ -333,12 +326,8 @@ pub fn finish(
     let mut outcome = grant_battle_rewards(state, package, &season, now, rewards, first_rewards)?;
     outcome.accepted = true;
     outcome.wave = wave;
-    entry.set(DungeonStageField::State, rank.max(previous));
-    if clear {
-        entry.set(DungeonStageField::CompleteTimes, entry.get(DungeonStageField::CompleteTimes).saturating_add(1));
-    }
     state.put_dungeon_stage_entry(entry)?;
-    if previous < 2 {
+    if !rank_passed(previous) {
         let enemies: Vec<_> = stats["enemyList"].object_entries()
             .map(|(id, _)| Value::String(id.clone()))
             .collect();
@@ -426,11 +415,7 @@ fn grant_battle_rewards(
             if count > 0 {
                 *added += count;
                 items.push(
-                    GrantedItem {
-                        id: bundle.id,
-                        count,
-                        ty: bundle.item_type,
-                    }
+                    RewardBundle { count, ..bundle }
                     .to_json(),
                 );
             }

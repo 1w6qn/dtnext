@@ -2,7 +2,7 @@ use dtnext_rules::autochess_verify1;
 use serde_json::{Value, json};
 
 use super::{
-    ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, random_battle_id,
+    ShardError, ShardReply, ShardResult, ShardWorker, persist, random_battle_id,
 };
 
 impl ShardWorker {
@@ -19,27 +19,15 @@ impl ShardWorker {
                 .package
                 .clone()
                 .ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
-            if !self.players.contains_key(uid) {
-                let known = self
-                    .store
-                    .as_ref()
-                    .map(|store| store.has_player(uid))
-                    .transpose()
-                    .map_err(anyhow_to_shard)?
-                    .unwrap_or(false);
-                if !known {
-                    return Ok(ShardReply::plain(b"null".to_vec()));
-                }
-            }
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let Some(player) = self.find_player_mut(uid)? else {
+                return Ok(ShardReply::plain(b"null".to_vec()));
+            };
             let value =
                 autochess_verify1::assist_candidate(&mut player.player, &package, uid, now, args)?;
             return ShardReply::json(&value);
         }
         self.request(uid, now, persist::OP_AUTOCHESS_VERIFY1)
-            .commit_events(|player, package| {
-                let package =
-                    package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+            .commit_package("卫戍协议内容包不可用", |player, package| {
                 let battle_id = if action == "battleStart" {
                     random_battle_id()
                 } else {
@@ -69,19 +57,5 @@ impl ShardWorker {
                     "无效的卫戍协议响应",
                 )
             })
-    }
-
-    pub(super) fn autochess_verify1_claim(
-        &mut self,
-        uid: &str,
-        now: i64,
-        milestone_id: Option<&str>,
-    ) -> ShardResult {
-        self.request(uid, now, persist::OP_AUTOCHESS_VERIFY1).commit_package(
-            "卫戍协议内容包不可用", |player, package| {
-                let claim = autochess_verify1::claim_milestones(&mut player.player, package, now, milestone_id)?;
-                player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &claim.medals)
-            },
-        )
     }
 }

@@ -122,8 +122,9 @@ pub(in crate::rlv2) mod difficulty {
         let mut rng = SeededRng::new(seed);
         while (result.len() as i64)<count && !candidates.is_empty() {
             let total=candidates.iter().try_fold(0u64,|n,(_,w)|n.checked_add(*w)).ok_or_else(missing)?;
-            let mut roll=(rng.next_f64()*total as f64) as u64;
-            let index=candidates.iter().position(|(_,w)|{if roll<*w {true} else {roll-=*w;false}}).ok_or_else(missing)?;
+            let roll = (rng.next_f64() * total as f64) as u64;
+            let index = crate::random::weighted_at(roll, candidates.iter().map(|&(_, w)| w).enumerate())
+                .ok_or_else(missing)?;
             result.push(candidates.remove(index).0.to_owned());
         }
         Ok(result)
@@ -287,8 +288,7 @@ pub(crate) mod modes {
 
     pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
         let detail = some_or!(pkg.rogue_detail(THEME), return);
-        let normal_ending = outer["record"]["endingCnt"]["NORMAL"].as_object()
-            .is_some_and(|counts| counts.values().any(|count| count.i64_or_zero() > 0));
+        let normal_ending = common::has_normal_ending(outer);
         let normal_run = normal_ending
             || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero()
                 > 0
@@ -318,16 +318,9 @@ pub(crate) mod modes {
             for row in rows {
                 let id = some_or!(row.str("ChallengeId"), continue);
                 let group = row.i64("ChallengeGroup");
-                let done = common::challenge_completed(outer, id);
                 let open = group != previous_group || previous_complete;
-                let existing = outer["challenge"]["grade"][id].i64_or_zero();
-                outer["challenge"]["grade"][id] = json!(if done {
-                    2
-                } else {
-                    existing.max(i64::from(open))
-                });
                 previous_group = group;
-                previous_complete = done;
+                previous_complete = common::sync_challenge_grade(outer, id, open);
             }
         }
     }
@@ -378,15 +371,7 @@ pub(crate) mod modes {
     }
 
     pub(in crate::rlv2) fn investigation(current: &Value) -> Option<i64> {
-        let game = current.get("game")?;
-        if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some(CHALLENGE) {
-            return None;
-        }
-        game["predefined"]
-            .as_str()?
-            .strip_prefix("rogue_2_challenge_")?
-            .parse()
-            .ok()
+        common::challenge_number(&current["game"], THEME)
     }
 
     pub(in crate::rlv2) fn opening_virtues(
@@ -414,18 +399,14 @@ pub(crate) mod modes {
     }
 
     fn default_task<'a>(detail: &Record<'a>, id: &str) -> Option<Record<'a>> {
-        let challenge = detail.dict_record("Challenges", id)?;
-        challenge.dict_record("ChallengeTasks", challenge.str("DefaultTaskId")?)
+        common::default_task(&detail.dict_record("Challenges", id)?)
     }
 
     pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, mode: &str, id: &str) -> Option<Value> {
         if mode != CHALLENGE {
             return None;
         }
-        let task = default_task(detail, id)?;
-        let params = task.list("CompletionParams")?;
-        let count: i64 = params.str(0)?.parse().ok()?;
-        Some(json!([{"tmpl":task.str("CompletionClass")?,"progress":[0,count]}]))
+        Some(common::ChallengeTask::read(&default_task(detail, id)?)?.single_mission(0))
     }
 
     pub(in crate::rlv2) fn progress(

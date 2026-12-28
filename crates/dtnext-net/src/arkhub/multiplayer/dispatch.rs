@@ -1,17 +1,14 @@
 use std::io;
 
-use super::{clear, poll, Game, DUEL_BATTLE, OK};
-use crate::arkhub::duel_round::{BATTLE, LOADING, PREPARE, SETTLE};
+use super::{clear, poll, Game};
+use crate::arkhub::duel_round::{
+    start_response, started, BATTLE, DUEL_FINISHED, DUEL_UNAVAILABLE, LOADING, PREPARE, SETTLE,
+};
 use crate::arkhub::messages::*;
-use crate::arkhub::play::player_alter;
 use crate::arkhub::wire::{Frame, ProtoBuilder};
 use crate::arkhub::{
-    code_body, error_packet, fields, packet, sequenced, with_sequence, Context, Fields, Packet,
-    Session,
+    error_packet, fields, packet, with_sequence, Context, Fields, Packet, Session,
 };
-
-const UNAVAILABLE: u64 = 204;
-const FINISHED: u64 = 205;
 
 pub(in crate::arkhub) async fn dispatch(
     session: &mut Session,
@@ -32,14 +29,15 @@ pub(in crate::arkhub) async fn dispatch(
             && req.num(1) == session.play.multiplayer_mode
         {
             duels.cancel_match(context, uid);
-            return Ok(vec![clear(session)]);
+            clear(session);
+            return Ok(vec![session.mask_packet()]);
         }
         let game = session
             .play
             .multiplayer_id
             .and_then(|id| duels.games.get_mut(&id));
         let Some(game) = game.filter(|game| game.players.contains_key(uid)) else {
-            return Ok(vec![error_packet(FINISHED)]);
+            return Ok(vec![error_packet(DUEL_FINISHED)]);
         };
         let battle = req.string(1) == Some(game.id.as_str()) && req.num(2) == Some(game.battle_id);
         let expected = req.num(1) == Some(game.battle_id);
@@ -47,22 +45,16 @@ pub(in crate::arkhub) async fn dispatch(
         match frame.sub_id {
             START_DUEL_REQ if battle && game.stage.kind == LOADING => {
                 player.started = true;
-                session.state_mask |= DUEL_BATTLE;
-                output.push(sequenced(START_DUEL_RESP, sequence, code_body(OK)));
-                output.push(player_alter(Some(session.state_mask), None, None));
+                output = started(session, sequence);
             }
             START_DUEL_REQ => {
-                return Ok(vec![sequenced(
-                    START_DUEL_RESP,
-                    sequence,
-                    code_body(FINISHED),
-                )])
+                return Ok(vec![start_response(sequence, DUEL_FINISHED)])
             }
             LOADING_FINISH_REQ if battle && player.started => player.loaded = true,
             LEAVE_DUEL_REQ if battle && game.stage.kind != SETTLE => game.terminate(context),
             ROUND_PREPARE_REQ if expected && game.stage.kind == PREPARE => {
                 if !player.lineup.prepare(&req)? {
-                    return Ok(vec![error_packet(UNAVAILABLE)]);
+                    return Ok(vec![error_packet(DUEL_UNAVAILABLE)]);
                 }
                 let prepared = req.num(2) == Some(1);
                 player.prepared = prepared;
@@ -74,11 +66,11 @@ pub(in crate::arkhub) async fn dispatch(
                     && req.num(2) == Some(game.stage.round) =>
             {
                 if !game.record_report(uid, &req) {
-                    return Ok(vec![error_packet(UNAVAILABLE)]);
+                    return Ok(vec![error_packet(DUEL_UNAVAILABLE)]);
                 }
             }
             UPLOAD_BATTLE_DATA_REQ if expected => {}
-            _ => return Ok(vec![error_packet(FINISHED)]),
+            _ => return Ok(vec![error_packet(DUEL_FINISHED)]),
         }
     }
     output.extend(poll(session, context).await);

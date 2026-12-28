@@ -2,7 +2,6 @@ use dtnext_rules_core::prelude::*;
 use super::{achievements, dict, entry, fun_data, grant, text};
 
 const USER: [&str; 2] = ["aprilFool", "act6fun"];
-const PASS: i64 = 2;
 
 fn data(package: &Package) -> RuleResult<Record<'_>> {
     fun_data(package)?.table("Act6FunData").or_internal("缺少 Act6FunData")
@@ -32,7 +31,7 @@ pub(super) fn unlocked(state: &mut PlayerState, package: &Package, stage: &str) 
     };
     Ok(state
         .get_i64(&[USER[0], USER[1], "stages", previous, "state"])
-        .is_some_and(|rank| rank >= PASS))
+        .is_some_and(rank_passed))
 }
 
 pub(super) fn finish(
@@ -53,7 +52,7 @@ pub(super) fn finish(
     let speedrunning = &[USER[0], USER[1], "stages", stage, "speedrunning"];
     let previous = state.get_i64_or_zero(&[USER[0], USER[1], "stages", stage, "state"]);
     let old = state.get_i64(speedrunning).filter(|value| *value >= 0);
-    let new_record = complete >= PASS && (previous < PASS || old.is_none_or(|sec| pass_sec < sec));
+    let new_record = rank_passed(complete) && (!rank_passed(previous) || old.is_none_or(|sec| pass_sec < sec));
     let earned = achievements::earned(package, stage, complete, elapsed_ms, stats)?;
     if new_record {
         state.set_i64(speedrunning, pass_sec)?;

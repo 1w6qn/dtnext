@@ -2,6 +2,7 @@
 //! 后期主题 rogue_4 到 rogue_6 的布局和权重缺少足量官服样本。
 
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::random::RandomSource;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
 
@@ -124,6 +125,12 @@ struct Rng {
     state: u64,
 }
 
+impl RandomSource for Rng {
+    fn next_f64(&mut self) -> f64 {
+        crate::random::next_f64(&mut self.state)
+    }
+}
+
 impl Rng {
     fn new(seed: u64, key: &str) -> Self {
         Self {
@@ -131,20 +138,12 @@ impl Rng {
         }
     }
 
-    fn next_f64(&mut self) -> f64 {
-        crate::random::next_f64(&mut self.state)
-    }
-
     fn below(&mut self, n: usize) -> usize {
-        if n <= 1 {
-            0
-        } else {
-            (self.next_f64() * n as f64) as usize
-        }
+        super::rng_below(self, n)
     }
 
     fn chance(&mut self, p: f64) -> bool {
-        self.next_f64() < p
+        super::rng_chance(self, p)
     }
 }
 
@@ -369,26 +368,8 @@ fn weighted_stage(
     seed: u64,
     key: &str,
 ) -> Option<String> {
-    if pool.is_empty() {
-        return None;
-    }
-    let total: usize = pool
-        .iter()
-        .map(|id| usize::from(config.weight(kind, id).unwrap_or(1)))
-        .sum();
-    if total == 0 {
-        return None;
-    }
     let mut rng = Rng::new(seed, &format!("map|stage-pool|{key}"));
-    let mut selected = rng.below(total);
-    for id in pool {
-        let weight = usize::from(config.weight(kind, id).unwrap_or(1));
-        if selected < weight {
-            return Some(id.clone());
-        }
-        selected -= weight;
-    }
-    None
+    super::pool_index(&mut rng, pool, Some(config), kind).map(|index| pool[index].clone())
 }
 
 enum Vertical {
@@ -577,18 +558,8 @@ fn percent(value: u8) -> f64 {
 }
 
 fn pick_weighted(rng: &mut Rng, table: &[(i64, i64)], rules: &FloorConfig) -> i64 {
-    let total: i64 = table
-        .iter()
-        .map(|&(ty, weight)| weight * rules.weight(ty))
-        .sum();
-    let mut roll = rng.next_f64() * total as f64;
-    for &(ty, weight) in table {
-        roll -= (weight * rules.weight(ty)) as f64;
-        if roll < 0.0 {
-            return ty;
-        }
-    }
-    table.last().map(|(ty, _)| *ty).unwrap_or(INCIDENT)
+    crate::random::weighted_product(table, |&(ty, weight)| weight * rules.weight(ty), rng.next_f64())
+        .or_else(|| table.last()).map(|&(ty, _)| ty).unwrap_or(INCIDENT)
 }
 
 fn pick_uniform(rng: &mut Rng, types: &[i64], rules: &FloorConfig) -> i64 {

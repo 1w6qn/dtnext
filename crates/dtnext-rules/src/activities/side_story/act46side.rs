@@ -7,6 +7,7 @@ mod rewards;
 pub use battle::{stage_belongs, TRAP_DOMAIN};
 
 use std::collections::BTreeMap;
+use crate::MAIN_ENTRY;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use crate::activities::missions::StageMissionActivity;
@@ -16,7 +17,6 @@ use crate::ext::{ext_get, ext_remove, ext_write};
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
 
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub use dtnext_rules_core::activity::act46side::edition_at;
 pub(crate) use dtnext_rules_core::activity::act46side::{ORIGINAL, RERUN};
 
@@ -115,7 +115,7 @@ fn refresh_activity(
     let missing = saved.is_none();
     let previous = saved.and_then(|row| row.get_bool("outerOpen"));
     let entry = ActivityEntry::resolve(previous, || {
-        stage_cleared(state, MAIN_ENTRY) && stage_cleared(state, &activity.entry_requirement)
+        battle::entry_unlocked(state) && stage_cleared(state, &activity.entry_requirement)
     });
     if missing {
         state.set_value(

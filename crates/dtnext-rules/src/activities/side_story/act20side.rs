@@ -14,9 +14,7 @@ pub use crate::activities::shared::battle::BattleStarted;
 use crate::activities::shared::currency::ShopCoin;
 use crate::PlayerEdit;
 use crate::activities::shared::sidestory::Archive;
-use crate::activities::shared::stages::resolve_stage_at;
-use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::stage::stage_conditions_satisfied;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
 
@@ -213,6 +211,7 @@ crate::activities::shared::sidestory::story_stages! {
     active: active_id,
     entered: |_| true,
     allowed: |state, _, archived| !archived || retro_unlocked(state),
+    entries: ["act20side_st01", "act20side_ex01", "act20side_s01", "act20side_mo01"],
     favor: battle::FAVORED,
 }
 
@@ -395,28 +394,11 @@ fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> RuleResult {
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for id in [ORIGINAL, RERUN] {
-        if content::edition_open(package, id, now, true)
-            && stage_cleared(state, "main_01-10")
-        {
+        if content::edition_open(package, id, now, true) && main_entry_cleared(state) {
             initialize(state, package, id)?;
             if content::edition_open(package, id, now, false) {
                 exhibition::refresh_day(state, id, now)?;
-                for stage in [
-                    "act20side_st01",
-                    "act20side_ex01",
-                    "act20side_s01",
-                    "act20side_mo01",
-                ] {
-                    if !state.contains(&["dungeon", "stages", stage])
-                        && STAGES.open(package, stage, now) == Some(true)
-                        && resolve_stage_at(package, stage, now).is_some_and(|row| {
-                            stage_conditions_satisfied(state, &row.unlock_conditions)
-                        })
-                    {
-                        state
-                            .seed_dungeon_stage(stage)?;
-                    }
-                }
+                seed_stage_entries(state, package, now)?;
             }
             refresh_act20side(state, package, now, id)?;
         }
@@ -484,7 +466,7 @@ pub struct ClaimPacks {
 }
 
 pub struct CarRewards {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
 }
 
 pub fn claim_packs(
@@ -570,16 +552,8 @@ pub fn recycle(
     Ok(CarRewards { items })
 }
 
-fn items_response(items: &[GrantedItem]) -> Value {
-    json!({"items": items.iter().map(GrantedItem::to_json).collect::<Vec<_>>()})
-}
-
-pub(crate) fn replicate_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
+fn items_response(items: &[RewardBundle]) -> Value {
+    json!({"items": items.iter().map(RewardBundle::to_json).collect::<Vec<_>>()})
 }
 
 pub(crate) use battle_rules::mission_rules;

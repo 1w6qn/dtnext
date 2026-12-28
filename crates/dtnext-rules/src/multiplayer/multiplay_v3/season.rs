@@ -1,18 +1,13 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use crate::team_quest::eligible;
 use super::content::{self, Season, ACTIVITY_TYPE};
 
 pub(super) fn check_entry(state: &mut PlayerState) -> RuleResult {
-    RuleError::reject_if(!entry_unlocked(state), "促融共竞需要通关主线 3-8")?;
-    Ok(())
+    RuleError::reject_if(!eligible(state), "促融共竞需要通关主线 3-8")
 }
 
-fn entry_unlocked(state: &mut PlayerState) -> bool {
-    stage_cleared(state, crate::team_quest::MAIN_ENTRY)
-}
-
-pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    if !entry_unlocked(state) {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+    if !eligible(state) {
         return Ok(());
     }
     for id in content::rewarding_seasons(package, now) {
@@ -21,6 +16,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> R
         refresh_daily(state, &season, now)?;
         let coin = super::buff_coin(state, &season);
         super::notify_unlocks(state, &season, now, None, coin)?;
+        super::missions::refresh(state, package, now, id)?;
     }
     Ok(())
 }

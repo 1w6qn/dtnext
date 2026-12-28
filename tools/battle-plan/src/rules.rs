@@ -23,19 +23,24 @@ pub struct Rules {
     pub squad: usize,
     pub hp: i32,
     pub timeout: u32,
-    pub hidden: BTreeMap<String, bool>,
+    hidden: BTreeMap<String, bool>,
     pub replace: BTreeMap<String, String>,
     mods: Vec<Modifier>,
 }
 
 impl Rules {
-    pub fn load(
+    pub(crate) fn group_enabled(&self, group: Option<&str>) -> bool {
+        group.is_none_or(|key| self.hidden.get(key).copied().unwrap_or_default())
+    }
+
+    pub(crate) fn load(
         entry: &Entry,
         row: Record<'_>,
-        board: &mut Board,
-        ops: &mut Vec<Operator>,
+        roster: &[Operator],
         warnings: &mut BTreeSet<String>,
-    ) -> Result<Self> {
+    ) -> Result<(Board, Vec<Operator>, Self)> {
+        let mut board = Board::load(row, warnings)?;
+        let mut ops = roster.to_vec();
         let opt = row.table("Options").context("missing_options")?;
         ensure!(
             !entry.predefined
@@ -68,7 +73,7 @@ impl Rules {
             let m = Modifier::read(r)?;
             let key = m.key.as_str();
             match key {
-                "global_forbid_location" => restrict(board, m.text("location")?, warnings)?,
+                "global_forbid_location" => restrict(&mut board, m.text("location")?, warnings)?,
                 "global_lifepoint" | "gbuff_lifepoint" => hp = m.integer("value")?,
                 "global_placable_char_num_add" | "gbuff_placable_char_num" => {
                     limit += m.integer("value")?
@@ -84,7 +89,7 @@ impl Rules {
                 "cbuff_excluded" | "char_exclude" | "cbuff_char_cost" | "char_cost_mul"
                 | "char_cost_add" | "char_attribute_add" | "char_attribute_mul"
                 | "cbuff_attribute" | "char_blockcnt_add" => {
-                    m.apply_operators(ops, &mut excluded, warnings)?;
+                    m.apply_operators(&mut ops, &mut excluded, warnings)?;
                 }
                 "enemy_attribute_add"
                 | "ebuff_attribute"
@@ -113,7 +118,7 @@ impl Rules {
             warnings.insert("optional_modifiers_unselected".into());
         }
         let on_kill = kill_income(row, warnings)?;
-        apply_predefines(entry, row, board, warnings)?;
+        apply_predefines(entry, row, &mut board, warnings)?;
         if opt.i64("DeployCostPostDelta").unwrap_or_default() != 0 {
             bail!("dynamic_deployment_cost")
         }
@@ -136,7 +141,7 @@ impl Rules {
         });
         let time = opt.f32("MaxPlayTime").unwrap_or_default();
         let timeout = if time > 0. { frames(time)? } else { u32::MAX };
-        Ok(Self {
+        let rules = Self {
             dp: dp.min(cap),
             cap,
             interval: ((interval * FPS as f32).round() as u32).clamp(1, crate::stage::MAX_TIME + 1),
@@ -148,7 +153,8 @@ impl Rules {
             hidden,
             replace,
             mods,
-        })
+        };
+        Ok((board, ops, rules))
     }
 
     pub fn adjust(

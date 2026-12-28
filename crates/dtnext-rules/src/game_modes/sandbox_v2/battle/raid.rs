@@ -30,9 +30,12 @@ impl<'a> RushKind<'a> {
     }
 }
 
+fn group_configs(data: &Value) -> Option<&Map<String, Value>> {
+    data["rushEnemyData"]["rushEnemyGroupConfigs"].as_object()
+}
+
 pub(super) fn group<'a>(data: &'a Value, id: &str) -> Option<&'a Value> {
-    data["rushEnemyData"]["rushEnemyGroupConfigs"]
-        .as_object()?
+    group_configs(data)?
         .values()
         .flat_map(list)
         .find(|row| row["enemyGroupKey"] == id)
@@ -448,7 +451,7 @@ fn advance_main(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     }
     if day > 15 && day % 3 == 1 {
         if let Some(group_id) = normal_group(ctx.data, day) {
-            spawn(ctx, "main", &group_id, "NORMAL", day, 3, "")?;
+            spawn(ctx, "main", group_id, "NORMAL", day, 3, "")?;
         }
         let week = day / 3;
         if week % 2 == 0 {
@@ -463,21 +466,15 @@ fn advance_main(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     Ok(())
 }
 
-fn normal_group(data: &Value, day: i64) -> Option<String> {
-    let rows = &data["rushEnemyData"]["rushEnemyGroupConfigs"];
-    let group_ids: Vec<_> = list(
-        rows.get("0")
-            .or_else(|| rows.get("NORMAL"))
-            .unwrap_or(&Value::Null),
-    )
-    .iter()
-    .filter_map(|row| {
-        row["enemyGroupKey"]
-            .as_str()
-            .filter(|id| id.starts_with("normal_group"))
-    })
-    .collect();
-    (!group_ids.is_empty()).then(|| group_ids[(day / 3) as usize % group_ids.len()].to_string())
+fn normal_group(data: &Value, day: i64) -> Option<&str> {
+    let rows = group_configs(data)?;
+    let normal = rows.get("0").or_else(|| rows.get("NORMAL"))?;
+    let group_ids: Vec<_> = list(normal)
+        .iter()
+        .filter_map(|row| row["enemyGroupKey"].as_str())
+        .filter(|id| id.starts_with("normal_group"))
+        .collect();
+    (!group_ids.is_empty()).then(|| group_ids[(day / 3) as usize % group_ids.len()])
 }
 
 fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {

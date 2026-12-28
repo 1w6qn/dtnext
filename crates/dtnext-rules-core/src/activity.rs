@@ -17,12 +17,23 @@ pub mod window;
 pub mod tables;
 pub mod story_collection;
 
+pub const MAIN_ENTRY: &str = "main_01-10";
+pub const STAGE_3_8: &str = "main_03-08";
+
+pub fn stage_3_8_cleared(state: &mut PlayerState) -> bool {
+    stage_cleared(state, STAGE_3_8)
+}
+
+pub fn main_entry_cleared(state: &mut PlayerState) -> bool {
+    stage_cleared(state, MAIN_ENTRY)
+}
+
 pub fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
     state.get_i64_or_zero(&["dungeon", "stages", stage, "state"])
 }
 
 pub fn stage_cleared(state: &mut PlayerState, stage: &str) -> bool {
-    stage_state(state, stage) >= 2
+    crate::stage::rank_passed(stage_state(state, stage))
 }
 
 pub fn halfidle_stage_belongs(stage: &str) -> bool {

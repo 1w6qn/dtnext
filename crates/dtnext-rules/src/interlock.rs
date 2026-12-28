@@ -7,7 +7,7 @@ use crate::multiplayer::interlock as rules;
 
 pub use rules::{
     claim, needs_refresh, refresh_squad, set_defend, set_squad, stage_belongs, StageKeyDrop, Start,
-    TrialDrops, ID, MAIN_ENTRY,
+    TrialDrops, ID,
 };
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {

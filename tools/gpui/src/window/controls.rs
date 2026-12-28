@@ -49,6 +49,38 @@ pub(super) fn panel(p: Palette) -> Div {
         .border_color(p.border.opacity(0.25))
         .rounded(px(14.))
 }
+pub(super) fn modal_panel(width: f32, p: Palette) -> Div {
+    panel(p)
+        .w(px(width))
+        .max_h(relative(0.86))
+        .shadow_xl()
+        .p(px(21.))
+        .gap(px(16.))
+}
+
+pub(super) fn modal_overlay(
+    top: f32,
+    panel: Div,
+    scroll_id: &'static str,
+    body: Div,
+    actions: Option<Div>,
+) -> Div {
+    row()
+        .absolute()
+        .top(px(top))
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .justify_center()
+        .bg(black().opacity(0.56))
+        .occlude()
+        .child(panel.child(body.id(scroll_id).min_h_0().overflow_y_scroll()).children(actions))
+}
+
+pub(super) fn modal_actions() -> Div {
+    row().justify_end().gap(px(10.))
+}
+
 pub(super) fn heading(title: &'static str, p: Palette) -> Div {
     row()
         .w_full()

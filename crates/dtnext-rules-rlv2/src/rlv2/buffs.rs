@@ -320,6 +320,19 @@ impl ActiveEffects {
     }
 }
 
+pub(super) fn reward_percentages(
+    buffs: &[super::RelicBuff],
+    item: &str,
+    accepts_mask: impl Fn(Option<&str>) -> bool,
+) -> Vec<i64> {
+    buffs.iter()
+        .filter(|buff| buff.key == "up_reward" && buff.label_value("id") == Some(item))
+        .filter(|buff| accepts_mask(buff.label_value("mask")))
+        .filter_map(|buff| buff.num("up"))
+        .map(|ratio| (ratio * 100.0).round() as i64)
+        .collect()
+}
+
 /// The generic EXP settlement applies each earned percentage separately to
 /// the multiplier, floors once, and leaves the existing positive-base floor.
 pub(super) fn experience(base: i64, percentages: impl IntoIterator<Item = i64>) -> i64 {

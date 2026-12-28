@@ -141,21 +141,7 @@ fn node_key(x: i64, y: i64) -> String {
 
 fn weighted_kind(rng: &mut SeededRng) -> NodeKind {
     let total: usize = FEISHI_WEIGHTS.iter().map(|(_, weight)| *weight).sum();
-    let mut roll = (rng.next_f64() * total as f64) as usize;
-    for (kind, weight) in FEISHI_WEIGHTS {
-        if roll < weight {
-            return kind;
-        }
-        roll -= weight;
-    }
-    BATTLE
-}
-
-fn shuffled<T>(values: &mut [T], rng: &mut SeededRng) {
-    for index in (1..values.len()).rev() {
-        let other = (rng.next_f64() * (index + 1) as f64) as usize;
-        values.swap(index, other.min(index));
-    }
+    crate::random::weighted_pick(rng, total, FEISHI_WEIGHTS).unwrap_or(BATTLE)
 }
 
 fn sky_subtypes(pkg: &Package, sky_data: &Record<'_>) -> BTreeMap<String, Vec<i64>> {
@@ -229,7 +215,7 @@ fn layout_kinds(
             pending.push(weighted_kind(rng));
         }
     }
-    shuffled(&mut pending, rng);
+    crate::random::shuffle(rng, &mut pending);
 
     let mut pending = pending.into_iter();
     for x in 1..=width {
@@ -357,7 +343,7 @@ fn make_zones(
             .map(|id| format!("ro5_sv_{id}"))
             .filter(|id| detail.dict_record("Stages", id).is_some())
             .collect();
-        shuffled(&mut available, rng);
+        crate::random::shuffle(rng, &mut available);
         available
     };
     let mut special = stages(&["1", "10", "11", "12"]).into_iter().next();
@@ -564,7 +550,7 @@ fn reveal_nodes(
             && kind.is_none_or(|kind| node["type"].as_i64() == Some(kind)))
         .map(|(_, node)| node)
         .collect();
-    shuffled(&mut hidden, rng);
+    crate::random::shuffle(rng, &mut hidden);
     for node in hidden.into_iter().take(count) {
         node["state"] = json!(SKY_UNLOCK);
     }
@@ -1008,14 +994,10 @@ pub(in crate::rlv2) mod sky_battle {
     }
 
     pub(in crate::rlv2) fn counts(report: &Value) -> Option<[i32; 2]> {
-        let extra = &report["battleData"]["stats"]["extraBattleInfo"];
-        let keyed = extra.object_entries()
-            .map(|(key, count)| (key.as_str(), count));
-        let pairs = extra.array_items()
-            .filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
+        use crate::rlv2::battle::facts::{extra_events, simple_event_key};
         let mut killed_by_enemy = BTreeMap::new();
         let mut total = 0;
-        for (key, count) in keyed.chain(pairs) {
+        for (key, count) in extra_events(report) {
             let Some(count) = count
                 .as_i64()
                 .and_then(|count| i32::try_from(count).ok())
@@ -1023,10 +1005,9 @@ pub(in crate::rlv2) mod sky_battle {
             else {
                 continue;
             };
-            let mut parts = key.split(',');
-            match (parts.next(), parts.next(), parts.next(), parts.next()) {
-                (Some("SIMPLE"), Some(_), Some("sky_total_count"), None) => total = total.max(count),
-                (Some("SIMPLE"), Some(enemy), Some("sky_kill_count"), None) => {
+            match simple_event_key(key) {
+                Some((_, "sky_total_count")) => total = total.max(count),
+                Some((enemy, "sky_kill_count")) => {
                     let recorded = killed_by_enemy.entry(enemy).or_insert(0);
                     *recorded = (*recorded).max(count);
                 }

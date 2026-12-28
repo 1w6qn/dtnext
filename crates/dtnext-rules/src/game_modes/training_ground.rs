@@ -69,7 +69,7 @@ pub struct TrainingGroundFinish {
     pub applied: bool,
     pub stage_id: Option<String>,
     pub first: bool,
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
 }
 
 impl Default for TrainingGroundFinish {
@@ -115,7 +115,7 @@ fn grant_first_clear(
     stage_id: &str,
     now: i64,
     reward: &RewardBundle,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     // A clamped balance must not be counted as a complete first-clear grant.
     if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
         let held = draft.get_i64(&["status", field]).unwrap_or(0);
@@ -191,7 +191,7 @@ pub fn battle_finish(
     {
         return rejected();
     }
-    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(state, stage_id);
+    let first = complete_state.is_some_and(rank_passed) && !stage_cleared(state, stage_id);
     let mut draft = state.fork();
     let items = if first {
         let reward = some_or!(tables.reward(), return rejected());

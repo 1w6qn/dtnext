@@ -94,6 +94,20 @@ struct Report {
 }
 
 impl Report {
+    fn package_impact(
+        &mut self,
+        files: &[String],
+        explicit: bool,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+        let (packages, dependents) = crate::check::package_impact(files, explicit)?;
+        for (kind, names) in [("package", &packages), ("dependent", &dependents)] {
+            for name in names {
+                self.add(kind, name, "", 0);
+            }
+        }
+        Ok((packages, dependents))
+    }
+
     // 检查建议覆盖整条处理链，显示上限只影响输出。
     fn trace_paths(
         &mut self,
@@ -272,13 +286,7 @@ fn impact(target: Option<&str>, report: &mut Report) -> Result<()> {
         report.notes.push("没有待检查的改动。".into());
         return Ok(());
     }
-    let (packages, dependents) = crate::check::package_impact(&files, explicit)?;
-    for package in &packages {
-        report.add("package", package, "", 0);
-    }
-    for package in &dependents {
-        report.add("dependent", package, "", 0);
-    }
+    let (packages, dependents) = report.package_impact(&files, explicit)?;
     let scope = if explicit {
         format!(" {}", files[0])
     } else if target.is_none() {

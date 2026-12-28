@@ -1,4 +1,5 @@
 use crate::battle::activity::{DropRound, Drops};
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
@@ -7,7 +8,6 @@ use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::PlayerEdit;
 
 pub(crate) const ID: &str = "act45side";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const SHOP_ID: &str = "shop_act45side";
 pub(crate) const COIN: &str = "act45side_token_puzzlepieces";
 const TYPE: &str = "TYPE_ACT45SIDE";
@@ -27,7 +27,7 @@ pub struct ConfirmMail {
 }
 
 pub struct MailRewards {
-    pub rewards: Vec<GrantedItem>,
+    pub rewards: Vec<RewardBundle>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,10 +61,6 @@ pub fn stage_belongs(stage: &str) -> bool {
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     active(package, now, false) && sidestory::stage_valid(package, stage, now)
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    passed(state, MAIN_ENTRY)
 }
 
 pub(crate) fn favor_bonus(package: &Package, now: i64, char_id: &str) -> bool {
@@ -109,7 +105,7 @@ pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> 
 
 fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_static_entries(
-        state, package, now, ["act45side_st01", "act45side_ex01"], stage_open,
+        state, package, ["act45side_st01", "act45side_ex01"], |id| stage_open(package, id, now),
     )
 }
 
@@ -224,7 +220,7 @@ fn confirm(
     now: i64,
     activity_id: &str,
     action: Action,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     RuleError::reject_if(activity_id != ID || !active(package, now, false) || !entered(state), "无忧梦呓演出大厅当前未开放")?;
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let data = detail(package).ok_or_else(invalid)?;
@@ -284,7 +280,7 @@ pub(crate) mod mission_rules {
     use crate::act45side::{active, entered, stage_belongs, ID};
 
     pub fn refresh_act45side_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
-        if !active(pkg, now, true) || !entered(state) {
+        if !claim_open(state, pkg, now) {
             return Ok(());
         }
         for meta in &unlocked_missions(state, pkg, ID) {
@@ -310,18 +306,9 @@ pub(crate) mod mission_rules {
         if !mission_active(state, pkg, meta) {
             return Ok(false);
         }
-        let target = target_of(meta);
-        if target <= 0 {
-            return Ok(false);
-        }
-        let value = match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") => stage_progress(state, meta),
-            // 活动只有一期，任务关卡清单中的成功场次可从关卡存档重建。
-            ("CompleteStageAct", "0") => stage_completions(state, meta),
-            _ => return Ok(false),
-        };
+        let value = some_or!(stage_records::cleared_progress(state, meta), return Ok(false));
         let saved = saved_value(state, meta);
-        write_node(state, meta, MISSION_STATE_ACTIVE, target, value.max(saved))
+        write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(saved))
     }
 
     pub(crate) fn claim_open(

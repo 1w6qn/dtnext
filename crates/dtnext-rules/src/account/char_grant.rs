@@ -17,7 +17,7 @@ const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
 /// 入职补偿只包含信物和凭证，直接写入背包或钱包，避免再次分派干员奖励。
 fn credit_compensation(
     state: &mut PlayerState,
-    items: &mut Vec<GrantedItem>,
+    items: &mut Vec<RewardBundle>,
     id: &str,
     count: i64,
     item_type: &str,
@@ -29,11 +29,7 @@ fn credit_compensation(
     state.record_grant(id, item_type, count);
     merge_item(
         items,
-        GrantedItem {
-            id: id.to_owned(),
-            count,
-            ty: item_type.to_owned(),
-        },
+        RewardBundle::new(id, count, item_type),
     );
     Ok(())
 }
@@ -210,7 +206,7 @@ pub(crate) fn grant_char_by_pool(
         .or_internal("干员稀有度无效")?;
     let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
-    let mut items: Vec<GrantedItem> = Vec::new();
+    let mut items: Vec<RewardBundle> = Vec::new();
 
     let char_inst_id = if is_new {
         let inst_id = state

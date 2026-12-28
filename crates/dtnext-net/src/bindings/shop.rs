@@ -1,4 +1,4 @@
-use dtnext_rules::{BuyOutcome, GrantedItem, ShopListKind, ShopPurchase};
+use dtnext_rules::{BuyOutcome, RewardBundle, ShopListKind, ShopPurchase};
 use dtnext_shard::player_ops::shop::ShopList;
 use dtnext_shard::player_ops;
 use serde_json::to_vec;
@@ -25,8 +25,8 @@ crate::bindings::forward_commands! {
     }
 }
 
-fn items_json(items: &[GrantedItem]) -> serde_json::Result<Vec<u8>> {
-    to_vec(&items.iter().map(GrantedItem::to_json).collect::<Vec<_>>())
+fn items_json(items: &[RewardBundle]) -> serde_json::Result<Vec<u8>> {
+    to_vec(items)
 }
 
 fn with_result(

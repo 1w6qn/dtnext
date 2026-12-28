@@ -26,10 +26,36 @@ struct ExtraShop<'a> {
     rows: Vec<Value>,
 }
 
-fn sale_window(term: &Value) -> Option<(i64, i64)> {
-    let start = date(term[0].as_str()?)?;
-    let end = term[1].as_str().and_then(date).map_or(-1, |n| n - 1);
-    Some((start, end))
+struct Sale {
+    start: i64,
+    end: i64,
+    shop_type: i64,
+    limit: i64,
+}
+
+impl Sale {
+    fn new(term: &Value, shop_type: i64, limit: i64) -> Option<Self> {
+        let start = date(term[0].as_str()?)?;
+        let end = term[1].as_str().and_then(date).map_or(-1, |n| n - 1);
+        Some(Self { start, end, shop_type, limit })
+    }
+
+    fn good(
+        &self,
+        id: String,
+        name: Option<&str>,
+        price: i64,
+        slot: usize,
+        item: RewardBundle,
+    ) -> Value {
+        json!({
+            "goodId": id, "displayName": name, "originPrice": price,
+            "price": price, "discount": 0, "slotId": slot,
+            "goodStartTime": self.start, "goodEndTime": self.end,
+            "availCount": self.limit, "newFlagTimeStamp": self.start,
+            "shopType": self.shop_type, "item": item,
+        })
+    }
 }
 
 impl ExtraShop<'_> {
@@ -47,7 +73,7 @@ impl ExtraShop<'_> {
 
     fn append_contracts(&mut self, terms: &Value) {
         for (index, term) in terms.array_items().enumerate() {
-            let Some((start, end)) = sale_window(term) else {
+            let Some(sale) = Sale::new(term, 1, if index == 0 { 1 } else { 6 }) else {
                 continue;
             };
             for (slot, price) in [(2, 150), (3, 600)] {
@@ -60,21 +86,15 @@ impl ExtraShop<'_> {
                 let good = self
                     .archived_id(id)
                     .unwrap_or_else(|| format!("ES_contract_{id}"));
-                self.rows.push(json!({
-                    "goodId": good, "displayName": name, "originPrice": price,
-                    "price": price, "discount": 0, "slotId": (8 - index) * 2 + slot,
-                    "goodStartTime": start, "goodEndTime": end,
-                    "availCount": if index == 0 { 1 } else { 6 },
-                    "newFlagTimeStamp": start, "shopType": 1,
-                    "item": {"id": id, "count": 1, "type": "CHAR"},
-                }));
+                let item = RewardBundle::new(id, 1, "CHAR");
+                self.rows.push(sale.good(good, Some(name), price, (8 - index) * 2 + slot, item));
             }
         }
     }
 
     fn append_tokens(&mut self, terms: &Value) {
         for (index, term) in terms.array_items().enumerate() {
-            let Some((start, end)) = sale_window(term) else {
+            let Some(sale) = Sale::new(term, 2, 4) else {
                 continue;
             };
             let mut sequence = 0;
@@ -90,14 +110,9 @@ impl ExtraShop<'_> {
                     } else {
                         None
                     };
-                    let id = archived.unwrap_or_else(|| format!("ES_token_{start}_{item}"));
-                    self.rows.push(json!({
-                        "goodId": id, "displayName": item_name(self.pkg, &item),
-                        "originPrice": price, "price": price, "discount": 0,
-                        "slotId": 30 + sequence, "availCount": 4, "shopType": 2,
-                        "goodStartTime": start, "goodEndTime": end,
-                        "newFlagTimeStamp": start, "item": token,
-                    }));
+                    let id = archived.unwrap_or_else(|| format!("ES_token_{}_{item}", sale.start));
+                    let name = item_name(self.pkg, &item);
+                    self.rows.push(sale.good(id, name, price, 30 + sequence, token));
                 }
             }
         }

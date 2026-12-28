@@ -1,3 +1,4 @@
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
@@ -94,13 +95,7 @@ pub(crate) fn armor_defeated(
     let dormant = activity_battle_event_count(extra, enemies, trap_id, "killed").max(
         activity_battle_event_count(extra, enemies, trap_id, "be_killed"),
     );
-    let trap_deaths = chars.array_items()
-        .filter(|entry| {
-            let key = &entry["Key"];
-            key["charId"].as_str() == Some(trap_id) && key["counterType"].as_str() == Some("DEAD")
-        })
-        .map(|entry| stat_number(entry.get("Value")).max(0))
-        .fold(0, i64::saturating_add);
+    let trap_deaths = battle_stats::char_total(chars, "DEAD", |id| id == trap_id);
     active.saturating_add(dormant.max(trap_deaths))
 }
 
@@ -110,7 +105,7 @@ pub(crate) fn enemy_encountered(enemies: &Value, id: &str) -> bool {
             let key = &entry["Key"];
             key["enemyId"].as_str() == Some(id)
                 && matches!(
-                    key["counterType"].as_str(),
+                    battle_stats::enemy_counter(key),
                     Some("ENCOUNTER" | "REACH_EXIT" | "DEADLIKE_REACH_EXIT")
                 )
                 && stat_number(entry.get("Value")) > 0
@@ -128,7 +123,7 @@ pub(crate) fn record_battle(
     if !matches!(
         stage_id,
         "act19side_tr01" | "act19side_03" | "act19side_05" | "act19side_06" | "act19side_07"
-    ) || complete_state < 2
+    ) || !rank_passed(complete_state)
     {
         return Ok(());
     }

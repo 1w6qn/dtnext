@@ -1,34 +1,19 @@
 use super::*;
 
-const PAGE_SIZE: usize = 12;
-
 impl Console {
     pub(super) fn mail_templates(&self, mut body: Div, cx: &Context<Self>) -> Div {
         let p = self.theme.palette();
         let v = &self.players;
-        let query = v.mail_template_query.read(cx).value().trim().to_lowercase();
-        let filtered: Vec<_> = list(&v.mail_templates["entries"])
-            .iter()
-            .filter(|entry| {
-                query.is_empty()
-                    || [
-                        "subject",
-                        "key",
-                        "historyDate",
-                        "eligibility",
-                        "historicalSender",
-                    ]
-                    .iter()
-                    .any(|key| string(&entry[*key]).to_lowercase().contains(&query))
-            })
-            .collect();
-        let page = v
-            .mail_template_page
-            .min(filtered.len().saturating_sub(1) / PAGE_SIZE);
+        let filtered = v.mail_search.matching(
+            list(&v.mail_templates["entries"]).iter(),
+            &["subject", "key", "historyDate", "eligibility", "historicalSender"],
+            cx,
+        );
+        let (page, entries) = v.mail_search.page(filtered);
         body = body.child(
             row()
                 .gap(px(8.))
-                .child(edit(&v.mail_template_query))
+                .child(edit(&v.mail_search.input))
                 .child(command(
                     "close-mail-templates",
                     "",
@@ -42,40 +27,13 @@ impl Console {
         body = body.child(label(
             format!(
                 "历史公开目录，共 {} 封；选入草稿后仍须确认，目录不是该玩家已收记录。",
-                filtered.len()
+                page.total
             ),
             14.,
             p.muted,
         ));
-        let mut pager = row().gap(px(8.));
-        if page > 0 {
-            pager = pager.child(command(
-                "mt-prev",
-                "",
-                "上一页",
-                false,
-                p,
-                cx,
-                move |a, _, _| a.players.mail_template_page = page - 1,
-            ));
-        }
-        if (page + 1) * PAGE_SIZE < filtered.len() {
-            pager = pager.child(command(
-                "mt-next",
-                "",
-                "下一页",
-                false,
-                p,
-                cx,
-                move |a, _, _| a.players.mail_template_page = page + 1,
-            ));
-        }
-        for (index, entry) in filtered
-            .into_iter()
-            .skip(page * PAGE_SIZE)
-            .take(PAGE_SIZE)
-            .enumerate()
-        {
+        let pager = page.buttons(row().gap(px(8.)), ["mt-prev", "mt-next"], p, cx);
+        for (index, entry) in entries {
             body = body.child(self.mail_template_entry(index, entry, cx));
         }
         body.child(pager)
@@ -128,7 +86,7 @@ impl Console {
             move |a, rows, _, _| {
                 if a.players.uid() == uid {
                     a.players.mail_templates = rows;
-                    a.players.mail_template_page = 0;
+                    a.players.mail_search.first();
                 }
             },
             w,

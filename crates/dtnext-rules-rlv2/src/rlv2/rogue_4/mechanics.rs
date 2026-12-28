@@ -164,20 +164,17 @@ fn consume<'a>(current: &mut Value, indices: impl IntoIterator<Item = &'a str>) 
     update_weight(current);
 }
 
+pub(super) fn available_fragments<'a>(current: &'a Value, id: &'a str) -> impl Iterator<Item = &'a String> {
+    current["module"]["fragment"]["fragments"].object_entries()
+        .filter(move |(_, fragment)| fragment["id"].as_str() == Some(id) && fragment["used"] != true)
+        .map(|(index, _)| index)
+}
+
 pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) -> RuleResult {
     if amount <= 0 {
         return Ok(());
     }
-    let mut choices: Vec<_> = current
-        .pointer(SLOT)
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|slots| slots.iter())
-        .filter(|(_, fragment)| {
-            fragment["id"].as_str() == Some(id) && fragment["used"].as_bool() != Some(true)
-        })
-        .map(|(index, _)| index.clone())
-        .collect();
+    let mut choices: Vec<_> = available_fragments(current, id).cloned().collect();
     let amount = amount as usize;
     RuleError::reject_if(choices.len() < amount, "构想不足")?;
     choices.sort_by_key(|index| index.strip_prefix("f_").and_then(|n| n.parse::<i64>().ok()));

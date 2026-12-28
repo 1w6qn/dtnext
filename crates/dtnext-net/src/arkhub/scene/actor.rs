@@ -33,10 +33,8 @@ fn resolve(session: &Session, actor: &str, option: &str) -> Option<Operation> {
         (HALL_MAP_ID, "arkhub_main_shiane_01", "capture_guide") => {
             Operation::Advance("capture_catch_guide_01", 1)
         }
-        (HALL_MAP_ID, "arkhub_main_terminal_auto", "guide_shiane") => {
-            Operation::Advance("terminal_guide", 1)
-        }
-        (HALL_MAP_ID, "arkhub_main_terminal_01b", "submit_avg") => {
+        (HALL_MAP_ID, "arkhub_main_terminal_auto", "guide_shiane")
+        | (HALL_MAP_ID, "arkhub_main_terminal_01b", "submit_avg") => {
             Operation::Advance("terminal_guide", 1)
         }
         (HALL_MAP_ID, "arkhub_main_terminal_02a", "submit") => {
@@ -109,15 +107,7 @@ pub(super) async fn submit(
             }
         }
         Operation::Advance(flag, status) => {
-            if command(
-                context,
-                &session.uid,
-                "advanceGuide",
-                json!({"flag": flag, "status": status}),
-            )
-            .await
-            .is_none()
-            {
+            if !advance_guide(context, &session.uid, flag, status).await {
                 return Ok(vec![response(SERVER_INTERNAL)]);
             }
             write_guide_change(session, &mut tasks, flag, status);
@@ -133,6 +123,12 @@ pub(super) async fn submit(
     Ok(output)
 }
 
+pub(super) async fn advance_guide(context: &Context, uid: &str, flag: &str, status: u64) -> bool {
+    command(context, uid, "advanceGuide", json!({"flag": flag, "status": status}))
+        .await
+        .is_some()
+}
+
 fn apply_reward(
     session: &mut Session,
     result: &Value,
@@ -142,7 +138,7 @@ fn apply_reward(
     tasks: &mut ProtoBuilder,
 ) -> Option<Packet> {
     let mut items = code_body(coin);
-    for (id, count) in play::settlement_items(result) {
+    for (id, count) in play::item_counts(result, "itemChanges") {
         items.bytes(2, int_pair(id, count).as_slice());
     }
     alter.bytes(2, items.as_slice());

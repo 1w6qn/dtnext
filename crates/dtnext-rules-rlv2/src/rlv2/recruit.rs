@@ -31,7 +31,7 @@ use candidate::{
     difficulty_hope_delta, list_contains_i64, mark_candle_ticket,
     project_amiya_ticket_form, recruit_ticket_info, temporary_chance,
     temporary_pool, temporary_recruit_candidate, temporary_recruit_char,
-    ticket_allows_rarity, ticket_definition, ticket_professions, value_round_i64,
+    ticket_allows_rarity, ticket_definition, ticket_professions,
 };
 pub(super) use candidate::{
     build_recruit_candidate, owned_operator, project_capped_skills, project_direct_upgrade,

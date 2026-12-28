@@ -21,7 +21,6 @@ pub const ORIGINAL: &str = "act27side";
 pub const RERUN: &str = "act27sre";
 pub const TYPE: &str = "TYPE_ACT27SIDE";
 pub(crate) const SUPPLY: &str = "randomMaterial_siesta2";
-pub const MAIN_ENTRY: &str = "main_01-10";
 const STARTING_POINTS: i64 = 100_000;
 
 pub struct NextDay {
@@ -78,7 +77,7 @@ pub fn refresh(
     cleared_stage: Option<&str>,
 ) -> RuleResult<Vec<Value>> {
     let id = some_or!(content::edition(package, now, true), return Ok(Vec::new()));
-    if !passed(state, MAIN_ENTRY) {
+    if !event::entered(state) {
         return Ok(Vec::new());
     }
     crate::activities::missions::refresh_act27side_missions(state, package, id, now)?;
@@ -234,17 +233,32 @@ fn remove_market_keys<'a>(
     Ok(())
 }
 
+fn market_access<'a>(
+    state: &mut PlayerState,
+    package: &'a Package,
+    now: i64,
+    id: &str,
+    rewards: bool,
+) -> RuleResult<MarketData<'a>> {
+    if content::edition(package, now, rewards) != Some(id) || !event::entered(state) {
+        return Err(RuleError::bad_request(if rewards {
+            "风情街营业奖励当前未开放"
+        } else {
+            "汐斯塔风情街当前未营业"
+        }));
+    }
+    let data = MarketData::load(package, id)?;
+    RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
+    Ok(data)
+}
+
 fn open_market<'a>(
     state: &mut PlayerState,
     package: &'a Package,
     now: i64,
     id: &str,
 ) -> RuleResult<(MarketData<'a>, Market, i64)> {
-    if content::edition(package, now, false) != Some(id) || !passed(state, MAIN_ENTRY) {
-        return Err(RuleError::bad_request("汐斯塔风情街当前未营业"));
-    }
-    let data = MarketData::load(package, id)?;
-    RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
+    let data = market_access(state, package, now, id, false)?;
     let market = initialize(state, id, &data, now)?;
     let day = state.get_i64_or_zero(&["activity", TYPE, id, "day"]);
     Ok((data, market, day))
@@ -427,24 +441,14 @@ pub fn claim(
     id: &str,
     milestone_id: Option<&str>,
 ) -> RuleResult<Claim> {
-    if content::edition(package, now, true) != Some(id) || !passed(state, MAIN_ENTRY) {
-        return Err(RuleError::bad_request("风情街营业奖励当前未开放"));
-    }
-    let data = MarketData::load(package, id)?;
-    RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
+    market_access(state, package, now, id, true)?;
     let points = points(state, id);
     let path = ["activity", TYPE, id, "milestone", "got"];
     let claimed = reward_claim::claimed(state, &path)
         .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?;
     Request::one_or_all(milestone_id, points, now)
         .milestones(content::milestones(package, id)?, "营业奖励档位不存在或消费券不足")?
-        .prepare(&claimed, |_, reward| {
-            if id == RERUN && reward.item_type == "FURN" {
-                event::convert_furniture(state, package, &reward)
-            } else {
-                Ok(vec![reward])
-            }
-        })?
+        .direct(&claimed)?
         .grant_recorded(state, package, now, &path, claimed, Medals::None)
 }
 

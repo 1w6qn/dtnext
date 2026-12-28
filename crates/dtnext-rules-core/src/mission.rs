@@ -2,7 +2,7 @@ pub use dtnext_data::tables::MISSION_TABLE;
 use crate::activity::{stage_cleared, window::ActivityWindow};
 use crate::prelude::*;
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
-use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
+use crate::reward::{RewardBundle, ITEM_TYPE_ENUM};
 use crate::str_list;
 use std::sync::Arc;
 
@@ -136,7 +136,7 @@ pub enum ActivityClaim<'a> {
 
 #[derive(Debug, Clone, Default)]
 pub struct MissionOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     /// TemplateActivityConfirmMissionResponse.items（RewardItemModel），逐次保留 CHAR 的真实结果。
     pub reward_items: Vec<Value>,
     /// ConfirmMissionGroupResponse.items（MissionGroupRewards），保留实际干员获取结果。
@@ -679,35 +679,11 @@ pub struct BattleMissionCtx {
 }
 
 pub fn battle_stat_count(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .unwrap_or(0)
-        .max(0)
+    crate::battle_stats::nonnegative_stat(value).unwrap_or_default()
 }
 
 pub fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> i64 {
-    if let Some(value) = extra.get(format!("SIMPLE,{unit},{event}")) {
-        return battle_stat_count(value);
-    }
-    if event != "killed" {
-        return 0;
-    }
-    // 战报缺少自定义击杀事件时，按同一敌人的有效死亡数回算。
-    enemies
-        .array_items()
-        .filter_map(|entry| {
-            let key = entry.get("Key")?;
-            if key["enemyId"].as_str() != Some(unit)
-                || !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                || key["isInvalidKilled"].as_bool() == Some(true)
-                || battle_stat_count(&key["isInvalidKilled"]) != 0
-            {
-                return None;
-            }
-            Some(battle_stat_count(&entry["Value"]))
-        })
-        .fold(0, i64::saturating_add)
+    crate::battle_stats::event_count(extra, enemies, unit, event).unwrap_or_default()
 }
 
 pub fn ensure_group_marker(state: &mut PlayerState, id: &str) -> RuleResult {

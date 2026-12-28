@@ -2,8 +2,8 @@ pub(crate) mod battle;
 mod content;
 
 use std::collections::BTreeMap;
+use dtnext_rules_core::activity::main_entry_cleared as accessible;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
 use crate::PlayerEdit;
 use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
@@ -35,10 +35,6 @@ pub fn has_open_rewards(package: &Package, now: i64) -> bool {
     [ORIGINAL, RERUN]
         .into_iter()
         .any(|id| within_reward_window(package, now, id))
-}
-
-fn accessible(state: &mut PlayerState) -> bool {
-    stage_cleared(state, "main_01-10")
 }
 
 fn available<'a>(
@@ -183,7 +179,7 @@ pub fn get_milestone_reward(
     RuleError::reject_if(points < target, "汐斯塔的黑曜石数量不足")?;
     let bundle = content::milestone_item(milestone, &faction(state, id))
         .and_then(|row| content::reward(package, row)).or_bad_request("该里程碑的奖励不可领取")?;
-    let rewards = convert_reward(state, package, id, &bundle, 0)?;
+    let rewards = dtnext_rules_core::reward::replicate_rewards(state, package, id, vec![bundle])?;
     RuleError::internal_if(rewards.len() != 1, "火蓝之心里程碑奖励不能分批转换")?;
     init(state, detail, id)?;
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
@@ -207,15 +203,8 @@ fn select_weighted(weights: &[u64], seed: &mut u64) -> Option<usize> {
     if total == 0 {
         return None;
     }
-    let mut roll = ((u128::from(next_u64(seed)) * u128::from(total)) >> 64) as u64;
-    weights.iter().position(|&weight| {
-        if roll < weight {
-            true
-        } else {
-            roll -= weight;
-            false
-        }
-    })
+    let roll = ((u128::from(next_u64(seed)) * u128::from(total)) >> 64) as u64;
+    crate::random::weighted_at(roll, weights.iter().copied().enumerate())
 }
 
 pub struct Gacha {
@@ -315,16 +304,11 @@ pub fn gacha(
     }
     let mut outcome = DrawOutcome::default();
     let mut rewards = Vec::new();
-    let mut drawn_counts = BTreeMap::new();
     init(state, detail, id)?;
     for &index in &picked {
         let good = &config.goods[index];
         match &good.reward {
-            GoodReward::Item(item) => {
-                let previous = drawn_counts.entry(item.id.as_str()).or_insert(0);
-                rewards.extend(convert_reward(state, package, id, item, *previous)?);
-                *previous += item.count;
-            }
+            GoodReward::Item(item) => rewards.push(item.clone()),
             GoodReward::Clue(clue) => {
                 let path = ["activity", TYPE, id, "clue", clue];
                 if !state.contains(&path) {
@@ -356,69 +340,12 @@ pub fn gacha(
         }
     }
     state.set_i64(&coin_path, balance - price)?;
+    let rewards = dtnext_rules_core::reward::replicate_rewards(state, package, id, rewards)?;
     outcome.items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if id == ORIGINAL {
         dtnext_rules_core::mission::on_act3d0_draw(state, package, now, count)?;
     }
     Ok(outcome)
-}
-
-fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -> RuleResult<i64> {
-    let Some(detail) = content::detail(package, id) else { return Ok(0) };
-    let selection = faction(state, id);
-    let mut earned = 0;
-    for row in content::milestones(detail) {
-        let mark = row.require_str("MileStoneId")?;
-        if !state.contains(&["activity", TYPE, id, "milestone", "rewards", mark]) {
-            continue;
-        }
-        let item = content::milestone_item(row, &selection).or_internal("火蓝之心里程碑奖励缺失")?;
-        if item.require_str("Id")? == item_id {
-            earned += item.require_i64("Count")?;
-        }
-    }
-    for (pool, row) in content::dict(detail, "LimitedPoolList") {
-        let goods = row.list("PoolItemInfo").or_internal("火蓝之心扭蛋池内容不完整")?;
-        for good in goods.records() {
-            if good.require_enum("GoodType", "enum__Torappu_Act3D0Data_GoodType")? == "SPECIAL" {
-                continue;
-            }
-            let item = good.table("ItemInfo").or_internal("火蓝之心扭蛋池缺少物品")?;
-            if item.require_str("Id")? == item_id {
-                let total = good.require_i64("TotalCount")?;
-                let left = remaining(state, id, pool, good.require_str("GoodId")?, total);
-                earned += (total - left).saturating_mul(item.require_i64("Count")?);
-            }
-        }
-    }
-    Ok(earned)
-}
-
-fn convert_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    reward: &RewardBundle,
-    drawn_so_far: i64,
-) -> RuleResult<Vec<RewardBundle>> {
-    if id != RERUN {
-        return Ok(vec![reward.clone()]);
-    }
-    let (cap, mut token) = some_or!(content::replication(package, &reward.id), return Ok(vec![reward.clone()]));
-    let earned_in_original = earned(state, package, ORIGINAL, &reward.id)?.min(cap);
-    let earned_in_rerun = earned(state, package, RERUN, &reward.id)? + drawn_so_far;
-    let convertible = (earned_in_original - earned_in_rerun).clamp(0, reward.count);
-    let mut items = Vec::with_capacity(2);
-    if convertible > 0 {
-        token.count = token.count.saturating_mul(convertible);
-        items.push(token);
-    }
-    if convertible < reward.count {
-        let mut item = reward.clone();
-        item.count -= convertible;
-        items.push(item);
-    }
-    Ok(items)
 }
 
 pub(crate) fn ticket(state: &mut PlayerState, activity_id: &str) -> i64 {

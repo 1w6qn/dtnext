@@ -1,6 +1,6 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
-use dtnext_rules::social::ASSIST_PROFESSIONS;
+use dtnext_rules::OperatorProfession;
 use dtnext_shard::player_ops;
 use crate::bindings::PlayerResponse;
 use super::{ServerState, bad_request, player_reply, query_shard, service_unavailable, shard_error};
@@ -15,7 +15,7 @@ pub(super) fn set_relationship(card: &mut Value, alias: impl Into<String>, frien
 pub(super) async fn ticket_list(
     state: &ServerState, uid: &str, now: i64, status: u16, ticket_index: String, profession: String,
 ) -> PlayerResponse {
-    if !ASSIST_PROFESSIONS.contains(&profession.as_str()) { return bad_request(); }
+    if OperatorProfession::by_code(&profession).is_none() { return bad_request(); }
     loop {
         let page = match query_shard(state, uid, now, player_ops::rlv2::TicketAssistPage { profession: profession.clone() }).await {
             Ok(page) => page, Err(reply) => return reply,
@@ -37,7 +37,7 @@ pub(super) async fn ticket_list(
 pub(super) async fn quest_list(
     state: &ServerState, uid: &str, now: i64, profession: &str, squad_id: Option<String>, ask_refresh: bool,
 ) -> PlayerResponse {
-    if !ASSIST_PROFESSIONS.contains(&profession) { return bad_request(); }
+    if OperatorProfession::by_code(profession).is_none() { return bad_request(); }
     loop {
         let plan = match query_shard(state, uid, now, player_ops::battle::QuestAssistPlan {
             squad_id: squad_id.clone(), ask: ask_refresh,

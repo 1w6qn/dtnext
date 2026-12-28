@@ -232,13 +232,13 @@ pub(crate) fn groups(pkg: &Package, state: &mut PlayerState, now: i64) -> (Vec<V
 }
 impl SpecialDraw {
     pub(crate) fn draw(&self, seed: &mut u64) -> Vec<&str> {
-        let guaranteed = crate::random::next_u64(seed) % 10;
+        let guaranteed = crate::random::uniform(seed, 10);
         (0..10)
             .map(|i| {
                 let rank = if i == guaranteed {
                     3
                 } else {
-                    let x = crate::random::next_u64(seed) % 100;
+                    let x = crate::random::uniform(seed, 100);
                     let mut total = 0;
                     self.rates
                         .iter()
@@ -249,7 +249,7 @@ impl SpecialDraw {
                         .unwrap_or(3)
                 };
                 let set = &self.members[rank];
-                set[(crate::random::next_u64(seed) % set.len() as u64) as usize].as_str()
+                set[crate::random::index(seed, set.len())].as_str()
             })
             .collect()
     }

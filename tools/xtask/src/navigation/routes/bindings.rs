@@ -1,5 +1,6 @@
 use super::{
-    BTreeSet, File, Report, Result, Route, Token, Trace, function, path, statement, walk, word,
+    BTreeSet, File, Report, Result, Route, Token, Trace, function, path, source, statement, walk,
+    word,
 };
 use anyhow::Context;
 
@@ -161,7 +162,7 @@ impl Trace {
                     return;
                 }
                 let args = &ts[i + 1].inner;
-                if word(args, usize::from(word(args, 0) == "&")) == "ctx" {
+                if word(source::unborrowed(args), 0) == "ctx" {
                     pending.push(&ts[i].word);
                 }
             });

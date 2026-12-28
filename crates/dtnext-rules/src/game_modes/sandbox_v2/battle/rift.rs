@@ -241,15 +241,22 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
     Ok(())
 }
 
+fn pressure_for(data: &Value, rift: &str, difficulty: &str) -> Result<Option<i64>> {
+    data["riftDifficultyData"]
+        .get(difficulty)
+        .filter(|row| row["riftId"] == rift)
+        .map(|row| row.config_count("difficultyLevel"))
+        .transpose()
+}
+
 fn set_difficulty(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(!flag(&ctx.save["status"]["isRift"]), "陌域已经开始");
     let rift = field(&ctx.save["riftInfo"]["reservation"], "rift")?;
     let id = field(req, "difficulty")?;
-    let row = &ctx.data["riftDifficultyData"][id];
-    let previous = num(&ctx.save["riftInfo"]["difficultyLvMax"][rift]);
-    let achieved = ctx.save["riftInfo"]["difficultyLvMax"][rift].is_number();
+    let previous = &ctx.save["riftInfo"]["difficultyLvMax"][rift];
     ensure!(
-        row["riftId"] == rift && row.config_count("difficultyLevel")? <= previous + i64::from(achieved),
+        pressure_for(ctx.data, rift, id)?
+            .is_some_and(|level| level <= num(previous) + i64::from(previous.is_number())),
         "陌域环境压力尚未解锁"
     );
     ctx.save["riftInfo"]["reservation"]["difficulty"] = json!(id);
@@ -373,9 +380,7 @@ fn difficulty_level(ctx: &Context<'_>) -> Result<i64> {
         return Ok(0);
     }
     let id = field(reservation, "difficulty")?;
-    let row = &ctx.data["riftDifficultyData"][id];
-    ensure!(row["riftId"] == rift, "陌域难度配置与委托不符");
-    row.config_count("difficultyLevel")
+    pressure_for(ctx.data, rift, id)?.context("陌域难度配置与委托不符")
 }
 
 fn advance_progress(progress: &mut Value, count: i64) {
@@ -597,7 +602,7 @@ fn settle(ctx: &mut Context<'_>) -> Result<()> {
                 }
             }
         }
-        ctx.record_rift_clear();
+        ctx.record_rift_clear()?;
         economy::refresh_upgrade_progress(ctx)?;
     }
     world::record_rift(ctx, score);

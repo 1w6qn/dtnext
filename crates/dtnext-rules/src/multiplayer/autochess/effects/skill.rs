@@ -8,8 +8,8 @@ use super::super::economy::{normal_id, Character, Economy, RecruitSource, ShopGo
 use super::super::special_preparation::{BattleTactic, PreparationSlot};
 use super::shop::character_tier;
 use super::{
-    add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
-    PlayerSkillStatus,
+    add_coin, advance_skill, band_buffs, band_effect, buffs, garrison, unlocked_effect, Buff,
+    EffectContext, EffectState, PlayerSkillStatus,
 };
 use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};

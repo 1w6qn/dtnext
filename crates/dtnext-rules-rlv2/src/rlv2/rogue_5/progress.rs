@@ -51,7 +51,7 @@ pub(in crate::rlv2) fn check_entry(
     match mode {
         "NORMAL" if predefined.is_empty() => {
             if grade > 0 && saved(mode, grade) == 0
-                && highest_clear(&outer).is_none_or(|clear| grade > clear.saturating_add(1))
+                && common::normal_grade_state(grade, highest_clear(&outer)) == 0
             {
                 return Err(RuleError::bad_request("请先通关上一级请君入园难度"));
             }
@@ -77,8 +77,16 @@ pub(in crate::rlv2) fn check_entry(
     Ok(None)
 }
 
-fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    dtnext_data::record::key_values(challenge.list("ChallengeTasks"))
+fn challenge_tasks(
+    state: &mut PlayerState,
+    challenge: &Record<'_>,
+    project: impl Fn(&str, &str, [i64; 2]) -> Value,
+) -> Vec<Value> {
+    dtnext_data::record::key_values(challenge.list("ChallengeTasks")).filter_map(|(id, row)| {
+        let task = common::ChallengeTask::read(&row)?;
+        let value = progress(state, &task)?.min(task.target);
+        Some(project(id, task.kind, [value, task.target]))
+    }).collect()
 }
 
 pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package) -> Option<Value> {
@@ -89,52 +97,34 @@ pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package
     let id = game["predefined"].as_str()?;
     let detail = pkg.rogue_detail(THEME)?;
     let challenge = detail.dict_record("Challenges", id)?;
-    let missions: Vec<_> = challenge_tasks(&challenge).filter_map(|(id, task)| {
-        let [value, target] = progress(state, &task)?;
-        Some(json!({"tmpl":task.str("CompletionClass")?, "id":id, "progress":[value.min(target), target]}))
-    }).collect();
+    let missions = challenge_tasks(state, &challenge, |id, kind, progress| {
+        json!({"tmpl":kind, "id":id, "progress":progress})
+    });
     Some(Value::Array(missions))
 }
 
 pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     let missions = some_or!(challenge_missions(state, pkg), return Ok(()));
-    let path = ["rlv2", "current", "player", "innerMission"];
-    if state.get(&path).as_ref() != Some(&missions) {
-        state.set_value(&path, missions)?;
-    }
-    Ok(())
+    common::save_missions(state, missions)
 }
 
-fn progress(state: &mut PlayerState, task: &Record<'_>) -> Option<[i64; 2]> {
-    let params = task.list("CompletionParams")?;
-    let target = params.str(0)?.parse::<i64>().ok()?;
-    let param = params.str(1).unwrap_or_default();
-    let read = |state: &mut PlayerState, path: &[&str]| {
-        crate::ext::ext_get_i64(state, &[&["rlv2", "run"][..], path].concat()).unwrap_or(0)
-    };
+fn progress(state: &mut PlayerState, task: &common::ChallengeTask<'_>) -> Option<i64> {
     let keyed = |state: &mut PlayerState, key| {
-        param.split(',').filter(|id| !id.is_empty())
-            .map(|id| read(state, &[key, id])).fold(0, i64::saturating_add)
+        common::run_counts(state, key, task.param.split(',').filter(|id| !id.is_empty()))
+            .fold(0, i64::saturating_add)
     };
-    let value = match (task.str("CompletionClass")?, param) {
-        ("ITEM_GET", "GOLD") => read(state, &["goldGained"]),
-        ("ITEM_COST", "GOLD") => read(state, &["goldSpent"]),
-        ("ITEM_COST", "HP") => read(state, &["hpSpent"]),
+    Some(match (task.kind, task.param) {
+        ("ITEM_COST", "HP") => common::run_count(state, "hpSpent"),
         ("NODE_ENTER", _) => keyed(state, "visitedNodeTypes"),
         ("CERTAIN_ENEMY_KILL", _) => keyed(state, "enemyKills"),
         ("CERTAIN_ZONE_ENTER", _) => keyed(state, "enteredZones"),
-        ("SPZONE_NODE_UNLOCK", _) => read(state, &["skyUnlockedNodes"]),
-        ("ENEMY_ESCAPE", _) => read(state, &["enemyEscapes"]),
-        _ => return None,
-    };
-    Some([value, target])
+        ("SPZONE_NODE_UNLOCK", _) => common::run_count(state, "skyUnlockedNodes"),
+        _ => task.basic_count(state)?,
+    })
 }
 
 pub(in crate::rlv2) fn settled_tasks(state: &mut PlayerState, row: &Record<'_>) -> Vec<Value> {
-    challenge_tasks(row).filter_map(|(id, task)| {
-        let [value, target] = progress(state, &task)?;
-        Some(json!({"taskId":id,"progress":[value.min(target), target]}))
-    }).collect()
+    challenge_tasks(state, row, |id, _, progress| json!({"taskId":id,"progress":progress}))
 }
 
 pub(in crate::rlv2) fn sync_challenges(detail: &Record<'_>, outer: &mut Value) -> RuleResult {
@@ -237,8 +227,7 @@ fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) -> RuleResult {
         match mode {
             2 => {
                 let slot = &mut outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"];
-                let status = if cleared.is_some_and(|clear| grade <= clear) { 2 }
-                    else { i64::from(grade == 0 || cleared.is_some_and(|clear| grade <= clear.saturating_add(1))) };
+                let status = common::normal_grade_state(grade, cleared);
                 *slot = json!(slot.as_i64().unwrap_or(0).max(status));
             }
             5 => outer["collect"]["modeGrade"]["MONTH_TEAM"][grade.to_string()]["state"] = json!(1),

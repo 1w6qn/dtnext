@@ -775,7 +775,7 @@ impl Model<'_> {
                 .sum();
             let lmd = receipt
                 .gain
-                .filter(|gain| gain.id == LMD && gain.ty == "GOLD")
+                .filter(|gain| gain.id == LMD && gain.item_type == "GOLD")
                 .map_or(0, |gain| gain.count);
             deliveries.push(json!({
                 "slotId": order.slot, "orderId": receipt.inst_id, "goldBars": bars, "lmd": lmd
@@ -1060,63 +1060,20 @@ impl Model<'_> {
                         .max(0),
                 )
                 .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
-            let mut used = 0;
-            if available > 0
-                && self.options.drone_priority != DronePriority::ExperienceOnly
-                && self.delivery_floor > state.inventory_count(GOLD_BAR)
-            {
-                let gold = self.boost_products(state, end, available, boost::Product::Reserve)?;
-                *state = gold.state;
-                used += gold.cost;
-                end_ops.extend(gold.actions);
-            }
-            if available > used && self.options.drone_priority != DronePriority::TradeFirst {
-                let exp =
-                    self.boost_products(state, end, available - used, boost::Product::Experience)?;
-                *state = exp.state;
-                used += exp.cost;
-                end_ops.extend(exp.actions);
-            }
-            let orundum_drones = if available > used
-                && manage_orundum
-                && self.options.drone_priority != DronePriority::ExperienceOnly
-            {
-                self.boost_orundum_orders(
+            let (used, orundum_drones) = if available > 0 {
+                let (boost, orundum_drones) = self.boost_visit(
                     state,
                     end,
-                    available - used,
-                    orundum_before.saturating_sub(parent.orundum),
-                    &mut end_ops,
-                    &mut deliveries,
-                )?
-            } else {
-                0
-            };
-            used += orundum_drones;
-            if available > used && self.options.drone_priority != DronePriority::ExperienceOnly {
-                let boost = self.boost_plan(state, end, available - used)?;
+                    available,
+                    manage_orundum.then(|| orundum_before.saturating_sub(parent.orundum)),
+                )?;
                 *state = boost.state;
-                used += boost.cost;
                 end_ops.extend(boost.actions);
                 deliveries.extend(boost.deliveries);
-            }
-            if available > used
-                && self.options.drone_priority == DronePriority::TradeFirst
-                && self.rooms.iter().any(|r| r.production.enabled)
-            {
-                let exp =
-                    self.boost_products(state, end, available - used, boost::Product::Experience)?;
-                *state = exp.state;
-                used += exp.cost;
-                end_ops.extend(exp.actions);
-            }
-            if self.drain_natural_drones && drone_budget > 0 && available > used {
-                let tail = self.drain_drones(state, end, available - used)?;
-                *state = tail.state;
-                used += tail.cost;
-                end_ops.extend(tail.actions);
-                deliveries.extend(tail.deliveries);
-            }
+                (boost.cost, orundum_drones)
+            } else {
+                (0, 0)
+            };
             (end_ops, deliveries, used, orundum_drones)
         } else {
             (Vec::new(), Vec::new(), 0, 0)
@@ -1363,6 +1320,10 @@ fn best_deliveries(orders: &[GoldOrder<'_>], available: i64) -> Vec<usize> {
 }
 
 impl Options {
+    fn uses_drones_or_orundum(&self) -> bool {
+        self.max_drones != 0 || self.drain_natural_drones || self.orundum.is_some()
+    }
+
     pub(crate) fn validate(&self) -> Result<schedule::Schedule<'_>> {
         ensure!(
             (1..=168).contains(&self.hours) && (1..=24).contains(&self.shift_hours),

@@ -2,14 +2,11 @@ mod join;
 pub(in super::super) use join::{joined_packet, table_duel};
 
 use super::super::duel_round::{
-    DuelConfig, DuelStage, Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE,
+    start_response, started, DuelConfig, DuelStage, Lineup, RoundResult, BATTLE, DUEL_BATTLE,
+    DUEL_FINISHED, DUEL_UNAVAILABLE, LOADING, PREPARE, SETTLE,
 };
 use super::super::{multiplayer, pixel, scene};
 use super::*;
-
-const DUEL_UNAVAILABLE: u64 = 204;
-const DUEL_FINISHED: u64 = 205;
-const DUEL_BATTLE: u64 = 0x800;
 
 impl PlayState {
     fn can_join_duel(&self) -> bool {
@@ -42,11 +39,7 @@ impl Duel {
     }
 
     fn stage_packet(&self, uid: &str) -> Packet {
-        let mut body = self.stage.body();
-        if self.stage.kind == BATTLE {
-            body.bytes(5, self.lineup.battle_entry(uid).as_slice());
-        }
-        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
+        self.stage.stage_packet([(uid, &self.lineup)])
     }
 }
 
@@ -65,14 +58,10 @@ pub(in super::super) async fn poll_duel(session: &mut Session, context: &Context
         return Vec::new();
     }
     duel.stage.change(context, SETTLE, 0);
-    let mut body = duel.stage.body();
-    body.bytes(6, code_body(2).as_slice());
+    let settlement = duel.stage.settlement_packet(2, None, &Value::Null, &[]);
     session.play.duel = None;
     session.state_mask &= !DUEL_BATTLE;
-    vec![
-        packet(DUEL_STAGE_CHANGE_NOTIFY, body),
-        player_alter(Some(session.state_mask), None, None),
-    ]
+    vec![settlement, session.mask_packet()]
 }
 
 pub(in super::super) async fn resume_duel(session: &mut Session, context: &Context) -> Vec<Packet> {
@@ -111,18 +100,10 @@ fn start(session: &mut Session, frame: &Frame) -> io::Result<Vec<Packet>> {
         .as_mut()
         .filter(|d| d.stage.kind == LOADING && d.matches(request.string(1), request.num(2)))
     else {
-        return Ok(vec![sequenced(
-            START_DUEL_RESP,
-            sequence,
-            code_body(DUEL_FINISHED),
-        )]);
+        return Ok(vec![start_response(sequence, DUEL_FINISHED)]);
     };
     duel.started = true;
-    session.state_mask |= DUEL_BATTLE;
-    Ok(vec![
-        sequenced(START_DUEL_RESP, sequence, code_body(OK)),
-        player_alter(Some(session.state_mask), None, None),
-    ])
+    Ok(started(session, sequence))
 }
 
 async fn update(
@@ -182,7 +163,7 @@ async fn leave(
         return Vec::new();
     }
     session.state_mask &= !DUEL_BATTLE;
-    vec![player_alter(Some(session.state_mask), None, None)]
+    vec![session.mask_packet()]
 }
 
 async fn cancel_duel(context: &Context, uid: &str, battle_id: u64) -> bool {
@@ -245,17 +226,15 @@ async fn report_round(
     duel.results.push(round_result);
     duel.stage.change(context, SETTLE, 0);
 
-    let settlement = duel.settlement(&session.uid, win, result);
+    let winner = if win {
+        Some(session.uid.as_str())
+    } else {
+        duel.results.last().and_then(|round| round.winner.as_deref())
+    };
+    let settlement = duel.stage.settlement_packet(u64::from(win), winner, result, &duel.results);
     session.play.duel = None;
     session.state_mask &= !DUEL_BATTLE;
-    let mut output = vec![
-        settlement,
-        player_alter(
-            Some(session.state_mask),
-            result["coin"].as_u64(),
-            settlement_items(result),
-        ),
-    ];
+    let mut output = vec![settlement, session.settlement_alter(result)];
     if let Some(flag) = result["unlockedGuide"].as_str() {
         output.push(scene::guide_change(session, flag, 1));
     }
@@ -264,24 +243,4 @@ async fn report_round(
     }
 
     output
-}
-
-impl Duel {
-    fn settlement(&self, uid: &str, win: bool, result: &Value) -> Packet {
-        let mut settlement = ProtoBuilder::new();
-        settlement.varint(1, u64::from(win));
-        if win {
-            settlement.string(2, uid);
-        } else if let Some(winner) = self.results.last().and_then(|row| row.winner.as_ref()) {
-            settlement.string(2, winner);
-        }
-        reward_items(&mut settlement, 3, result);
-        for round in &self.results {
-            settlement.bytes(4, round.packet_body().as_slice());
-        }
-        let mut body = self.stage.body();
-        body.bytes(6, settlement.as_slice());
-
-        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
-    }
 }

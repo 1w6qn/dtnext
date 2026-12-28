@@ -45,8 +45,7 @@ fn evaluation_bound(shifts: &[Shift], width: usize) -> Result<usize> {
 }
 
 fn supported(options: &Options) -> bool {
-    options.max_drones == 0 && !options.drain_natural_drones
-        && options.orundum.is_none() && options.end_gold_reserve.is_none()
+    !options.uses_drones_or_orundum() && options.end_gold_reserve.is_none()
 }
 
 pub(super) fn tree(model: &Model<'_>, initial: Node, shifts: &[Shift]) -> Result<Optimum> {
@@ -311,11 +310,7 @@ pub(super) fn seat(
 ) -> Result<Optimum> {
     let options = model.options;
     ensure!(
-        options.max_drones == 0
-            && !options.drain_natural_drones
-            && options.orundum.is_none()
-            && options.end_gold_reserve.is_none()
-            && options.max_staff_rooms_per_shift != Some(0),
+        supported(options) && options.max_staff_rooms_per_shift != Some(0),
         "seat check requires movable staff, no drones, orundum or end_gold_reserve"
     );
     let (slot, number) = spec

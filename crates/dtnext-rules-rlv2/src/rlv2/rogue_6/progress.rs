@@ -26,8 +26,7 @@ pub(in crate::rlv2) fn check_entry(
     now: i64,
 ) -> RuleResult {
     let outer = saved_records(state);
-    let unlocked = grade == 0
-        || highest_clear(&outer).is_some_and(|cleared| grade <= cleared.saturating_add(1))
+    let unlocked = common::normal_grade_state(grade, highest_clear(&outer)) > 0
         || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
     RuleError::reject_if(!common::difficulty_open(detail, "NORMAL", grade, now), "该保密等级尚未开放")?;
@@ -44,11 +43,9 @@ fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
             continue;
         }
         let before = entry["state"].i64_or_zero();
-        let unlocked = grade == 0 || clear.is_some_and(|max| grade <= max.saturating_add(1));
-        let status = if clear.is_some_and(|max| grade <= max) {
-            2
-        } else {
-            before.max(i64::from(unlocked))
+        let status = match common::normal_grade_state(grade, clear) {
+            2 => 2,
+            unlocked => before.max(unlocked),
         };
         if entry.is_null() || status != before {
             *entry = json!({"state":status});

@@ -26,7 +26,7 @@ pub(super) fn analyze(
         "--commits 和 --min 必须为正，--max-files 至少为 2"
     );
     let filter = path.unwrap_or_default().replace('\\', "/");
-    let head = String::from_utf8(crate::git(&[
+    let head = crate::git(&[
         "ls-tree",
         "-rz",
         "--name-only",
@@ -35,7 +35,8 @@ pub(super) fn analyze(
         "crates",
         "tools",
         "contracts",
-    ])?)?;
+    ])?;
+    let head = crate::command::git_paths(&head)?;
     let history = String::from_utf8(crate::git(&[
         "log",
         "--no-merges",
@@ -49,11 +50,7 @@ pub(super) fn analyze(
         "HEAD",
         "--",
     ])?)?;
-    let mut live: BTreeMap<_, _> = head
-        .split_terminator('\0')
-        .filter(|p| source(p))
-        .map(|p| (p, p))
-        .collect();
+    let mut live: BTreeMap<_, _> = head.filter(|p| source(p)).map(|p| (p, p)).collect();
     let mut additions = BTreeMap::new();
     let mut changes = Vec::new();
     let mut skipped = 0;

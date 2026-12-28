@@ -1,4 +1,5 @@
-use dtnext_rules_core::some_or;
+use dtnext_rules_core::stage::rank_passed;
+use dtnext_rules_core::{battle_stats, some_or};
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
 use dtnext_rules_core::character::record_profession;
@@ -90,7 +91,7 @@ fn update_mission(
                 if branch == "1" {
                     skill_count(ctx.stats, "ALL")
                 } else {
-                    char_count(ctx.stats, "SPAWN", |id| id.starts_with("char_"))
+                    battle_stats::char_total(&ctx.stats["charStats"], "SPAWN", |id| id.starts_with("char_"))
                 }
             });
             (int_or(param(2), 0), saved.saturating_add(delta))
@@ -111,7 +112,7 @@ fn update_mission(
         }
         ("CompleteStageWithRelic", _) => {
             let done = battle.is_some_and(|ctx| {
-                ctx.complete_state >= 2
+                rank_passed(ctx.complete_state)
                     && !ctx.relic_id.is_empty()
                     && ctx.relic_id == param(2)
                     && stage_hit(ctx, 1)
@@ -156,29 +157,11 @@ fn custom_chars(state: &mut PlayerState, ctx: &BossRushBattleMissionCtx<'_>) -> 
     chars
 }
 
-fn stat_rows<'a>(stats: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    stats[key].array_items()
-}
-
-fn char_count(stats: &Value, event: &str, accept: impl Fn(&str) -> bool) -> i64 {
-    stat_rows(stats, "charStats")
-        .filter(|row| row["Key"]["counterType"].as_str() == Some(event))
-        .filter(|row| row["Key"]["charId"].as_str().is_some_and(&accept))
-        .map(|row| stat_number(row.get("Value")).max(0))
-        .fold(0, i64::saturating_add)
-}
-
 fn skill_count(stats: &Value, wanted: &str) -> i64 {
-    stat_rows(stats, "skillTrigStats")
-        .filter(|row| {
-            wanted == "ALL"
-                || wanted.split('^').any(|id| {
-                    row["Key"]["skillId"].as_str() == Some(id)
-                        || row["Key"]["charId"].as_str() == Some(id)
-                })
-        })
-        .map(|row| stat_number(row.get("Value")).max(0))
-        .fold(0, i64::saturating_add)
+    battle_stats::total(&stats["skillTrigStats"], |key| {
+        wanted == "ALL"
+            || wanted.split('^').any(|id| key["skillId"] == id || key["charId"] == id)
+    })
 }
 
 fn extra_rows(stats: &Value) -> impl Iterator<Item = (&str, i64)> {
@@ -188,13 +171,6 @@ fn extra_rows(stats: &Value) -> impl Iterator<Item = (&str, i64)> {
 
 fn is_field(key: &str, token: &str) -> bool {
     !token.is_empty() && key.split(',').any(|field| field == token)
-}
-
-fn extra_sum(stats: &Value, event: &str) -> i64 {
-    extra_rows(stats)
-        .filter(|(key, _)| is_field(key, event))
-        .map(|(_, value)| value)
-        .fold(0, i64::saturating_add)
 }
 
 fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {
@@ -218,10 +194,12 @@ fn team_condition(pkg: &Package, meta: &MissionDef, stats: &Value, custom: &[Str
     match param(0) {
         "0" => skill_count(stats, param(3)) >= need,
         "2" => {
-            extra_sum(stats, param(3)).max(char_count(stats, "SPAWN", |id| id == param(3))) >= need
+            let spawns = battle_stats::char_total(&stats["charStats"], "SPAWN", |id| id == param(3));
+            battle_stats::extra_total(&stats["extraBattleInfo"], param(3))
+                .is_some_and(|count| count >= need) || spawns >= need
         }
-        "10" => extra_sum(stats, param(3)) >= need,
-        "16" => char_count(stats, "SPAWN", |id| has_power(pkg, id, param(3))) >= need,
+        "10" => battle_stats::extra_total(&stats["extraBattleInfo"], param(3)).is_some_and(|n| n >= need),
+        "16" => battle_stats::char_total(&stats["charStats"], "SPAWN", |id| has_power(pkg, id, param(3))) >= need,
         "17" => {
             custom
                 .iter()
@@ -270,7 +248,7 @@ fn relic_condition(
     };
     let stats = ctx.stats;
     match param(0) {
-        "0" => char_count(stats, "SPAWN", |id| id.starts_with("char_")) >= number(3),
+        "0" => battle_stats::char_total(&stats["charStats"], "SPAWN", |id| id.starts_with("char_")) >= number(3),
         "1" => {
             extra_rows(stats)
                 .filter(|(key, _)| {
@@ -286,7 +264,7 @@ fn relic_condition(
                 key.starts_with("SIMPLE,") && key.ends_with(",CURRENT_WAVE_CHAR_USE")
             })
             .any(|(_, value)| value >= number(4)),
-        "2" => extra_sum(stats, param(3)) >= number(4),
+        "2" => battle_stats::extra_total(&stats["extraBattleInfo"], param(3)).is_some_and(|n| n >= number(4)),
         "3" => {
             squad
                 .iter()
@@ -309,7 +287,7 @@ fn relic_condition(
         }
         "7" => skill_count(stats, param(3)) >= number(4),
         "8" => !squad.is_empty() && profession_count(param(4)) <= number(3),
-        "9" => char_count(stats, "SPAWN", |id| profession_matches(id, param(3))) >= number(4),
+        "9" => battle_stats::char_total(&stats["charStats"], "SPAWN", |id| profession_matches(id, param(3))) >= number(4),
         "11" => stats["leftHp"].as_i64() == Some(number(3)),
         _ => false,
     }
@@ -365,7 +343,7 @@ pub(super) fn confirm_mission(
     }
     for reward in &meta.rewards {
         season.add_mission_points(state, &reward.id, reward.count)?;
-        rewards::record_item(&mut out.items, &mut out.reward_items, reward);
+        crate::grant::record_item(&mut out.items, &mut out.reward_items, reward.clone());
     }
     for relic in season.relics()
         .filter(|row| row.str("RelicTaskId") == Some(meta.id.as_str()))

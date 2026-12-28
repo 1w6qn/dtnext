@@ -1,7 +1,6 @@
 use super::*;
 use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
 
-mod conversion;
 mod quote;
 
 struct Purchase<'a> {
@@ -11,7 +10,6 @@ struct Purchase<'a> {
     now: i64,
     shop: &'a Value,
     edition: Option<&'a str>,
-    act9d0_edition: Option<(&'a Package, &'a str)>,
     mainss_rewards: Option<mainss::ShopRewards>,
     story_shop: Option<&'a str>,
     firework_edition: Option<&'static str>,
@@ -57,9 +55,8 @@ impl TemplateShopTables {
             view.balance = Some(wallet.balance);
             view.status = "条件未满足";
         }
-        let mut exchange = context.quote(state, &listing, preview.as_deref_mut())?;
+        let exchange = context.quote(state, &listing, preview.as_deref_mut())?;
         let remaining = context.balance_after(&wallet, exchange.price, preview.as_deref_mut())?;
-        exchange.rewards = context.convert_rewards(state, exchange.rewards)?;
         if let Some(view) = preview {
             view.status = "可兑换";
             return Ok(BuyOutcome { items: Vec::new() });
@@ -72,6 +69,31 @@ fn log_rejection(shop: &Value, phase: &'static str) {
     if shop["dtnextAct9d0Wallet"].as_bool() == Some(true) {
         tracing::warn!(phase, "local act9d0 template shop purchase rejected");
     }
+}
+
+fn requires_main_entry(shop_id: &str) -> bool {
+    matches!(
+        shop_id,
+        ACT11D0_SHOP_ID
+            | ACT5SRE_SHOP_ID
+            | ACT19_ORIGINAL_SHOP_ID
+            | ACT19_RERUN_SHOP_ID
+            | ORIGINAL_SHOP
+            | RERUN_SHOP
+            | lone_trail::ORIGINAL_SHOP
+            | lone_trail::RERUN_SHOP
+            | volcano_event::ORIGINAL_SHOP
+            | volcano_event::RERUN_SHOP
+            | ACT29_ORIGINAL_SHOP_ID
+            | ACT29_RERUN_SHOP_ID
+            | crate::act32side::SHOP
+            | crate::act36side::SHOP
+            | act42side_economy::ORIGINAL_SHOP
+            | act42side_economy::RERUN_SHOP
+            | ACT44_ORIGINAL_SHOP_ID
+            | ACT44_RERUN_SHOP_ID
+            | act45side::SHOP_ID
+    )
 }
 
 impl<'a> Purchase<'a> {
@@ -87,18 +109,6 @@ impl<'a> Purchase<'a> {
         if !(1..=i64::from(i32::MAX)).contains(&request.count) {
             return Err(purchase_rejected());
         }
-        if matches!(
-            shop_id,
-            volcano_event::ORIGINAL_SHOP | volcano_event::RERUN_SHOP
-        ) && !volcano_event::entered(state)
-        {
-            return Err(purchase_rejected());
-        }
-        if matches!(shop_id, ACT19_ORIGINAL_SHOP_ID | ACT19_RERUN_SHOP_ID)
-            && !crate::act19side::entered(state)
-        {
-            return Err(purchase_rejected());
-        }
         let shop = tables.shops.get(shop_id).ok_or_else(purchase_rejected)?;
         let window = windows.and_then(|index| index.unique_open(shop_id, now));
         let edition = window.map(|window| window.activity_id.as_str());
@@ -106,13 +116,19 @@ impl<'a> Purchase<'a> {
             log_rejection(shop, "shop_window");
             return Err(purchase_rejected());
         }
-        let act9d0_edition = package.and_then(|package| {
-            Some((
-                package,
-                crate::act9d0::edition_for_shop(package, shop_id, now)?,
-            ))
+        let act9d0 = package.is_some_and(|pkg| {
+            crate::act9d0::edition_for_shop(pkg, shop_id, now).is_some()
         });
-        if act9d0_edition.is_some_and(|(package, id)| !crate::act9d0::entered(state, package, id)) {
+        let firework_edition = act38side::edition(shop_id);
+        let act46_edition = act46side::CURRENCIES
+            .into_iter()
+            .find(|(_, shop, _)| *shop == shop_id)
+            .map(|(edition, _, _)| edition);
+        let needs_entry = act9d0
+            || firework_edition.is_some()
+            || act46_edition.is_some()
+            || requires_main_entry(shop_id);
+        if needs_entry && !main_entry_cleared(state) {
             log_rejection(shop, "unlock_stage");
             return Err(purchase_rejected());
         }
@@ -123,17 +139,13 @@ impl<'a> Purchase<'a> {
                 return Err(purchase_rejected());
             }
         }
-        if let Some((edition, _, _)) = act46side::CURRENCIES
-            .into_iter()
-            .find(|(_, shop, _)| *shop == shop_id)
-        {
+        if let Some(edition) = act46_edition {
             if package.and_then(|package| crate::act46side::edition_at(package, now, true))
                 != Some(edition)
-                || !stage_cleared(state, crate::act46side::MAIN_ENTRY)
             {
                 return Err(purchase_rejected());
             }
-            crate::act46side::currency::sync(state, edition)?;
+            act46side::sync(state, edition)?;
         }
         let story_shop = match package {
             Some(package) => match story_collection::prepare_shop(state, package, shop_id, now)? {
@@ -147,44 +159,17 @@ impl<'a> Purchase<'a> {
             let package = package
                 .filter(|package| crate::act32side::rewarding(package, now))
                 .ok_or_else(purchase_rejected)?;
-            if !crate::act32side::unlocked(state) {
-                return Err(purchase_rejected());
-            }
             crate::act32side::sync_currency(state, package, now)?;
         }
-        let firework_edition = act38side::edition(shop_id);
         if let Some(edition) = firework_edition {
-            if !crate::act38side::entry_unlocked(state)
-                || !package.is_some_and(|package| {
-                    crate::act38side::edition_at(package, now, true) == Some(edition)
-                })
+            if package.and_then(|package| crate::act38side::edition_at(package, now, true))
+                != Some(edition)
             {
                 return Err(purchase_rejected());
             }
         }
-        if matches!(
-            shop_id,
-            ACT11D0_SHOP_ID
-                | ACT5SRE_SHOP_ID
-                | ORIGINAL_SHOP
-                | RERUN_SHOP
-                | lone_trail::ORIGINAL_SHOP
-                | lone_trail::RERUN_SHOP
-                | ACT29_ORIGINAL_SHOP_ID
-                | ACT29_RERUN_SHOP_ID
-                | act42side_economy::ORIGINAL_SHOP
-                | act42side_economy::RERUN_SHOP
-                | ACT44_ORIGINAL_SHOP_ID
-                | ACT44_RERUN_SHOP_ID
-                | act45side::SHOP_ID
-        ) && !stage_cleared(state, "main_01-10")
-        {
-            return Err(purchase_rejected());
-        }
         if shop_id == crate::act36side::SHOP {
-            if !package.is_some_and(|package| crate::act36side::rewarding(package, now))
-                || !crate::act36side::entered(state)
-            {
+            if !package.is_some_and(|package| crate::act36side::rewarding(package, now)) {
                 return Err(purchase_rejected());
             }
             crate::act36side::sync_coin(state)?;
@@ -196,7 +181,7 @@ impl<'a> Purchase<'a> {
             entry.wallet.credit(state, 0)?;
         }
         Ok(Self {
-            tables, request, package, now, shop, edition, act9d0_edition,
+            tables, request, package, now, shop, edition,
             mainss_rewards, story_shop, firework_edition,
         })
     }
@@ -318,7 +303,7 @@ impl<'a> Purchase<'a> {
             _ => None,
         };
         let items = match mainss_items {
-            Some(items) => items.iter().map(template_item).collect(),
+            Some(items) => items.iter().map(RewardBundle::to_json).collect(),
             None => grant_template_rewards(state, package, now, &rewards)?,
         };
         let erato = matches!(stock, Stock::Progress { id: act38side::ERATO_PROGRESS, .. });

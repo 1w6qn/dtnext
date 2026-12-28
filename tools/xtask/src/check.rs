@@ -14,11 +14,7 @@ pub(crate) fn changed_files() -> Result<Vec<String>> {
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let output = crate::git(args).context("无法读取 Git 改动，请显式指定检查目标。")?;
-        files.extend(
-            String::from_utf8(output)?
-                .split_terminator('\0')
-                .map(str::to_owned),
-        );
+        files.extend(crate::command::git_paths(&output)?.map(str::to_owned));
     }
     Ok(files)
 }

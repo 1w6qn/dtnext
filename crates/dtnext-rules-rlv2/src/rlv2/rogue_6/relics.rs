@@ -428,14 +428,9 @@ pub(in crate::rlv2) fn grant_effect(
 }
 
 pub(in crate::rlv2) fn reward_bonus(pkg: &Package, current: &Value, item: &str) -> Vec<i64> {
-    buffs(pkg, current, "up_reward")
-        .into_iter()
-        .filter(|buff| {
-            buff.text("id").as_deref() == Some(item)
-                && buff.text("mask").as_deref() == Some("battle")
-        })
-        .filter_map(|buff| Some((buff.num("up")? * 100.).round() as i64))
-        .collect()
+    crate::rlv2::buffs::reward_percentages(&buffs(pkg, current, "up_reward"), item, |mask| {
+        mask == Some("battle")
+    })
 }
 
 fn rarity(detail: &Record<'_>, id: &str) -> Option<i64> {

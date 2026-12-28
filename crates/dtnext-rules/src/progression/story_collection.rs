@@ -2,7 +2,7 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_data::record::{strings, List};
 use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
-pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};
+pub use dtnext_rules_core::activity::story_collection::stage_belongs;
 use dtnext_rules_core::activity::story_collection::{
     detail_rows, modern_basic, modern_token, stage_activity, stage_gate, wallet, LEGACY_IDS, TYPE,
 };

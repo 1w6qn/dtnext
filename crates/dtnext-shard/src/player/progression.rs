@@ -17,7 +17,7 @@ impl PlayerWorker {
         );
         // 勋章 TotalCheckinCount 只统计签到成功次数，订阅奖励不计入。
         if !outcome.sign_in.is_empty() {
-            dtnext_rules::record_checkin(&mut self.player);
+            dtnext_rules::record_checkin(&mut self.player)?;
             dtnext_rules::medal_progress::settle_counter_medals(
                 &mut self.player,
                 package,
@@ -123,7 +123,7 @@ impl PlayerWorker {
         let volcano_unlocks = match package {
             Some(package) if outcome.changed
                 && (dtnext_rules::act27side::stage_belongs(stage_id)
-                    || stage_id == dtnext_rules::act27side::MAIN_ENTRY) =>
+                    || stage_id == dtnext_rules::MAIN_ENTRY) =>
             {
                 dtnext_rules::act27side::refresh(&mut self.player, package, now, Some(stage_id))?
             }

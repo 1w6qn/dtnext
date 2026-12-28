@@ -2,7 +2,7 @@ mod battle;
 mod content;
 mod game;
 
-pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
+pub(crate) use dtnext_rules_core::activity::{main_entry_cleared as entry_unlocked, stage_cleared as passed, MAIN_ENTRY};
 use crate::PlayerEdit;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -23,7 +23,6 @@ use content::Activity;
 use game::{Game, RESULT};
 
 const TYPE: &str = "TYPE_ACT44SIDE";
-pub(crate) const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) use dtnext_rules_core::activity::act44side::{active_id as edition_at, ORIGINAL, RERUN};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_34_Ato";
@@ -79,7 +78,7 @@ pub fn refresh(
     }
     seed_stage_entries(state, package, now)?;
     let id = some_or!(edition_at(package, now, true), return Ok(None));
-    if !passed(state, MAIN_ENTRY) {
+    if !entry_unlocked(state) {
         return Ok(None);
     }
     crate::activities::missions::refresh_informant(state, package, now)?;
@@ -180,7 +179,7 @@ fn play(
     let activity_id = update.activity_id.as_str();
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!activity.window.allows(ActivityPeriod::Play, now), "相谈室当前未营业")?;
-    RuleError::reject_if(!passed(state, MAIN_ENTRY), "请先通关主线 1-10")?;
+    RuleError::reject_if(!entry_unlocked(state), "请先通关主线 1-10")?;
     if !initialize(state, activity_id, &activity, true)?.open {
         return Err(RuleError::bad_request("请先通关 AT-TR-1"));
     }
@@ -341,19 +340,6 @@ pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> 
     Ok(true)
 }
 
-pub(crate) fn replicate_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    activity_id: &str,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    if activity_id == RERUN && reward.item_type == "FURN" {
-        dtnext_rules_core::reward::replicate_furniture(state, package, activity_id, reward)
-    } else {
-        Ok(vec![reward.clone()])
-    }
-}
-
 pub use crate::reward_claim::Claim;
 
 pub fn claim(
@@ -364,7 +350,7 @@ pub fn claim(
     milestone_id: Option<&str>,
 ) -> RuleResult<Claim> {
     let activity = content::load(package, activity_id)?;
-    if !activity.window.allows(ActivityPeriod::Claim, now) || !passed(state, MAIN_ENTRY) {
+    if !activity.window.allows(ActivityPeriod::Claim, now) || !entry_unlocked(state) {
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
     let points = milestone_points(state, activity_id).unwrap_or(0);
@@ -372,9 +358,8 @@ pub fn claim(
         .milestones(activity.milestones, "奖励档位不存在或宝物袋不足")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let got = reward_claim::claimed(state, &got_path).map_err(invalid_game)?;
-    reached.prepare(&got, |_, reward| {
-        replicate_reward(state, package, activity_id, &reward)
-    })?.grant_recorded(state, package, now, &got_path, got, Medals::None)
+    reached.direct(&got)?
+        .grant_recorded(state, package, now, &got_path, got, Medals::None)
 }
 
 pub(crate) fn milestone_points(state: &mut PlayerState, id: &str) -> Option<i64> {
@@ -411,14 +396,11 @@ pub(crate) fn medal_progress(
 pub(crate) mod mission_rules {
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
-    use crate::act44side::{MAIN_ENTRY, ORIGINAL, RERUN};
+    use crate::act44side::{ORIGINAL, RERUN};
+    pub(crate) use super::entry_unlocked;
 
     pub(crate) fn is_edition(id: &str) -> bool {
         matches!(id, ORIGINAL | RERUN)
-    }
-
-    pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
-        stage_cleared(state, MAIN_ENTRY)
     }
 
     pub fn refresh_informant(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
@@ -436,7 +418,7 @@ pub(crate) mod mission_rules {
         stage_id: &str,
         rank: i64,
     ) -> RuleResult {
-        if rank < 2 || !crate::act44side::stage_belongs(stage_id) || !entry_unlocked(state) {
+        if !rank_passed(rank) || !crate::act44side::stage_belongs(stage_id) || !entry_unlocked(state) {
             return Ok(());
         }
         let edition = some_or!(crate::act44side::edition_at(pkg, started_at, false), return Ok(()));

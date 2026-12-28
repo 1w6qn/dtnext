@@ -385,7 +385,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> RuleResult<Option<Vec<GrantedItem>>> {
+) -> RuleResult<Option<Vec<RewardBundle>>> {
     if reward.id != TOKEN {
         return Ok(None);
     }
@@ -395,11 +395,7 @@ pub(crate) fn grant_points(
     }
     let count = add_points(state, catalog, reward.count)?;
     Ok(Some(if count > 0 {
-        vec![GrantedItem {
-            id: TOKEN.into(),
-            ty: "ACTIVITY_ITEM".into(),
-            count,
-        }]
+        vec![RewardBundle::new(TOKEN, count, "ACTIVITY_ITEM")]
     } else {
         Vec::new()
     }))
@@ -479,7 +475,7 @@ pub(super) mod medals {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::window::event_open;
     use dtnext_rules_core::medal::{param_num, saved_progress, saved_target};
-    use super::super::super::autochess::medals::settle;
+    use crate::medal_progress::settle_capped_medals;
     use super::super::ID;
 
     pub(in super::super) fn record(
@@ -496,7 +492,7 @@ pub(super) mod medals {
             return Ok(Vec::new());
         }
 
-        settle(state, pkg, now, ID, |state, def| {
+        settle_capped_medals(state, pkg, now, ID, |state, def| {
             let delta = match def.template.as_str() {
                 "ActivityAutoChessCharChessUpgrade" => promotions,
                 "ActivityAutoChessPassGame" => {

@@ -49,6 +49,38 @@ pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
         .filter(|n| *n >= 0)
 }
 
+pub struct OperatorProfession {
+    pub code: &'static str,
+    pub label: &'static str,
+    pub ticket: &'static str,
+}
+
+impl OperatorProfession {
+    // 保全派驻战术配置和集成战略第五主题的抽券顺序。
+    pub const ALL: [Self; 8] = [
+        Self { code: "PIONEER", label: "先锋", ticket: "pioneer" },
+        Self { code: "WARRIOR", label: "近卫", ticket: "warrior" },
+        Self { code: "TANK", label: "重装", ticket: "tank" },
+        Self { code: "SNIPER", label: "狙击", ticket: "sniper" },
+        Self { code: "CASTER", label: "术师", ticket: "caster" },
+        Self { code: "SUPPORT", label: "辅助", ticket: "support" },
+        Self { code: "MEDIC", label: "医疗", ticket: "medic" },
+        Self { code: "SPECIAL", label: "特种", ticket: "special" },
+    ];
+
+    pub fn by_code(code: &str) -> Option<&'static Self> {
+        Self::ALL.iter().find(|role| role.code == code)
+    }
+
+    pub fn by_label(label: &str) -> Option<&'static Self> {
+        Self::ALL.iter().find(|role| role.label == label)
+    }
+
+    pub fn is_ticket(suffix: &str) -> bool {
+        Self::ALL.iter().any(|role| role.ticket == suffix)
+    }
+}
+
 pub fn profession_from_mask(package: &Package, value: i64) -> Option<&str> {
     if !u64::try_from(value).ok()?.is_power_of_two() {
         return None;
@@ -69,9 +101,46 @@ pub fn load_max_favor(package: &Package) -> Option<i64> {
     package.root(FAVOR_TABLE)?.i64("MaxFavor").filter(|value| *value > 0)
 }
 
-pub fn skill_unlock_requirement(skill: &Record<'_>) -> Option<(i64, i64)> {
-    let condition = skill.table("InitialUnlockCond")?;
+pub fn phase_max_level(phases: List<'_>, phase: impl TryInto<usize>) -> Option<i64> {
+    phases.table(phase.try_into().ok()?)?.i64("MaxLevel").filter(|&n| n > 0)
+}
+
+pub fn level_cap(package: &Package, id: &str, phase: i64) -> Option<i64> {
+    phase_max_level(package.character(id)?.list("Phases")?, phase)
+}
+
+pub fn grade(operator: dtnext_state::ObjectRow<'_>) -> (i64, i64) {
+    (operator.get_i64_or_zero("evolvePhase").max(0), operator.get_i64("level").unwrap_or(1))
+}
+
+fn required_grade(condition: Record<'_>) -> Option<(i64, i64)> {
     Some((condition.enum_value("Phase")?, condition.i64("Level")?))
+}
+
+pub fn skill_unlock_requirement(skill: &Record<'_>) -> Option<(i64, i64)> {
+    required_grade(skill.table("InitialUnlockCond")?)
+}
+
+pub fn upgrade_requirement(entry: Record<'_>) -> Option<(i64, i64)> {
+    required_grade(entry.table("UnlockCond")?)
+}
+
+pub fn unlocked_upgrades<'a>(
+    entries: impl Iterator<Item = Record<'a>>,
+    grade: (i64, i64),
+) -> Option<i64> {
+    let mut count = 0;
+    for entry in entries {
+        if grade < upgrade_requirement(entry)? {
+            break;
+        }
+        count += 1;
+    }
+    Some(count)
+}
+
+pub fn main_skill_cap(character: Record<'_>, grade: (i64, i64)) -> Option<i64> {
+    Some(1 + unlocked_upgrades(character.records("AllSkillLvlup"), grade)?)
 }
 
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
@@ -247,21 +316,9 @@ pub fn template_unlocked(
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CharCostItem {
-    pub id: String,
-    pub ty: String,
-    pub count: i64,
-}
-
-pub fn cost_items(package: &Package, list: List<'_>) -> RuleResult<Vec<CharCostItem>> {
+pub fn cost_items(package: &Package, list: List<'_>) -> RuleResult<Vec<RewardBundle>> {
     RewardBundle::try_from_list(package, list)
         .map_err(|error| RuleError::internal(format!("干员消耗条目无效 {error:?}")))
-        .map(|items| items.into_iter().map(|item| CharCostItem {
-            id: item.id,
-            ty: item.item_type,
-            count: item.count,
-        }).collect())
 }
 
 pub fn set_char_value(
@@ -274,9 +331,9 @@ pub fn set_char_value(
     Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
 }
 
-pub fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
+pub fn costs_affordable(state: &mut PlayerState, costs: &[RewardBundle]) -> bool {
     crate::item::first_shortage(
-        state, costs.iter().map(|item| (item.id.as_str(), item.ty == "GOLD", item.count)),
+        state, costs.iter().map(|item| (item.id.as_str(), item.item_type == "GOLD", item.count)),
     ).is_none()
 }
 
@@ -284,10 +341,10 @@ pub fn pay_costs(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    costs: &[CharCostItem],
+    costs: &[RewardBundle],
 ) -> RuleResult {
     crate::item::pay_materials(
         state, Some((package, now)),
-        costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
+        costs.iter().map(|cost| (cost.id.as_str(), cost.item_type == "GOLD", cost.count)),
     )
 }

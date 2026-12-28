@@ -7,7 +7,7 @@ use dtnext_rules_core::character::{
 use super::dungeon::{amount, blackboard, relic_buffs};
 use super::*;
 use crate::char_ops::max_potential_rank;
-use crate::random::next_u64;
+use crate::random::index;
 
 const ELITE_OPERATORS: [&str; 4] = [
     "char_508_aguard",
@@ -169,7 +169,7 @@ impl<'a> Rules<'a> {
             .map_or(max_phase, |row| row.get_i64_or_zero("evolvePhase"))
             .clamp(0, max_phase);
         let phase = owned_phase.min(cap);
-        let level_cap = phases.table(phase as usize)?.i64("MaxLevel")?.max(1);
+        let level_cap = dtnext_rules_core::character::phase_max_level(phases, phase)?;
         let use_owned_level = source.filter(|_| phase == owned_phase);
         let level = use_owned_level.map_or(level_cap, |source| {
             source.get_i64_or_zero("level").clamp(1, level_cap)
@@ -313,10 +313,7 @@ pub(super) fn activate(
                     })
             });
             pool.sort_unstable();
-            if !pool.is_empty() {
-                let pick = (next_u64(&mut rng) % pool.len() as u64) as usize;
-                temporary = Some(pool.swap_remove(pick));
-            }
+            temporary = crate::activities::sample_without_replacement(pool, 1, |n| index(&mut rng, n)).next();
         }
         let mut extras = BTreeMap::new();
         for id in ticket.feature["extraCharIds"].array_items()
@@ -327,19 +324,16 @@ pub(super) fn activate(
         if let Some(id) = &temporary {
             extras.insert(id.as_str(), Origin::Temporary);
         }
-        let mut elites: Vec<_> = ELITE_OPERATORS
+        let elites: Vec<_> = ELITE_OPERATORS
             .into_iter()
             .filter(|id| {
                 !hired.contains_key(id)
                     && Operator::load(package, id).is_some_and(|op| ticket.allows(&op))
             })
             .collect();
-        for _ in 0..elites
-            .len()
-            .min(number(&ticket.feature["extraEliteNum"]).max(0) as usize)
-        {
-            let pick = (next_u64(&mut rng) % elites.len() as u64) as usize;
-            extras.insert(elites.swap_remove(pick), Origin::Elite);
+        let count = number(&ticket.feature["extraEliteNum"]).max(0) as usize;
+        for id in crate::activities::sample_without_replacement(elites, count, |n| index(&mut rng, n)) {
+            extras.insert(id, Origin::Elite);
         }
         for (id, source) in owned {
             let id = id.as_ref();
@@ -425,12 +419,10 @@ pub(super) fn select(
     let origin = Origin::of(&candidate);
     let operator =
         Operator::load(package, char_id).or_internal("候选干员数据缺失")?;
-    if matches!(origin, Origin::Owned) {
-        let owned = state.find_map_str_field(&["troop", "chars"], "charId", |_, id| {
-            (id == char_id).then_some(())
-        });
-        RuleError::reject_if(owned.is_none(), "该干员未加入账号干员名册")?;
-    }
+    RuleError::reject_if(
+        matches!(origin, Origin::Owned) && !state.owns_character(char_id),
+        "该干员未加入账号干员名册",
+    )?;
     let key = id.to_string();
     let hired = &run.current["chars"];
     let upgrading = hired[&key]["charId"] == char_id;

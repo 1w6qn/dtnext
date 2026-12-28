@@ -255,18 +255,14 @@ pub(crate) fn refund_tickets(
     state: &mut PlayerState,
     entry: &BattleEntry,
     refund: i64,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     let activity_id = some_or!(entry.edition.activity_id(), return Ok(None));
     let refund = refund.clamp(0, entry.ticket_cost);
     if refund == 0 {
         return Ok(None);
     }
     super::add_ticket(state, activity_id, refund)?;
-    Ok(entry.edition.items().map(|items| GrantedItem {
-        id: items.ticket.to_string(),
-        count: refund,
-        ty: "ET_STAGE".to_string(),
-    }))
+    Ok(entry.edition.items().map(|items| RewardBundle::new(items.ticket, refund, "ET_STAGE")))
 }
 
 pub(crate) fn authored_repeat_drops(

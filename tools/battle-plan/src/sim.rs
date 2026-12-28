@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::resources::sha256;
-use dtnext_plan_stream::Budget;
+use dtnext_plan_stream::{Budget, Quality};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -183,6 +183,16 @@ pub enum End {
     Stalled,
 }
 
+impl End {
+    pub(crate) fn quality(self) -> Quality {
+        match self {
+            Self::Perfect => Quality::Perfect,
+            Self::Cleared => Quality::Complete,
+            Self::Defeat | Self::Timeout | Self::Stalled => Quality::Partial,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Incident {
@@ -209,6 +219,10 @@ pub struct Outcome {
     pub trace: String,
 }
 impl Outcome {
+    pub(crate) fn rank(&self) -> (Quality, i64) {
+        (self.end.quality(), self.score())
+    }
+
     pub fn score(&self) -> i64 {
         let survival = i64::from(self.lives.max(0));
         // Scores are comparable only within one verdict class.
@@ -229,6 +243,14 @@ pub struct Plan {
     pub outcome: Outcome,
     pub fingerprint: String,
 }
+
+pub(crate) fn committed_counts(actions: &[Deploy], skills: &[Activation], tick: u32) -> (usize, usize) {
+    (
+        actions.partition_point(|action| action.tick <= tick),
+        skills.partition_point(|skill| skill.tick <= tick),
+    )
+}
+
 impl Plan {
     pub(crate) fn deployments(&self) -> impl Iterator<Item = &Deploy> {
         self.observation.committed.iter().chain(&self.actions)
@@ -286,10 +308,9 @@ impl Plan {
                 enemy_hp: std::mem::take(&mut next.enemy_hp),
             });
         }
-        next.committed
-            .extend(self.actions.iter().take_while(|a| a.tick <= tick).cloned());
-        next.skills
-            .extend(self.skills.iter().take_while(|a| a.tick <= tick).cloned());
+        let (actions, skills) = committed_counts(&self.actions, &self.skills, tick);
+        next.committed.extend_from_slice(&self.actions[..actions]);
+        next.skills.extend_from_slice(&self.skills[..skills]);
         next.tick = tick;
         World::observe(s, &next, b)?;
         Ok(next)
@@ -481,10 +502,9 @@ impl World {
         };
         let (mut actions, mut skills) = (&o.committed[..], &o.skills[..]);
         for correction in o.state_corrections() {
-            let (prefix, tail) =
-                actions.split_at(actions.partition_point(|a| a.tick <= correction.tick));
-            let (used, rest) =
-                skills.split_at(skills.partition_point(|a| a.tick <= correction.tick));
+            let (deployed, activated) = committed_counts(actions, skills, correction.tick);
+            let (prefix, tail) = actions.split_at(deployed);
+            let (used, rest) = skills.split_at(activated);
             w.run(s, Commands::Fixed(prefix, used), Some(correction.tick), b)?;
             ensure!(
                 w.tick == correction.tick && w.ended(s).is_none(),

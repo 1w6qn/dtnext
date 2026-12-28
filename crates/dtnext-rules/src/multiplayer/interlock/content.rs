@@ -1,12 +1,11 @@
 pub(super) use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
-pub(super) use dtnext_rules_core::activity::stage_state as rank;
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::activity::{tables, window::ActivityWindow};
 use super::ID;
 use crate::activities::shared::stages::unlocked_stage;
 use dtnext_rules_core::stage::StandardBattleStage;
 
-pub const MAIN_ENTRY: &str = "main_01-10";
+pub(super) use dtnext_rules_core::activity::main_entry_cleared as unlocked;
 pub const POINT: &str = "act1lock_point_reward";
 
 pub(super) struct Activity<'a> {
@@ -32,19 +31,8 @@ pub(super) struct Progress {
 
 impl<'a> Activity<'a> {
     pub fn load(package: &'a Package) -> Option<Self> {
-        let basic = package.activity_info(ID)?;
-        let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
-        let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
-        if kind != "INTERLOCK" {
-            return None;
-        }
-        let detail = package
-            .root(TABLE)?
-            .table("Activity")?
-            .list("DefaultInterlockData")?;
-        let detail = rows(Some(detail))
-            .find(|entry| entry.str("Key") == Some(ID))?
-            .table("Value")?;
+        let (start, end, reward_end) = ActivityWindow::for_activity(package, ID, "INTERLOCK")?.bounds();
+        let detail = tables::first_detail(package, "DefaultInterlockData", ID)?;
         Some(Self {
             detail,
             start,
@@ -121,10 +109,6 @@ impl<'a> Activity<'a> {
         self.detail.dict_record("TreasureMonsterMap", key)?
             .str("EnemyId")
     }
-}
-
-pub(super) fn unlocked(state: &mut PlayerState) -> bool {
-    rank(state, MAIN_ENTRY) >= 2
 }
 
 pub(super) fn available_stage(

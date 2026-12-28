@@ -86,13 +86,13 @@ impl Game {
         self.stage.change(context, SETTLE, 300_000);
     }
 
+    pub(super) fn lineups(&self) -> impl Iterator<Item = (&str, &Lineup)> {
+        self.players.iter().map(|(uid, player)| (uid.as_str(), &player.lineup))
+    }
+
     fn finish_round(&mut self, context: &Context, winner: Option<String>) {
-        self.rounds.push(RoundResult::new(
-            winner,
-            self.players
-                .iter()
-                .map(|(uid, player)| (uid.as_str(), &player.lineup)),
-        ));
+        let result = RoundResult::new(winner, self.lineups());
+        self.rounds.push(result);
         let max_rounds = self.config.max_rounds;
         let lead = self.leader();
         if self.stage.round >= max_rounds || lead.is_some_and(|(_, wins)| wins > max_rounds / 2) {

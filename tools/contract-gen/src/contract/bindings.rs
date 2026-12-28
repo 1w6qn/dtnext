@@ -259,7 +259,7 @@ mod render {
                     " => require_i64_in{suffix}({:?}, {:?})",
                     check.min, check.max
                 ),
-                FieldTy::Str | FieldTy::NullableStr => write!(
+                FieldTy::String | FieldTy::StringOrNull => write!(
                     result,
                     " => require_string{suffix}({}, {:?})",
                     check.non_empty.unwrap_or(false),

@@ -12,7 +12,7 @@ pub(super) mod activity {
         now: i64,
         reward: &RewardBundle,
         receipt: &Receipt<'_>,
-    ) -> RuleResult<Option<Vec<GrantedItem>>> {
+    ) -> RuleResult<Option<Vec<RewardBundle>>> {
         let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM") else {
             return Ok(None);
         };
@@ -30,7 +30,7 @@ pub(super) mod activity {
         // 自动里程碑已经通过通用发放入口记账，积分以封顶后的实际数量为准。
         if let Some(item) = granted.as_ref().and_then(|items| items.iter().find(|i| i.id == reward.id)) {
             state.record_rule("活动积分入账");
-            state.record_grant(&item.id, &item.ty, item.count);
+            state.record_grant(&item.id, &item.item_type, item.count);
         }
         Ok(granted)
     }
@@ -150,14 +150,7 @@ pub(crate) mod gallery {
             out.push(reward.clone());
             return Ok(());
         }
-        let contents = package
-            .item_pack(&reward.id)
-            .and_then(|record| record.list("Content"))
-            .ok_or_else(|| RuleError::internal(format!("缺少形艺礼包内容：{}", reward.id)))?;
-        for mut nested in rewards_from_list(package, contents)? {
-            nested.count = nested
-                .count
-                .checked_mul(reward.count).or_internal("形艺礼包内容数量溢出")?;
+        for nested in reward.unpack(package)? {
             expand_reward(package, &nested, depth + 1, out)?;
         }
         Ok(())
@@ -169,7 +162,7 @@ pub(crate) mod gallery {
         package: &Package,
         now: i64,
         rewards: &[RewardBundle],
-    ) -> RuleResult<Vec<GrantedItem>> {
+    ) -> RuleResult<Vec<RewardBundle>> {
         let mut expanded = Vec::new();
         for reward in rewards {
             expand_reward(package, reward, 0, &mut expanded)?;
@@ -185,14 +178,7 @@ pub(crate) mod gallery {
                     RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;
                 }
             }
-            dtnext_rules_core::reward::merge_item(
-                &mut granted,
-                GrantedItem {
-                    id: reward.id,
-                    count: reward.count,
-                    ty: reward.item_type,
-                },
-            );
+            dtnext_rules_core::reward::merge_item(&mut granted, reward);
         }
         Ok(granted)
     }

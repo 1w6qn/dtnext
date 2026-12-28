@@ -1,3 +1,4 @@
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
@@ -248,7 +249,7 @@ pub(in crate::rlv2) fn settle(
         ("hopeGained", "hopeGained"),
         ("upgrades", "caerulaUpgrades"),
     ] {
-        let value = crate::ext::ext_get_i64(state, &["rlv2", "run", counter]).unwrap_or(0);
+        let value = common::run_count(state, counter);
         run.insert(metric.into(), value);
     }
     let property = &current["player"]["property"];
@@ -483,14 +484,7 @@ pub(in crate::rlv2) fn battle(
 }
 
 pub(in crate::rlv2) fn drifter_escapes(report: &Value) -> i64 {
-    report["battleData"]["stats"]["enemyStats"].array_items()
-        .filter(|entry| {
-            entry["Key"]["enemyId"].as_str() == Some(DRIFTER)
-                && (entry["Key"]["counterType"].as_i64() == Some(2)
-                    || entry["Key"]["counterType"].as_str() == Some("REACH_EXIT"))
-        })
-        .filter_map(|entry| entry["Value"].as_i64().filter(|&n| n > 0))
-        .fold(0_i64, i64::saturating_add)
+    battle_stats::enemy_total(&report["battleData"]["stats"]["enemyStats"], "REACH_EXIT", |id| id == DRIFTER)
 }
 
 pub(in crate::rlv2) mod links {

@@ -37,6 +37,14 @@ struct Station {
     experience: bool,
 }
 
+struct StationOpening<'a> {
+    station: &'a Station,
+    lag: i64,
+    progress: i64,
+    gold: bool,
+    experience: bool,
+}
+
 pub(super) struct Work {
     pub(super) speed: rules::room_speed::ManufactureSpeedCeiling,
     stations: Vec<Station>,
@@ -378,37 +386,16 @@ impl Work {
     // 总工时界仍会在合并后约束实际批数，因此每站也允许少生产一些记录。
     fn station_frontier(
         &self,
-        model: &Model<'_>,
-        state: &mut PlayerState,
+        openings: &[StationOpening<'_>],
         shifts: &[Shift],
     ) -> Option<Vec<i64>> {
         let last = shifts.iter().rposition(|s| s.visit_at_end)?;
-        if last >= 168 {
+        if last >= 168 || openings.iter().any(|opening| opening.lag > 0) {
             return None;
         }
         let mut frontier = vec![0_i64];
-        for station in &self.stations {
-            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
-            let start = shifts[0].start;
-            if state
-                .get_i64(&path("lastUpdateTime"))
-                .is_some_and(|t| t < start)
-            {
-                return None;
-            }
-            let progress = (state
-                .get_f64(&path("processPoint"))
-                .unwrap_or_default()
-                .max(0.0)
-                * SCALE as f64)
-                .ceil() as i64;
-            let formula = current_formula(state, &station.id);
-            let item = formula
-                .as_ref()
-                .and_then(|id| model.formulas.get(id))
-                .map(|f| &f.item_id);
-            let old_gold = item.is_some_and(|s| s == GOLD_BAR);
-            let old_exp = item.is_some_and(|s| model.exp_items.contains_key(s));
+        for opening in openings {
+            let station = opening.station;
             // dp[i][n] 是前 i 班产出 n 批记录时最多的赤金批数。枚举最后一段
             // 连续生产的起点，同配方连续段可合并，只有开场延续原配方才能带入进度。
             let mut dp = vec![vec![0_i64]];
@@ -418,17 +405,17 @@ impl Work {
                     let elapsed = shifts[end].end - shifts[first].start;
                     let points = elapsed.checked_mul(self.speed.single_rate.checked_add(1)?)?;
                     let count = |keep: bool, batch: Batch| {
-                        (points + if first == 0 && keep { progress } else { 0 })
+                        (points + if first == 0 && keep { opening.progress } else { 0 })
                             / SCALE
                             / batch.points
                     };
                     let gold = if station.gold {
-                        count(old_gold, self.gold)
+                        count(opening.gold, self.gold)
                     } else {
                         0
                     };
                     let n = if station.experience {
-                        count(old_exp, self.experience) as usize
+                        count(opening.experience, self.experience) as usize
                     } else {
                         0
                     };
@@ -856,8 +843,7 @@ impl Work {
         &self, model: &Model<'_>, state: &mut PlayerState, start: i64, mask: usize,
     ) -> Option<Vec<i64>> {
         if rules::accrue::building_clock(state) != Some(start)
-            || model.options.orundum.is_some() || model.options.max_drones != 0
-            || model.options.drain_natural_drones
+            || model.options.uses_drones_or_orundum()
             || model.rooms.iter().filter(|r| r.kind == "TRADING").any(|r|
                 state.get_str(&["building", "rooms", "TRADING", &r.id, "strategy"]).as_deref() != Some("O_GOLD"))
         { return None; }
@@ -945,6 +931,7 @@ impl Work {
         let mut records = 0;
         let mut gold_credit = 0_i64;
         let mut exp_credit = 0_i64;
+        let mut openings = Vec::with_capacity(self.stations.len());
         for station in &self.stations {
             let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
             let last = state.get_i64(&path("lastUpdateTime")).unwrap_or(start);
@@ -953,32 +940,25 @@ impl Work {
                 .get_f64(&path("processPoint"))
                 .unwrap_or_default()
                 .max(0.0);
-            let carry = lag
-                .checked_mul(self.speed.single_rate)?
-                .checked_add((progress * SCALE as f64).ceil() as i64)?;
+            let progress = (progress * SCALE as f64).ceil() as i64;
             // 每次有效结算至少推进一秒。将每秒的浮点吸附误差放宽到万分之一点。
-            let credit = carry.checked_add(seconds)?.checked_add(lag)?;
             let overhead = lag
                 .checked_mul(self.speed.single_rate)?
                 .checked_add(seconds)?
                 .checked_add(lag)?;
+            let credit = overhead.checked_add(progress)?;
             let current = current_formula(state, &station.id);
             let item = current
                 .as_ref()
                 .and_then(|id| model.formulas.get(id))
                 .map(|f| &f.item_id);
-            gold_credit = gold_credit.checked_add(if item.is_some_and(|id| id != GOLD_BAR) {
-                overhead
-            } else {
-                credit
-            })?;
-            exp_credit = exp_credit.checked_add(
-                if item.is_some_and(|id| !model.exp_items.contains_key(id)) {
-                    overhead
-                } else {
-                    credit
-                },
-            )?;
+            let gold = item.is_some_and(|id| id == GOLD_BAR);
+            let experience = item.is_some_and(|id| model.exp_items.contains_key(id));
+            openings.push(StationOpening { station, lag, progress, gold, experience });
+            // 总工时上界允许未知配方带入进度，逐站换方只延续已知产物。
+            let allowance = |same| if item.is_none() || same { credit } else { overhead };
+            gold_credit = gold_credit.checked_add(allowance(gold))?;
+            exp_credit = exp_credit.checked_add(allowance(experience))?;
             let local = single.checked_add(credit)?;
             if local > 1_000_000_000 * SCALE {
                 return None;
@@ -996,13 +976,14 @@ impl Work {
         let mut bars = bars.min(points / self.gold.points);
         let mut records = records.min(points / self.experience.points);
         let gold_work = self.gold_work(shifts);
+        let experience_work = |n: i64| {
+            n.checked_mul(self.experience.points)?
+                .checked_mul(SCALE)
+                .map(|work| work.saturating_sub(exp_credit).max(0))
+        };
         let simultaneous = |n: i64| -> Option<i64> {
             let (unit, available) = gold_work.as_ref()?;
-            let need = n
-                .checked_mul(self.experience.points)?
-                .checked_mul(SCALE)?
-                .saturating_sub(exp_credit)
-                .max(0);
+            let need = experience_work(n)?;
             let step = unit.checked_mul(self.speed.single_rate)?;
             let occupied = need / step + i64::from(need % step != 0);
             let work = available
@@ -1020,11 +1001,7 @@ impl Work {
             .and_then(Option::as_ref);
         let product_bars = |n: i64| -> Option<i64> {
             let pairs = products.as_ref()?;
-            let needed = n
-                .checked_mul(self.experience.points)?
-                .checked_mul(SCALE)?
-                .saturating_sub(exp_credit)
-                .max(0);
+            let needed = experience_work(n)?;
             pairs
                 .get(pairs.partition_point(|&(_, xp)| xp < needed))
                 .map(|&(gold, _)| gold.saturating_add(gold_credit) / SCALE / self.gold.points)
@@ -1035,7 +1012,7 @@ impl Work {
                 records.min(peak_exp.checked_add(exp_credit)? / SCALE / self.experience.points);
             bars = bars.min(product_bars(0)?);
         }
-        let frontier = self.station_frontier(model, state, shifts);
+        let frontier = self.station_frontier(&openings, shifts);
         if let Some(limits) = &frontier {
             bars = bars.min(limits[0]);
             records = records.min(limits.len() as i64 - 1);

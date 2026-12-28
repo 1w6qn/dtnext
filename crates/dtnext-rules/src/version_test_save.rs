@@ -2,7 +2,7 @@
 
 use dtnext_rules_core::character::{
     AMIYA, CHARACTER_TABLE, CHARS_CONTAINER, load_max_favor, max_potential_rank, patch_default_skin,
-    skill_unlock_requirement,
+    phase_max_level, skill_unlock_requirement, unlocked_upgrades,
 };
 use dtnext_rules_core::equipment::{self, EquipInfo};
 use dtnext_rules_core::prelude::*;
@@ -30,14 +30,8 @@ const MATERIAL_STOCK: i64 = 9_999;
 fn highest_phase(def: &Record<'_>) -> Option<(i64, i64)> {
     let phases = def.list("Phases")?;
     (0..phases.len()).rev().find_map(|index| {
-        let max = phases.table(index)?.i64("MaxLevel")?;
-        (max > 0).then_some((index as i64, max))
+        Some((index as i64, phase_max_level(phases, index)?))
     })
-}
-
-fn upgrade_requirement(entry: Record<'_>) -> Option<(i64, i64)> {
-    let cond = entry.table("UnlockCond")?;
-    Some((cond.enum_value("Phase")?, cond.i64("Level")?))
 }
 
 fn profile(
@@ -52,21 +46,12 @@ fn profile(
             let id = some_or!(skill.nonempty_str("SkillId"), continue);
             let unlocked = grade >= skill_unlock_requirement(&skill)
                 .or_internal("测试账号技能缺少初始解锁条件")?;
-            let mut mastery = 0;
-            if unlocked {
-                if let Some(levels) = skill.list("SpecializeLevelUpData") {
-                    for i in 0..levels.len() {
-                        if !levels
-                            .table(i)
-                            .and_then(upgrade_requirement)
-                            .is_some_and(|need| grade >= need)
-                        {
-                            break;
-                        }
-                        mastery += 1;
-                    }
-                }
-            }
+            let mastery = if unlocked {
+                unlocked_upgrades(skill.records("SpecializeLevelUpData"), grade)
+                    .or_internal("测试账号技能专精条件无效")?
+            } else {
+                0
+            };
             skills.push(json!({"skillId":id,"unlock":i64::from(unlocked),"state":0,
                 "specializeLevel":mastery,"completeUpgradeTime":-1}));
         }
@@ -142,19 +127,8 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
             continue;
         }
         let grade = some_or!(highest_phase(&def), continue);
-        let mut skill_level = 1;
-        if let Some(levels) = def.list("AllSkillLvlup") {
-            for index in 0..levels.len() {
-                if !levels
-                    .table(index)
-                    .and_then(upgrade_requirement)
-                    .is_some_and(|need| grade >= need)
-                {
-                    break;
-                }
-                skill_level += 1;
-            }
-        }
+        let skill_level = dtnext_rules_core::character::main_skill_cap(def, grade)
+            .or_internal("测试账号技能升级条件无效")?;
 
         let skin = format!("{id}#1");
         let mut base = profile(

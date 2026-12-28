@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use crate::{
-    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
-    GrantedItem, RuleError,
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set_i64},
+    RewardBundle, RuleError,
 };
 
 use super::super::multiplay_battle::{
@@ -18,54 +18,26 @@ pub(super) fn start(
     guide: bool,
 ) -> RuleResult<Value> {
     let id = season.id.as_str();
-    let blocked = || json!({"result":1,"battleId":""});
-    let key = if guide { GUIDE_PENDING } else { MULTI_PENDING };
-    let pending = ext_get(state, &[EXT, id, key]);
-    let scene = if guide { "" } else { string(args, "sceneId")? };
-    if !guide {
-        if let Some(pending) = pending.as_ref().filter(|row| row["sceneId"] == scene) {
-            return Ok(json!({"result":0,"battleId":string(pending, "battleId")?}));
-        }
-        if ext_get(state, &[EXT, id, MULTI_RECEIPT]).is_some_and(|row| row["sceneId"] == scene) {
-            return Ok(blocked());
-        }
-    }
-    let Some(stage) = args["stageId"]
-        .as_str()
-        .filter(|stage| season.stage_open(stage, now))
-    else {
-        return Ok(blocked());
-    };
-    let mode = string(&season.data["MapDataDict"][stage], "ModeId")?;
-    let training = season.data["MapTypeDataDict"][mode]["Difficulty"] == "TRAINING";
-    if !mode_unlocked(state, season, mode, now)
-        || guide != training
-        || (!guide
-            && (args["modeId"] != mode
-                || args["partnerUid"]
-                    .as_str()
-                    .is_none_or(|partner| partner == uid || partner.is_empty())))
-    {
-        return Ok(blocked());
-    }
-    let login_time = dtnext_rules_core::report::login_time_of(state);
-    if let Some(pending) =
-        pending.filter(|row| guide && row["stageId"] == stage && row["loginTime"] == login_time)
-    {
-        return Ok(json!({"result":0,"battleId":string(&pending, "battleId")?}));
-    }
-    let battle_id = multiplay_battle::next_battle_id(state, EXT, uid)?;
-    let pending = json!({"battleId":battle_id,"stageId":stage,"modeId":mode,"sceneId":scene,
-        "partnerUid":args["partnerUid"],"loginTime":login_time,"startTs":now,
-        "mentor":args["mentor"],"reverse":args["reverse"]});
-    update_stage(state, id, stage, |entry| {
-        entry["startTimes"] = json!(number(entry, "startTimes").saturating_add(1));
-        if !guide {
-            entry["matchTimes"] = json!(number(entry, "matchTimes").saturating_add(1));
-        }
-    })?;
-    ext_set(state, &[EXT, id, key], pending)?;
-    Ok(json!({"result":0,"battleId":battle_id}))
+    multiplay_battle::start(
+        state, &[EXT, id], uid, now, args, guide,
+        |state, stage| {
+            if !season.stage_open(stage, now) {
+                return Ok(None);
+            }
+            let mode = string(&season.data["MapDataDict"][stage], "ModeId")?;
+            let training = season.data["MapTypeDataDict"][mode]["Difficulty"] == "TRAINING";
+            Ok((guide == training && mode_unlocked(state, season, mode, now)).then_some(mode))
+        },
+        |state, stage, pending| {
+            pending["reverse"] = json!(args["reverse"] == true);
+            update_stage(state, id, stage, |entry| {
+                entry["startTimes"] = json!(number(entry, "startTimes").saturating_add(1));
+                if !guide {
+                    entry["matchTimes"] = json!(number(entry, "matchTimes").saturating_add(1));
+                }
+            })
+        },
+    )
 }
 
 fn update_stage(
@@ -110,14 +82,14 @@ pub(super) fn finish_guide(
             let mode = &season.data["MapTypeDataDict"][mode_id];
             let mode_type = string(mode, "Mode")?;
             let give_up = args["giveUp"] == true;
-            let won = !give_up && number(&report, "completeState") >= 2;
+            let won = !give_up && rank_passed(number(&report, "completeState"));
             let kind = mode_type.to_ascii_lowercase();
             let old_star = stage_value(state, id, stage, "star");
             let old_score = stage_value(state, id, stage, "exScore");
             let mut result = read_result(
                 season,
                 mode_type,
-                "TRAINING",
+                stage,
                 &args[&kind],
                 old_star,
                 old_score,
@@ -125,6 +97,9 @@ pub(super) fn finish_guide(
             )?;
             if won && result.stars == 0 {
                 result.stars = 1;
+                if let Some(new_star) = result.mode_data.get_mut("newStar") {
+                    *new_star = json!(result.stars > old_star);
+                }
             }
             if !give_up {
                 save_stage(state, id, stage, result.stars, result.score)?;
@@ -185,20 +160,20 @@ pub(super) fn finish_multi<'a>(
     let result = read_result(
         season,
         mode_type,
-        difficulty,
+        stage,
         &outcome["resultInfo"],
         old_star,
         old_score,
         early_quit,
     )?;
     let stats = &outcome["battleStats"]["stats"];
+    let events = stats.get("extraBattleInfo").unwrap_or(stats);
     let reverse = pending["reverse"] == true;
     let mentor = pending["mentor"] == true;
     let completed_match = difficulty != "TRAINING" && !early_quit;
     if completed_match {
         let (coop, share) = crate::team_quest::progress::read(state, id);
         let won = outcome["win"] == true;
-        let events = &stats["extraBattleInfo"];
         for (metric, baseline, increase) in [
             ("games", share[0], 1),
             ("wins", coop[0], i64::from(won)),
@@ -270,7 +245,7 @@ pub(super) fn finish_multi<'a>(
             mentor,
             reverse,
             outcome["win"] == true,
-            stats,
+            events,
         )?;
     }
     let medals = progression::medals(state, package, season, now)?;
@@ -307,7 +282,7 @@ fn first_clear(
     stage: &str,
     previous: i64,
     stars: i64,
-) -> RuleResult<Option<GrantedItem>> {
+) -> RuleResult<Option<RewardBundle>> {
     if previous < 3 && stars >= 3 {
         multiplay_battle::grant_first_clear(state, package, now, stage)
     } else {
@@ -355,10 +330,27 @@ impl ResultData {
     }
 }
 
+fn stage_thresholds(season: &Season, stage: &str) -> RuleResult<[i64; 3]> {
+    // V3 的分档数值只列在关卡目标描述中。两季守御训练末档均为 4，区别于全局 DefenseTraMax。
+    let missions = season.data["MapDataDict"][stage]["MissionIdList"]
+        .as_array().filter(|ids| ids.len() == 3).or_internal("促融共竞关卡缺少三档目标")?;
+    let mut thresholds = [0; 3];
+    for (threshold, id) in thresholds.iter_mut().zip(missions) {
+        let id = id.as_str().or_internal("促融共竞关卡目标编号无效")?;
+        let desc = season.data["TargetMissionDataDict"][id]["Description"]
+            .as_str().or_internal("促融共竞关卡目标缺少描述")?;
+        let mut numbers = desc.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty());
+        *threshold = numbers.next().and_then(|s| s.parse::<i64>().ok())
+            .filter(|&value| value > 0 && numbers.next().is_none())
+            .ok_or_else(|| RuleError::internal(format!("促融共竞关卡目标 {id} 缺少明确的数值")))?;
+    }
+    Ok(thresholds)
+}
+
 fn read_result(
     season: &Season,
     mode: &str,
-    difficulty: &str,
+    stage: &str,
     data: &Value,
     old_star: i64,
     old_score: i64,
@@ -374,41 +366,24 @@ fn read_result(
     };
     match mode {
         "NORMAL" => {
-            let targets = data["targets"].array_items().take(3);
-            let fail = number(data, "fail");
-            result.stars = (targets.clone()
-                .filter(|target| target["complete"] == true)
-                .count() as i64
-                - i64::from(fail >= 2))
-            .max(0);
-            let targets: Vec<_> = targets.map(|target| {
-                let show = target["progress"].as_array().cloned().unwrap_or_default();
-                let numeric = |index| show.get(index).and_then(|value: &Value| {
-                    let text = value.as_str()?.trim();
-                    let value = text.trim_end_matches('%').trim().parse::<f64>().ok()?;
-                    value.is_finite().then_some(value)
-                }).unwrap_or(0.0);
-                let values = [numeric(0), numeric(1)];
-                json!({"complete":target["complete"]==true,"progressShow":show,"progressValue":values})
-            }).collect();
-            result.mode_data =
-                json!({"failTip":fail>=2,"targets":targets,"newStar":result.stars>old_star});
+            let normal = multiplay_battle::normal_result(data, give_up)?;
+            result.stars = normal.score;
+            result.mode_data = json!({
+                "failTip":normal.fail_tip,"targets":normal.targets,"newStar":result.stars>old_star,
+            });
         }
         "FOOTBALL" => {
-            let [mine, other] = [0, 1].map(|i| data["goal"][i].i64_or_zero().max(0));
+            let ([mine, other], score) = multiplay_battle::football_result(data, give_up)?;
             result.goals = mine;
-            result.score = mine.saturating_sub(other).max(0);
-            result.stars = attained(result.score, [1, 2, 4]);
+            result.score = score;
+            result.stars = attained(score, stage_thresholds(season, stage)?);
             result.mode_data =
                 json!({"goalMine":mine,"goalOther":other,"newGoal":result.score>old_score});
         }
         "DEFENCE" => {
-            let thresholds = match (season.id.as_str(), difficulty) {
-                ("act2multi", "ORDINARY") => [1, 2, 4],
-                (_, "TRAINING") => [1, 2, 3],
-                _ => [3, 5, 7],
-            };
-            result.wave = number(data, "wave").clamp(0, 7);
+            let thresholds = stage_thresholds(season, stage)?;
+            let data = if give_up { &Value::Null } else { data };
+            result.wave = number(data, "wave").clamp(0, thresholds[2]);
             result.damage = number(data, "damage").max(0);
             result.score = result.damage;
             result.stars = attained(result.wave, thresholds);
@@ -419,20 +394,11 @@ fn read_result(
                 "bossKill":data["bossKill"]==true,"targets":targets,"newStar":result.stars>old_star,"newDamage":result.damage>old_score});
         }
         "RAFT" => {
-            let thresholds = match difficulty {
-                "DIFFICULTY" => [3000, 6000, 12000],
-                "EXTREMELY" => [4000, 7000, 13000],
-                _ => [1000, 2000, 4000],
-            };
-            result.score = number(data, "score").max(0);
-            result.stars = attained(result.score, thresholds);
+            result.score = if give_up { 0 } else { number(data, "score").max(0) };
+            result.stars = attained(result.score, stage_thresholds(season, stage)?);
             result.mode_data = json!({"score":result.score,"newScore":result.score>old_score});
         }
         _ => return Err(RuleError::internal("未知的促融共竞项目")),
-    }
-    if give_up {
-        result.stars = 0;
-        result.score = 0;
     }
     Ok(result)
 }

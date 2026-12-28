@@ -110,39 +110,21 @@ impl EffectState {
         round: u8,
         economy: &Economy,
     ) -> (&'a str, i32, i32) {
-        let mut seen = BTreeSet::new();
-        while seen.insert(effect) {
-            let skill = &season["skillInfoDataDict"][effect];
-            let args = &skill["unlockParam"];
-            let target = |index: usize| args[index].as_str()?.parse::<i32>().ok();
-            let progress = match skill["unlockType"].as_str() {
-                Some("band_skill_load_by_round") => Some((i32::from(round), target(0))),
-                Some("band_skill_load_by_shop_lv") => Some((economy.shop_level, target(0))),
-                Some("band_skill_load_by_coin_cost") => Some((
-                    self.previous_coin_cost.saturating_add(self.round_coin_cost),
-                    target(0),
+        // 状态投影保留最后可解析的技能，结算走严格的商店等级校验。
+        let (progress, target) = advance_skill(season, &mut effect, economy.shop_level, |kind, args| {
+            match kind {
+                "band_skill_load_by_round" => Some((i32::from(round), 0)),
+                "band_skill_load_by_coin_cost" => Some((
+                    self.previous_coin_cost.saturating_add(self.round_coin_cost), 0,
                 )),
-                Some("band_skill_load_by_bond_act_count") => args[0].as_str().map(|bond| {
-                    (
-                        economy.bonds.get(bond).map_or(0, |status| status.char_cnt),
-                        target(1),
-                    )
-                }),
+                "band_skill_load_by_bond_act_count" => {
+                    let bond = args[0].as_str()?;
+                    Some((economy.bonds.get(bond).map_or(0, |status| status.char_cnt), 1))
+                }
                 _ => None,
-            };
-            let Some((progress, Some(target))) = progress else {
-                break;
-            };
-            let unlocked = some_or!(
-                skill["unlockEffectId"].as_str().filter(|id| !id.is_empty()),
-                break
-            );
-            if progress < target {
-                return (effect, progress, target);
             }
-            effect = unlocked;
-        }
-        (effect, 0, 0)
+        }).unwrap_or_default();
+        (effect, progress, target)
     }
 
     pub(in super::super) fn finish_skill_preparation(

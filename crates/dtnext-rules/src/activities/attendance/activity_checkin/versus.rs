@@ -12,6 +12,21 @@ fn counter(activity: &Map<String, Value>, key: &str) -> i64 {
     activity.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
+fn leading_taste(sweet: i64, salty: i64, tie: i64) -> i64 {
+    match sweet.cmp(&salty) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => 2,
+        std::cmp::Ordering::Equal => tie,
+    }
+}
+
+fn social_taste(totals: &BTreeMap<String, i64>, choice: i64, tie: i64) -> i64 {
+    let votes = |key: &str, taste| {
+        totals.get(key).copied().unwrap_or(0).saturating_add(i64::from(choice == taste))
+    };
+    leading_taste(votes("sweet", 1), votes("salty", 2), tie)
+}
+
 pub(super) fn prepare<'a>(
     state: &mut PlayerState,
     event: Event<'a>,
@@ -56,12 +71,8 @@ pub(super) fn prepare<'a>(
         activity.insert("voteRewardState".into(), Value::from(1));
     }
     activity.entry("voteRewardState").or_insert(Value::from(0));
-    // Lua 使用 TasteChoice 表示全服领先方向。
     if let Some(totals) = totals {
-        let sweet = totals.get("sweet").copied().unwrap_or(0);
-        let salty = totals.get("salty").copied().unwrap_or(0);
-        let result = if sweet >= salty { 1 } else { 2 };
-        activity.insert("socialState".into(), Value::from(result));
+        activity.insert("socialState".into(), Value::from(social_taste(totals, 0, 1)));
     }
     activity.entry("socialState").or_insert(Value::from(1));
     Ok(PreparedCheckin { id, family: FAMILY, config, activity })
@@ -99,30 +110,15 @@ pub(super) fn sign<'a>(
         activity.insert(key.into(), Value::from(counter(activity, key) + 1));
         activity.insert("todayVoteState".into(), Value::from(choice));
         if let Some(totals) = totals {
-            let sweet = totals
-                .get("sweet")
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(i64::from(choice == 1));
-            let salty = totals
-                .get("salty")
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(i64::from(choice == 2));
-            if sweet != salty {
-                activity.insert(
-                    "socialState".into(),
-                    Value::from(if sweet > salty { 1 } else { 2 }),
-                );
-            }
+            // 本票追平时保留投票前的领先方。
+            let leader = social_taste(totals, choice, counter(activity, "socialState"));
+            activity.insert("socialState".into(), Value::from(leader));
         }
     }
     if counter(activity, "voteRewardState") == 1 {
-        let taste = match counter(activity, "sweetVote").cmp(&counter(activity, "saltyVote")) {
-            std::cmp::Ordering::Greater => 1,
-            std::cmp::Ordering::Less => 2,
-            std::cmp::Ordering::Equal => counter(activity, "socialState"),
-        };
+        let taste = leading_taste(
+            counter(activity, "sweetVote"), counter(activity, "saltyVote"), counter(activity, "socialState"),
+        );
         let reward = dict_int_entry(config, "TasteRewardDict", taste)
             .and_then(|entry| entry.table("Value"))
             .and_then(|row| row.table("RewardItem")).or_internal("签到对决助威家具配置缺失")?;

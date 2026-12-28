@@ -14,7 +14,7 @@ fn binary_progress(done: bool) -> super::Derived {
 
 pub(super) mod conditions {
     use super::super::*;
-    use super::{binary_progress, crisis, roguelike, stages};
+    use super::{binary_progress, crisis, stages};
 
     fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> Option<i64> {
         let Some(owned) = state.object_rows(&["building", "furniture"]) else {
@@ -22,20 +22,6 @@ pub(super) mod conditions {
         };
         let index = pkg.cached_projection(|| crate::furniture::load_furniture_index(pkg));
         Some(index.as_ref().as_ref().ok()?.complete_theme_count(owned.map(|(id, _)| id.as_ref())))
-    }
-
-    fn first_gain_times(chars: &[MedalChar]) -> HashMap<String, i64> {
-        let mut times = HashMap::<String, i64>::new();
-        for entry in chars {
-            let (Some(id), Some(ts)) = (&entry.id, entry.gain_time) else {
-                continue;
-            };
-            times
-                .entry(id.to_owned())
-                .and_modify(|t| *t = (*t).min(ts))
-                .or_insert(ts);
-        }
-        times
     }
 
     pub(in super::super) fn evaluate(
@@ -46,16 +32,26 @@ pub(super) mod conditions {
         param: &[String],
         now: i64,
     ) -> Option<Derived> {
+        if let Some((rule, _)) = def.roster {
+            return super::progress::roster_progress(pkg, ctx, state, rule, param)
+                .map(|(progress, target)| Derived::Progress { progress, target });
+        }
         let template = def.template.as_str();
-        let counter = |state: &mut PlayerState, index| {
-            counter_progress(
-                &ctx.baselines,
-                state,
-                template,
-                param,
-                param_num(param, index, 0),
-            )
-        };
+        if let Some(counter) = &def.counter {
+            match template {
+                // 商店按活动期汇总，装置激活只在战报事件内结算。
+                "ActivityCoinCost" | "PassStageWithActiveTotal" => return None,
+                "ActivityHoldTaichi" if !activity::act9d0::rewarding(pkg, param.first()?, now) => return None,
+                "Rlv2PassNode" => {
+                    let row = ctx.rlv2_theme(state, param.first()?)?;
+                    return Some(Derived::Progress {
+                        progress: row.stage_sum.max(counter.total(&ctx.baselines, state)),
+                        target: counter.target?,
+                    });
+                }
+                _ => return def.counter_progress(&ctx.baselines, state),
+            }
+        }
         match template {
             "PassStageSome" => stages::pass_stages(pkg, ctx, state, def, param),
             "PassStoryStageSome" => stages::pass_story_stages(ctx, state, param),
@@ -84,29 +80,6 @@ pub(super) mod conditions {
             }
             "UnlockStoryGroup" => stages::story_group(pkg, ctx, state, def, param),
             "PassTower" => stages::passed_tower(ctx, state, param).map(binary_progress),
-            "GotCharsBeforeTime" => {
-                let ids: BTreeSet<_> = param
-                    .first()?
-                    .split(';')
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                    .collect();
-                let deadline = param.get(1)?.trim().parse::<i64>().ok()?;
-                if ids.is_empty() {
-                    return None;
-                }
-                let first_gain = ctx.first_gain.get_or_insert_with(|| {
-                    first_gain_times(ctx.chars.get_or_init(|| char_entries(state)))
-                });
-                let progress = ids
-                    .iter()
-                    .filter(|&&id| first_gain.get(id).is_some_and(|&ts| ts <= deadline))
-                    .count() as i64;
-                Some(Derived::Progress {
-                    progress,
-                    target: ids.len() as i64,
-                })
-            }
             "GotItemBeforeTime" => {
                 // 获得时间只能证明曾经拥有，无法还原多件数量要求。
                 let need = param_num(param, 0, 1);
@@ -124,37 +97,6 @@ pub(super) mod conditions {
             "CrisisStageScoreSome" => {
                 crisis::reached_stage_score(ctx, state, param).map(binary_progress)
             }
-            "RecruitCount"
-            | "FullPotentialOverflow"
-            | "BuildingWorkshopSynthesisGroupByID"
-            | "BuildingManufactureProductTimes"
-            | "BuildingRecycleProductCount" => counter(state, 0),
-            "Rlv2KillWeather"
-            | "CrisisUseAssist"
-            | "CrisisV2UseAssist"
-            | "Sbv2PassRiftCount" => counter(state, 1),
-            "TotalSimpleTokenCount" | "Sbv2BattleFinishWithChar" => counter(state, 2),
-            "PassStageKilledTotal" => counter(state, 3),
-            "PermUpgrade"
-            | "UseAlchemy"
-            | "Rlv2Recruit"
-            | "Rlv2PassZone"
-            | "Rlv2FinishBattleWithSpecChar"
-                if param.first().is_some_and(|theme| theme == "rogue_4") =>
-            {
-                counter(state, roguelike::action_target_index(template))
-            }
-            "TotalCheckinCount" => {
-                // showCount 仅用于兼容导入档，缺失时只计已记录的签到事件。
-                let Derived::Progress { progress, target } = counter(state, 0)? else {
-                    return None;
-                };
-                let shown = state.get_i64_or_zero(&["checkIn", "showCount"]);
-                Some(Derived::Progress {
-                    progress: progress.max(shown),
-                    target,
-                })
-            }
             "BuildingGotFurnitureThemeCount" => {
                 let target = positive_param(param, 0)?;
                 if ctx.completed_furniture_themes.is_none() {
@@ -163,7 +105,6 @@ pub(super) mod conditions {
                 let progress = ctx.completed_furniture_themes?;
                 Some(Derived::Progress { progress, target })
             }
-            _ if Rlv2ActionCounter::supports(template) => counter(state, 1),
             _ => evaluate_progress(pkg, ctx, state, template, param, now),
         }
     }
@@ -173,51 +114,91 @@ pub(super) mod progress {
     use super::super::*;
     use super::{binary_progress, crisis, roguelike};
 
-    fn roster_progress(
+    fn first_gain_times(chars: &[MedalChar]) -> HashMap<String, i64> {
+        let mut times = HashMap::<String, i64>::new();
+        for entry in chars {
+            let (Some(id), Some(ts)) = (&entry.id, entry.gain_time) else {
+                continue;
+            };
+            times
+                .entry(id.to_owned())
+                .and_modify(|t| *t = (*t).min(ts))
+                .or_insert(ts);
+        }
+        times
+    }
+
+    pub(super) fn roster_progress(
         pkg: &Package,
-        chars: &[MedalChar],
-        template: &str,
+        ctx: &mut Ctx,
+        state: &mut PlayerState,
+        rule: RosterRule,
         param: &[String],
     ) -> Option<(i64, i64)> {
+        use RosterRule::*;
+
         fn count(chars: &[MedalChar], matches: impl Fn(&MedalChar) -> bool) -> i64 {
             chars.iter().filter(|entry| matches(entry)).count() as i64
         }
-        let raw = param.first().map_or("", String::as_str);
-        let target = param_num(param, 0, 0);
-        let need = param_num(param, 1, match template {
-            "CharEvolveCount" | "CharEvolvePhase" => 2,
-            "CharSkillSpecCount" => 3,
-            "CharSkillCount" => 7,
-            _ => 5,
-        });
-        let hits = match template {
-            "CharNum" => chars.len() as i64,
-            "CharEvolveCount" => count(chars, |entry| entry.phase >= need),
-            "CharSkillSpecCount" => count(chars, |entry| entry.highest_spec.is_some_and(|level| level >= need)),
-            "CharSkillCount" if target > 0 => count(chars, |entry| entry.skill_level >= need),
-            "CharEvolvePhase" if !raw.is_empty() => {
-                let hit = chars.iter().any(|entry| entry.id.as_deref() == Some(raw) && entry.phase >= need);
+        let chars = ctx.chars.get_or_init(|| char_entries(state));
+        let threshold = |default| param_num(param, 1, default);
+        let hits = match rule {
+            Count => chars.len() as i64,
+            Evolved => {
+                let need = threshold(2);
+                count(chars, |entry| entry.phase >= need)
+            }
+            SkillLevel => {
+                let need = threshold(7);
+                count(chars, |entry| entry.skill_level >= need)
+            }
+            Specialization => {
+                // CharSkillSpecCount 按技能数统计，同一干员的多项专精分别计入。
+                let need = threshold(3);
+                let levels = ctx.specializations.get_or_insert_with(|| skill_specializations(state));
+                levels.iter().filter(|&&level| level >= need).count() as i64
+            }
+            Phase => {
+                let id = required_param(param, 0)?;
+                let need = threshold(2);
+                let hit = chars.iter().any(|entry| entry.id.as_deref() == Some(id) && entry.phase >= need);
                 return Some((i64::from(hit), 1));
             }
-            "GotChars" if !raw.contains(';') => count(chars, |entry| {
-                entry.id.as_deref().and_then(|id| char_rarity(pkg, id)).is_some_and(|rank| rank >= need)
-            }),
-            "GotChars" | "CharPotential" => {
-                let ids: Vec<_> = raw.split(';').filter(|s| !s.is_empty()).collect();
-                // 满潜判定直接比较 potentialRank，官服存档中 rank=4 的干员尚未计入。
-                let potential = template == "CharPotential";
-                if potential && ids.is_empty() {
-                    return Some((count(chars, |entry| entry.potential >= need), target));
-                }
-                let hits = count(chars, |entry| {
-                    entry.id.as_deref().is_some_and(|id| ids.contains(&id))
-                        && (!potential || entry.potential >= need)
-                });
-                return Some((hits, ids.len() as i64));
+            Owned if positive_param(param, 0).is_some() => {
+                let need = threshold(5);
+                count(chars, |entry| entry.id.as_deref().and_then(|id| char_rarity(pkg, id))
+                    .is_some_and(|rank| rank >= need))
             }
-            _ => return None,
+            Owned | Potential | GainedBefore => {
+                let ids: BTreeSet<_> = param.first()?.split(';')
+                    .map(str::trim).filter(|id| !id.is_empty()).collect();
+                if ids.is_empty() {
+                    return None;
+                }
+                let hits = if matches!(rule, GainedBefore) {
+                    let deadline = param.get(1)?.trim().parse::<i64>().ok()?;
+                    let gain = ctx.first_gain.get_or_insert_with(|| first_gain_times(chars));
+                    ids.iter().filter(|&&id| gain.get(id).is_some_and(|&ts| ts <= deadline)).count()
+                } else {
+                    // 满潜直接比较 potentialRank，官服存档中 rank=4 的干员尚未计入。
+                    let need = threshold(5);
+                    ids.iter().filter(|&&id| chars.iter().any(|entry| {
+                        entry.id.as_deref() == Some(id)
+                            && (!matches!(rule, Potential) || entry.potential >= need)
+                    })).count()
+                };
+                return Some((hits as i64, ids.len() as i64));
+            }
+            Favor => {
+                let need = positive_param(param, 1)?;
+                let curve = dtnext_rules_core::favor::FavorCurve::from_package(pkg).ok()?;
+                let counts = ctx.favor.get_or_insert_with(|| {
+                    curve.percent_counts(chars.iter().map(|entry| entry.favor_points))
+                });
+                counts.iter().filter(|(percent, _)| *percent >= need).map(|(_, count)| count).sum()
+            }
         };
-        Some((hits, target))
+        Some((hits, positive_param(param, 0)?))
     }
 
     pub(in super::super) fn evaluate_progress(
@@ -252,11 +233,6 @@ pub(super) mod progress {
                     .filter(|&ts| ts > 0)?;
                 Some((join_game_days(register, now), positive_param(param, 0)?))
             }
-            "CharNum" | "GotChars" | "CharEvolveCount" | "CharPotential" | "CharSkillSpecCount"
-            | "CharSkillCount" | "CharEvolvePhase" => {
-                let chars = ctx.chars.get_or_init(|| char_entries(state));
-                roster_progress(pkg, chars, template, param)
-            }
             "GainSixStarGroupPoint" => {
                 let group = required_param(param, 0)?;
                 let target = positive_param(param, 1)?;
@@ -286,21 +262,6 @@ pub(super) mod progress {
             }
             name if name.starts_with("Sbv2") || name.starts_with("Sbv3") => {
                 sandbox_progress(ctx, state, template, param)
-            }
-            "CharFavorCount" => {
-                let target = positive_param(param, 0)?;
-                let need = positive_param(param, 1)?;
-                let curve = dtnext_rules_core::favor::FavorCurve::from_package(pkg).ok()?;
-                let counts = ctx.favor.get_or_insert_with(|| {
-                    let chars = ctx.chars.get_or_init(|| char_entries(state));
-                    curve.percent_counts(chars.iter().map(|entry| entry.favor_points))
-                });
-                let hits = counts
-                    .iter()
-                    .filter(|(percent, _)| *percent >= need)
-                    .map(|(_, count)| count)
-                    .sum();
-                Some((hits, target))
             }
             "MissionCompleteSome" => {
                 // 任务列表允许任选，只有未指定数量时才要求完成整份列表。
@@ -364,11 +325,7 @@ pub(super) mod progress {
                 }
                 crate::campaign::total_fee(state, pkg).map(|fee| (fee, target))
             }
-            _ => {
-                return ctx
-                    .editions
-                    .evaluate(state, template, param, &ctx.baselines)
-            }
+            _ => return ctx.editions.evaluate(state, template, param),
         }?;
         Some(Derived::Progress { progress, target })
     }

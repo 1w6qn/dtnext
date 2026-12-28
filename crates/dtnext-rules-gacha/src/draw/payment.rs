@@ -1,6 +1,4 @@
-use std::collections::HashSet;
-
-use dtnext_rules_core::item::consumable::Instance;
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reset;
 
@@ -31,19 +29,6 @@ pub(super) fn refresh_limit_free(
     Ok(())
 }
 
-enum Debit<'a> {
-    Free {
-        pool_id: &'a str,
-        left: i64,
-    },
-    Ticket {
-        item: &'a str,
-        key: String,
-        left: i64,
-    },
-    Resource(Resource<'a>, &'a str, i64),
-}
-
 impl DrawPool<'_> {
     pub(super) fn pay(
         &self,
@@ -54,119 +39,44 @@ impl DrawPool<'_> {
         draw: Draw<'_>,
     ) -> RuleResult {
         let costs = self.quote(package, now, use_tkt, draw)?;
-        let mut plan = Vec::with_capacity(costs.len());
-        for cost in costs {
-            self.reserve(state, now, use_tkt, cost, &mut plan)?;
-        }
-        for debit in plan {
-            debit.apply(state, package, now)?;
-        }
-        Ok(())
+        state.try_update(|next| {
+            for cost in costs {
+                self.pay_cost(next, package, now, use_tkt, cost)?;
+            }
+            Ok(())
+        })
     }
 
-    fn reserve<'a>(
-        &'a self,
+    fn pay_cost(
+        &self,
         state: &mut PlayerState,
+        package: &Package,
         now: i64,
         use_tkt: i64,
-        cost: Cost<'a>,
-        plan: &mut Vec<Debit<'a>>,
+        cost: Cost<'_>,
     ) -> RuleResult {
         if cost.ty == "LIMITED_FREE_GACHA" {
-            let pool_id = &self.pool.pool_id;
-            let available = state.get_i64_or_zero(&free_path(pool_id));
+            let path = free_path(&self.pool.pool_id);
+            let available = state.get_i64_or_zero(&path);
             RuleError::reject_if(available < cost.count, INSUFFICIENT)?;
-            plan.push(Debit::Free {
-                pool_id,
-                left: available - cost.count,
-            });
+            state.set_i64(&path, available - cost.count)?;
             return Ok(());
         }
 
-        let auto_ten = use_tkt == gacha_type::TEN_TICKET;
-        let ticket = if auto_ten {
-            self.first_limited_ticket(state, now)?
-        } else if is_consumable_type(cost.ty) {
-            Some((cost.id, valid_tickets(state, cost.id, now)?))
-        } else {
-            None
-        };
-        if let Some((item, instances)) = ticket {
-            let mut remaining = cost.count;
-            for instance in instances {
-                let take = instance.count.min(remaining);
-                plan.push(Debit::Ticket {
-                    item,
-                    key: instance.key,
-                    left: instance.count - take,
-                });
-                remaining -= take;
-                if remaining == 0 {
-                    break;
+        if use_tkt == gacha_type::TEN_TICKET {
+            // 自动十连按表顺序查本池限定券，未持有时才扣普通十连券。
+            for item in self.tables.limited_ten_tickets(self.pool, now) {
+                if let Some(payment) = consumable::payment(state, now, item, None, cost.count)? {
+                    return payment.apply(state);
                 }
             }
-            if remaining == 0 {
-                return Ok(());
-            }
-            RuleError::reject_if(!auto_ten, INSUFFICIENT)?;
+        } else if is_consumable_type(cost.ty) {
+            return consumable::payment(state, now, cost.id, None, cost.count)?
+                .or_bad_request(INSUFFICIENT)?
+                .apply(state);
         }
         let resource = Resource::of(cost.ty, cost.id, None);
         RuleError::reject_if(resource.balance(state) < cost.count, INSUFFICIENT)?;
-        plan.push(Debit::Resource(resource, cost.id, cost.count));
-        Ok(())
-    }
-
-    // 自动十连按表顺序查本池限定券，未持有时才扣普通十连券。
-    fn first_limited_ticket(
-        &self,
-        state: &mut PlayerState,
-        now: i64,
-    ) -> RuleResult<Option<(&str, Vec<Instance>)>> {
-        for item in self.tables.limited_ten_tickets(self.pool, now) {
-            let instances = valid_tickets(state, item, now)?;
-            if !instances.is_empty() {
-                return Ok(Some((item, instances)));
-            }
-        }
-        Ok(None)
-    }
-}
-
-fn valid_tickets(state: &mut PlayerState, item_id: &str, now: i64) -> RuleResult<Vec<Instance>> {
-    let mut seen = HashSet::new();
-    let mut instances = Vec::new();
-    for key in state
-        .object_keys(&["consumable", item_id])
-        .unwrap_or_default()
-    {
-        let id = key
-            .parse::<i32>()
-            .map_err(|_| RuleError::bad_request("寻访券实例键不是有效 Int32"))?;
-        RuleError::reject_if(!seen.insert(id), "寻访券实例编号重复")?;
-        let count = state.get_i64_or_zero(&["consumable", item_id, &key, "count"]);
-        let ts = state.get_i64_or_zero(&["consumable", item_id, &key, "ts"]);
-        if count > 0 && (ts < 0 || ts > now) {
-            instances.push(Instance { id, key, ts, count });
-        }
-    }
-    // 客户端按 ts 升序使用有效实例，同期限按实例编号排序。
-    instances.sort_unstable_by_key(|instance| (instance.ts, instance.id));
-    Ok(instances)
-}
-
-impl Debit<'_> {
-    fn apply(self, state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-        match self {
-            Self::Free { pool_id, left } => {
-                state.set_i64(&free_path(pool_id), left)?;
-            }
-            Self::Ticket { item, key, left } => {
-                state.set_i64(&["consumable", item, &key, "count"], left)?;
-            }
-            Self::Resource(resource, id, count) => {
-                resource.debit(state, Some((package, now)), id, count)?;
-            }
-        }
-        Ok(())
+        resource.debit(state, Some((package, now)), cost.id, cost.count)
     }
 }

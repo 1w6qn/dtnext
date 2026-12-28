@@ -44,9 +44,8 @@ pub(super) async fn join_duel(
     let (sequence, request) = with_sequence(&frame.body)?;
     let param = fields(request.bytes(1).unwrap_or_default())?;
     let mode = param.num(1).unwrap_or_default();
-    let mut body = code_body(DUEL_UNAVAILABLE);
-    body.varint(2, mode);
-    let reject = || vec![sequenced(JOIN_DUEL_RESP, sequence, body)];
+    let response = |code, mode| sequenced(JOIN_DUEL_RESP, sequence, int_pair(code, mode));
+    let reject = || vec![response(DUEL_UNAVAILABLE, mode)];
     if !session.play.can_join_duel() {
         return Ok(reject());
     }
@@ -66,9 +65,7 @@ pub(super) async fn join_duel(
     let code = result_code(result.as_ref(), DUEL_UNAVAILABLE);
     let Some(info) = result.filter(|_| code == OK) else {
         let code = if code == 301 { DUEL_UNAVAILABLE } else { code };
-        let mut body = code_body(code);
-        body.varint(2, mode);
-        return Ok(vec![sequenced(JOIN_DUEL_RESP, sequence, body)]);
+        return Ok(vec![response(code, mode)]);
     };
     let config = DuelConfig::deserialize(&info)?;
     if info["multiplayer"] == true {
@@ -80,11 +77,7 @@ pub(super) async fn join_duel(
                 info,
                 param.num(2).unwrap_or_default(),
             ) {
-                Some(update) => {
-                    let mut body = code_body(OK);
-                    body.varint(2, mode);
-                    vec![sequenced(JOIN_DUEL_RESP, sequence, body), update]
-                }
+                Some(update) => vec![response(OK, mode), update],
                 None => reject(),
             },
         );
@@ -109,9 +102,7 @@ pub(super) async fn join_duel(
     };
     let joined = joined_packet(&info, id, battle_id, &duel.config, &duel.stage);
     session.play.duel = Some(duel);
-    let mut body = code_body(OK);
-    body.varint(2, mode);
-    Ok(vec![sequenced(JOIN_DUEL_RESP, sequence, body), joined])
+    Ok(vec![response(OK, mode), joined])
 }
 
 pub(in crate::arkhub) fn joined_packet(

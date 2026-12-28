@@ -52,7 +52,6 @@ impl Editions<'_> {
         state: &mut PlayerState,
         template: &str,
         param: &[String],
-        baselines: &HashMap<&str, i64>,
     ) -> Option<Derived> {
         let (pkg, now) = (self.pkg, self.now);
         match template {
@@ -159,19 +158,6 @@ impl Editions<'_> {
                 let target = param.get(1)?.parse::<i64>().ok()?;
                 let progress = crate::act13side::prestige_count(state, pkg, id, param.get(2)?)?;
                 Some(Derived::Progress { progress, target })
-            }
-            "ActivityHoldTaichi" if activity::act9d0::rewarding(pkg, param.first()?, now) => {
-                counter_progress(baselines, state, template, param, param_num(param, 1, 0))
-            }
-            "ActivityKilledTotal" | "ActivityCutTree" | "ActivityConfinementTotal"
-            | "Act25SideSimpleEventAtLeast" => {
-                counter_progress(baselines, state, template, param, param_num(param, 2, 0))
-            }
-            "ActivityBattleHeal" | activity::act46side::MEDAL_TEMPLATE => {
-                counter_progress(baselines, state, template, param, param_num(param, 1, 0))
-            }
-            "ActVecBreakV2SimpleEventAtLeast" => {
-                counter_progress(baselines, state, template, param, param_num(param, 3, 0))
             }
             _ => self.progress(state, template, param)
                 .map(|(progress, target)| Derived::Progress { progress, target }),
@@ -303,13 +289,6 @@ pub(crate) struct Act42D0Battle<'a> {
 }
 
 impl Act42D0Battle<'_> {
-    pub(crate) fn includes(&self, def: &MedalDef) -> bool {
-        matches!(
-            def.template.as_str(),
-            "Act42D0UnlockArea" | "Act42D0UseAssistPassStage" | "Act42D0FinishChallenge"
-        ) && def.params.first().is_some_and(|id| id == self.activity_id)
-    }
-
     pub(crate) fn progress(
         &self,
         state: &mut PlayerState,

@@ -1,5 +1,5 @@
 use super::{Solved, board_map, load_plan, micros, write_new};
-use crate::{Catalog, End, FPS, Facing, Plan, Stage, World, flow::Budget};
+use crate::{Catalog, FPS, Facing, Plan, Stage, World, flow::Budget};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde_json::{Value, json};
@@ -98,12 +98,6 @@ impl Edit {
         let mut world = World::observe(&s, &old.observation, &b)?;
         let outcome = world.replay(&s, &actions, &skills, &b).map_err(explain)?;
         let mut result = Solved::empty(c.stage(&old.identity.stage)?);
-        result.quality = Some(match outcome.end {
-            End::Perfect => "perfect",
-            End::Cleared => "cleared",
-            _ => "partial",
-        });
-        result.model_clear = matches!(outcome.end, End::Perfect | End::Cleared);
         let plan = Plan::create(&s, &old.observation, actions, skills, outcome)?;
         result.map = board_map(&s.board);
         result.max_base = s.max_base;

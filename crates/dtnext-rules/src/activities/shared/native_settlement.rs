@@ -149,7 +149,7 @@ pub(crate) fn require_native_settlement(pkg: &Package, stage: &str, started_at: 
 }
 
 pub(crate) fn apply_native_settlement(round: DropRound<'_>, drops: &mut Drops) -> RuleResult {
-    if round.rank < 2 { return Ok(()); }
+    if !rank_passed(round.rank) { return Ok(()); }
     let paid = round.stage.ap_cost > 0 && round.ap_charged > 0;
     for (slot, item) in known(round.package, &round.stage.stage_id, round.started_at, round.rank, Check {
         // Only the final settlement's first-clear gate issues this vector.

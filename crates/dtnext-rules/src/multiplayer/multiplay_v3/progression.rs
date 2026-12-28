@@ -31,7 +31,7 @@ pub(super) fn add_points(
     season: &Season,
     now: i64,
     points: i64,
-) -> RuleResult<(i64, Vec<GrantedItem>)> {
+) -> RuleResult<(i64, Vec<RewardBundle>)> {
     let milestones = season.data["MilestoneList"].as_array().or_internal("缺少促融共竞热度里程碑")?;
     let rows: Vec<_> = milestones
         .iter()
@@ -85,7 +85,7 @@ fn rewards_from_bundle(bundle: &Value) -> RuleResult<Option<RewardBundle>> {
 #[derive(Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BattleRewards {
-    pub item: Vec<GrantedItem>,
+    pub item: Vec<RewardBundle>,
     milestone_add: i64,
     gain_daily_reward: bool,
 }

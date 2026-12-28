@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use super::content::Activity;
 use dtnext_rules_core::prelude::*;
-use crate::random::next_u64;
+use crate::random::{index, shuffle_by};
 
 const FIXED_REFRESH_PRICE: i64 = 99;
 const SLOT_PRICES: [i64; 4] = [8, 18, 28, 40];
@@ -271,14 +271,9 @@ fn draw_stock<'a>(
             stock.push(candidates.swap_remove(index));
         }
     }
-    while stock.len() < activity.offers && !candidates.is_empty() {
-        let index = (next_u64(rng) % candidates.len() as u64) as usize;
-        stock.push(candidates.swap_remove(index));
-    }
-    for index in (1..stock.len()).rev() {
-        let other = (next_u64(rng) % (index + 1) as u64) as usize;
-        stock.swap(index, other);
-    }
+    let remaining = activity.offers - stock.len();
+    stock.extend(crate::activities::sample_without_replacement(candidates, remaining, |n| index(rng, n)));
+    shuffle_by(&mut stock, |n| index(rng, n));
     stock
 }
 

@@ -3,9 +3,9 @@ use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{
     char_rarity, char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow,
-    SkillEdit, set_char_value, CharCostItem, AMIYA,
+    SkillEdit, set_char_value, level_cap, phase_max_level, AMIYA,
 };
-use dtnext_rules_core::item::item_type_name;
+use dtnext_rules_core::item::{consumable, item_type_name};
 use dtnext_state::ObjectRow;
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::progression::account::{record_char_growth, CharGrowth};
@@ -88,18 +88,6 @@ fn row_value(rows: &[Vec<i64>], phase: i64, index: i64) -> Option<i64> {
         return None;
     }
     rows.get(phase as usize)?.get(index as usize).copied()
-}
-
-fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> {
-    if phase < 0 {
-        return None;
-    }
-    let record = package.character(char_id)?;
-    let phases = record.list("Phases")?;
-    phases
-        .table(phase as usize)?
-        .i64("MaxLevel")
-        .filter(|value| *value > 0)
 }
 
 fn evolve_gold(package: &Package, char_id: &str, dest_phase: i64) -> Option<i64> {
@@ -355,7 +343,7 @@ fn training_plan(
 ) -> Option<TrainingPlan> {
     let TrainableChar { id: char_id, row } = trainable_char(state, package, inst)?;
     let phase = row.get_i64("evolvePhase").unwrap_or(0).max(0);
-    let max_level = phase_max_level(package, &char_id, phase)?;
+    let max_level = level_cap(package, &char_id, phase)?;
     let maps = const_maps(package)?;
     let mut cards: Vec<(String, i64)> = Vec::new();
     let mut exp_total = 0i64;
@@ -470,7 +458,7 @@ impl Evolution {
 
 fn evolution_plan(
     state: &mut PlayerState, package: &Package, inst: i64, phase: i64,
-) -> Option<(Evolution, Vec<CharCostItem>)> {
+) -> Option<(Evolution, Vec<RewardBundle>)> {
     let TrainableChar { id: char_id, row } = trainable_char(state, package, inst)?;
     let previous = row.get_i64("evolvePhase").unwrap_or(0).max(0);
     // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
@@ -478,10 +466,7 @@ fn evolution_plan(
         return None;
     }
     let phases = package.character(&char_id)?.list("Phases")?;
-    if phase as usize >= phases.len() {
-        return None;
-    }
-    let cap = phases.table(previous as usize)?.i64("MaxLevel").filter(|level| *level > 0)?;
+    let cap = phase_max_level(phases, previous)?;
     if row.get_i64("level").unwrap_or(1) < cap {
         return None;
     }
@@ -490,7 +475,7 @@ fn evolution_plan(
     merge_costs(&mut costs, cost_items(package, items).ok()?);
     let gold = evolve_gold(package, &char_id, phase)?;
     if gold > 0 {
-        costs.push(CharCostItem { id: GOLD_ITEM.into(), ty: GOLD_TYPE.into(), count: gold });
+        costs.push(RewardBundle::new(GOLD_ITEM, gold, GOLD_TYPE));
     }
     costs_affordable(state, &costs).then_some((Evolution { char_id, previous, phase, gold: Some(gold) }, costs))
 }
@@ -523,29 +508,6 @@ enum VoucherEffect {
     Skill(SkillEdit),
 }
 
-fn voucher_instance(state: &mut PlayerState, now: i64, item_id: &str, raw: &str) -> Option<String> {
-    let mut inst_id = if raw.is_empty() {
-        String::new()
-    } else {
-        if !raw.bytes().all(|ch| ch.is_ascii_digit()) {
-            return None;
-        }
-        raw.parse::<i64>().ok()?.to_string()
-    };
-    // 发奖器的永久券使用空键；原生请求的缺省 int 实例为 0。
-    if inst_id == "0" && !state.contains(&["consumable", item_id, "0"]) {
-        inst_id.clear();
-    }
-    let count = state.get_i64(&["consumable", item_id, &inst_id, "count"])?;
-    let expire_at = state
-        .get_i64(&["consumable", item_id, &inst_id, "ts"])
-        .unwrap_or(-1);
-    if count < 1 || (expire_at > 0 && expire_at <= now) {
-        return None;
-    }
-    Some(inst_id)
-}
-
 fn voucher_effect(
     state: &mut PlayerState, package: &Package, char_inst_id: i64, item_id: &str, voucher: Voucher,
 ) -> Option<VoucherEffect> {
@@ -565,7 +527,7 @@ fn voucher_effect(
             char_id, previous: phase, phase: 2, gold: None,
         }),
         Voucher::MaxLevel => {
-            let level = phase_max_level(package, &char_id, phase.max(0))?;
+            let level = level_cap(package, &char_id, phase.max(0))?;
             let previous = row.get_i64("level").unwrap_or(1);
             // 满级时客户端隐藏入口，重复请求也不能扣券。
             if previous >= level {
@@ -595,13 +557,13 @@ fn use_voucher(
     item_id: &str, item_inst_id: &str, voucher: Voucher,
 ) -> RuleResult<GrowthOutcome> {
     let package = package.or_internal("内容包缺失，无法校验证书")?;
-    let Some(key) = voucher_instance(state, now, item_id, item_inst_id) else {
+    let Some(payment) = consumable::selected_payment(state, now, item_id, Some(item_inst_id), 1)? else {
         return Ok(GrowthOutcome::empty(inst));
     };
     let Some(effect) = voucher_effect(state, package, inst, item_id, voucher) else {
         return Ok(GrowthOutcome::empty(inst));
     };
-    dtnext_rules_core::item::Resource::Consumable(item_id, &key).debit(state, None, item_id, 1)?;
+    payment.apply(state)?;
     match effect {
         VoucherEffect::Evolve(plan) => return plan.apply(state, package, now, inst),
         VoucherEffect::Level { previous, level } => {

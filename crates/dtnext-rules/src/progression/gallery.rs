@@ -107,7 +107,7 @@ fn owns_item(state: &mut PlayerState, package: &Package, ty: &str, id: &str, now
             .get_i64(&["gallery", "stickerMap", id])
             .is_some_and(|ts| ts >= 0),
         "CHAR_SKIN" => {
-            state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0
+            state.owns_skin(id)
                 || built_in_skin_owned(state, package, record, id)
         }
         _ => false,
@@ -180,10 +180,8 @@ fn validate_element(
     ))
 }
 
-fn reward_response(rewards: Vec<GrantedItem>) -> Value {
-    json!({"rewards": rewards.iter().map(|item| json!({
-        "id": item.id, "count": item.count, "type": item.ty,
-    })).collect::<Vec<_>>()})
+fn reward_response(rewards: Vec<RewardBundle>) -> Value {
+    json!({"rewards": rewards})
 }
 
 pub fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Value> {

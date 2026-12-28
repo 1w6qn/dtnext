@@ -92,16 +92,4 @@ impl ShardWorker {
             Ok(bytes)
         })
     }
-
-    pub(super) fn halfidle_claim(
-        &mut self,
-        uid: &str,
-        now: i64,
-        milestone: Option<&str>,
-    ) -> ShardResult {
-        self.request(uid, now, persist::OP_HALFIDLE).commit_package("次生预案内容包不可用", |player, package| {
-            let claimed = halfidle::claim(&mut player.player, package, now, milestone)?;
-            player.milestone_body(milestone.is_none(), &claimed.milestones, &claimed.items, &[])
-        })
-    }
 }

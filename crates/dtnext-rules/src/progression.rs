@@ -19,25 +19,29 @@ pub mod story_review;
 
 
 fn highest_specialization(row: &dtnext_state::ObjectRow<'_>) -> Option<i64> {
+    specialization_levels(*row).max()
+}
+
+fn specialization_levels(row: dtnext_state::ObjectRow<'_>) -> impl Iterator<Item = i64> {
     #[derive(serde::Deserialize)]
     struct Skill {
         #[serde(rename = "specializeLevel", default)]
         level: i64,
     }
 
-    let bytes = row.array_json("skills")?;
-    if bytes == b"[]" {
-        return None;
-    }
-    match serde_json::from_slice::<Vec<Skill>>(bytes) {
-        Ok(skills) => skills.into_iter().map(|skill| skill.level).max(),
-        // 导入档中非对象技能或非整型专精等级按 0 计，其余技能仍参与取最大值。
-        Err(_) => highest_specialization_value(&row.get_value("skills")?),
-    }
+    let skills = match row.array_json("skills") {
+        None | Some(b"[]") => Vec::new(),
+        Some(bytes) => serde_json::from_slice::<Vec<Skill>>(bytes).unwrap_or_else(|_| {
+            // 导入档中格式异常的技能按 0 计，保留其它技能的专精等级。
+            specialization_levels_value(&row.get_value("skills").unwrap_or_default())
+                .map(|level| Skill { level })
+                .collect()
+        }),
+    };
+    skills.into_iter().map(|skill| skill.level)
 }
 
-fn highest_specialization_value(skills: &serde_json::Value) -> Option<i64> {
-    skills.as_array()?.iter()
+fn specialization_levels_value(skills: &serde_json::Value) -> impl Iterator<Item = i64> + '_ {
+    skills.as_array().into_iter().flatten()
         .map(|skill| skill.get("specializeLevel").and_then(serde_json::Value::as_i64).unwrap_or(0))
-        .max()
 }

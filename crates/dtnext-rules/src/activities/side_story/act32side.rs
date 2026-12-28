@@ -1,6 +1,6 @@
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::activities::shared::window::ActivityPeriod;
+pub use dtnext_rules_core::activity::main_entry_cleared as unlocked;
 use dtnext_rules_core::prelude::*;
 use crate::template_trap::{unlock_traps, valid_template_squad};
 pub use crate::template_trap::TrapUnlock;
@@ -9,7 +9,6 @@ pub(crate) mod battle;
 
 pub const ID: &str = "act32side";
 pub const SHOP: &str = "shop_act32side";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const COIN: &str = "act32side_token_stamp";
 pub(crate) const TYPE: &str = "TYPE_ACT9D0";
 pub(crate) const FAVOR: [&str; 4] = [
@@ -36,10 +35,6 @@ pub fn playing(package: &Package, now: i64) -> bool {
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
     ActivityPeriod::Claim.is_open_with_positive_start(package, ID, now)
-}
-
-pub fn unlocked(state: &mut PlayerState) -> bool {
-    cleared(state, MAIN_ENTRY)
 }
 
 pub(crate) fn grant_currency(

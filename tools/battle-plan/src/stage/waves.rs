@@ -107,15 +107,7 @@ impl Loader<'_> {
             bail!("interrupted")
         }
         let params = self.catalog.layout.flags(self.buf, action)?;
-        if let Some(group) = params.hidden
-            && !self
-                .stage
-                .rules
-                .hidden
-                .get(group)
-                .copied()
-                .unwrap_or_default()
-        {
+        if !self.stage.rules.group_enabled(params.hidden) {
             return Ok(());
         }
         if params.random {

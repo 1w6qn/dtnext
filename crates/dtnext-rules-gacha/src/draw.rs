@@ -2,7 +2,8 @@ mod cost;
 mod payment;
 
 use super::*;
-use dtnext_rules_core::random;
+use dtnext_rules_core::random::{weighted_at, RandomSource};
+pub(super) use dtnext_rules_core::random::SeededRng as Rng;
 
 struct LinkageWell {
     threshold: i64,
@@ -166,41 +167,6 @@ impl LinkageDraw<'_> {
     }
 }
 
-pub(super) struct Rng {
-    state: u64,
-}
-
-impl Rng {
-    fn from_seed(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next_f64(&mut self) -> f64 {
-        random::next_f64(&mut self.state)
-    }
-
-    pub(super) fn pick<'a>(&mut self, items: &'a [String]) -> Option<&'a String> {
-        if items.is_empty() {
-            return None;
-        }
-        let index = random::next_u64(&mut self.state) % items.len() as u64;
-        items.get(index as usize)
-    }
-
-    fn weighted(&mut self, weights: &[(i64, f64)]) -> Option<i64> {
-        let (&(last, _), rest) = weights.split_last()?;
-        let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
-        let mut point = self.next_f64() * total;
-        for &(rank, weight) in rest {
-            if point < weight {
-                return Some(rank);
-            }
-            point -= weight;
-        }
-        Some(last)
-    }
-}
-
 fn roll_rank(
     rng: &mut Rng,
     draw: &DrawPool<'_>,
@@ -284,14 +250,7 @@ fn choose_char(rng: &mut Rng, draw: &DrawPool<'_>, rank: i64) -> RuleResult<Stri
                 .try_fold(0_u64, |sum, (_, weight)| sum.checked_add(*weight))
                 .filter(|total| *total > 0)
                 .or_internal("本期寻访缺少非 UP 候选或权重无效")?;
-            let mut point = random::next_u64(&mut rng.state) % range;
-            for (id, weight) in options {
-                if point < weight {
-                    return Ok(id);
-                }
-                point -= weight;
-            }
-            return Err(RuleError::internal("非 UP 权重抽样越界"));
+            return weighted_at(rng.uniform(range), options).or_internal("非 UP 权重抽样越界");
         }
     } else {
         avail_chars(detail, rank)
@@ -394,14 +353,10 @@ fn grant_extra_item_v3(
         .limited_shop_end(pool)
         .filter(|_| !pool.lmtgsid.is_empty())
         .or_internal("限定寻访契约币缺少精确商店到期配置")?;
-    consumable::grant(state, &pool.lmtgsid, "LMTGS_COIN", 1, end, GrantSource::LimitedGacha)?;
+    consumable::grant(state, &pool.lmtgsid, "LMTGS_COIN", 1, end)?;
     dtnext_rules_core::reward::merge_items(
         &mut outcome.items,
-        vec![dtnext_rules_core::reward::GrantedItem {
-            id: pool.lmtgsid.clone(),
-            count: 1,
-            ty: "LMTGS_COIN".to_string(),
-        }],
+        vec![dtnext_rules_core::reward::RewardBundle::new(pool.lmtgsid.clone(), 1, "LMTGS_COIN")],
     );
     Ok(())
 }
@@ -528,7 +483,7 @@ pub fn draw(
         pity: read_pity(state, pool),
         target: guarantee::TargetGuarantee::prepare(state, package, tables, pool)?,
     };
-    let mut rng = Rng::from_seed(seed);
+    let mut rng = Rng::from_state(seed);
     let mut chars = Vec::with_capacity(count);
     for _ in 0..count {
         chars.push(pull_one_v3(

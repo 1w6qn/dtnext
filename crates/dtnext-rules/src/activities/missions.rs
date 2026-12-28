@@ -1,14 +1,13 @@
 pub(super) use dtnext_data::Package;
 pub(super) use dtnext_rules_core::activity::stage_cleared;
 pub(super) use dtnext_rules_core::mission::{
-    activity_definitions, activity_group, activity_mission, activity_missions, battle_stat_count,
+    activity_definitions, activity_group, activity_mission, activity_missions,
     binary_progress, complete_rewardless_activity_group, conditions_met, ensure_group_marker,
     group_mission_rows, group_unlocked, int_or, load_group, meta_from_record, meta_of, param_at,
     progress_full, saved_value, saved_value_at, set_node, stage_complete_times, state_of,
     state_path, target_of, write_node, BattleMissionCtx, GroupDef, MissionDef, ACTIVITY_MISSION_TYPE,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-pub(super) use dtnext_rules_core::reward::RewardBundle;
 pub(super) use dtnext_state::PlayerState;
 pub(super) use serde_json::Value;
 pub(super) use std::collections::HashMap;
@@ -35,6 +34,7 @@ pub(crate) use crate::activities::standalone::halfidle::mission_rules as halfidl
 pub(crate) mod mainss;
 pub(crate) mod stage_clear;
 pub(crate) mod stage_records;
+pub(super) use stage_records::EditionClears;
 pub use stage_records::{refresh_act32side_missions, refresh_act55side_missions};
 pub(crate) use stage_records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};
 
@@ -77,7 +77,6 @@ pub(crate) use mainss::refresh_mainss_permanent_missions;
 pub(crate) use stage_clear::StageMissionActivity;
 
 pub(crate) use act13d5::{refresh_act13d5_missions, update_act13d5_mission, update_act13d5_missions};
-pub(super) use deepsea::activity_stage_condition;
 
 pub(super) fn unlocked_missions(state: &mut PlayerState, pkg: &Package, edition: &str) -> Vec<MissionDef> {
     activity_missions(pkg, edition)
@@ -88,13 +87,6 @@ pub(super) fn unlocked_missions(state: &mut PlayerState, pkg: &Package, edition:
 
 pub(super) fn mission_active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
     state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
-}
-
-pub(super) fn stage_completions(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    param_at(meta, 1)
-        .split('^')
-        .filter_map(|stage| stage_cleared(state, stage).then(|| stage_complete_times(state, stage).max(0)))
-        .fold(0, i64::saturating_add)
 }
 
 pub(super) fn stage_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
@@ -139,7 +131,7 @@ pub(crate) fn activity_reward_window_open(
         && !crate::act9d0::custom_edition(&meta.mission_group)
     {
         return crate::act9d0::rewarding(pkg, &meta.mission_group, now)
-            && crate::act9d0::entered(state, pkg, &meta.mission_group);
+            && crate::act9d0::entered(state);
     }
     dtnext_rules_core::activity::window::mission_reward_open(pkg, &meta.mission_group, now)
 }

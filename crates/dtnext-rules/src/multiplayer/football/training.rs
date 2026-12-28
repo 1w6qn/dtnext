@@ -1,7 +1,8 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use super::content::{cups, entries, rows, Cup, TABLE};
-use super::{entry_open, TrapUnlock, TYPE};
+use dtnext_rules_core::activity::main_entry_cleared;
+use super::{TrapUnlock, TYPE};
 
 fn config<'a>(package: &'a Package, domain: &str) -> Option<Record<'a>> {
     package.record(TABLE, "ActivityTraps", domain)
@@ -76,7 +77,7 @@ pub(crate) fn valid_squad(
     domain: &str,
     squad: &[String],
 ) -> bool {
-    if !entry_open(state) || !cups(package).any(|cup| cup.trap_domain == domain && cup.playing(now))
+    if !main_entry_cleared(state) || !cups(package).any(|cup| cup.trap_domain == domain && cup.playing(now))
     {
         return false;
     }

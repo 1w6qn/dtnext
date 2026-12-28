@@ -8,6 +8,7 @@ use super::{
 };
 use crate::building_skills::ActiveBuff;
 use crate::mood::{keyword_text, parse_vup_values};
+use crate::room_speed::room_name_to_type;
 
 pub(in super::super) fn control_target_room(buff_id: &str) -> Option<&'static str> {
     const TABLE: &[(&str, &'static str)] = &[
@@ -27,24 +28,6 @@ pub(in super::super) fn control_target_room(buff_id: &str) -> Option<&'static st
     TABLE
         .iter()
         .find(|(prefix, _)| buff_id.starts_with(prefix))
-        .map(|(_, room)| *room)
-}
-
-fn room_name_to_type(text: &str) -> Option<&'static str> {
-    const TABLE: &[(&str, &'static str)] = &[
-        ("制造站", "MANUFACTURE"),
-        ("贸易站", "TRADING"),
-        ("会客室", "MEETING"),
-        ("发电站", "POWER"),
-        ("宿舍", "DORMITORY"),
-        ("办公室", "HIRE"),
-        ("训练室", "TRAINING"),
-        ("加工站", "WORKSHOP"),
-        ("控制中枢", "CONTROL"),
-    ];
-    TABLE
-        .iter()
-        .find(|(name, _)| text.contains(name))
         .map(|(_, room)| *room)
 }
 

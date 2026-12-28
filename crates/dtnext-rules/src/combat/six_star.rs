@@ -189,7 +189,7 @@ pub fn confirm_six_star_reward(
     now: i64,
     group_id: &str,
     reward_ids: &[String],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少六星里程碑组")?;
     let group = some_or!(package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id), return Ok(Vec::new()));

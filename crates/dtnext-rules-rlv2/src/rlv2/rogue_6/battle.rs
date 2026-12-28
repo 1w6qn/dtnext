@@ -67,10 +67,7 @@ pub(in crate::rlv2) fn settle_shop_loot(
             .filter_map(|(index, item)| (item["count"].i64_or_zero() > 0).then_some(index)).collect();
         let mut rng = super::reward_pools::rng(state, current, &format!("trader|{battle_id}"));
         let keep = (free_slots as usize).min(available.len());
-        for start in 0..keep {
-            let selected = start + rng_below(&mut rng, available.len() - start);
-            available.swap(start, selected);
-        }
+        crate::random::shuffle_prefix(&mut rng, &mut available, keep);
         if keep == 0 {
             pending.remove_at(pos);
         } else {

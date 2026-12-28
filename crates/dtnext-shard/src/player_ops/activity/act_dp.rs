@@ -3,32 +3,25 @@ use crate::activities::push;
 use dtnext_rules::act_dp;
 use serde_json::{json, to_vec};
 
-use crate::{random_battle_id, response};
+use crate::response;
 
 activity_operation! {
     impl ActDpCommand
     [OP_ACT_DP, "逐影集趣内容包不可用"] |player, package, uid, now, command| {
-        let state = &mut player.player;
         let bytes = match command {
             ActDpCommand::Start {
                 stage_id,
                 squad,
                 assist_friend,
-            } => {
-                let battle_id = random_battle_id();
-                act_dp::start(
-                    state,
-                    package,
-                    now,
-                    act_dp::Start {
-                        battle_id: &battle_id,
-                        stage_id: &stage_id,
-                        squad: &squad,
-                        assist_friend: &assist_friend,
-                    },
-                )?;
-                player.json_delta_body(&battle_id, response::activity_battle_act_dp_battle_start_body)?
-            }
+            } => player.start_activity_battle(
+                response::activity_battle_act_dp_battle_start_body,
+                |state, battle_id| act_dp::start(state, package, now, act_dp::Start {
+                    battle_id,
+                    stage_id: &stage_id,
+                    squad: &squad,
+                    assist_friend: &assist_friend,
+                }),
+            )?,
             ActDpCommand::Finish {
                 data,
                 battle_data,
@@ -36,7 +29,7 @@ activity_operation! {
                 trap_status,
             } => {
                 let outcome = act_dp::finish(
-                    state,
+                    &mut player.player,
                     package,
                     now,
                     act_dp::FinishRequest {

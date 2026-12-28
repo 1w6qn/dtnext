@@ -36,7 +36,7 @@ crate::activities::shared::currency::edition_shops! {
 crate::activities::shared::sidestory::story_stages! {
     STAGE_PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: |state| super::passed(state, super::MAIN_ENTRY),
+    entered: super::main_entry_cleared,
     allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
 }
 

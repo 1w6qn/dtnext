@@ -41,23 +41,12 @@ fn load_constants(package: Option<&Package>) -> RuleResult<LaborConstants> {
     })
 }
 
-fn control_level(state: &mut PlayerState) -> i64 {
-    let slots = some_or!(state.object_rows(&["building", "roomSlots"]), return 0);
-    slots.filter(|(_, slot)| slot.get_str("roomId").as_deref() == Some("CONTROL"))
-        .map(|(_, slot)| crate::construction::completed_slot_level(
-            slot.get_i64("state").unwrap_or_default(),
-            slot.get_i64("level").unwrap_or_default(),
-        ))
-        .max()
-        .unwrap_or_default()
-}
-
 /// 制造和贸易共用无人机协助门槛；正在升级的中枢只计已完工等级。
 pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bool {
     package
         .and_then(|pkg| pkg.root(BUILDING_TABLE))
         .and_then(|root| root.i64("LaborAssistUnlockLevel"))
-        .is_some_and(|required| required >= 0 && control_level(state) >= required)
+        .is_some_and(|required| required >= 0 && crate::construction::highest_level(state, "CONTROL") >= required)
 }
 
 pub fn buy_labor_at(
@@ -98,7 +87,7 @@ fn buy_labor_inner(
     let Some(count) = count.filter(|count| *count > 0) else {
         return rejected(BuyLaborReject::InvalidCount, current);
     };
-    let with_ap = control_level(state) >= constants.unlock_level;
+    let with_ap = crate::construction::highest_level(state, "CONTROL") >= constants.unlock_level;
     // costAp 是理智报价，不能折成源石或按冲突的 buyCount 多扣理智。
     if cost_ap.is_some_and(|ap| {
         !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)

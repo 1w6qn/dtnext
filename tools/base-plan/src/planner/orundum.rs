@@ -296,67 +296,6 @@ impl Model<'_> {
         Ok(deliveries)
     }
 
-    pub(super) fn boost_orundum_orders(
-        &self,
-        state: &mut PlayerState,
-        now: i64,
-        budget: i64,
-        opening_orundum: i64,
-        actions: &mut Vec<Value>,
-        deliveries: &mut Vec<Value>,
-    ) -> Result<i64> {
-        let Some(plan) = self
-            .options
-            .orundum
-            .as_ref()
-            .filter(|p| p.accelerate_orders)
-        else {
-            return Ok(0);
-        };
-        let slot = &plan.trade_slot;
-        let mut spent = 0;
-        while spent < budget
-            && state.wallet_balance(WalletCurrency::DiamondShard).saturating_sub(opening_orundum) < plan.min
-        {
-            let Some(id) = state.get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
-            else {
-                break;
-            };
-            let locked = dtnext_rules_core::ext::ext_get(state, &["building", "pendingTrade", slot])
-                .filter(|o| o["instId"].as_i64() == Some(id));
-            let jade_order = locked.as_ref().map_or_else(
-                || {
-                    state
-                        .get_str(&["building", "rooms", "TRADING", slot, "strategy"])
-                        .as_deref()
-                        == Some("O_DIAMOND")
-                },
-                |o| o["type"].as_str() == Some("O_DIAMOND"),
-            );
-            if !jade_order {
-                break;
-            }
-            let mut trial = state.fork();
-            let outcome = self.accelerate_trade(&mut trial, slot, id, budget - spent, now)?;
-            if !outcome.applied || outcome.drone_cost <= 0 || outcome.drone_cost > budget - spent {
-                break;
-            }
-            let delivered = self.deliver_orundum(&mut trial, now, Some(id))?;
-            if delivered.is_empty() {
-                break;
-            }
-            spent += outcome.drone_cost;
-            *state = trial;
-            actions.push(json!({"route":"/building/accelerateOrder",
-                "body":{"slotId":slot,"orderId":id,"cost":outcome.drone_cost}}));
-            actions.extend(delivered.iter().map(delivery_action));
-            deliveries.extend(delivered);
-        }
-        Ok(spent)
-    }
-}
-
-impl Model<'_> {
     pub(super) fn orundum_catalog(&self, opening: &PlayerState, best: &Node) -> Value {
         let mut start = opening.fork();
         let mut end = best.state.fork();

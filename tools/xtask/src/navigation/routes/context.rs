@@ -9,13 +9,7 @@ pub(super) fn collect(key: &str, report: &mut Report) -> Result<()> {
     let mut locations = Locations::default();
     if let Some(route) = &route {
         let files = report.trace_paths(|chain| trace(route, chain, true, &mut locations))?;
-        let (packages, dependents) = crate::check::package_impact(&files, false)?;
-        for name in packages {
-            report.add("package", name, "", 0);
-        }
-        for name in dependents {
-            report.add("dependent", name, "", 0);
-        }
+        report.package_impact(&files, false)?;
         if report.findings.contains_key("rule") {
             if !report.findings.contains_key("read") && !report.findings.contains_key("write") {
                 report
@@ -44,10 +38,7 @@ fn similar(
     report: &mut Report,
     locations: &mut Locations,
 ) -> Result<()> {
-    let query = key
-        .trim()
-        .split_once(' ')
-        .map_or(key.trim(), |(_, name)| name);
+    let (_, query) = super::endpoint_key(key);
     let path = target.map_or(query, |r| r.path).trim_start_matches('/');
     let (parent, action) = path.rsplit_once('/').unwrap_or(("", path));
     let domain = target
@@ -185,7 +176,6 @@ impl<'a> Module<'a> {
             let path = match path {
                 StatePath::Partition(partition) => partition.to_owned(),
                 StatePath::Argument(args) => {
-                    let args = &args[usize::from(word(args, 0) == "&")..];
                     let arg = match args {
                         [key] => aliases.get(key.word.as_str()).copied().unwrap_or(args),
                         _ => args,
@@ -207,13 +197,11 @@ impl<'a> Module<'a> {
 fn calls_in(body: &[Token], include_qualified: bool) -> Vec<&str> {
     let mut calls = Vec::new();
     let mut seen = BTreeSet::new();
-    walk(body, "", &mut |ts, i, _| {
+    super::walk_calls(body, |ts, i| {
         let previous = word(ts, i.wrapping_sub(1));
         let name = word(ts, i);
-        if word(ts, i + 1) == "("
-            && !matches!(previous, "." | "fn")
+        if previous != "fn"
             && (include_qualified || previous != ":" || word(ts, i.wrapping_sub(2)) != ":")
-            && name.starts_with(char::is_lowercase)
             && seen.insert(name)
         {
             calls.push(name);

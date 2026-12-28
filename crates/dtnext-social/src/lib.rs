@@ -26,15 +26,12 @@ pub enum FriendEdit {
 impl FriendEdit {
     fn target(&self) -> Option<&str> {
         match self {
-            Self::Send(id)
-            | Self::Accept(id)
-            | Self::Reject(id)
-            | Self::Delete(id)
-            | Self::Alias { target: id, .. } => Some(id),
-            Self::Stars(_) => None,
+            Self::Reject(id) | Self::Alias { target: id, .. } => Some(id),
+            _ => self.peer_row(),
         }
     }
 
+    // 拒绝申请和修改备注虽有目标账号，但只需本人的关系行。
     fn peer_row(&self) -> Option<&str> {
         match self {
             Self::Send(id) | Self::Accept(id) | Self::Delete(id) => Some(id),
@@ -43,7 +40,7 @@ impl FriendEdit {
     }
 
     fn apply(
-        self,
+        &self,
         graph: &mut SocialState,
         uid: &str,
         now: i64,
@@ -52,22 +49,22 @@ impl FriendEdit {
     ) -> Result<EditOutcome, SocialReject> {
         let mut outcome = EditOutcome::default();
         match self {
-            Self::Send(target) => graph.send_request(uid, &target, now, rules)?,
-            Self::Accept(target) => {
-                graph.process_request(uid, &target, 1, now, limits)?;
-            }
-            Self::Reject(target) => {
-                graph.process_request(uid, &target, 0, now, None)?;
+            Self::Send(target) => graph.send_request(uid, target, now, rules)?,
+            Self::Accept(target) | Self::Reject(target) => {
+                graph.process_request(uid, target, matches!(self, Self::Accept(_)), now, limits)?;
             }
             Self::Delete(target) => {
-                graph.delete_friend(uid, &target);
+                graph.delete_friend(uid, target);
             }
             Self::Alias { target, alias } => {
-                if !graph.set_alias(uid, &target, &alias) {
+                if !graph.set_alias(uid, target, alias) {
                     return Err(SocialReject::NotFriends);
                 }
             }
-            Self::Stars(ids) => outcome.stars = graph.set_star(uid, &ids, rules.max_star_friends.ok_or(SocialReject::MissingRule)?),
+            Self::Stars(ids) => {
+                let limit = rules.max_star_friends.ok_or(SocialReject::MissingRule)?;
+                outcome.stars = graph.set_star(uid, ids, limit);
+            }
         }
         Ok(outcome)
     }

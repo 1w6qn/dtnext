@@ -79,14 +79,6 @@ crate::activities::shared::currency::edition_shops! {
     => |state, id, shop, _item, gain| ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).credit_mirrors(state, gain)
 }
 
-pub(crate) fn replicate_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
-}
-
 pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     if let Some((edition, coin)) = drops.edition_currency(
         &round.stage.stage_id, "act11d0_", CURRENCIES, || active_id(round.package, round.started_at),
@@ -144,10 +136,7 @@ pub(crate) fn tower_captures(info: &Value, tower: &str) -> Option<BTreeMap<u32, 
         ) {
             continue;
         }
-        let count = value
-            .as_i64()
-            .or_else(|| value.as_str()?.parse().ok())
-            .filter(|&value| value >= 0)?;
+        let count = dtnext_rules_core::battle_stats::nonnegative_stat(value)?;
         let entry = towers.entry(instance).or_default();
         match transition {
             "neutral_to_ally" | "enemy_to_ally" => entry.ally = entry.ally.saturating_add(count),
@@ -163,6 +152,7 @@ pub(crate) fn tower_captures(info: &Value, tower: &str) -> Option<BTreeMap<u32, 
 }
 
 pub(crate) mod mission_rules {
+    pub(crate) use dtnext_rules_core::activity::main_entry_cleared as unlocked;
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
     use crate::act11d0::{active_id, edition_at};
@@ -198,10 +188,6 @@ pub(crate) mod mission_rules {
         saved_value_at(state, ACTIVITY_MISSION_TYPE, id).max(0)
     }
 
-    pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
-        stage_cleared(state, "main_01-10")
-    }
-
     pub fn refresh_wolumonde(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let id = some_or!(edition_at(pkg, now, true), return Ok(()));
         if !unlocked(state) {
@@ -229,52 +215,21 @@ pub(crate) mod mission_rules {
         Ok(())
     }
 
-    fn stat_count(value: &Value) -> Option<i64> {
-        value
-            .as_i64()
-            .or_else(|| value.as_str()?.parse().ok())
-            .filter(|&value| value >= 0)
-    }
-
-    fn giant_kills(entries: &Value, enemies: &str) -> i64 {
-        entries.array_items()
-            .filter_map(|entry| {
-                let key = entry.get("Key")?;
-                let id = key.get("enemyId")?.as_str()?;
-                if key.get("counterType")?.as_str()? != "HP_ZERO"
-                    || !enemies.split('^').any(|enemy| enemy == id)
-                {
-                    return None;
-                }
-                stat_count(entry.get("Value")?)
-            })
-            .fold(0, i64::saturating_add)
-    }
-
     fn increment(meta: &MissionDef, battle: &WolumondeBattle<'_>) -> i64 {
         let param_num = |index| param_at(meta, index).parse::<i64>().ok();
         match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => {
-                let rank_index = if meta.template == "CompleteStageAct" {
-                    3
-                } else {
-                    2
-                };
-                i64::from(
-                    param_at(meta, 1) == battle.stage
-                        && param_num(rank_index).is_some_and(|rank| battle.rank >= rank),
-                )
-            }
-            ("CompleteStage", "0") => i64::from(param_at(meta, 1) == battle.stage && battle.rank >= 2),
+            ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => i64::from(
+                param_at(meta, 1) == battle.stage && stage_clear::meets_rank(meta, battle.rank, None),
+            ),
+            ("CompleteStage", "0") => i64::from(param_at(meta, 1) == battle.stage && rank_passed(battle.rank)),
             ("EnemyKill", "0")
-                if meta.param.len() == 2
-                    || param_at(meta, 1)
-                        .split('^')
-                        .any(|stage| stage == battle.stage) =>
+                if meta.param.len() == 2 || stage_clear::stage_matches(meta, battle.stage) =>
             {
                 battle.kills
             }
-            ("StageWithEnemyKill", "2") => giant_kills(battle.enemy_stats, param_at(meta, 2)),
+            ("StageWithEnemyKill", "2") => dtnext_rules_core::battle_stats::enemy_total(
+                battle.enemy_stats, "killed", |id| param_at(meta, 2).split('^').any(|enemy| enemy == id),
+            ),
             ("CompleteStageCondition", condition)
                 if param_at(meta, 2) == battle.stage
                     && param_num(1).is_some_and(|rank| battle.rank >= rank) =>

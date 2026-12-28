@@ -58,7 +58,7 @@ pub fn change_diy_solution(
     // count 是持有总数，inUse 与真实布置共同约束跨房间占用；同房间原有家具可复用。
     for (id, count) in &wanted {
         if !furniture.contains(id) { return Ok(rejected()); }
-        let owned = state.get_i64_or_zero(&["building", "furniture", id, "count"]);
+        let owned = state.furniture_count(id);
         let in_use = state.get_i64_or_zero(&["building", "furniture", id, "inUse"]);
         let elsewhere = others.get(id).copied().unwrap_or(0)
             .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));

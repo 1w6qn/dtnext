@@ -391,7 +391,7 @@ pub(crate) fn complete_upgrade_room(
 pub(crate) fn degrade_room(
     player: &mut crate::PlayerWorker, resources: &crate::resources::BuildingTables,
     now: i64, slot: &str, expected: Option<i64>,
-) -> Result<(bool, Vec<rules::GrantedItem>), rules::RuleError> {
+) -> Result<(bool, Vec<rules::RewardBundle>), rules::RuleError> {
     change_room_level(player, resources, now, slot, false,
         |state, package| construction::degrade_room_with_refund(state, package, now, slot, expected),
         |outcome| outcome.0,

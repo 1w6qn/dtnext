@@ -88,8 +88,8 @@ pub struct ExternalPayOrder {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PayReceipt {
-    pub items: Vec<GrantedItem>,
-    pub check_in_items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
+    pub check_in_items: Vec<RewardBundle>,
     pub presented: bool,
 }
 
@@ -170,8 +170,8 @@ pub struct PayConfirmOutcome {
     pub extended_monthly_sub: bool,
     pub result: i64,
     pub good_id: String,
-    pub items: Vec<GrantedItem>,
-    pub check_in_items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
+    pub check_in_items: Vec<RewardBundle>,
 }
 
 impl PayConfirmOutcome {
@@ -186,7 +186,7 @@ impl PayConfirmOutcome {
         Ok(())
     }
 
-    fn ok(good_id: &str, items: Vec<GrantedItem>) -> Self {
+    fn ok(good_id: &str, items: Vec<RewardBundle>) -> Self {
         Self {
             result: 0,
             extended_monthly_sub: false,
@@ -352,7 +352,7 @@ fn deliver(
     now: i64,
     shop_tables: &ShopTables,
     good_id: &str,
-) -> RuleResult<Option<Vec<GrantedItem>>> {
+) -> RuleResult<Option<Vec<RewardBundle>>> {
     let cash = good_id.starts_with(PREFIX_CASH);
     if !cash && !good_id.starts_with(PREFIX_GP) {
         return Ok(None);

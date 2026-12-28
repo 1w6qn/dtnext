@@ -62,12 +62,14 @@ pub(in super::super) async fn reconnect(session: &Session, context: &Context) ->
         return error_packet(SERVER_INTERNAL);
     };
     let mut data = code_body(session.state_mask);
+    let now = context.clock.server_time_seconds();
     player_documents(
         &mut data,
         Layout::Reconnect,
         &profile,
         &session.scene.guide_flags,
-        context.clock.server_time_seconds(),
+        &pixel::Display::profile(&profile, now),
+        now,
     );
     let mut body = ProtoBuilder::new();
     body.bytes(1, data.as_slice());

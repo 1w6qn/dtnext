@@ -173,12 +173,14 @@ impl Context<'_> {
         dungeon == "main" && self.ordinary_mode()
     }
 
-    pub(super) fn record_battle_operator(&mut self, char_id: &str) {
-        crate::medal_progress::record_sandbox_v2(self.player, self.topic, Some(char_id));
+    pub(super) fn record_battle_operator(&mut self, char_id: &str) -> Result<()> {
+        crate::medal_progress::record_sandbox_v2(self.player, self.topic, Some(char_id))?;
+        Ok(())
     }
 
-    pub(super) fn record_rift_clear(&mut self) {
-        crate::medal_progress::record_sandbox_v2(self.player, self.topic, None);
+    pub(super) fn record_rift_clear(&mut self) -> Result<()> {
+        crate::medal_progress::record_sandbox_v2(self.player, self.topic, None)?;
+        Ok(())
     }
 
     pub(super) fn mission(

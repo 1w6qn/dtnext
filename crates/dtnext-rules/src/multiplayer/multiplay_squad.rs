@@ -2,6 +2,50 @@ use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::template_unlocked;
 
+pub(super) fn lobby_profile(
+    state: &mut PlayerState,
+    package: &Package,
+    uid: &str,
+    detail: Record<'_>,
+    squads: Value,
+    characters: Value,
+) -> RuleResult<Value> {
+    let identities = detail.list("IdentityDataList").or_internal("促融共竞缺少干员身份配置")?;
+    // 测试版和两期正式赛季的 TEMPORARY 身份都使用 group_3。
+    let temporary = identities.find_by_str("Id", "group_3").or_internal("促融共竞缺少临时干员身份")?;
+    let mut profile = crate::social_profile(state, uid);
+    profile["squads"] = squads;
+    profile["characters"] = characters;
+    profile["tempCharMax"] = json!(temporary.i64("MaxNum").or_internal("促融共竞缺少临时干员上限")?);
+    profile["tempChars"] = temporary_operators(package, detail)?;
+    profile["nameCard"] = state.get(&["nameCardStyle"]).unwrap_or(json!({}));
+    Ok(profile)
+}
+
+fn temporary_operators(package: &Package, detail: Record<'_>) -> RuleResult<Value> {
+    let list = detail.list("TempCharDataList").or_internal("促融共竞缺少临时干员表")?;
+    let mut operators = Map::new();
+    for (index, config) in list.records().enumerate() {
+        let id = config.require_str("CharId")?;
+        let stat = |field| config.i64(field).or_internal("促融共竞缺少临时干员属性");
+        let character = package.character(id).or_internal("促融共竞临时干员不在当前原包")?;
+        let count = character.list("Skills").map_or(0, |skills| skills.len());
+        let skill = json!({"unlock":1, "specializeLevel":stat("SpecializeLevel")?});
+        let instance = 1_000_000 + index;
+        let skin = config.nonempty_str("SkinId").map_or_else(|| format!("{id}#1"), str::to_owned);
+        operators.insert(instance.to_string(), json!({
+            "instId": instance, "charId": id, "level": stat("Level")?,
+            "evolvePhase": stat("EvolvePhase")?,
+            "mainSkillLvl": stat("MainSkillLevel")?,
+            "potentialRank": stat("PotentialRank")?,
+            "favorPoint": stat("FavorPoint")?,
+            "defaultSkillIndex": if count == 0 { -1 } else { 0 },
+            "skills": vec![skill; count], "skin": skin,
+        }));
+    }
+    Ok(Value::Object(operators))
+}
+
 pub(super) fn slots(squad: &Value) -> impl Iterator<Item = &Value> {
     ["prefer", "backup"]
         .into_iter()

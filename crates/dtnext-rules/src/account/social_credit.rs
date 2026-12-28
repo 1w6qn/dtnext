@@ -3,9 +3,10 @@ use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::reset::game_day_key;
 use dtnext_rules_core::prelude::*;
-use crate::ext::{ext_get, ext_set};
+use crate::ext::{ext_get, ext_get_i64, ext_set};
 
-const DAILY_PATH: &[&str] = &["socialCredit"];
+const DAILY: &str = "socialCredit";
+pub(crate) const YESTERDAY_REWARD: &[&str] = &["social", "yesterdayReward"];
 const MAX_EVENT_ID_BYTES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +72,10 @@ impl SocialCreditConstants {
             .fold(0i64, |total, (_, amount)| total.saturating_add(*amount));
         used.saturating_add(received)
     }
+
+    fn day_assist_amount(&self, summary: &Map<String, Value>) -> i64 {
+        self.assist_amount(integer(summary, "useCount"), integer(summary, "beUsedCount"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,28 +94,20 @@ fn integer(object: &Map<String, Value>, key: &str) -> i64 {
     object.get(key).and_then(Value::as_i64).unwrap_or(0).max(0)
 }
 
-fn new_day(day: i64) -> Map<String, Value> {
-    let mut object = Map::new();
-    object.insert("day".into(), json!(day));
-    object.insert("useCount".into(), json!(0));
-    object.insert("beUsedCount".into(), json!(0));
-    object.insert("useEventIds".into(), json!([]));
-    object.insert("beUsedEventIds".into(), json!([]));
-    object
-}
-
 /// 仅保留一天计数与去重摘要，不复制 previous/rewardDay，避免跨日递归累积。
-fn day_summary(day: i64, source: Option<&Map<String, Value>>) -> Map<String, Value> {
-    let mut summary = new_day(day);
-    if let Some(source) = source {
-        for key in ["useCount", "beUsedCount"] {
-            summary.insert(key.into(), json!(integer(source, key)));
-        }
-        for key in ["useEventIds", "beUsedEventIds"] {
-            if let Some(events) = source.get(key).and_then(Value::as_array) {
-                summary.insert(key.into(), Value::Array(events.clone()));
-            }
-        }
+fn day_summary(day: i64, source: Option<Value>) -> Map<String, Value> {
+    let mut source = match source {
+        Some(Value::Object(source)) => source,
+        _ => Map::new(),
+    };
+    let mut summary = Map::new();
+    summary.insert("day".into(), json!(day));
+    for key in ["useCount", "beUsedCount"] {
+        summary.insert(key.into(), json!(integer(&source, key)));
+    }
+    for key in ["useEventIds", "beUsedEventIds"] {
+        let events = source.remove(key).filter(Value::is_array).unwrap_or_else(|| json!([]));
+        summary.insert(key.into(), events);
     }
     summary
 }
@@ -148,38 +145,40 @@ pub fn refresh_daily(
     package: &Package,
     now: i64,
 ) -> RuleResult<DailyCreditOutcome> {
-    let day = game_day_key(now);
+    refresh_day(state, package, game_day_key(now), None)
+}
+
+fn refresh_day(
+    state: &mut PlayerState,
+    package: &Package,
+    day: i64,
+    constants: Option<&SocialCreditConstants>,
+) -> RuleResult<DailyCreditOutcome> {
     let mut out = DailyCreditOutcome {
         day,
         ..DailyCreditOutcome::default()
     };
-    let saved = ext_get(state, DAILY_PATH).and_then(|value| value.as_object().cloned());
-    let saved_day = saved
-        .as_ref()
-        .and_then(|value| value.get("day"))
-        .and_then(Value::as_i64);
-    let Some(saved_day) = saved_day else {
-        out.changed = ext_set(state, DAILY_PATH, Value::Object(new_day(day)))?;
+    let Some(saved_day) = ext_get_i64(state, &[DAILY, "day"]) else {
+        out.changed = ext_set(state, &[DAILY], Value::Object(day_summary(day, None)))?;
         out.initialized = true;
         return Ok(out);
     };
     if saved_day >= day {
         return Ok(out);
     }
-    let constants = load_constants(package)?;
-    let yesterday = day.saturating_sub(1);
-    let saved = saved.expect("saved_day requires a saved object");
-    let previous = day_summary(yesterday, (saved_day == yesterday).then_some(&saved));
-    out.assist_amount = if saved_day == yesterday {
-        constants.assist_amount(integer(&saved, "useCount"), integer(&saved, "beUsedCount"))
-    } else {
-        0
+    let constants = match constants {
+        Some(constants) => constants,
+        None => &load_constants(package)?,
     };
-    out.comfort_amount = dorm_credit(state, &constants, package)?;
-    let mut reward = state
-        .get(&["social", "yesterdayReward"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let yesterday = day.saturating_sub(1);
+    let saved = if saved_day == yesterday { ext_get(state, &[DAILY]) } else { None };
+    let previous = day_summary(yesterday, saved);
+    out.assist_amount = constants.day_assist_amount(&previous);
+    out.comfort_amount = dorm_credit(state, constants, package)?;
+    let mut reward = match state.get(YESTERDAY_REWARD) {
+        Some(Value::Object(reward)) => reward,
+        _ => Map::new(),
+    };
     reward.entry("first").or_insert(json!(0));
     reward.insert("assistAmount".into(), json!(out.assist_amount));
     reward.insert("comfortAmount".into(), json!(out.comfort_amount));
@@ -187,11 +186,11 @@ pub fn refresh_daily(
         "canReceive".into(),
         json!(out.assist_amount > 0 || out.comfort_amount > 0),
     );
-    state.set_value(&["social", "yesterdayReward"], Value::Object(reward))?;
-    let mut today = new_day(day);
+    state.set_value(YESTERDAY_REWARD, Value::Object(reward))?;
+    let mut today = day_summary(day, None);
     today.insert("rewardDay".into(), json!(yesterday));
     today.insert("previous".into(), Value::Object(previous));
-    ext_set(state, DAILY_PATH, Value::Object(today))?;
+    ext_set(state, &[DAILY], Value::Object(today))?;
     out.changed = true;
     out.generated = true;
     out.reward_day = Some(yesterday);
@@ -209,14 +208,18 @@ pub struct AssistCreditOutcome {
     pub daily: DailyCreditOutcome,
 }
 
-/// 记录一个由调用方已确认有效的「使用助战」事实。event_id 须可从 WAL 稳定恢复。
+enum AssistEvent {
+    Use,
+    BeUsed { at: i64 },
+}
+
 pub fn record_assist_use(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     event_id: &str,
 ) -> RuleResult<AssistCreditOutcome> {
-    record_assist_event(state, package, now, event_id, false)
+    record_assist_event(state, package, now, event_id, AssistEvent::Use)
 }
 
 pub fn record_assist_be_used(
@@ -225,10 +228,9 @@ pub fn record_assist_be_used(
     now: i64,
     event_id: &str,
 ) -> RuleResult<AssistCreditOutcome> {
-    record_assist_event(state, package, now, event_id, true)
+    record_delivered_assist(state, package, now, now, event_id)
 }
 
-// 迟到事件按发生日计数。仅当本服已生成昨日奖励及摘要时才能补记，避免改写导入存档。
 pub fn record_delivered_assist(
     state: &mut PlayerState,
     package: &Package,
@@ -236,81 +238,7 @@ pub fn record_delivered_assist(
     event_ts: i64,
     event_id: &str,
 ) -> RuleResult<AssistCreditOutcome> {
-    validate_event_id(event_id)?;
-    let day = game_day_key(now);
-    let event_day = game_day_key(event_ts);
-    if event_day == day {
-        return record_assist_be_used(state, package, now, event_id);
-    }
-    let constants = load_constants(package)?;
-    let daily = refresh_daily(state, package, now)?;
-    let mut out = AssistCreditOutcome {
-        changed: daily.changed,
-        daily,
-        ..AssistCreditOutcome::default()
-    };
-    let yesterday = day.saturating_sub(1);
-    if event_day != yesterday {
-        return Ok(out);
-    }
-    let Some(Value::Object(mut today)) = ext_get(state, DAILY_PATH) else {
-        return Ok(out);
-    };
-    if today.field_i64("day") != Some(day)
-        || today.field_i64("rewardDay") != Some(yesterday)
-    {
-        return Ok(out);
-    }
-    let mut previous = some_or!(today.field_object("previous").cloned(), return Ok(out));
-    if previous.field_i64("day") != Some(event_day) {
-        return Ok(out);
-    }
-    let count = integer(&previous, "beUsedCount").min(constants.be_used_max_count());
-    let mut events = previous.field_array("beUsedEventIds")
-        .cloned()
-        .unwrap_or_default();
-    out.count = count;
-    let before = constants.assist_amount(integer(&previous, "useCount"), count);
-    out.amount = before;
-    if events.iter().any(|value| value.as_str() == Some(event_id)) {
-        out.duplicate = true;
-        return Ok(out);
-    }
-    if count >= constants.be_used_max_count() {
-        return Ok(out);
-    }
-    out.count = count + 1;
-    out.amount = constants.assist_amount(integer(&previous, "useCount"), out.count);
-    out.reward_increment = out.amount.saturating_sub(before);
-    if out.reward_increment > 0 {
-        let Some(Value::Object(mut reward)) = state.get(&["social", "yesterdayReward"]) else {
-            return Err(RuleError::bad_request("本服已生成的昨日信用奖励缺失"));
-        };
-        let can_receive = reward.get("canReceive") == Some(&Value::Bool(true));
-        let assist = if can_receive {
-            integer(&reward, "assistAmount").saturating_add(out.reward_increment)
-        } else {
-            // 已领取过的宿舍和原助战金额不得重开；仅补这次未计入的助战差额。
-            reward.insert("comfortAmount".into(), json!(0));
-            out.reward_increment
-        };
-        reward.insert("assistAmount".into(), json!(assist));
-        reward.insert("canReceive".into(), json!(true));
-        state.set_value(&["social", "yesterdayReward"], Value::Object(reward))?;
-    }
-    events.push(json!(event_id));
-    previous.insert("beUsedCount".into(), json!(out.count));
-    previous.insert("beUsedEventIds".into(), Value::Array(events));
-    today.insert("previous".into(), Value::Object(previous));
-    ext_set(state, DAILY_PATH, Value::Object(today))?;
-    out.changed = true;
-    out.counted = true;
-    Ok(out)
-}
-
-fn validate_event_id(event_id: &str) -> RuleResult {
-    RuleError::reject_if(event_id.is_empty() || event_id.len() > MAX_EVENT_ID_BYTES, "助战信用事实缺少稳定事件标识或标识过长")?;
-    Ok(())
+    record_assist_event(state, package, now, event_id, AssistEvent::BeUsed { at: event_ts })
 }
 
 fn record_assist_event(
@@ -318,55 +246,86 @@ fn record_assist_event(
     package: &Package,
     now: i64,
     event_id: &str,
-    be_used: bool,
+    event: AssistEvent,
 ) -> RuleResult<AssistCreditOutcome> {
-    validate_event_id(event_id)?;
+    RuleError::reject_if(event_id.is_empty() || event_id.len() > MAX_EVENT_ID_BYTES, "助战信用事实缺少稳定事件标识或标识过长")?;
     let constants = load_constants(package)?;
-    let daily = refresh_daily(state, package, now)?;
+    let day = game_day_key(now);
+    let daily = refresh_day(state, package, day, Some(&constants))?;
     let mut out = AssistCreditOutcome {
         changed: daily.changed,
         daily,
         ..AssistCreditOutcome::default()
     };
-    let Some(Value::Object(mut today)) = ext_get(state, DAILY_PATH) else {
+    let (event_day, count_key, events_key, limit) = match event {
+        AssistEvent::Use => (day, "useCount", "useEventIds", constants.use_assist_max_count),
+        AssistEvent::BeUsed { at } =>
+            (game_day_key(at), "beUsedCount", "beUsedEventIds", constants.be_used_max_count()),
+    };
+    let Some(Value::Object(mut today)) = ext_get(state, &[DAILY]) else {
         return Ok(out);
     };
-    if today.field_i64("day") != Some(game_day_key(now)) {
+    if today.field_i64("day") != Some(day) {
         return Ok(out);
     }
-    let (count_key, events_key, limit) = if be_used {
-        (
-            "beUsedCount",
-            "beUsedEventIds",
-            constants.be_used_max_count(),
-        )
+    // 迟到事件仅能补记到本服生成的昨日奖励及摘要，不能覆盖导入存档。
+    let summary = if event_day == day {
+        &mut today
     } else {
-        ("useCount", "useEventIds", constants.use_assist_max_count)
+        if event_day != day.saturating_sub(1) || today.field_i64("rewardDay") != Some(event_day) {
+            return Ok(out);
+        }
+        let Some(previous) = today.get_mut("previous").and_then(Value::as_object_mut)
+            .filter(|previous| previous.field_i64("day") == Some(event_day))
+        else {
+            return Ok(out);
+        };
+        previous
     };
-    let count = integer(&today, count_key).min(limit);
-    let mut events = today
-        .get(events_key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    out.count = count;
-    out.amount =
-        constants.assist_amount(integer(&today, "useCount"), integer(&today, "beUsedCount"));
+    out.count = integer(summary, count_key).min(limit);
+    out.amount = constants.day_assist_amount(summary);
+    let mut events = match summary.get_mut(events_key).map(Value::take) {
+        Some(Value::Array(events)) => events,
+        _ => Vec::new(),
+    };
     if events.iter().any(|value| value.as_str() == Some(event_id)) {
         out.duplicate = true;
         return Ok(out);
     }
-    if count >= limit {
+    if out.count >= limit {
         return Ok(out);
     }
+    out.count += 1;
     events.push(json!(event_id));
-    today.insert(events_key.into(), Value::Array(events));
-    out.count = count + 1;
-    today.insert(count_key.into(), json!(out.count));
-    out.amount =
-        constants.assist_amount(integer(&today, "useCount"), integer(&today, "beUsedCount"));
-    ext_set(state, DAILY_PATH, Value::Object(today))?;
+    summary.insert(events_key.into(), Value::Array(events));
+    summary.insert(count_key.into(), json!(out.count));
+    let before = out.amount;
+    out.amount = constants.day_assist_amount(summary);
+    if event_day != day {
+        out.reward_increment = out.amount.saturating_sub(before);
+        if out.reward_increment > 0 {
+            supplement_yesterday_reward(state, out.reward_increment)?;
+        }
+    }
+    ext_set(state, &[DAILY], Value::Object(today))?;
     out.changed = true;
     out.counted = true;
     Ok(out)
+}
+
+fn supplement_yesterday_reward(state: &mut PlayerState, increment: i64) -> RuleResult {
+    let Some(Value::Object(mut reward)) = state.get(YESTERDAY_REWARD) else {
+        return Err(RuleError::bad_request("本服已生成的昨日信用奖励缺失"));
+    };
+    let assist = if reward.get("canReceive") == Some(&Value::Bool(true)) {
+        integer(&reward, "assistAmount").saturating_add(increment)
+    } else {
+        // 已领取过的宿舍和原助战金额不得重开，仅补这次未计入的助战差额。
+        reward.insert("comfortAmount".into(), json!(0));
+        increment
+    };
+    reward.insert("assistAmount".into(), json!(assist));
+    reward.insert("canReceive".into(), json!(true));
+    state.set_value(YESTERDAY_REWARD, Value::Object(reward))?;
+    Ok(())
 }

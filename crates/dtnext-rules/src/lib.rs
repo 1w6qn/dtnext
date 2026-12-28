@@ -1,14 +1,16 @@
 pub use dtnext_rules_core::{
+    activity::{MAIN_ENTRY, STAGE_3_8},
     calendar,
     character::{
-        char_profession, record_profession, load_max_favor, CharCostItem,
+        char_profession, record_profession, load_max_favor, OperatorProfession,
     },
     ext::{self, ext_get, ext_object_keys, ext_remove, ext_set, EXT},
     random::{RandomSource as WorkshopRng, SeededRng},
     report::{decrypt_is_cheat, login_time_of},
-    reward::{merge_item, merge_items, GrantedItem, RewardBundle},
+    reward::{merge_item, merge_items, RewardBundle},
     reset::{self, next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS},
     squad::{parse_slots, parse_squad_slot, SquadSlot},
+    stage::rank_passed,
     ConfigBlobs, RuleError,
 };
 use dtnext_rules_core::random;
@@ -222,7 +224,7 @@ pub use trading::{
     accelerate_order, accrue_trading_with_package, change_sale_solution,
     delete_order, delivery_batch, delivery_order,
     refresh_trading_timeline,
-    settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
+    settle_sale, AccelerateOutcome, DeleteOrderOutcome, DeliveryOutcome,
     SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
 };
 pub use workshop::{apply_workshop_projection, neutral_workshop_buff};
@@ -269,7 +271,7 @@ pub use economy::{
 };
 pub use depot::{
     char_info_json, detail_json, use_full_potential, voucher_info, voucher_seed,
-    VoucherInfo, VoucherItem, VoucherTable,
+    VoucherInfo, VoucherTable,
 };
 pub use gacha::{
     choose_pool_up, pool_detail, GachaTables, PoolInfo, GACHA_TABLE,

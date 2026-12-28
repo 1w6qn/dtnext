@@ -125,7 +125,7 @@ pub(crate) mod mission_rules {
         playing: bool,
         battle: Option<&BattleMissionCtx>,
     ) -> RuleResult<usize> {
-        if !event::entered(state, pkg, id) {
+        if !event::entered(state) {
             return Ok(0);
         }
         let index = pkg.cached_projection(|| {
@@ -159,8 +159,7 @@ pub(crate) mod mission_rules {
             return Ok(false);
         };
         let saved = known.unwrap_or_else(|| saved_value(state, meta).max(0));
-        let matching_battle =
-            battle.filter(|ctx| param_at(meta, 1).split('^').any(|id| id == ctx.stage_id));
+        let matching_battle = battle.filter(|ctx| stage_clear::stage_matches(meta, &ctx.stage_id));
         // 代理指挥+只上报一场。使用结算实际增加的通关数，接管或二星仍按一场计。
         let clears = matching_battle.map_or(0, |ctx| ctx.complete_times.max(1));
         let number = |index| param_at(meta, index).parse::<i64>().ok();
@@ -171,8 +170,7 @@ pub(crate) mod mission_rules {
                     return Ok(false);
                 }
                 let cleared = if battle.is_some() {
-                    matching_battle
-                        .is_some_and(|ctx| number(2).is_some_and(|rank| ctx.complete_state >= rank))
+                    matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state, None))
                 } else {
                     playing && stage_progress(state, meta) > 0
                 };
@@ -184,8 +182,7 @@ pub(crate) mod mission_rules {
             ),
             ("CompleteStageAct", "1") => {
                 // 复刻继承关卡存档，但这些任务要求本期重新通关。
-                let cleared = matching_battle
-                    .is_some_and(|ctx| number(3).is_some_and(|rank| ctx.complete_state >= rank));
+                let cleared = matching_battle.is_some_and(|ctx| stage_clear::meets_rank(meta, ctx.complete_state, None));
                 (number(2), saved.saturating_add(i64::from(cleared)))
             }
             ("EnemyKill", "0") => (
@@ -209,40 +206,6 @@ pub(crate) mod mission_rules {
         now: i64,
         activity_id: &str,
     ) -> bool {
-        event::rewarding(pkg, activity_id, now) && event::entered(state, pkg, activity_id)
-    }
-
-    pub(crate) fn claim_rewards(
-        state: &mut PlayerState,
-        pkg: &Package,
-        meta: &MissionDef,
-    ) -> RuleResult<Vec<RewardBundle>> {
-        let mut rewards = Vec::new();
-        for reward in &meta.rewards {
-            let mut reward = reward.clone();
-            // 骑兵与猎人复刻的部分奖励在任务表中省略了类型。
-            if reward.item_type == "NONE" {
-                reward.item_type = if reward.id.starts_with("furni_") {
-                    "FURN".into()
-                } else {
-                    dtnext_rules_core::item::item_type_name(pkg, &reward.id).ok_or_else(|| {
-                        RuleError::internal(format!("活动任务奖励类型缺失：{}", reward.id))
-                    })?
-                };
-            }
-            if reward.item_type == "FURN"
-                && dtnext_rules_core::reward::has_furniture_conversion(pkg, &meta.mission_group, &reward.id)
-            {
-                rewards.extend(dtnext_rules_core::reward::replicate_furniture(
-                    state,
-                    pkg,
-                    &meta.mission_group,
-                    &reward,
-                )?);
-            } else {
-                rewards.push(reward);
-            }
-        }
-        Ok(rewards)
+        event::rewarding(pkg, activity_id, now) && event::entered(state)
     }
 }

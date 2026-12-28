@@ -12,7 +12,7 @@ use dtnext_rules_core::tables::SHOP_CLIENT_TABLE as SHOP_TABLE;
 
 pub(crate) mod availability;
 mod catalog;
-mod history;
+pub(crate) mod history;
 pub(crate) use history::PurchaseHistory;
 mod recurring;
 pub use catalog::{credit_shop, limited_shop};
@@ -23,6 +23,12 @@ use catalog::{
 pub use dtnext_rules_core::character::{SKINS_CONTAINER as SKIN_CONTAINER, SKIN_TABLE};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
 const SHOP_GP_CONTAINER: &str = "ShopGPDataDict";
+const GP_PERIODS: [(&str, &str); 2] = [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")];
+const GP_LISTS: [(&str, &str); 3] = [
+    ("monthlySub", "monthlySub"),
+    ("levelGP", "level"),
+    ("oneTimeGP", "oneTime"),
+];
 
 const FILE_LOW: &str = "LowGoodList.json";
 const FILE_HIGH: &str = "HighGoodList.json";
@@ -383,7 +389,7 @@ impl ShopTables {
         if !out.is_object() {
             out = json!({});
         }
-        for (group_key, sub) in [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")] {
+        for (group_key, sub) in GP_PERIODS {
             let group = &mut out[group_key];
             ensure_gp_group(group);
             let group_id = group["groupId"].str_or_empty().to_owned();
@@ -398,11 +404,7 @@ impl ShopTables {
                         .is_none_or(|id| group_id.is_empty() || id == group_id)
             });
         }
-        for (key, sub) in [
-            ("monthlySub", "monthlySub"),
-            ("levelGP", "level"),
-            ("oneTimeGP", "oneTime"),
-        ] {
+        for (key, sub) in GP_LISTS {
             if let Some(packages) = out.get_mut(key).and_then(Value::as_array_mut) {
                 packages.retain(|pack| {
                     let id = pack.field_str("goodId").unwrap_or_default();
@@ -428,16 +430,7 @@ impl ShopTables {
             .array_items()
             .filter_map(|row| {
                 let id = row["goodId"].as_str()?;
-                if !self.gp_pack_sellable(package, state, now, id, row, "backflow") {
-                    return None;
-                }
-                let end = if row["type"] == 3 {
-                    crate::checkin::newbie_offer(state, package?, now, id)?.1
-                } else {
-                    match pack_offer(state, package?, now, id)? {
-                        PackOffer::Once { end, .. } | PackOffer::Progress { end } => end,
-                    }
-                };
+                let end = conditional_gp_end(package?, state, now, id, row)?;
                 let mut row = row.clone();
                 row["endDateTime"] = json!(end - 1);
                 Some(row)
@@ -458,7 +451,10 @@ impl ShopTables {
         pack: &Value,
         sub: &str,
     ) -> bool {
-        if !gp_good_known(package, good_id) {
+        if sub == "backflow" {
+            return package.is_some_and(|pkg| conditional_gp_end(pkg, state, now, good_id, pack).is_some());
+        }
+        if !gp_good_known(package, good_id) || !gp_window_open(pack, now) {
             return false;
         }
         if sub == "weekly" || sub == "monthly" && !self.original {
@@ -471,23 +467,9 @@ impl ShopTables {
                 return false;
             }
         }
-        if !gp_window_open(pack, now) {
-            return false;
-        }
         match sub {
             // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
-            "backflow" if pack["type"] == 3 => package.is_some_and(|pkg| {
-                crate::checkin::newbie_offer(state, pkg, now, good_id).is_some()
-            }),
-            "backflow" => package
-                .and_then(|pkg| pack_offer(state, pkg, now, good_id))
-                .is_some_and(|offer| match offer {
-                    PackOffer::Once { bought, .. } => {
-                        pack.field_i64("availCount").is_some_and(|max| max > bought)
-                    }
-                    PackOffer::Progress { .. } => true,
-                }),
             "level" => {
                 let player_level = state.get_i64_or_zero(&["status", "level"]);
                 let Some(required) = pack.field_i64("playerLevel") else {
@@ -563,7 +545,7 @@ impl ShopTables {
                         let owned = good["item"]["type"] == "CHAR_SKIN"
                             && good["item"]["id"]
                                 .as_str()
-                                .is_some_and(|skin| crate::shop_buy::owns_skin(state, skin));
+                                .is_some_and(|skin| state.owns_skin(skin));
                         if completed || owned {
                             purchased.insert(id.to_owned(), 1);
                         }
@@ -666,20 +648,18 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
     }
 }
 
-fn in_window(good: &Value, start: &[&str], end: &[&str], now: i64) -> bool {
+pub(super) fn in_window(good: &Value, start: &[&str], end: &[&str], now: i64) -> bool {
     let field = |keys: &[&str]| keys.iter().find_map(|key| good.get(*key));
     field(start).is_none_or(|v| v.as_i64().is_some_and(|t| t <= 0 || now >= t))
         && field(end).is_none_or(|v| v.as_i64().is_some_and(|t| t <= 0 || now <= t))
 }
 
+const GOOD_START: &[&str] = &["goodStartTime", "startTime", "startDateTime", "saleBegin"];
+const GOOD_END: &[&str] = &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"];
+
 /// 商品窗口的 -1、0 或缺失值表示该侧无期限。
 pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
-    in_window(
-        good,
-        &["goodStartTime", "startTime", "startDateTime", "saleBegin"],
-        &["goodEndTime", "endTime", "endDateTime", "saleEnd", "end"],
-        now,
-    )
+    in_window(good, GOOD_START, GOOD_END, now)
 }
 
 fn retain_open_goods(value: &mut Value, now: i64) {
@@ -710,6 +690,41 @@ fn gp_window_open(value: &Value, now: i64) -> bool {
     in_window(value, &["startDateTime"], &["endDateTime"], now)
 }
 
+pub(super) fn find_gp_pack<'a>(gp: &'a Value, id: &str) -> Option<(&'a Value, &'static str)> {
+    for (key, sub) in GP_PERIODS {
+        if let Some(pack) = gp[key]["packages"].get(id) {
+            return Some((pack, sub));
+        }
+    }
+    GP_LISTS.into_iter()
+        .chain([("chooseGroup", "choose"), ("condtionTriggerGroup", "backflow")])
+        .find_map(|(key, sub)| {
+            gp[key]
+                .array_items()
+                .find(|pack| pack.field_str("goodId") == Some(id))
+                .map(|pack| (pack, sub))
+        })
+}
+
+fn conditional_gp_end(
+    package: &Package,
+    state: &mut PlayerState,
+    now: i64,
+    id: &str,
+    pack: &Value,
+) -> Option<i64> {
+    if !gp_good_known(Some(package), id) || !gp_window_open(pack, now) {
+        return None;
+    }
+    if pack["type"] == 3 {
+        return crate::checkin::newbie_offer(state, package, now, id).map(|(_, end)| end);
+    }
+    match pack_offer(state, package, now, id)? {
+        PackOffer::Once { bought, end } => (pack.field_i64("availCount")? > bought).then_some(end),
+        PackOffer::Progress { end } => Some(end),
+    }
+}
+
 pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     let package = package?;
     let root = package.root(SHOP_TABLE)?;
@@ -724,7 +739,7 @@ pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
 pub fn refresh_gp_shop(state: &mut PlayerState, tables: &ShopTables, now: i64) -> RuleResult<bool> {
     let mut changed = false;
     let effective = tables.gp_at(now);
-    for (group_key, sub) in [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")] {
+    for (group_key, sub) in GP_PERIODS {
         let group = some_or!(effective.get(group_key), continue);
         let group_id = some_or!(group.field_str("groupId"), continue);
         if group_id.is_empty() || !gp_window_open(group, now) {
@@ -906,7 +921,7 @@ pub(crate) fn voucher_skin_can_acquire(
     state: &mut PlayerState,
     id: &str,
 ) -> bool {
-    !id.is_empty() && skin_exists(package, id) && !crate::shop_buy::owns_skin(state, id)
+    !id.is_empty() && skin_exists(package, id) && !state.owns_skin(id)
 }
 
 pub(crate) fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {

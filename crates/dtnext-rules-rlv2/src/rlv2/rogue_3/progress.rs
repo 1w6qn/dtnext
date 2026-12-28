@@ -114,13 +114,6 @@ fn normal_played(state: &mut PlayerState, outer: &Value) -> bool {
         || outer["buff"]["score"].i64_or_zero() > 0
 }
 
-fn normal_available(outer: &Value, grade: i64, highest: Option<i64>) -> bool {
-    grade == 0
-        || highest.is_some_and(|clear| grade <= clear.saturating_add(1))
-        || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"].i64_or_zero()
-            > 0
-}
-
 pub(in crate::rlv2) fn check_entry(
     state: &mut PlayerState,
     pkg: &Package,
@@ -133,7 +126,7 @@ pub(in crate::rlv2) fn check_entry(
     let grade = args.mode_grade;
     RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该行动难度尚未开放")?;
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    RuleError::reject_if(mode == "NORMAL" && !normal_available(&outer, grade, highest_clear(&outer)), "请先完成上一级挑战自然")?;
+    RuleError::reject_if(mode == "NORMAL" && !common::normal_available(&outer, grade, highest_clear(&outer)), "请先完成上一级挑战自然")?;
     // 导入的存档可能缺少旧对局记录，已解锁的模式仍然有效。
     if mode != "NORMAL" && !normal_played(state, &outer)
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
@@ -160,7 +153,7 @@ fn project_grades(outer: &mut Value, detail: &Record<'_>, played: bool, now: i64
                 continue;
             }
             let known = if mode == "NORMAL" {
-                normal_available(outer, grade, highest)
+                common::normal_available(outer, grade, highest)
             } else {
                 played
             };

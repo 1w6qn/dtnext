@@ -6,7 +6,9 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 mod layout;
+pub mod spec;
 pub use layout::resolve_table_layout;
+pub use spec::FieldSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Integer {
@@ -60,14 +62,6 @@ impl FieldType {
 
 pub fn is_key_value(ty: &str) -> bool {
     ty.starts_with("dict__") || ty.starts_with("kvp__")
-}
-
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-pub struct FieldSpec {
-    pub name: String,
-    pub slot: usize,
-    #[serde(alias = "type")]
-    pub ty: String,
 }
 
 impl FieldSpec {
@@ -158,6 +152,12 @@ pub struct Schema {
 }
 
 pub type ClassSpecs = BTreeMap<String, Vec<FieldSpec>>;
+
+impl spec::CollectionTables for ClassSpecs {
+    fn define_collection(&mut self, name: String, fields: Vec<FieldSpec>) {
+        self.entry(name).or_insert(fields);
+    }
+}
 
 #[derive(Default, serde::Deserialize)]
 pub(crate) struct SchemaDoc {

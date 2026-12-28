@@ -1,4 +1,5 @@
 use super::*;
+use crate::shop::history::{bought_count, record_bought, Progress};
 
 pub(super) struct Ledger(Map<String, Value>);
 
@@ -96,30 +97,11 @@ impl Ledger {
     }
 
     pub(super) fn bought_count(&self, good_id: &str) -> i64 {
-        self.0["info"]
-            .as_array()
-            .expect("validated shop info")
-            .iter()
-            .find(|record| record.field_str("id") == Some(good_id))
-            .and_then(|record| record.get("count"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        bought_count(&self.0, good_id)
     }
 
     pub(super) fn record_count(&mut self, good_id: &str, total: i64) {
-        let records = self
-            .0
-            .get_mut("info")
-            .and_then(Value::as_array_mut)
-            .expect("validated shop info");
-        if let Some(record) = records
-            .iter_mut()
-            .find(|record| record.field_str("id") == Some(good_id))
-        {
-            record["count"] = json!(total);
-        } else {
-            records.push(json!({"id": good_id, "count": total}));
-        }
+        record_bought(&mut self.0, good_id, total);
     }
 
     pub(super) fn progress_state(&self, id: &str) -> RuleResult<(i64, i64)> {
@@ -133,17 +115,7 @@ impl Ledger {
     }
 
     pub(super) fn advance_tier(&mut self, progress_id: &str, order: i64, next_order: Option<i64>) {
-        self.0
-            .get_mut("progressInfo")
-            .and_then(Value::as_object_mut)
-            .expect("validated shop progress")
-            .insert(
-                progress_id.to_owned(),
-                json!({
-                    "order": next_order.unwrap_or(order),
-                    "count": i64::from(next_order.is_none()),
-                }),
-            );
+        Progress::after_purchase(order, next_order).store(&mut self.0, progress_id);
     }
 
     pub(super) fn received(&self) -> &[Value] {

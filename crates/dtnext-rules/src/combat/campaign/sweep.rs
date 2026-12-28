@@ -1,12 +1,13 @@
 use super::*;
+use dtnext_rules_core::item::consumable;
 
 #[derive(Debug, Clone, Default)]
 pub struct SweepOutcome {
     pub result: i64,
     pub current_fee_before: i64,
     pub current_fee_after: i64,
-    pub diamond_rewards: Vec<GrantedItem>,
-    pub rewards: Vec<GrantedItem>,
+    pub diamond_rewards: Vec<RewardBundle>,
+    pub rewards: Vec<RewardBundle>,
     pub ap_return: i64,
     pub exp_gain: i64,
     pub gold_gain: i64,
@@ -21,71 +22,33 @@ fn reject_sweep(before: i64) -> SweepOutcome {
     }
 }
 
-struct AgentCard {
-    item_id: String,
-    instance: String,
-    count: i64,
-}
-
-impl AgentCard {
-    fn choose(state: &mut PlayerState, item_id: &str, inst_id: Option<i64>, now: i64) -> Option<Self> {
-        let available = |row: dtnext_state::ObjectRow<'_>| {
-            let count = row.get_i64("count")?;
-            let expires = row.get_i64("ts").filter(|ts| *ts > 0);
-            (count > 0 && expires.is_none_or(|ts| ts > now)).then_some((expires.unwrap_or(i64::MAX), count))
-        };
-        let (instance, count) = if let Some(id) = inst_id {
-            if id < 0 {
-                return None;
-            }
-            let mut key = id.to_string();
-            if id == 0 && !state.contains(&["consumable", item_id, "0"]) {
-                key.clear();
-            }
-            let (_, count) = available(state.object_row(&["consumable", item_id, &key])?)?;
-            (key, count)
-        } else {
-            let (_, key, count) = state.object_rows(&["consumable", item_id])?
-                .filter_map(|(key, row)| {
-                    let (expires, count) = available(row)?;
-                    Some((expires, key.as_ref(), count))
-                })
-                .min()?;
-            (key.to_owned(), count)
-        };
-        Some(Self { item_id: item_id.to_owned(), instance, count })
-    }
-
-    fn consume(self, state: &mut PlayerState) -> RuleResult {
-        state.set_i64(&["consumable", &self.item_id, &self.instance, "count"], self.count - 1)?;
-        Ok(())
-    }
-}
-
 enum CardSelection<'a> {
     Preview,
     Requested { item_id: &'a str, inst_id: Option<i64> },
 }
 
 impl CardSelection<'_> {
-    fn resolve(self, state: &mut PlayerState, package: &Package, now: i64) -> Result<AgentCard, &'static str> {
+    fn resolve(self, state: &mut PlayerState, package: &Package, now: i64) -> Result<consumable::Payment, &'static str> {
         let is_card = |id: &str| {
             dtnext_rules_core::item::item_type_name(package, id).as_deref() == Some("EXTERMINATION_AGENT")
+        };
+        let choose = |state: &mut PlayerState, item: &str, instance| {
+            consumable::payment(state, now, item, instance, 1).map_err(|_| "剿灭代理卡实例数据无效")
         };
         match self {
             Self::Preview => state.object_keys(&["consumable"]).unwrap_or_default().into_iter()
                 .filter(|id| is_card(id))
-                .find_map(|id| AgentCard::choose(state, &id, None, now))
-                .ok_or("缺少可用的剿灭代理卡"),
+                .find_map(|id| choose(state, &id, None).transpose())
+                .transpose()?.ok_or("缺少可用的剿灭代理卡"),
             Self::Requested { item_id, inst_id } if is_card(item_id) =>
-                AgentCard::choose(state, item_id, inst_id, now).ok_or("没有可用的代理卡，或代理卡已过期"),
+                choose(state, item_id, inst_id)?.ok_or("没有可用的代理卡，或代理卡已过期"),
             Self::Requested { .. } => Err("缺少可用的剿灭代理卡"),
         }
     }
 }
 
 struct SweepPlan {
-    card: AgentCard,
+    card: consumable::Payment,
     ap_cost: i64,
     ap_return: i64,
     kills: i64,
@@ -177,7 +140,7 @@ pub fn battle_sweep(
     else {
         return Ok(reject_sweep(before));
     };
-    card.consume(state)?;
+    card.apply(state)?;
     if ap_cost > 0 {
         dtnext_rules_core::item::grant_ap(state, Some(package), now, ap_return - ap_cost)?;
         crate::mission_progress::on_cost_ap(state, package, ap_cost - ap_return)?;

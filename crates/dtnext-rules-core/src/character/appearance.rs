@@ -28,10 +28,7 @@ pub fn resolve_owned_skin(
         expected_char.is_some_and(|expected| expected != char_id),
         "皮肤与干员不匹配",
     )?;
-    let unlocked = skin_id == format!("{char_id}#1")
-        || state
-            .get_i64(&["skin", "characterSkins", skin_id])
-            .is_some_and(|ts| ts > 0);
+    let unlocked = skin_id == format!("{char_id}#1") || state.owns_skin(skin_id);
     let elite = skin_id == format!("{char_id}#2");
     let allowed = |row: ObjectRow<'_>| {
         // 异格模板仍归属于基础干员实例，精英阶段取对应模板。

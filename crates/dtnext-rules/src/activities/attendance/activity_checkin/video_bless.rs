@@ -33,8 +33,7 @@ pub(super) fn video_claim(
     if checkin.take_day(index as usize, "该视频签到档位尚未开放")? {
         let config = &checkin.config;
         let row = required_field(required_field(config, "checkInList")?, &index.to_string())?;
-        let rewards = json_rewards(event.package, required_field(row, "itemList")?)?;
-        items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
+        items = event.grant_dynamic(state, config, required_field(row, "itemList")?)?;
         state.record_rule("领取已开放的视频签到档位");
     }
     checkin.save(state)?;
@@ -99,14 +98,11 @@ pub(super) fn bless_claim(
         }
         let chars = required_field(row, "charList")?
             .as_array().filter(|chars| !chars.is_empty()).or_internal("新春祝辞缺少干员候选")?;
-        let roll = crate::random::splitmix64(activity_seed(state, id, index as u64));
-        let character = chars[(roll % chars.len() as u64) as usize]
-            .as_str().or_internal("新春祝辞干员候选无效")?;
+        let character = event.draw_character(state, chars, index as u64).or_internal("新春祝辞干员候选无效")?;
         *slot = serde_json::json!({"state": HISTORY.claimed, "charId": character});
         row
     };
-    let rewards = json_rewards(package, required_field(reward_row, "itemList")?)?;
-    let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
+    let items = event.grant_dynamic(state, config, required_field(reward_row, "itemList")?)?;
     state.record_rule("领取已开放的新春签到或祝辞奖励");
     checkin.save(state)?;
     Ok(response_field("items", &items))
@@ -118,9 +114,8 @@ pub(super) fn change_festival_char(
     index: Option<i64>,
     new_char: Option<&str>,
 ) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id } = event;
-    require_type(package, id, "BLESS_ONLY")?;
-    activity_window(package, id, now)?;
+    let Event { package, id, .. } = event;
+    event.require_reward("BLESS_ONLY")?;
     let index = checkin_index(index)? as usize;
     let new_char = require_string(new_char, "newChar")?;
     let config = require_dyn_act_config(package, id)?;

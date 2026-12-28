@@ -205,7 +205,7 @@ impl Station<'_> {
         let options = plan.model.options;
         // 锁单已计收益时，先扣除新单前必需的工时，给浮点边界留一点余量。
         let incoming = if plan.visits == 1 && plan.shifts.len() == 1 && opening_lock_credited
-            && options.max_drones == 0 && !options.drain_natural_drones && options.orundum.is_none()
+            && !options.uses_drones_or_orundum()
         {
             bound.required_locked_opening_work(state, self.id, shift.start).saturating_sub(1).max(0)
         } else { 0 };

@@ -92,10 +92,7 @@ impl EffectState {
             );
             // 锁定的占位指令可沿解锁链查找。已有可用低阶指令时保留当前等级。
             if !supported_random_directive(season, skill_id) {
-                if let Some(unlocked) = season["skillInfoDataDict"][skill_id]["unlockEffectId"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                {
+                if let Some(unlocked) = unlocked_effect(&season["skillInfoDataDict"][skill_id]) {
                     skill_id = self
                         .resolve_skill_from(season, unlocked, context.round, economy)
                         .0;

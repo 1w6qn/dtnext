@@ -1,8 +1,15 @@
+#[path = "../../../../crates/dtnext-data/src/schema/spec.rs"]
+mod spec;
+
 use super::read_json;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use spec::{
+    CollectionTables, FieldSpec, class_key, enum_key, field_name, source_scalar,
+    split_at_top_level_comma,
+};
 use std::{
     collections::HashMap,
     fs::File,
@@ -76,17 +83,19 @@ fn declarations(path: &Path) -> Result<HashMap<String, Declaration>> {
     Ok(types)
 }
 
-fn split_at_top_level_comma(s: &str) -> (&str, Option<&str>) {
-    let mut depth = 0;
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' => depth += 1,
-            '>' => depth -= 1,
-            ',' if depth == 0 => return (s[..i].trim(), Some(s[i + 1..].trim())),
-            _ => {}
-        }
+fn table_fields(fields: Vec<FieldSpec>) -> Value {
+    Value::Array(
+        fields
+            .into_iter()
+            .map(|field| json!({"name":field.name, "type":field.ty, "slot":field.slot}))
+            .collect(),
+    )
+}
+
+impl CollectionTables for Map<String, Value> {
+    fn define_collection(&mut self, name: String, fields: Vec<FieldSpec>) {
+        self.insert(name, table_fields(fields));
     }
-    (s.trim(), None)
 }
 
 struct Schema<'a> {
@@ -96,36 +105,8 @@ struct Schema<'a> {
 }
 
 impl Schema<'_> {
-    fn vector(&mut self, item: String, element: bool) -> String {
-        let vector = format!("vec:{item}");
-        if !element {
-            return vector;
-        }
-        let wrapper = format!("list_{item}");
-        self.generated.insert(
-            wrapper.clone(),
-            json!([{"name":"Items", "type":vector, "slot":4}]),
-        );
-        wrapper
-    }
-
     fn convert(&mut self, ty: &str, element: bool) -> Result<String> {
-        let scalar = match ty {
-            "System.String" => "string",
-            "System.Boolean" => "bool",
-            "System.Int32" => "int",
-            "System.UInt32" => "uint",
-            "System.Int64" => "long",
-            "System.UInt64" => "ulong",
-            "System.Byte" => "ubyte",
-            "System.SByte" => "byte",
-            "System.Int16" => "short",
-            "System.UInt16" => "ushort",
-            "System.Single" => "float",
-            "System.Double" => "double",
-            _ => "",
-        };
-        if !scalar.is_empty() {
+        if let Some(scalar) = source_scalar(ty) {
             return Ok(scalar.to_owned());
         }
         let generic = |prefix| ty.strip_prefix(prefix).and_then(|s| s.strip_suffix('>'));
@@ -133,7 +114,7 @@ impl Schema<'_> {
             generic("System.Collections.Generic.List<").or_else(|| ty.strip_suffix("[]"))
         {
             let item = self.convert(item.trim(), true)?;
-            return Ok(self.vector(item, element));
+            return Ok(self.generated.vector(item, element));
         }
         // VersionPatchData<T> 按基类 Dictionary<string, T> 序列化。
         if let Some(item) = generic("Torappu.VersionPatchData<") {
@@ -142,7 +123,7 @@ impl Schema<'_> {
         if let Some(args) = generic("System.Collections.Generic.Dictionary<")
             .or_else(|| generic("Torappu.ListDict<"))
         {
-            let (key, value) = split_at_top_level_comma(args);
+            let (key, value) = split_at_top_level_comma(args)?;
             let value = value.with_context(|| format!("字典类型无效 {ty}"))?;
             return self.dictionary(ty, key, value, element);
         }
@@ -150,33 +131,24 @@ impl Schema<'_> {
     }
 
     fn dictionary(&mut self, ty: &str, key: &str, value: &str, element: bool) -> Result<String> {
-        let (value, extra) = split_at_top_level_comma(value);
+        let (value, extra) = split_at_top_level_comma(value)?;
         ensure!(extra.is_none(), "字典类型无效 {ty}");
-        let key = self.convert(key, true)?;
+        let key = self.convert(key, false)?;
         let value = self.convert(value, false)?;
-        let pair = format!("dict__{key}__{value}");
-        self.generated.insert(
-            pair.clone(),
-            json!([
-                {"name":"Key", "type":key, "slot":4},
-                {"name":"Value", "type":value, "slot":6}
-            ]),
-        );
-        Ok(self.vector(pair, element))
+        Ok(self.generated.dictionary(key, value, element))
     }
 
     fn named_type(&mut self, ty: &str, element: bool) -> Result<String> {
-        let id = ty.replace('.', "_");
         let (base, fields) = match self
             .types
             .get(ty)
             .with_context(|| format!("不支持的卫戍协议字段类型 {ty}"))?
         {
             Declaration::Enum(items) => {
-                self.data["enums"][format!("enum__{id}")] = Value::Object(items.clone());
+                self.data["enums"][enum_key(ty)] = Value::Object(items.clone());
                 return Ok("enum".to_owned());
             }
-            Declaration::Class { base, fields } => (split_at_top_level_comma(base).0, fields),
+            Declaration::Class { base, fields } => (split_at_top_level_comma(base)?.0, fields),
         };
         if fields.is_empty()
             && (base.starts_with("System.Collections.Generic.List<")
@@ -184,7 +156,7 @@ impl Schema<'_> {
         {
             return self.convert(base, element);
         }
-        let name = format!("clz_{id}");
+        let name = class_key(ty);
         if self.generated.contains_key(&name)
             || (!ty.starts_with("Torappu.ActAutoChess")
                 && !ty.starts_with("Torappu.AutoChess")
@@ -196,13 +168,11 @@ impl Schema<'_> {
         self.generated.insert(name.clone(), Value::Null);
         let mut result = Vec::with_capacity(fields.len());
         for (i, (field, field_type)) in fields.iter().enumerate() {
-            let mut chars = field.chars();
-            let first = chars.next().context("字段名为空")?.to_uppercase();
-            let field = format!("{first}{}", chars.as_str());
+            let field = field_name(field)?;
             let field_type = self.convert(field_type, false)?;
-            result.push(json!({"name":field, "type":field_type, "slot":4 + 2 * i}));
+            result.push(FieldSpec::column(i, field, field_type));
         }
-        self.generated.insert(name.clone(), Value::Array(result));
+        self.generated.insert(name.clone(), table_fields(result));
         Ok(name)
     }
 }

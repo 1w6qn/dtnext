@@ -1,4 +1,4 @@
-use super::documents::{avatar, card, player_brief};
+use super::documents::card;
 use super::*;
 
 pub(super) async fn update_settings(
@@ -61,8 +61,7 @@ pub(super) async fn change_outlook(
             {
                 body = code_body(OK);
                 if let Some(profile) = command(context, &session.uid, "profile", json!({})).await {
-                    session.scene.brief = player_brief(&session.uid, &profile).into_bytes();
-                    session.scene.avatar = avatar(&profile["hub"]).into_bytes();
+                    session.scene.set_outlook(&session.uid, &profile);
                 }
                 body.string(2, character)
                     .string(3, skin)

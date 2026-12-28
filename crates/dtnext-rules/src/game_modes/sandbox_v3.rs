@@ -102,11 +102,11 @@ impl Content {
     fn restore_shop_toolkits(&self, player: &mut PlayerState, topic: &str) -> Result<()> {
         for id in &self.toolkit_ids {
             let from = [
-                PARTITION, "template", TEMPLATE, topic, "current", "bag", "material", id,
+                PARTITION, "template", TEMPLATE, topic, "current", "bag", BagSlot::Material.key(), id,
             ];
             let count = some_or!(player.get_i64(&from).filter(|&n| n > 0), continue);
             let to = [
-                PARTITION, "template", TEMPLATE, topic, "current", "bag", "trap", id,
+                PARTITION, "template", TEMPLATE, topic, "current", "bag", BagSlot::Trap.key(), id,
             ];
             let held = player.get_i64(&to).unwrap_or(0);
             let moved = count.min(i64::from(i32::MAX).saturating_sub(held));
@@ -152,23 +152,14 @@ fn add_count(wallet: &mut Value, id: &str, count: i64, max: i64) -> Result<i64> 
     Ok(next - previous)
 }
 
-fn add_unique(values: &mut Value, value: Value) -> Result<()> {
-    let values = values.as_array_mut().context("缺少生息演算存档清单")?;
-    if !values.contains(&value) {
-        values.push(value);
-    }
-    Ok(())
+fn add_unique(values: &mut Value, value: Value) -> Result<bool> {
+    ensure!(values.is_array(), "缺少生息演算存档清单");
+    Ok(super::progress::append_once(values, value))
 }
 
 fn run_item(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
     let kind = string(&ctx.items[id], "itemType")?;
-    let slot = BagSlot::for_label(kind).with_context(|| format!("建设物资类型无效 {kind}"))?;
-    let contents = &mut ctx.save["current"]["bag"][slot.key()];
-    if slot.is_collection() {
-        add_unique(contents, json!(id))
-    } else {
-        add_count(contents, id, count, i32::MAX.into()).map(|_| ())
-    }
+    bag::add(&mut ctx.save["current"]["bag"], kind, id, count)
 }
 
 fn seed(uid: &str, topic: &str, run: i64, tag: &str) -> u64 {
@@ -187,14 +178,40 @@ fn map_music_available(data: &Value, level: i64) -> bool {
 }
 
 fn archive_map_music(music: &mut Value) -> Result<bool> {
-    if list(music).iter().any(|track| track == MAP_MUSIC) {
-        return Ok(false);
-    }
     if music.is_null() {
         *music = json!([]);
     }
-    add_unique(music, json!(MAP_MUSIC))?;
-    Ok(true)
+    add_unique(music, json!(MAP_MUSIC))
+}
+
+enum MusicDelta {
+    TrackList,
+    Topic,
+}
+
+fn sync_map_music(
+    player: &mut PlayerState,
+    topic: &str,
+    data: &Value,
+    level: i64,
+    delta: MusicDelta,
+) -> Result<()> {
+    if !map_music_available(data, level) {
+        return Ok(());
+    }
+    let path = [PARTITION, "template", TEMPLATE, topic, "collect", "complete", "music"];
+    let mut music = player.get(&path).unwrap_or_default();
+    if archive_map_music(&mut music)? {
+        match delta {
+            MusicDelta::TrackList => player.set_value(&path, music)?,
+            MusicDelta::Topic => {
+                let mut collect = player.get(&path[..5]).unwrap_or_default();
+                collect["complete"]["music"] = music;
+                player.set_value_with_delta_root(&path[..4], &["collect"], collect)?
+            }
+        };
+    }
+    Ok(())
 }
 
 pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
@@ -211,15 +228,7 @@ pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
         let summary_path = [PARTITION, "summary", TEMPLATE, topic];
         let (level, in_current) = saved_status(player, topic);
         player.set_if_missing(&summary_path, || summary(level, in_current))?;
-        if map_music_available(data, level) {
-            let path = [
-                PARTITION, "template", TEMPLATE, topic, "collect", "complete", "music",
-            ];
-            let mut music = player.get(&path).unwrap_or_default();
-            if archive_map_music(&mut music)? {
-                player.set_value(&path, music)?;
-            }
-        }
+        sync_map_music(player, topic, data, level, MusicDelta::TrackList)?;
     }
     Ok(())
 }
@@ -249,11 +258,8 @@ pub fn select_topic(
         player.set_value(&path, save)?;
     }
     let (level, in_current) = saved_status(player, topic);
-    if !pin && !initialize && map_music_available(data, level) {
-        let mut collect = player.get(&[PARTITION, "template", TEMPLATE, topic, "collect"]).unwrap_or_default();
-        if archive_map_music(&mut collect["complete"]["music"])? {
-            player.set_value_with_delta_root(&path, &["collect"], collect)?;
-        }
+    if !pin && !initialize {
+        sync_map_music(player, topic, data, level, MusicDelta::Topic)?;
     }
     player.set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(level, in_current))?;
     player.set_value(

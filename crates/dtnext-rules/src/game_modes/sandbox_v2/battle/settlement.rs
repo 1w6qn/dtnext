@@ -432,7 +432,7 @@ pub(super) fn finish_world(
     }
     if succeeded && ctx.ordinary_main(dungeon) {
         for id in strings(&pending["operators"]) {
-            ctx.record_battle_operator(id);
+            ctx.record_battle_operator(id)?;
         }
     }
     let mut response = json!({"success": succeeded, "rewards": bundles(&rewards), "randomRewards": bundles(&random),

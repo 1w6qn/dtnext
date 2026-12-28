@@ -6,7 +6,8 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::{DungeonStageEntry, DungeonStageField};
+use dtnext_state::DungeonStageEntry;
+use crate::combat::stage_progress;
 use serde::{Deserialize, Serialize};
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::unlocked_stage;
@@ -483,7 +484,7 @@ pub fn start_battle(
     let mut stage = state
         .dungeon_stage_entry(request.stage_id)?
         .unwrap_or_else(|| DungeonStageEntry::new(request.stage_id));
-    stage.set(DungeonStageField::StartTimes, stage.get(DungeonStageField::StartTimes).saturating_add(1));
+    stage_progress::apply_start(&mut stage);
     state.put_dungeon_stage_entry(stage)?;
     ext_set(
         state,
@@ -675,13 +676,11 @@ pub fn finish_battle(
     let mut stage = state
         .dungeon_stage_entry(&battle.stage_id)?
         .unwrap_or_else(|| DungeonStageEntry::new(&battle.stage_id));
-    let previous = stage.get(DungeonStageField::State);
-    let clear = rank >= 2;
-    stage.set(DungeonStageField::State, previous.max(rank));
+    let previous = stage_progress::apply_result(&mut stage, rank);
+    let clear = rank_passed(rank);
     if clear {
-        let first = previous < 2
+        let first = !rank_passed(previous)
             && stat_number(node["defendStages"][&battle.stage_id].get("recvNormal")) == 0;
-        stage.set(DungeonStageField::CompleteTimes, stage.get(DungeonStageField::CompleteTimes).saturating_add(1));
         let (points, timed) = season.points(&battle.stage_id, first, now)?;
         let cap = season
             .milestones(package)?
@@ -804,14 +803,14 @@ pub fn season_record(state: &mut PlayerState, package: Option<&Package>, now: i6
         let mut best = None;
         for (stage, kind) in season.stages() {
             let mut rank = stage_state(state, stage);
-            if rank < 2
+            if !rank_passed(rank)
                 && kind == StageKind::Defense
                 && stat_number(node["defendStages"][stage].get("recvNormal")) != 0
             {
                 rank = 3;
             }
             if let StageKind::Offense(level) = kind {
-                if rank >= 2 && best.is_none_or(|(current, _)| level > current) {
+                if rank_passed(rank) && best.is_none_or(|(current, _)| level > current) {
                     best = Some((level, stage));
                 }
             }

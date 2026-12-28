@@ -15,9 +15,7 @@ fn constant(pkg: &Package) -> Option<Record<'_>> {
 }
 
 fn normal_cleared(outer: &Value) -> bool {
-    outer["record"]["endingCnt"]["NORMAL"].as_object()
-        .is_some_and(|rows| rows.values().any(|count| count.i64_or_zero() > 0))
-        || best_normal_grade(outer).is_some()
+    common::has_normal_ending(outer) || best_normal_grade(outer).is_some()
 }
 
 pub fn best_normal_grade(outer: &Value) -> Option<i64> {
@@ -47,9 +45,7 @@ pub(in crate::rlv2) fn sync_challenges(outer: &mut Value, detail: &Record<'_>, n
         if common::challenge_completed(outer, id) {
             outer["challenge"]["grade"][id] = json!(2);
         } else if outer["challenge"]["grade"][id].i64_or_zero() == 0
-            && common::challenge_requirement_met(detail, &row, |prerequisite| {
-                common::challenge_completed(outer, prerequisite)
-            })
+            && common::challenge_requirement_met(detail, &row, outer)
         {
             outer["challenge"]["grade"][id] = json!(1);
         }
@@ -71,15 +67,7 @@ pub(in crate::rlv2) fn check_entry(
     let mut outer = state.get(OUTER).unwrap_or(Value::Null);
     let id = args.predefined_id.as_deref().unwrap_or_default();
     let available = match mode {
-        "NORMAL" => {
-            id.is_empty()
-                && (args.mode_grade == 0
-                    || best_normal_grade(&outer)
-                        .is_some_and(|best| args.mode_grade <= best.saturating_add(1))
-                    || outer["collect"]["modeGrade"][mode][args.mode_grade.to_string()]["state"]
-                        .i64_or_zero()
-                        > 0)
-        }
+        "NORMAL" => id.is_empty() && common::normal_available(&outer, args.mode_grade, best_normal_grade(&outer)),
         "MONTH_TEAM" => has_explored(&outer) && monthly::narrator(pkg, detail, id, now).is_some(),
         "CHALLENGE" => {
             sync_challenges(&mut outer, detail, now);
@@ -125,11 +113,7 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
             continue;
         }
         let entry = &mut grades[grade.to_string()];
-        let unlock = match completed {
-            Some(best) if grade <= best => 2,
-            Some(best) if grade <= best.saturating_add(1) => 1,
-            _ => i64::from(grade == 0),
-        };
+        let unlock = common::normal_grade_state(grade, completed);
         if entry.is_null() || entry["state"].i64_or_zero() < unlock {
             *entry = json!({"state":unlock,"progress":null});
         }
@@ -235,12 +219,6 @@ pub(in crate::rlv2) fn initialise_outer(
         state.set_value(OUTER, outer)?;
     }
     monthly::initialise_theme_missions(state, pkg, THEME, now)
-}
-
-pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    100 + super::super::development::theme_display_total(pkg, THEME, unlocked, "display_grow_point")
-        + crate::rlv2::development::effects::linked(pkg, THEME, unlocked, &current["game"],
-            crate::rlv2::development::effects::Effect::GrowthPoints, None)
 }
 
 pub(crate) fn settle(

@@ -1,14 +1,7 @@
 // PRTS「四月辑录」2025 的评价星可跨场累积，只有目标明确要求通关时才核对战斗结果。
 
 use dtnext_rules_core::prelude::*;
-use super::{dict, entry, fun_data};
-
-fn count(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|value| (0..=i32::MAX as i64).contains(value))
-}
+use super::{count, dict, entry, fun_data};
 
 // LogExtraBattleInfoUnsafe 以「类型,键」写入日志，SIMPLE 事件须完整匹配。
 fn log_count(extra: Option<&Map<String, Value>>, key: &str) -> Option<i64> {

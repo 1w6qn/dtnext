@@ -1,101 +1,91 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::medal::{
-    ensure_medal_entry, entry_done, mark_pending_finished, medal_defs, param_num, saved_progress,
-    settle_collection_defs, MedalDef,
-};
+use dtnext_rules_core::medal::{param_num, saved_progress};
+use crate::medal_progress::settle_capped_medals;
 
+use super::{legacy, progression::MissionFacts, season::state_path};
 
-pub(super) fn record_season(
+#[derive(Clone, Copy)]
+pub(super) enum Simulation<'a> {
+    Legacy { band_id: &'a str },
+    Permanent { upgrades: i64, bond_layers: &'a [(&'a str, i64)] },
+}
+
+fn record_cleared<'a>(
     state: &mut PlayerState,
-    package: &Package,
-    now: i64,
+    simulation: Simulation<'_>,
     activity: &str,
-    cleared_mode: &str,
-    bands: usize,
-    bonds: usize,
-    band_badges: usize,
-) -> RuleResult {
-    record_medals(
-        state,
-        package,
-        now,
-        activity,
-        Event::Simulation {
-            mode: cleared_mode,
-            bands,
-            bonds,
-            band_badges,
-            upgrades: 0,
-            bond_layers: &[],
-        },
-    )
+    field: &str,
+    additions: impl IntoIterator<Item = &'a str>,
+) -> RuleResult<usize> {
+    let root = match simulation {
+        Simulation::Legacy { .. } => legacy::SHARED,
+        Simulation::Permanent { .. } => "autochessPerm",
+    };
+    let path = ["dnExt", root, activity, field];
+    let saved = state.get(&path).unwrap_or_default();
+    let mut ids: BTreeSet<_> = saved.array_items().filter_map(Value::as_str).collect();
+    let before = ids.len();
+    for id in additions {
+        if !id.is_empty() {
+            ids.insert(id);
+        }
+    }
+    if matches!(simulation, Simulation::Legacy { .. }) || ids.len() != before {
+        state.set_value(&path, json!(ids))?;
+    }
+    Ok(ids.len())
 }
 
-pub(super) struct PermFacts<'a> {
-    pub cleared_mode: &'a str,
-    pub upgrades: i64,
-    pub active_bonds: &'a [(&'a str, i64)],
-    pub bond_layers: &'a [(&'a str, i64)],
-}
-
-pub(super) fn record_perm(
+pub(super) fn record_simulation(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity: &str,
     season: &Value,
-    facts: PermFacts<'_>,
+    mission: &MissionFacts<'_>,
+    simulation: Simulation<'_>,
 ) -> RuleResult {
     let mut bands = 0;
     let mut band_badges = 0;
-    let mut bond_count = 0;
-    if !facts.cleared_mode.is_empty() {
-        if let Some(Value::Object(records)) = state.get(&["autochessPerm", "seasons", activity, "band"]) {
+    let mut bonds = 0;
+    if mission.cleared {
+        // 历史赛季的 passCnt 跨期继承，当期通关策略单独去重。
+        if let Simulation::Legacy { band_id } = simulation {
+            bands = record_cleared(state, simulation, activity, "clearedBands", [band_id])?;
+        }
+        let active = mission.active_bonds.iter()
+            .filter_map(|&(id, _)| (!matches!(id, "emptyShip" | "cooperateShip")).then_some(id));
+        bonds = record_cleared(state, simulation, activity, "clearedBonds", active)?;
+        if let Some(Value::Object(records)) = state.get(&state_path(activity, &["band"])) {
             for (id, row) in records {
                 let band = some_or!(season["bandDataListDict"].get(&id), continue);
                 let passes = row["passCnt"].i64_or_zero();
-                if passes > 0 {
+                if matches!(simulation, Simulation::Permanent { .. }) && passes > 0 {
                     bands += 1;
-                    if band["victorCount"].as_i64().is_some_and(|n| n > 0 && passes >= n) {
-                        band_badges += 1;
-                    }
+                }
+                if band["victorCount"].as_i64().is_some_and(|n| n > 0 && passes >= n) {
+                    band_badges += 1;
                 }
             }
         }
-        let path = ["dnExt", "autochessPerm", activity, "clearedBonds"];
-        let saved = state.get(&path);
-        let mut bonds: BTreeSet<&str> = saved
-            .as_ref()
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let before = bonds.len();
-        bonds.extend(
-            facts
-                .active_bonds
-                .iter()
-                .filter_map(|&(id, _)| (!matches!(id, "" | "emptyShip" | "cooperateShip")).then_some(id)),
-        );
-        if bonds.len() != before {
-            state.set_value(&path, json!(bonds))?;
-        }
-        bond_count = bonds.len();
     }
+    let (upgrades, bond_layers) = match simulation {
+        Simulation::Legacy { .. } => (0, &[][..]),
+        Simulation::Permanent { upgrades, bond_layers } => (upgrades, bond_layers),
+    };
     record_medals(
         state,
         package,
         now,
         activity,
         Event::Simulation {
-            mode: facts.cleared_mode,
+            mode: if mission.cleared { mission.mode_id } else { "" },
             bands,
-            bonds: bond_count,
+            bonds,
             band_badges,
-            upgrades: facts.upgrades,
-            bond_layers: facts.bond_layers,
+            upgrades,
+            bond_layers,
         },
     )
 }
@@ -142,7 +132,7 @@ fn record_medals(
     activity: &str,
     event: Event<'_>,
 ) -> RuleResult {
-    settle(state, package, now, activity, |state, def| {
+    settle_capped_medals(state, package, now, activity, |state, def| {
         let previous = saved_progress(state, &def.id);
         let mut target = param_num(&def.params, 1, 0);
         let current = match (event, def.template.as_str()) {
@@ -163,7 +153,7 @@ fn record_medals(
             (Event::Simulation { bands, .. }, "ActivityAutoChessPassWithBandAccumulative") => bands as i64,
             (Event::Simulation { bonds, .. }, "ActivityAutoChessPassWithBondAccumulative") => bonds as i64,
             (Event::Spend(cost), "ActivityCoinCost") => {
-                target = param_num(&def.params, 2, 0);
+                target = def.counter.as_ref()?.target?;
                 previous.saturating_add(cost)
             }
             (Event::Objectives(count), "AutoChessMissionsSome") => count as i64,
@@ -189,41 +179,4 @@ fn record_medals(
         (current > previous).then_some((current, target))
     })?;
     Ok(())
-}
-
-pub(in crate::multiplayer) fn settle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity: &str,
-    progress: impl Fn(&mut PlayerState, &MedalDef) -> Option<(i64, i64)>,
-) -> RuleResult<Vec<String>> {
-    let defs = medal_defs(package, now);
-    let mut finished = Vec::new();
-    for def in defs
-        .iter()
-        .filter(|def| def.params.first().is_some_and(|id| id == activity))
-    {
-        let id = def.id.as_str();
-        if entry_done(state, id) {
-            continue;
-        }
-        let (current, target) = some_or!(progress(state, def), continue);
-        if target <= 0 {
-            continue;
-        }
-        let current = current.min(target);
-        ensure_medal_entry(state, id)?;
-        state.set_value(&["medal", "medals", id, "val"], json!([[current, target]]))?;
-        if current >= target {
-            state.set_i64(&["medal", "medals", id, "fts"], now)?;
-            finished.push(def.id.clone());
-        }
-    }
-    if !finished.is_empty() {
-        let collections = settle_collection_defs(state, &defs, now, finished.iter().cloned().collect())?;
-        finished.extend(collections);
-        mark_pending_finished(state, &finished)?;
-    }
-    Ok(finished)
 }

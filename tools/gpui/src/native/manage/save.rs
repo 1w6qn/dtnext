@@ -1,5 +1,6 @@
 use super::{Args, Session, backend, identifier, os, payload, status};
 use anyhow::{Context, Result, bail, ensure};
+use dtnext_ops::squad::{SQUAD_SLOTS, readable_slots, valid_members};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -169,22 +170,6 @@ pub(super) fn replay(session: &Session, args: &Args) -> Result<Value> {
     result["uid"] = json!("1");
     result["source"] = json!("live");
     Ok(result)
-}
-
-pub(super) fn instance(slot: &Value) -> Option<u64> {
-    slot["charInstId"]
-        .as_u64()
-        .filter(|id| (1..=i32::MAX as u64).contains(id))
-}
-
-pub(super) const SQUAD_SLOTS: usize = 12;
-
-fn valid_members(slots: &[Value]) -> bool {
-    slots.iter().all(|slot| slot.is_null() || instance(slot).is_some())
-}
-
-pub(super) fn readable_slots(slots: &Value) -> bool {
-    slots.as_array().is_some_and(|slots| slots.len() <= SQUAD_SLOTS && valid_members(slots))
 }
 
 fn full_squad(slots: &Value) -> Option<&[Value]> {

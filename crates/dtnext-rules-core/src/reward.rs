@@ -1,136 +1,99 @@
 use crate::prelude::*;
 use dtnext_data::List;
 
-mod replication {
-    use super::{RewardBundle, ITEM_TYPE_ENUM};
-    use crate::prelude::*;
-    use dtnext_data::List;
+pub struct Replication {
+    limit: i64,
+    vouchers_per_copy: i64,
+}
 
-    pub fn has_furniture_conversion(package: &Package, activity_id: &str, item_id: &str) -> bool {
-        furniture_conversion(package, activity_id, item_id).is_some()
-    }
-
-    pub fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
-        package
-            .replication(edition)?
-            .list("ReplicateList")
-    }
-
-    pub fn matching_replication_items<'a: 'id, 'id>(
-        entries: List<'a>,
-        item_id: &'id str,
-    ) -> impl Iterator<Item = (Record<'a>, Record<'a>)> + 'id {
-        entries.records().filter_map(move |row| {
+impl Replication {
+    pub fn find(
+        table: Record<'_>,
+        id: &str,
+        item_type: &str,
+    ) -> RuleResult<Option<Self>> {
+        let entries = table.list("ReplicateList").or_internal("复刻兑换清单缺失")?;
+        let mut matches = entries.records().filter_map(|row| {
             let item = row.table("Item")?;
-            (item.str("Id") == Some(item_id)).then_some((row, item))
-        })
+            (item.str("Id") == Some(id)).then_some((row, item))
+        });
+        let Some((row, item)) = matches.next() else { return Ok(None) };
+        RuleError::internal_if(matches.next().is_some(), "复刻兑换物品重复")?;
+        RuleError::internal_if(
+            item.enum_name("Type", ITEM_TYPE_ENUM) != Some(item_type),
+            "复刻兑换物品类型不符",
+        )?;
+        let limit = item.int_value("Count").filter(|&n| n > 0)
+            .or_internal("复刻物品持有上限无效")?;
+        let vouchers_per_copy = row.table("ReplicateTokenItem")
+            .filter(|token| token.str("Id") == Some("REP_COIN")
+                && token.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN"))
+            .and_then(|token| token.int_value("Count"))
+            .filter(|&n| n > 0)
+            .or_internal("复刻情报凭证配置无效")?;
+        Ok(Some(Self { limit, vouchers_per_copy }))
     }
 
-    /// 孤星和玛莉娅·临光只校验凭证 ID 和数量，跳过不完整的行。
-    pub fn positive_replication_exchange(
-        package: &Package,
-        edition: &str,
-        item_id: &str,
-    ) -> Option<(i64, i64)> {
-        matching_replication_items(replication_entries(package, edition)?, item_id).find_map(
-            |(row, item)| {
-                let currency = row.table("ReplicateTokenItem")?;
-                if currency.str("Id") != Some("REP_COIN") {
-                    return None;
-                }
-                let limit = item.i64("Count").filter(|count| *count > 0)?;
-                let value = currency.i64("Count").filter(|count| *count > 0)?;
-                Some((limit, value))
-            },
-        )
-    }
-
-    fn furniture_conversion<'a>(
-        package: &'a Package,
-        activity_id: &str,
-        item_id: &str,
-    ) -> Option<(dtnext_data::Record<'a>, dtnext_data::Record<'a>)> {
-        matching_replication_items(replication_entries(package, activity_id)?, item_id).next()
-    }
-
-    pub fn duplicate_count(count: i64, owned: i64, limit: i64) -> i64 {
-        let available = limit.saturating_sub(owned).max(0);
-        count.saturating_sub(available).max(0)
-    }
-
-    pub fn split_furniture(
-        state: &mut PlayerState,
-        reward: &RewardBundle,
-        limit: i64,
-        vouchers: impl FnOnce(i64) -> RuleResult<i64>,
-    ) -> RuleResult<Vec<RewardBundle>> {
-        let owned = state
-            .get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
-            .max(0);
-        let duplicates = duplicate_count(reward.count, owned, limit);
-        let furniture = reward.count - duplicates;
-        let mut rewards = Vec::with_capacity(2);
-        if furniture > 0 {
-            rewards.push(RewardBundle::new(&reward.id, furniture, "FURN"));
-        }
-        // 未超限时不读取凭证配置，部分条目只有家具定义。
-        if duplicates > 0 {
-            rewards.push(RewardBundle::new(
-                "REP_COIN",
-                vouchers(duplicates)?,
-                "REP_COIN",
-            ));
-        }
-        Ok(rewards)
-    }
-
-    pub fn replicate_furniture(
-        state: &mut PlayerState,
-        package: &Package,
-        activity_id: &str,
-        reward: &RewardBundle,
-    ) -> RuleResult<Vec<RewardBundle>> {
-        let (entry, item) = furniture_conversion(package, activity_id, &reward.id)
-            .or_internal("缺少复刻家具转换定义")?;
-        let valid = 1..=i64::from(i32::MAX);
-        let limit = item
-            .i64("Count")
-            .filter(|count| valid.contains(count))
-            .or_internal("复刻家具数量上限无效")?;
-        split_furniture(state, reward, limit, |duplicates| {
-            entry
-                .table("ReplicateTokenItem")
-                .filter(|token| {
-                    token.str("Id") == Some("REP_COIN")
-                        && token.enum_name("Type", ITEM_TYPE_ENUM) == Some("REP_COIN")
-                })
-                .and_then(|token| token.i64("Count"))
-                .and_then(|count| count.checked_mul(duplicates))
-                .filter(|count| valid.contains(count))
-                .or_internal("复刻家具转换数量无效")
-        })
+    fn vouchers(&self, copies: i64) -> RuleResult<RewardBundle> {
+        let count = self.vouchers_per_copy.checked_mul(copies)
+            .filter(|&n| (1..=i64::from(i32::MAX)).contains(&n))
+            .or_internal("复刻情报凭证数量无效")?;
+        Ok(RewardBundle::new("REP_COIN", count, "REP_COIN"))
     }
 }
-pub use replication::{
-    duplicate_count, has_furniture_conversion, matching_replication_items,
-    positive_replication_exchange, replicate_furniture, replication_entries, split_furniture,
-};
+
+/// 同一批可能多次抽中同一件家具。发放前先扣掉本批已占用的份额。
+pub fn replicate_rewards(
+    state: &mut PlayerState,
+    package: &Package,
+    edition: &str,
+    rewards: Vec<RewardBundle>,
+) -> RuleResult<Vec<RewardBundle>> {
+    if !rewards.iter().any(|reward| matches!(reward.item_type.as_str(), "FURN" | "CHAR_SKIN")) {
+        return Ok(rewards);
+    }
+    let Some(table) = package.replication(edition) else {
+        RuleError::internal_if(
+            package.activity_info(edition).and_then(|row| row.bool("IsReplicate")) == Some(true),
+            "复刻活动缺少兑换表",
+        )?;
+        return Ok(rewards);
+    };
+    let mut remaining = std::collections::BTreeMap::new();
+    let mut result = Vec::with_capacity(rewards.len());
+    for mut reward in rewards {
+        if !matches!(reward.item_type.as_str(), "FURN" | "CHAR_SKIN") {
+            result.push(reward);
+            continue;
+        }
+        let Some(rule) = Replication::find(table, &reward.id, &reward.item_type)? else {
+            result.push(reward);
+            continue;
+        };
+        RuleError::internal_if(reward.count <= 0, "复刻奖励数量无效")?;
+        let available = remaining.entry(reward.id.clone()).or_insert_with(|| {
+            let owned = if reward.item_type == "FURN" {
+                state.furniture_count(&reward.id)
+            } else {
+                i64::from(state.owns_skin(&reward.id))
+            };
+            (rule.limit - owned).max(0)
+        });
+        let keep = reward.count.min(*available);
+        let duplicates = reward.count - keep;
+        if keep > 0 {
+            *available -= keep;
+            reward.count = keep;
+            result.push(reward);
+        }
+        if duplicates > 0 {
+            result.push(rule.vouchers(duplicates)?);
+        }
+    }
+    Ok(result)
+}
 
 pub use dtnext_data::enums::ITEM_TYPE as ITEM_TYPE_ENUM;
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GrantedItem {
-    pub id: String,
-    pub count: i64,
-    #[serde(rename = "type")]
-    pub ty: String,
-}
-
-impl GrantedItem {
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({ "id": self.id, "count": self.count, "type": self.ty })
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct RewardBundle {
@@ -149,12 +112,37 @@ pub enum RewardDecodeError {
 }
 
 impl RewardBundle {
+    pub fn to_json(&self) -> Value {
+        json!(self)
+    }
+
     pub fn new(id: impl Into<String>, count: i64, item_type: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             count,
             item_type: item_type.into(),
         }
+    }
+
+    pub fn unpack(&self, package: &Package) -> RuleResult<Vec<Self>> {
+        let (pack, key, contents) = match self.item_type.as_str() {
+            "ITEM_PACK" => (package.item_pack(&self.id), "PackId", "Content"),
+            "UNI_COLLECTION" => (package.collection_info(&self.id), "UniCollectionItemId", "UniqueItem"),
+            _ => return Err(RuleError::internal("当前物品不是礼包")),
+        };
+        let list = pack
+            .filter(|row| row.str(key) == Some(self.id.as_str()))
+            .and_then(|row| row.list(contents))
+            .filter(|list| !list.is_empty())
+            .ok_or_else(|| RuleError::internal(format!("礼包 {} 内容缺失或无效", self.id)))?;
+        let mut items = Self::try_from_list(package, list)
+            .map_err(|error| RuleError::internal(format!("礼包 {} 条目无效 {error:?}", self.id)))?;
+        for item in &mut items {
+            item.count = item.count.checked_mul(self.count)
+                .filter(|&count| count > 0)
+                .or_internal("礼包产出数量无效或溢出")?;
+        }
+        Ok(items)
     }
 
     // 活动道具模板和旧任务展示行允许零数量或 NONE。实际发放和扣费另行约束。
@@ -236,25 +224,25 @@ pub struct CharGetOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub potent: Option<CharPotent>,
     #[serde(rename = "itemGet")]
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct GrantOutcome {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub reward_items: Vec<serde_json::Value>,
 }
 
 /// 按类型和 ID 合并，保留首次出现的顺序。
-pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
-    if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.ty == item.ty) {
+pub fn merge_item(dst: &mut Vec<RewardBundle>, item: RewardBundle) {
+    if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.item_type == item.item_type) {
         existing.count = existing.count.saturating_add(item.count);
     } else {
         dst.push(item);
     }
 }
 
-pub fn merge_items(dst: &mut Vec<GrantedItem>, src: Vec<GrantedItem>) {
+pub fn merge_items(dst: &mut Vec<RewardBundle>, src: Vec<RewardBundle>) {
     for item in src {
         merge_item(dst, item);
     }

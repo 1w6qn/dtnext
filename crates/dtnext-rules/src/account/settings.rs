@@ -166,14 +166,7 @@ fn building_assist_slot_unlocked(state: &mut PlayerState, package: Option<&Packa
         .filter(|levels| levels.len() == EMPTY_ASSIST_SLOTS.len())
         .and_then(|levels| levels.i64(slot))
         .filter(|level| *level > 0);
-    let required = some_or!(required, return false);
-    let Some(rows) = state.object_rows(&["building", "roomSlots"]) else { return false };
-    let mut controls = rows.filter(|(_, room)| room.get_str("roomId").as_deref() == Some("CONTROL"));
-    let Some((_, control)) = controls.next() else { return false };
-    let (Some(status), Some(level)) = (control.get_i64("state"), control.get_i64("level")) else {
-        return false;
-    };
-    controls.next().is_none() && dtnext_rules_base::construction::completed_slot_level(status, level) >= required
+    required.is_some_and(|level| crate::construction::unique_level(state, "CONTROL") >= level)
 }
 
 fn set_building_assist_inner(

@@ -1,8 +1,7 @@
 use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{send_to_shard, shard_reply, PostContext};
-use crate::state::ServerState;
+use crate::server::PostContext;
 
 crate::bindings::forward_commands! {
     team_quest;
@@ -13,22 +12,14 @@ crate::bindings::forward_commands! {
 }
 
 pub(super) async fn send(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
+    ctx: &PostContext<'_>,
     activity_id: &str,
     command: TeamQuestCommand,
-    status: u16,
 ) -> PlayerResponse {
-    let out = send_to_shard(
-        state,
-        uid,
-        now,
-        TeamQuest {
+    ctx.player()
+        .execute(TeamQuest {
             activity_id: activity_id.to_owned(),
             command,
-        },
-    )
-    .await;
-    shard_reply(out, status)
+        })
+        .await
 }

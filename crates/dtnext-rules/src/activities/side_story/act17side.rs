@@ -13,7 +13,7 @@ use dtnext_data::List;
 use serde::Deserialize;
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{stage_cleared, stage_state};
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
 use crate::PlayerEdit;
 
@@ -175,7 +175,7 @@ fn options(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
 }
 
 fn available(state: &mut PlayerState, group: &Group<'_>, now: i64, rewards: bool) -> bool {
-    if !stage_cleared(state, "main_01-10") {
+    if !main_entry_cleared(state) {
         return false;
     }
     match group.source {
@@ -672,7 +672,7 @@ fn current_group<'a>(
     package: &'a Package,
     now: i64,
 ) -> RuleResult<Option<Group<'a>>> {
-    if !stage_cleared(state, "main_01-10") {
+    if !main_entry_cleared(state) {
         return Ok(None);
     }
     if let Some(id) = medal_group(package, now) {
@@ -782,50 +782,6 @@ fn read_event(
     Err(RuleError::bad_request("愚人号事件尚不可阅读"))
 }
 
-pub(crate) fn convert_repeat_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    activity_id: &str,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    let unchanged = || Ok(vec![reward.clone()]);
-    if activity_id != REISSUE || !matches!(reward.item_type.as_str(), "FURN" | "CHAR_SKIN") {
-        return unchanged();
-    }
-    let Some(list) = package
-        .replication(activity_id)
-        .and_then(|row| row.list("ReplicateList"))
-    else {
-        return unchanged();
-    };
-    let Some((item, entry)) = list.records()
-        .find_map(|entry| {
-            let item = entry.table("Item")?;
-            (item.str("Id") == Some(reward.id.as_str())).then_some((item, entry))
-        })
-    else {
-        return unchanged();
-    };
-    let owned = if reward.item_type == "FURN" {
-        state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
-    } else {
-        i64::from(flag(state, &["skin", "characterSkins", &reward.id]))
-    };
-    let missing = item.require_i64("Count")?
-        .saturating_sub(owned)
-        .clamp(0, reward.count);
-    let token = entry.table("ReplicateTokenItem").or_internal("愚人号复刻兑换物缺失")?;
-    let mut token = RewardBundle::from_record(package, token)?;
-    token.count = token.count.saturating_mul(reward.count - missing);
-    Ok([
-        RewardBundle::new(&reward.id, missing, &reward.item_type),
-        token,
-    ]
-    .into_iter()
-    .filter(|reward| reward.count > 0)
-    .collect())
-}
-
 fn open_treasure(
     state: &mut PlayerState,
     package: &Package,
@@ -850,13 +806,13 @@ fn open_treasure(
     } else {
         require_node(state, group, package, now, place, node)?;
     }
-    let mut rewards = Vec::new();
-    if matches!(group.source, Source::Activity { .. }) {
+    let rewards = if matches!(group.source, Source::Activity { .. }) {
         let list = row.list("RewardList").or_internal("愚人号宝箱缺少奖励")?;
-        for reward in RewardBundle::from_list(package, list)? {
-            rewards.extend(convert_repeat_reward(state, package, group.id, &reward)?);
-        }
-    }
+        let rewards = RewardBundle::from_list(package, list)?;
+        dtnext_rules_core::reward::replicate_rewards(state, package, group.id, rewards)?
+    } else {
+        Vec::new()
+    };
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     for item in &granted.items {
         crate::activities::missions::on_deepsea_coin_gain(state, package, now, group.id, &item.id, item.count)?;

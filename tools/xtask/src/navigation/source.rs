@@ -64,9 +64,9 @@ pub(super) fn files(roots: &[&str], needles: &[&str]) -> Result<Vec<File>> {
         "--",
     ];
     args.extend_from_slice(roots);
-    let paths = String::from_utf8(crate::git(&args)?)?;
+    let paths = crate::git(&args)?;
     let mut files = Vec::new();
-    for path in paths.split_terminator('\0').collect::<BTreeSet<_>>() {
+    for path in crate::command::git_paths(&paths)?.collect::<BTreeSet<_>>() {
         if !path.ends_with(".rs") || path.ends_with("/generated.rs") {
             continue;
         }
@@ -260,12 +260,15 @@ fn path_access(method: &str) -> Option<&'static str> {
     }
 }
 
+pub(super) fn unborrowed(tokens: &[Token]) -> &[Token] {
+    &tokens[usize::from(word(tokens, 0) == "&")..]
+}
+
 fn first_key(args: &[Token]) -> &str {
-    let index = usize::from(word(args, 0) == "&");
-    if word(args, index) == "[" {
-        word(&args[index].inner, 0)
+    if word(args, 0) == "[" {
+        word(&args[0].inner, 0)
     } else {
-        word(args, index)
+        word(args, 0)
     }
 }
 
@@ -277,11 +280,7 @@ pub(super) fn binding(ts: &[Token], i: usize) -> Option<(&str, &[Token])> {
     let declaration = ts.get(index + 1..)?;
     let end = declaration.iter().position(|t| t.word == ";")?;
     let eq = declaration[..end].iter().position(|t| t.word == "=")?;
-    let value = &declaration[eq + 1..end];
-    Some((
-        word(ts, index),
-        &value[usize::from(word(value, 0) == "&")..],
-    ))
+    Some((word(ts, index), unborrowed(&declaration[eq + 1..end])))
 }
 
 pub(super) enum StatePath<'a> {
@@ -327,7 +326,7 @@ pub(super) fn access(ts: &[Token], i: usize) -> Option<(&'static str, StatePath<
     {
         return None;
     }
-    Some((kind, StatePath::Argument(arg)))
+    Some((kind, StatePath::Argument(unborrowed(arg))))
 }
 
 pub(super) fn state(partition: &str, path: &str, report: &mut Report) -> Result<()> {

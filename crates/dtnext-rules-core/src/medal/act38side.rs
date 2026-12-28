@@ -1,8 +1,7 @@
-use super::{edition_params as params_for_edition, stat_number};
+use super::edition_params as params_for_edition;
 use crate::activity::act38side::ORIGINAL;
 use crate::prelude::*;
 
-pub const FIREWORK_SHOW: &str = "medal_activity_38side_06";
 pub const BALLOONS: &str = "medal_activity_38side_07";
 
 pub fn is_medal(id: &str) -> bool {
@@ -29,18 +28,4 @@ pub fn edition_params(pkg: &Package, edition: &str, id: &str, params: &mut [Stri
         }
         _ => {}
     }
-}
-
-pub fn balloon_kills(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
-    enemy_stats
-        .array_items()
-        .filter_map(|row| {
-            let key = row.get("Key")?;
-            let enemy_id = key.get("enemyId")?.as_str()?;
-            (enemy_ids.iter().any(|id| id == enemy_id)
-                && key.field_str("counterType") == Some("HP_ZERO")
-                && stat_number(key.get("isInvalidKilled")) == 0)
-                .then(|| stat_number(row.get("Value")).max(0))
-        })
-        .fold(0, i64::saturating_add)
 }

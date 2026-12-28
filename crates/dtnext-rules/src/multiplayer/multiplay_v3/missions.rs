@@ -1,14 +1,12 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::window::mission_reward_open;
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
-use dtnext_rules_core::medal::stat_number;
 use dtnext_rules_core::mission::{
-    activity_missions, conditions_met, group_unlocked, param_at, saved_value, set_node, state_of, GroupDef,
+    activity_missions, conditions_met, group_unlocked, saved_value, set_node, state_of, GroupDef,
     MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use super::{content, stage_value, EXT, FAMILY};
+use super::{content, progression, stage_value, EXT, FAMILY};
 
 const METRICS: &str = "missionBattle";
 const BATTLE_EVENTS: &[&str] = &[
@@ -76,30 +74,17 @@ pub(super) fn record_battle(
     add(state, &[EXT, activity_id, METRICS, "reverse"], i64::from(reverse))?;
     add(state, &[EXT, activity_id, METRICS, "coach"], i64::from(mentor))?;
 
-    let events = events.get("extraBattleInfo").unwrap_or(events);
-    if let Some(events) = events.as_object() {
-        for event in BATTLE_EVENTS {
-            let count = events
-                .iter()
-                .filter(|(key, _)| {
-                    key.as_str() == *event
-                        || key
-                            .strip_prefix("SIMPLE,")
-                            .is_some_and(|key| key.rsplit(',').next() == Some(*event))
-                })
-                .map(|(_, value)| stat_number(Some(value)).max(0))
-                .fold(0, i64::saturating_add);
-            match *event {
-                "coop_gain_score_enemy" => {
-                    raise(state, &[EXT, activity_id, METRICS, "singleEvent", event], count)?;
-                }
-                "trap_murtre_build" => {
-                    if won {
-                        raise(state, &[EXT, activity_id, METRICS, "singleEvent", event], count)?;
-                    }
-                }
-                _ => add(state, &[EXT, activity_id, METRICS, "events", event], count)?,
+    for &event in BATTLE_EVENTS {
+        let count = progression::event_count(events, event);
+        if count == 0 {
+            continue;
+        }
+        match event {
+            "trap_murtre_build" if !won => continue,
+            "coop_gain_score_enemy" | "trap_murtre_build" => {
+                raise(state, &[EXT, activity_id, METRICS, "singleEvent", event], count)?;
             }
+            _ => add(state, &[EXT, activity_id, METRICS, "events", event], count)?,
         }
     }
     refresh(state, pkg, now, activity_id)
@@ -128,14 +113,28 @@ fn saved_stage(state: &mut PlayerState, activity_id: &str, stage: &str, field: &
     stage_value(state, activity_id, stage, field).max(0)
 }
 
-fn rated(state: &mut PlayerState, activity_id: &str, stage_ids: &str, stars: i64) -> i64 {
+enum StarCount {
+    DistinctStages,
+    Clears,
+}
+
+fn rated(
+    state: &mut PlayerState,
+    activity_id: &str,
+    stage_ids: &str,
+    stars: i64,
+    count: StarCount,
+) -> i64 {
     let threshold = stars.to_string();
     stages(stage_ids)
         .map(|stage| {
-            let previous = i64::from(saved_stage(state, activity_id, stage, "star") >= stars);
-            ext_get_i64(state, &[EXT, activity_id, METRICS, "rated", stage, &threshold])
-                .unwrap_or(0)
-                .max(previous)
+            let best = i64::from(saved_stage(state, activity_id, stage, "star") >= stars);
+            match count {
+                StarCount::DistinctStages => best,
+                StarCount::Clears => ext_get_i64(state, &[EXT, activity_id, METRICS, "rated", stage, &threshold])
+                    .unwrap_or(0)
+                    .max(best),
+            }
         })
         .fold(0, i64::saturating_add)
 }
@@ -160,7 +159,7 @@ pub(crate) fn prepare_claim(
 ) -> RuleResult<Option<bool>> {
     let id = meta.mission_group.as_str();
     if !state.contains(&["activity", FAMILY, id])
-        || !stage_cleared(state, crate::team_quest::MAIN_ENTRY)
+        || !crate::team_quest::eligible(state)
         || !group.mission_ids.contains(&meta.id)
         || !group_unlocked(state, group)
         || !mission_reward_open(pkg, id, now)
@@ -203,24 +202,41 @@ fn update_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
         return Ok(false);
     }
-    let (value, target) = some_or!(mission_progress(state, meta), return Ok(false));
+    let Some((value, target)) = progress(
+        state, &meta.mission_group, &meta.template, &meta.param, StarCount::DistinctStages,
+    ) else {
+        return Ok(false);
+    };
     let previous = saved_value(state, meta);
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value.max(previous))
 }
 
-fn mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i64)> {
-    let id = meta.mission_group.as_str();
-    let param = |index| param_at(meta, index);
+pub(crate) fn medal_progress(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    template: &str,
+    params: &[String],
+) -> Option<(i64, i64)> {
+    let id = params.first()?.as_str();
+    if !mission_reward_open(pkg, id, now) || !state.contains(&["activity", FAMILY, id]) {
+        return None;
+    }
+    progress(state, id, template, params, StarCount::Clears)
+}
+
+fn progress(
+    state: &mut PlayerState,
+    id: &str,
+    template: &str,
+    params: &[String],
+    star_count: StarCount,
+) -> Option<(i64, i64)> {
+    let param = |index| params.get(index).map_or("", String::as_str);
     let target = |index| param(index).parse::<i64>().ok().filter(|value| *value > 0);
     let total = |state: &mut PlayerState, key| ext_get_i64(state, &[EXT, id, METRICS, key]).unwrap_or(0);
-    Some(match meta.template.as_str() {
-        "ActMultiV3StageStar" => {
-            let stars = target(3)?;
-            let count = stages(param(1))
-                .filter(|stage| saved_stage(state, id, stage, "star") >= stars)
-                .count();
-            (count as i64, target(2)?)
-        }
+    Some(match template {
+        "ActMultiV3StageStar" => (rated(state, id, param(1), target(3)?, star_count), target(2)?),
         "ActMultiV3DefenceDamage" => (best_damage(state, id, param(1)), target(2)?),
         "ActMultiV3DefenceWave" => (stage_totals(state, id, param(1), "waves"), target(2)?),
         "ActMultiV3FootballGoal" => (stage_totals(state, id, param(1), "goals"), target(2)?),
@@ -243,38 +259,10 @@ fn mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, 
             target(1)?,
         ),
         "ActMultiV3GainPhoto" => {
-            let photos = state
-                .get(&["activity", FAMILY, id, "collection", "photo", "template"])
-                .unwrap_or_default();
-            let visible: i64 = photos.object_entries()
-                .filter_map(|(_, photos)| photos.as_object())
-                .map(|photos| photos.len() as i64)
-                .sum();
+            let visible = crate::team_quest::progress::photo_count(state, id);
             let recorded = ext_get_i64(state, &["teamQuestStats", id, "photos"]).unwrap_or(0);
             (visible.max(recorded), target(1)?)
         }
-        _ => return None,
-    })
-}
-
-pub(crate) fn medal_progress(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    template: &str,
-    params: &[String],
-) -> Option<(i64, i64)> {
-    let id = params.first()?.as_str();
-    let activity = pkg.activity_info(id)?;
-    let start = activity.i64("StartTime")?;
-    let end = activity.i64("RewardEndTime")?;
-    if !(start..=end).contains(&now) || !state.contains(&["activity", FAMILY, id]) {
-        return None;
-    }
-    let param = |index| params.get(index).map_or("", String::as_str);
-    let target = |index| param(index).parse::<i64>().ok().filter(|value| *value > 0);
-    Some(match template {
-        "ActMultiV3StageStar" => (rated(state, id, param(1), target(3)?), target(2)?),
         "ActMultiV3TotalStar" => {
             let sum = stages(param(1))
                 .map(|stage| {
@@ -293,12 +281,6 @@ pub(crate) fn medal_progress(
                 .count();
             (count as i64, target(2)?)
         }
-        "ActMultiV3DefenceWave" => (stage_totals(state, id, param(1), "waves"), target(2)?),
-        "ActMultiV3FootballGoal" => (stage_totals(state, id, param(1), "goals"), target(2)?),
-        "ActMultiV3CompleteSimpleEvent" => (
-            ext_get_i64(state, &[EXT, id, METRICS, "singleEvent", param(2)]).unwrap_or(0),
-            target(3)?,
-        ),
         "ActMultiV3CommitAlbum" => {
             let album = state.get(&["activity", FAMILY, id, "collection", "photo", "album"])?;
             let count = album

@@ -400,6 +400,7 @@ fn give_rewards(
                 .filter_map(|rank| rank.reward.clone()),
         );
     }
+    let items = dtnext_rules_core::reward::replicate_rewards(state, package, &activity.id, items)?;
     Ok((
         grant_rewards_with_chars(state, package, now, &items)?.reward_items,
         [before, after],

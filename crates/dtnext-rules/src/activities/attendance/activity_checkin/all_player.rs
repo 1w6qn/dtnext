@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use super::{
-    activity_state, activity_window, detail, flat_expiries, require_type, response_checkin,
+    activity_state, detail, flat_expiries, response_checkin,
     rewards_from_record, state_object, write_activity, require_string, Event, HISTORY,
 };
 
@@ -12,11 +12,10 @@ const AVAILABLE: i64 = HISTORY.ready;
 const DISABLED: i64 = 2;
 const NONE: i64 = -1;
 
-fn config<'a>(package: &'a Package, activity_id: &str, now: i64) -> RuleResult<Record<'a>> {
-    require_type(package, activity_id, BUCKET)?;
-    activity_window(package, activity_id, now)?;
-    detail(package, "AllPlayerCheckinData", activity_id)
-        .ok_or_else(|| RuleError::bad_request(format!("活动 {activity_id} 没有全服签到配置")))
+fn config(event: Event<'_>) -> RuleResult<Record<'_>> {
+    event.require_reward(BUCKET)?;
+    detail(event.package, "AllPlayerCheckinData", event.id)
+        .ok_or_else(|| RuleError::bad_request(format!("活动 {} 没有全服签到配置", event.id)))
 }
 
 fn public_behaviors(config: Record<'_>) -> RuleResult<BTreeMap<&str, Record<'_>>> {
@@ -66,8 +65,8 @@ pub(super) fn sync(
     totals: Option<&BTreeMap<String, i64>>,
     action: Action<'_>,
 ) -> RuleResult<Map<String, Value>> {
-    let Event { package, now, id: activity_id } = event;
-    let config = config(package, activity_id, now)?;
+    let Event { package, id: activity_id, .. } = event;
+    let config = config(event)?;
     let behaviors = public_behaviors(config)?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
     let mut records = state_object(activity.remove("allRecord"), "全服行为记录")?;
@@ -131,7 +130,7 @@ pub fn record_stage_clear(
     if !(start..=end).contains(&now) {
         return Ok(None);
     }
-    let behavior_config = config(package, ACTIVITY_ID, now)?;
+    let behavior_config = config(Event { package, now, id: ACTIVITY_ID })?;
     let behaviors = public_behaviors(behavior_config)?;
     if !behaviors.contains_key(public_id) {
         return Err(RuleError::internal(format!(

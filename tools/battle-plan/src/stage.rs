@@ -132,9 +132,7 @@ impl Stage {
         }
         let (row, buf, mut identity) = c.root(e)?;
         let mut warnings = roster_warnings(c, e);
-        let mut board = Board::load(row, &mut warnings)?;
-        let mut ops = c.roster.ops.clone();
-        let rules = Rules::load(e, row, &mut board, &mut ops, &mut warnings)?;
+        let (board, ops, rules) = Rules::load(e, row, &c.roster.ops, &mut warnings)?;
         ensure!(!ops.is_empty(), "no_eligible_operators");
         if !c.roster.max_base
             && ops.iter().any(|op| {

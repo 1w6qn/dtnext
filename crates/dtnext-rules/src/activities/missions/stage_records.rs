@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::battle_stats::{self, Distinct};
 use super::*;
 
 use crate::{act32side, act36side, act54side, act55side};
@@ -58,7 +59,7 @@ pub fn refresh_act55side_missions(state: &mut PlayerState, pkg: &Package, now: i
 pub(crate) fn advance_act55side_missions(
     state: &mut PlayerState, pkg: &Package, now: i64, stage: &str,
 ) -> RuleResult {
-    if stage == act55side::MAIN_ENTRY || act55side::stage_open(pkg, stage, now) {
+    if stage == crate::MAIN_ENTRY || act55side::stage_open(pkg, stage, now) {
         refresh_act55side_missions(state, pkg, now)?;
     }
     Ok(())
@@ -84,6 +85,27 @@ fn refresh_group(
     Ok(())
 }
 
+fn recorded_progress(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    count: fn(&mut PlayerState, &str) -> i64,
+) -> Option<i64> {
+    match (meta.template.as_str(), param_at(meta, 0)) {
+        ("CompleteAnyStage", "0") => Some(stage_progress(state, meta)),
+        ("CompleteStageAct", "0") => Some(param_at(meta, 1)
+            .split('^')
+            .map(|stage| count(state, stage))
+            .fold(0, i64::saturating_add)),
+        _ => None,
+    }
+}
+
+pub(in crate::activities) fn cleared_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<i64> {
+    recorded_progress(state, meta, |state, stage| {
+        if stage_cleared(state, stage) { stage_complete_times(state, stage).max(0) } else { 0 }
+    })
+}
+
 pub(crate) fn update_cumulative(
     state: &mut PlayerState,
     pkg: &Package,
@@ -94,19 +116,13 @@ pub(crate) fn update_cumulative(
         return Ok(false);
     }
     let saved = saved_value(state, meta).max(0);
-    let value = match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => saved.max(stage_progress(state, meta)),
-        ("CompleteStageAct", "0") => {
-            let stages = param_at(meta, 1).split('^');
-            let increment = i64::from(cleared.is_some_and(|stage| stages.clone().any(|id| id == stage)));
-            // 导入档可能只有任务累计或只有逐关通关次数，保留能恢复出的较高进度。
-            let recorded = stages
-                .map(|id| stage_complete_times(state, id).max(0))
-                .fold(0, i64::saturating_add);
-            saved.saturating_add(increment).max(recorded)
-        }
-        _ => return Ok(false),
+    let Some(recorded) = recorded_progress(state, meta, |state, id| stage_complete_times(state, id).max(0)) else {
+        return Ok(false);
     };
+    // 导入档可能只有任务累计或只有逐关通关次数，保留能恢复出的较高进度。
+    let increment = meta.template == "CompleteStageAct"
+        && cleared.is_some_and(|stage| stage_clear::stage_matches(meta, stage));
+    let value = saved.saturating_add(i64::from(increment)).max(recorded);
     write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
 }
 
@@ -118,34 +134,37 @@ pub(crate) fn refresh_capped(
     if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
-    let recorded = match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => stage_progress(state, meta),
-        ("CompleteStageAct", "0") => param_at(meta, 1)
-            .split('^')
-            .map(|stage| stage_complete_times(state, stage))
-            .fold(0, i64::saturating_add),
-        _ => return Ok(false),
-    };
+    let recorded = some_or!(recorded_progress(state, meta, stage_complete_times), return Ok(false));
     let value = saved_value(state, meta).max(recorded);
     set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
 }
 
-// 复刻与首开共用关卡存档，累计次数只取本期战报，星级任务记录是否达标。
-pub(in crate::activities) fn edition_progress(
-    state: &mut PlayerState,
-    meta: &MissionDef,
-    saved: i64,
-    battle: Option<(&str, i64)>,
-) -> Option<i64> {
-    let battle = battle.filter(|(stage, _)| param_at(meta, 1).split('^').any(|id| id == *stage));
-    match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => Some(saved.max(stage_progress(state, meta))),
-        ("CompleteStageAct", "0") => Some(saved.saturating_add(i64::from(battle.is_some()))),
-        ("CompleteStageAct", "1") => {
-            let passed = battle.is_some_and(|(_, rank)| param_at(meta, 3).parse::<i64>().is_ok_and(|min| rank >= min));
-            Some(saved.max(i64::from(passed)))
+// 复刻继承关卡星级，CompleteStageAct 只使用本期战报。
+pub(in crate::activities) enum EditionClears {
+    RankOnce,
+    CountRanked,
+    CountAll,
+}
+
+impl EditionClears {
+    pub fn progress(
+        self,
+        state: &mut PlayerState,
+        meta: &MissionDef,
+        saved: i64,
+        battle: Option<(&str, i64)>,
+    ) -> Option<i64> {
+        let battle = battle.filter(|(stage, _)| stage_clear::stage_matches(meta, stage));
+        let passed = |fallback| battle.is_some_and(|(_, rank)| stage_clear::meets_rank(meta, rank, fallback));
+        match (meta.template.as_str(), param_at(meta, 0), self) {
+            ("CompleteAnyStage", "0", _) => Some(saved.max(stage_progress(state, meta))),
+            ("CompleteStageAct", "0", Self::RankOnce) => Some(saved.saturating_add(i64::from(battle.is_some()))),
+            ("CompleteStageAct", "1", Self::RankOnce) => Some(saved.max(i64::from(passed(None)))),
+            ("CompleteStageAct", "1", _) | ("CompleteStageAct", "0", Self::CountAll) => {
+                Some(saved.saturating_add(i64::from(passed(Some(2)))))
+            }
+            _ => None,
         }
-        _ => None,
     }
 }
 
@@ -156,9 +175,46 @@ pub(in crate::activities) fn battle_threshold(
     extra: &Value,
     enemies: &Value,
 ) -> bool {
-    let need = int_or(param_at(meta, 5), 0);
-    stage == param_at(meta, 2) && rank >= int_or(param_at(meta, 1), 2) && need > 0
-        && activity_battle_event_count(extra, enemies, param_at(meta, 3), param_at(meta, 4)) >= need
+    let param = |i| param_at(meta, i);
+    if !param(2).split('^').any(|id| id == stage)
+        || !param(1).parse::<i64>().is_ok_and(|gate| rank >= gate)
+    {
+        return false;
+    }
+    let limit = |i| param(i).parse::<i64>().ok();
+    match (meta.template.as_str(), param(0)) {
+        ("CompleteStageCondition", "8" | "9")
+        | ("CompleteStageSimpleAtLeastId" | "CompleteStageSimpleAtMostId", "0") => {
+            let at_least = param(0) == "8" || meta.template == "CompleteStageSimpleAtLeastId";
+            event_threshold(extra, enemies, param(3), param(4), param(5), at_least)
+        }
+        ("CompleteStageCondition", "10" | "11") => {
+            battle_stats::extra_total(extra, param(3)).zip(limit(4))
+                .is_some_and(|(n, target)| if param(0) == "10" { n >= target } else { n <= target })
+        }
+        ("CompleteStageCondition", "14") => {
+            battle_stats::distinct_count(extra, param(4), Distinct::Detail)
+                .zip(limit(3)).is_some_and(|(n, need)| n >= need)
+        }
+        ("CompleteStageCondition", "15") => {
+            battle_stats::distinct_count(extra, param(4), Distinct::Operator)
+                .zip(limit(3)).is_some_and(|(n, max)| n <= max)
+        }
+        _ => false,
+    }
+}
+
+pub(in crate::activities) fn event_threshold(
+    extra: &Value, enemies: &Value, targets: &str, event: &str, limit: &str, at_least: bool,
+) -> bool {
+    let Ok(limit) = limit.parse::<i64>() else { return false };
+    let count = targets.split('^').try_fold(0i64, |sum, unit| {
+        let rows = if unit.starts_with("enemy_") { enemies } else { &Value::Null };
+        let n = battle_stats::event_count(extra, rows, unit, event)?;
+        // NL-5 与 NL-S-5 要求同时击败两个指定目标。
+        (!at_least || n > 0).then(|| sum.saturating_add(n))
+    });
+    count.is_some_and(|n| if at_least { n >= limit } else { n <= limit })
 }
 
 pub(in crate::activities) fn refresh_rewarding(

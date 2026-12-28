@@ -6,6 +6,13 @@ pub(crate) fn medal_finish(medals: &[String]) -> Option<Value> {
     (!medals.is_empty()).then(|| json!({"path": "medalFinish", "payload": {"idList": medals}}))
 }
 
+pub(crate) fn template_trap_unlock(domain: &str, trap_id: &str, is_first: bool) -> Value {
+    json!({
+        "path": "templateTrapUnlock",
+        "payload": {"domainId": domain, "trapId": trap_id, "isFirst": is_first},
+    })
+}
+
 pub(crate) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError> {
     if push.is_empty() {
         return Ok(());

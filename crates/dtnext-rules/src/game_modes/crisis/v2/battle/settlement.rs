@@ -99,7 +99,7 @@ impl<'a> Settlement<'a> {
         let social = ensure_obj_child(&mut season, "social");
         if let Some(assist) = pending.assist.as_ref() {
             record_social(social, total, assist);
-            record_crisis_assist(state, "CrisisV2UseAssist", &pending.season_id);
+            record_crisis_assist(state, "CrisisV2UseAssist", &pending.season_id)?;
         }
         prepare_root(state, None)?;
         progress::write(state, &[ROOT, "seasons", &pending.season_id], season)?;

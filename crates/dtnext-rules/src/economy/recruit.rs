@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{
-    character_rarity, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE,
+    character_rarity, OperatorProfession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE,
 };
 use dtnext_rules_core::tables::GACHA_TABLE;
 use dtnext_rules_core::item::Resource;
+use dtnext_rules_core::random::SeededRng as Rng;
 use dtnext_state::ObjectRow;
 use serde::{Deserialize, Serialize};
 use crate::char_grant::{grant_char, CharGetOutcome};
@@ -87,21 +88,6 @@ fn parse_recruitable(detail: &str) -> BTreeMap<String, i64> {
     out
 }
 
-// 招募标签独立编号，旧内容包可以不带职业字典。
-fn profession_tag(mask: i64) -> Option<i64> {
-    Some(match dtnext_data::enums::profession_name(mask)? {
-        "WARRIOR" => 1,
-        "SNIPER" => 2,
-        "TANK" => 3,
-        "MEDIC" => 4,
-        "SUPPORT" => 5,
-        "CASTER" => 6,
-        "SPECIAL" => 7,
-        "PIONEER" => 8,
-        _ => return None,
-    })
-}
-
 fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut tag_ids = BTreeSet::new();
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
@@ -176,13 +162,19 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
                 add_tag(*tag);
             }
         }
-        match record.enum_value("Position") {
-            Some(1) => add_tag(9),
-            Some(2) => add_tag(10),
-            _ => {}
+        let position = match record.enum_value("Position") {
+            Some(1) => Some("近战位"),
+            Some(2) => Some("远程位"),
+            _ => None,
+        };
+        if let Some(position) = position {
+            add_tag(*name2tag.get(position).or_internal("公开招募缺少部署位置标签")?);
         }
-        if let Some(tag) = record.enum_value("Profession").and_then(profession_tag) {
-            add_tag(tag);
+        if let Some(role) = record.enum_value("Profession")
+            .and_then(dtnext_data::enums::profession_name)
+            .and_then(OperatorProfession::by_code)
+        {
+            add_tag(*name2tag.get(&format!("{}干员", role.label)).or_internal("公开招募缺少职业标签")?);
         }
         let index = chars.len();
         chars.push(RecruitChar { char_id: char_id.to_owned(), tags });
@@ -210,53 +202,6 @@ fn load(package: &Package) -> RuleResult<RecruitData> {
     })
 }
 
-struct Rng {
-    state: u64,
-}
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn bounded(&mut self, bound: usize) -> usize {
-        if bound == 0 {
-            return 0;
-        }
-        let bound = bound as u64;
-        let threshold = bound.wrapping_neg() % bound;
-        loop {
-            let value = crate::random::next_u64(&mut self.state);
-            if value >= threshold {
-                return (value % bound) as usize;
-            }
-        }
-    }
-
-    fn weighted(&mut self, weights: &[(i64, f64)]) -> i64 {
-        let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
-        let mut point = crate::random::next_f64(&mut self.state) * total;
-        for (key, weight) in weights {
-            if point < *weight {
-                return *key;
-            }
-            point -= *weight;
-        }
-        weights.last().map(|(key, _)| *key).unwrap_or(0)
-    }
-
-    fn sample<T: Clone>(&mut self, items: &[T], k: usize) -> Vec<T> {
-        let mut pool = items.to_vec();
-        let take = k.min(pool.len());
-        for index in 0..take {
-            let swap = index + self.bounded(pool.len() - index);
-            pool.swap(index, swap);
-        }
-        pool.truncate(take);
-        pool
-    }
-}
-
 fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> RuleResult<Vec<i64>> {
     let weights: [(i64, f64); 6] = [
         (5, 0.210417),
@@ -269,14 +214,10 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> RuleResult<Vec<i64>> {
     let mut tags: BTreeSet<i64> = BTreeSet::new();
     for _ in 0..128 {
         for _ in 0..10 {
-            let rarity = rng.weighted(&weights).clamp(0, 5) as usize;
+            let rarity = rng.weighted(&weights).or_internal("公开招募稀有度权重为空")? as usize;
             let pool = &data.by_rarity[rarity];
-            if pool.is_empty() {
-                continue;
-            }
-            let index = pool[rng.bounded(pool.len())];
-            for tag in &data.chars[index].tags {
-                tags.insert(*tag);
+            if let Some(&index) = rng.pick(pool) {
+                tags.extend(data.chars[index].tags.iter().copied());
             }
         }
         if tags.len() >= TAG_COUNT {
@@ -361,7 +302,7 @@ fn generate_valid_tags(
             .filter(|rarity| !data.by_rarity[*rarity as usize].is_empty())
             .map(|rarity| (rarity, weights[rarity as usize]))
             .collect();
-        let rarity = rng.weighted(&choices);
+        let rarity = rng.weighted(&choices).or_internal("公开招募候选稀有度为空")?;
         let pool = &data.by_rarity[rarity as usize];
         pool[rng.bounded(pool.len())]
     } else {
@@ -529,7 +470,7 @@ pub fn sync_normal_gacha(
             let data = load(package)?;
             let initial_tags = initial_gate.and_then(|_| native_initial_tags(package, &data));
             let mut initialized = false;
-            let mut rng = Rng::new(seed);
+            let mut rng = Rng::from_state(seed);
             for (id, first) in unlocked {
                 let tags = match (first, &initial_tags) {
                     (true, Some(tags)) => tags.clone(),
@@ -572,18 +513,6 @@ pub fn cancel_normal_gacha(
     draw_empty_slot(state, package, slot_id, seed)
 }
 
-fn completed_hire_slot_level(slot: ObjectRow<'_>) -> i64 {
-    if slot.get_str("roomId").as_deref() != Some("HIRE") {
-        return 0;
-    }
-    crate::construction::completed_slot_level(slot.get_i64_or_zero("state"), slot.get_i64_or_zero("level"))
-}
-
-fn hire_room_level(state: &mut PlayerState) -> i64 {
-    state.object_rows(&["building", "roomSlots"]).into_iter().flatten()
-        .map(|(_, slot)| completed_hire_slot_level(slot)).max().unwrap_or_default()
-}
-
 pub fn buy_recruit_slot(
     state: &mut PlayerState,
     package: &Package,
@@ -617,7 +546,7 @@ fn draw_empty_slot(
     slot_id: i64,
     seed: u64,
 ) -> RuleResult<Vec<i64>> {
-    let tags = refresh_tags(&load(package)?, &mut Rng::new(seed))?;
+    let tags = refresh_tags(&load(package)?, &mut Rng::from_state(seed))?;
     write_empty_slot(state, slot_id, &tags)?;
     Ok(tags)
 }
@@ -638,7 +567,7 @@ fn check_recruit_slot_unlock(
             }
         }
         slot_rules::Gate::OfficeCompletedLevel { level: need } => {
-            let level = hire_room_level(state);
+            let level = crate::construction::highest_level(state, "HIRE");
             if level < *need {
                 return Err(RuleError::bad_request(format!(
                     "人力办公室 {need} 级后解锁招募位: {slot_id}（当前 {level} 级）"
@@ -700,7 +629,7 @@ pub fn normal_gacha(
     check_recruit_balance(state, "recruitLicense", 1, "招聘许可")?;
     check_recruit_balance(state, "gold", gold, "龙门币")?;
     let data = load(package)?;
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::from_state(seed);
     let tags = refresh_tags(&data, &mut rng)?;
     let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, tag_list)?;
     dtnext_rules_core::item::debit_gold(state, package, now, gold)?;
@@ -765,7 +694,7 @@ pub fn finish_normal_gacha(
     let planned = planned_selection(state, slot_id)?;
     let periodic_pending = planned.as_ref().is_some_and(|saved| saved.periodic_mission_pending);
     let data = load(package)?;
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::from_state(seed);
     let char_id = match planned {
         // 已确定的干员不随换包重抽，缺少有效结果时才根据所选标签补选。
         Some(selection) if selection.char_id.starts_with("char_") => selection.char_id,
@@ -839,7 +768,10 @@ fn refresh_normal_tags_impl(
             staffed_room = Some(room);
             break;
         }
-        if completed_room.is_none() && completed_hire_slot_level(slot) > 0 {
+        if completed_room.is_none()
+            && slot.get_str("roomId").as_deref() == Some("HIRE")
+            && crate::construction::completed_level(slot).is_some_and(|level| level > 0)
+        {
             completed_room = Some(room);
         }
     }
@@ -851,7 +783,7 @@ fn refresh_normal_tags_impl(
         return Ok(unchanged);
     }
     let data = load(package)?;
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::from_state(seed);
     let mut tags = refresh_tags(&data, &mut rng)?;
     let recruit_only = recruit_only::guarantee(state, package, now, &data, &mut rng, &mut tags);
     state.set_i64(&stock_path, current - 1)?;

@@ -1,3 +1,5 @@
+use dtnext_rules_core::stage::rank_passed;
+use dtnext_rules_core::battle_stats;
 use super::*;
 use dtnext_rules_core::mission::{act3d0_daily::advance, collection};
 use crate::activities::shared::stages::stage_record_at;
@@ -38,23 +40,17 @@ pub(super) fn stage_type(stage: Record<'_>) -> Option<&str> {
 
 // 日周常的双参数 StageWithEnemyKill 只统计主线领袖。
 fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Value) -> i64 {
-    let Some(rows) = enemies.as_array() else { return 0 };
     let Some(stage) = stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
     if stage_type(stage) != Some("MAIN") {
         return 0;
     }
-    rows.iter().filter_map(|entry| {
-        let key = &entry["Key"];
-        if !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
-            || key["isInvalidKilled"].as_bool() == Some(true)
-            || battle_stat_count(&key["isInvalidKilled"]) != 0
-        {
-            return None;
-        }
-        let enemy = pkg.enemy_data(key["enemyId"].as_str()?)?;
-        let level = enemy.enum_name("EnemyLevel", "enum__Torappu_EnemyLevelType")?;
-        (level == "BOSS").then(|| battle_stat_count(&entry["Value"]))
-    }).fold(0, i64::saturating_add)
+    battle_stats::total(enemies, |key| {
+        battle_stats::enemy_killed(key)
+            && key["enemyId"].as_str()
+                .and_then(|id| pkg.enemy_data(id))
+                .and_then(|enemy| enemy.enum_name("EnemyLevel", "enum__Torappu_EnemyLevelType"))
+                == Some("BOSS")
+    })
 }
 
 pub(crate) fn on_act3d0_battle(
@@ -102,8 +98,8 @@ pub(crate) fn on_collection_battle(
     now: i64,
     battle: &CollectionBattle<'_>,
 ) -> RuleResult {
-    if battle.rank >= 2
-        && matches!(battle.stage_id, "main_00-11" | "main_01-10")
+    if rank_passed(battle.rank)
+        && matches!(battle.stage_id, "main_00-11" | dtnext_rules_core::activity::MAIN_ENTRY)
         && collection::needs_refresh(state, pkg, now)
     {
         collection::refresh(state, pkg, now)?;
@@ -113,7 +109,7 @@ pub(crate) fn on_collection_battle(
         advance_collection_branch(state, pkg, now, "CompleteCampaign", "1", battle.kills)?;
     }
     advance_collection_branch(state, pkg, now, "StageWithEnemyKill", "1", battle.kills)?;
-    if battle.rank < 2 {
+    if !rank_passed(battle.rank) {
         return Ok(());
     }
     let qualifies = |params: &[String], rank_index: usize| {

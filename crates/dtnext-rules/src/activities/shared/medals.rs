@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use dtnext_data::Package;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
-    activity_consumption, counter_progress, param_num, Derived, MedalActivity, MedalDef,
+    activity_consumption, param_num, Derived, MedalActivity, MedalDef,
 };
 use dtnext_state::PlayerState;
 

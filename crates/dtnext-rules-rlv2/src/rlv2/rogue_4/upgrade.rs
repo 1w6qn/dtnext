@@ -437,7 +437,6 @@ pub(in crate::rlv2) mod refresh {
             })
             .collect();
         let mut candidates = Vec::new();
-        let mut total = 0usize;
         for index in 0..groups.len() {
             let Some((name, kind)) = groups
                 .table(index)
@@ -453,15 +452,9 @@ pub(in crate::rlv2) mod refresh {
                 continue;
             }
             let weight = weights.get(name).copied().unwrap_or(1);
-            total += weight;
-            candidates.push((kind, total));
+            candidates.push((kind, weight));
         }
-        if total == 0 {
-            return None;
-        }
-        let roll = rng_below(rng, total);
-        candidates
-            .into_iter()
-            .find_map(|(kind, end)| (roll < end).then_some(kind))
+        let total = candidates.iter().map(|&(_, weight)| weight).sum();
+        crate::random::weighted_pick(rng, total, candidates)
     }
 }

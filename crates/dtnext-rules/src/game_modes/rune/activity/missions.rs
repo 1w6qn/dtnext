@@ -353,7 +353,7 @@ pub(in crate::game_modes::rune) fn advance_battle(
         }
         let value = match &mission.goal {
             Goal::Attempt => 1,
-            Goal::Clear => i64::from(progress.complete_state >= 2),
+            Goal::Clear => i64::from(rank_passed(progress.complete_state)),
             Goal::Risk(_) => progress.score.unwrap_or(0),
             Goal::Runes { ids, .. } => i64::from(
                 progress.complete_state == 3 && ids.iter().all(|id| progress.runes.contains(id)),

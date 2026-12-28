@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::input::InputEvent;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -12,9 +11,8 @@ enum Page {
 
 pub(super) struct RoundEditor {
     page: Page,
-    query: Entity<InputState>,
+    query: Search,
     amount: Entity<InputState>,
-    offset: usize,
     unit: Option<i64>,
     gear: Option<i64>,
     slot: Option<i64>,
@@ -24,17 +22,8 @@ fn current(app: &mut Console) -> Option<&mut RoundEditor> {
     Some(&mut app.players.stronghold.as_mut()?.round)
 }
 
-fn note(text: impl Into<SharedString>, p: Palette) -> Div {
-    div().text_size(px(13.)).text_color(p.muted).child(text.into())
-}
-
 fn pill(title: String, selected: bool, p: Palette) -> Div {
-    row()
-        .h(px(32.))
-        .px(px(9.))
-        .rounded(px(7.))
-        .bg(if selected { p.primary } else { p.surface })
-        .child(bold(title, 13., if selected { p.on_primary } else { p.accent }).truncate())
+    choice(title, selected, p).rounded(px(7.))
 }
 
 fn operation(
@@ -45,9 +34,7 @@ fn operation(
     p: Palette,
     cx: &Context<Console>,
 ) -> Stateful<Div> {
-    command(id, "", caption, false, p, cx, move |app, w, c| {
-        app.preview_round(title.clone(), action.clone(), w, c);
-    })
+    command(id, "", caption, false, p, cx, on_preview(Console::preview_round, title, action))
 }
 
 fn unit_name(unit: &Value) -> String {
@@ -55,25 +42,13 @@ fn unit_name(unit: &Value) -> String {
     format!("{rank}{} #{}", string(&unit["label"]), unit["id"])
 }
 
-const PAGE_SIZE: usize = 5;
-
 impl RoundEditor {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
-        let query = field("输入名称或 ID 筛选", w, cx);
-        cx.subscribe(&query, |app, _, event: &InputEvent, c| {
-            if matches!(event, InputEvent::Change)
-                && let Some(view) = current(app)
-            {
-                view.offset = 0;
-                c.notify();
-            }
-        })
-        .detach();
+        let query = Search::new("输入名称或 ID 筛选", 5, |app| Some(&mut current(app)?.query), w, cx);
         Self {
             page: Page::Overview,
             query,
             amount: field("输入目标值", w, cx),
-            offset: 0,
             unit: None,
             gear: None,
             slot: None,
@@ -96,8 +71,7 @@ impl RoundEditor {
                 if view.round.page != page {
                     view.draft = Draft::None;
                     view.round.page = page;
-                    view.round.offset = 0;
-                    view.round.query.update(c, |input, c| input.set_value("", w, c));
+                    view.round.query.clear(w, c);
                     view.round.amount.update(c, |input, c| input.set_value("", w, c));
                 }
             }));
@@ -116,43 +90,16 @@ impl RoundEditor {
     }
 
     fn matching<'a>(&self, rows: impl Iterator<Item = &'a Value>, cx: &Context<Console>) -> Vec<&'a Value> {
-        let term = self.query.read(cx).value().trim().to_lowercase();
-        rows.filter(|item| {
-            term.is_empty()
-                || ["name", "label", "chessId", "id"]
-                    .iter()
-                    .any(|key| string(&item[*key]).to_lowercase().contains(&term))
-        })
-        .collect()
+        self.query.matching(rows, &["name", "label", "chessId", "id"], cx)
     }
 
-    fn pager(&self, total: usize, p: Palette, cx: &Context<Console>) -> (Div, usize) {
-        let pages = total.div_ceil(PAGE_SIZE);
-        let index = self.offset.min(pages.saturating_sub(1));
-        let mut footer = row().gap(px(6.)).child(
-            label(
-                if pages == 0 {
-                    "没有匹配的记录".to_owned()
-                } else {
-                    format!("共 {total} 项　{} / {pages}", index + 1)
-                },
-                13.,
-                p.muted,
-            )
-            .flex_1(),
-        );
-        for (title, pos) in
-            [("上一页", index.checked_sub(1)), ("下一页", (index + 1 < pages).then_some(index + 1))]
-        {
-            if let Some(pos) = pos {
-                footer = footer.child(command(title, "", title, false, p, cx, move |app, _, _| {
-                    if let Some(view) = current(app) {
-                        view.offset = pos;
-                    }
-                }));
-            }
-        }
-        (footer, index * PAGE_SIZE)
+    fn pager(page: search::Pager, p: Palette, cx: &Context<Console>) -> Div {
+        let count = if page.pages == 0 {
+            "没有匹配的记录".to_owned()
+        } else {
+            format!("共 {} 项　{} / {}", page.total, page.index + 1, page.pages)
+        };
+        page.footer(count, p, cx)
     }
 
     fn catalog(&self, rows: &Value, slot: Option<&Value>, p: Palette, cx: &Context<Console>) -> Div {
@@ -162,9 +109,9 @@ impl RoundEditor {
             }),
             cx,
         );
-        let (footer, start) = self.pager(choices.len(), p, cx);
-        let mut body = col().gap(px(6.)).child(Input::new(&self.query));
-        for (i, item) in choices.into_iter().skip(start).take(PAGE_SIZE).enumerate() {
+        let (page, choices) = self.query.page(choices);
+        let mut body = col().gap(px(6.)).child(Input::new(&self.query.input));
+        for (i, item) in choices {
             let id = &item["chessId"];
             let name = item["name"].as_str().unwrap_or_else(|| string(&item["label"]));
             let (caption, title, action) = if let Some(slot) = slot {
@@ -195,7 +142,7 @@ impl RoundEditor {
                     .child(operation(("chess-add", i), caption, title, action, p, cx)),
             );
         }
-        body.child(footer)
+        body.child(Self::pager(page, p, cx))
     }
 
     fn units(&self, data: &Value, p: Palette, cx: &Context<Console>) -> Div {
@@ -259,9 +206,8 @@ impl RoundEditor {
                     let action =
                         json!({"kind":"unit","op":"move","id":id,"position":unit["position"],"direction":d});
                     let title = format!("将 {name} 的朝向改为 {d}");
-                    dirs = dirs.child(click(("chess-dir", d as usize), btn, cx, move |app, w, c| {
-                        app.preview_round(title.clone(), action.clone(), w, c)
-                    }));
+                    let preview = on_preview(Console::preview_round, title, action);
+                    dirs = dirs.child(click(("chess-dir", d as usize), btn, cx, preview));
                 }
                 body = body
                     .child(dirs)
@@ -312,7 +258,7 @@ impl RoundEditor {
                                 ("chess-cell", (n + 10) as usize),
                                 btn,
                                 cx,
-                                move |app, w, c| app.preview_round(title.clone(), action.clone(), w, c),
+                                on_preview(Console::preview_round, title, action),
                             ));
                         }
                         body = body.child(line);
@@ -382,7 +328,7 @@ impl RoundEditor {
                         ("gear-target", i),
                         pill(unit_name(unit), false, p),
                         cx,
-                        move |app, w, c| app.preview_round(title.clone(), action.clone(), w, c),
+                        on_preview(Console::preview_round, title, action),
                     ));
                 }
                 body = body.child(note("选择干员穿戴或使用，消耗品会按原有规则生效。", p)).child(targets);
@@ -428,14 +374,12 @@ impl RoundEditor {
                 levels = levels.child(btn);
                 continue;
             }
-            levels = levels.child(click(("shop-level", level as usize), btn, cx, move |app, w, c| {
-                app.preview_round(
-                    format!("将商店调整至 {level} 级"),
-                    json!({"kind":"shop","op":"level","value":level}),
-                    w,
-                    c,
-                )
-            }));
+            let preview = on_preview(
+                Console::preview_round,
+                format!("将商店调整至 {level} 级"),
+                json!({"kind":"shop","op":"level","value":level}),
+            );
+            levels = levels.child(click(("shop-level", level as usize), btn, cx, preview));
         }
         let frozen = shop["frozen"] == true;
         let freeze = if frozen { "全部解冻" } else { "全部冻结" };
@@ -506,7 +450,7 @@ impl RoundEditor {
             choices = choices.child(click(("shop-good", i), btn, cx, move |app, _, _| {
                 if let Some(view) = current(app) {
                     view.slot = key;
-                    view.offset = 0;
+                    view.query.first();
                 }
             }));
         }
@@ -531,10 +475,10 @@ impl RoundEditor {
     fn bonds(&self, bonds: &Value, p: Palette, cx: &Context<Console>) -> Div {
         let mut rows = self.matching(list(bonds).iter(), cx);
         rows.sort_by_key(|b| (b["active"] != true, b["editable"] != true));
-        let (footer, start) = self.pager(rows.len(), p, cx);
+        let (page, rows) = self.query.page(rows);
         let mut body = col()
             .gap(px(8.))
-            .child(Input::new(&self.query))
+            .child(Input::new(&self.query.input))
             .child(
                 row()
                     .gap(px(8.))
@@ -542,7 +486,7 @@ impl RoundEditor {
                     .child(edit(&self.amount)),
             )
             .child(note("输入层数后，点击对应盟约的「设置」。生效状态由阵容决定，临时层数保持不变。", p));
-        for (i, b) in rows.into_iter().skip(start).take(PAGE_SIZE).enumerate() {
+        for (i, b) in rows {
             let name = string(&b["name"]);
             let active = b["active"] == true;
             let mut line = row().gap(px(6.)).child(
@@ -577,7 +521,7 @@ impl RoundEditor {
             }
             body = body.child(line);
         }
-        body.child(footer)
+        body.child(Self::pager(page, p, cx))
     }
 }
 

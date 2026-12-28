@@ -1,11 +1,11 @@
 use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::window::ActivityPeriod;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use dtnext_rules_core::stage::{resolve_stage, stage_conditions_satisfied};
+use crate::activities::shared::sidestory::seed_static_entries;
 use super::{
-    content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
+    content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE,
     SECOND_BATTLE, SHOP_ID,
 };
 
@@ -38,10 +38,6 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     crate::activities::shared::sidestory::stage_valid(package, stage, now)
 }
 
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, MAIN_STAGE)
-}
-
 pub fn rewarding(package: &Package, now: i64) -> bool {
     ActivityPeriod::Claim.is_open(package, ACTIVITY_ID, now)
 }
@@ -60,19 +56,9 @@ pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> RuleResu
         json!(FAVOR),
     )?;
 
-    let stage_ids = package.stage_ids_with_prefix("act53side_");
-    for stage_id in stage_ids.iter().filter(|id| standard_stage(id)) {
-        // 客户端用静态开放时间隐藏分期关卡，先补齐已满足条件的入口，跨期开启时无需重打前置。
-        let path = ["dungeon", "stages", stage_id.as_str()];
-        if !state.contains(&path) {
-            if let Some(stage) = resolve_stage(package, stage_id) {
-                if stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.seed_dungeon_stage(stage_id)?;
-                }
-            }
-        }
-    }
-    Ok(())
+    // 客户端用静态开放时间隐藏分期关卡，先补齐已满足条件的入口，跨期开启时无需重打前置。
+    let stages = package.stage_ids_with_prefix("act53side_");
+    seed_static_entries(state, package, stages.iter().map(String::as_str), standard_stage)
 }
 
 pub(crate) fn on_stage_clear(

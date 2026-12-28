@@ -236,7 +236,6 @@ pub mod drops {
     use super::super::content::{active_id, FAVOR, ORIGINAL, RERUN, TYPE};
 
     pub(crate) const RETRO: &str = "permanent_sidestory_23_Zwillingsturme_im_Herbst";
-    const ENTRY_STAGE: &str = "main_01-10";
     const COIN: &str = "act29side_token_erin";
     const FRAGMENTS: [&str; 4] = [
         "act29side_frag_1",
@@ -269,7 +268,7 @@ pub mod drops {
     crate::activities::shared::sidestory::story_stages! {
         "act29side_", [RERUN, ORIGINAL], Archive::Activity(RETRO);
         active: active_id,
-        entered: |state| crate::activities::shared::sidestory::stage_cleared(state, ENTRY_STAGE),
+        entered: dtnext_rules_core::activity::main_entry_cleared,
         allowed: |state, _, archived| !archived || retro::block_open(state, RETRO),
         entries: ["act29side_st01", "act29side_ex01", "act29side_s01"],
         favor: FAVOR,

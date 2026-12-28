@@ -1,5 +1,6 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
+use super::mechanics::{available_fragments, IDEA};
 use super::super::*;
 
 const THEME: &str = "rogue_4";
@@ -12,7 +13,6 @@ const KARMA: &str = "rogue_4_relic_final_6";
 const PREMONITION: &str = "rogue_4_relic_final_7";
 const KEY: &str = "rogue_4_relic_final_11";
 const ROLLING_ANCESTOR: &str = "rogue_4_relic_explore_7";
-const IDEA: &str = "rogue_4_fragment_I_1";
 const BADGE: &str = "rogue_4_fragment_D_09";
 const DESPAIR: &str = "rogue_4_fragment_D_20";
 const REDEMPTION: &str = "rogue_4_fragment_D_21";
@@ -32,14 +32,8 @@ fn ending_completed(state: &mut PlayerState, required: Option<&str>) -> bool {
         })
 }
 
-fn fragment_count(current: &Value, id: &str) -> usize {
-    current["module"]["fragment"]["fragments"].object_values()
-        .filter(|item| item["id"].as_str() == Some(id) && item["used"].as_bool() != Some(true))
-        .count()
-}
-
 fn holds_fragment(current: &Value, id: &str) -> bool {
-    fragment_count(current, id) > 0
+    available_fragments(current, id).next().is_some()
 }
 
 /// 这些场景由特定地图、结局条件或后续剧情指定，不能混入普通随机事件。
@@ -263,7 +257,7 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
     let rolling = has_relic(current, ROLLING_ANCESTOR);
     let karma = has_relic(current, KARMA);
     if uses_idea(choice) {
-        return fragment_count(current, IDEA) >= idea_cost(choice) as usize
+        return available_fragments(current, IDEA).count() >= idea_cost(choice) as usize
             && (!choice.starts_with("choice_ro4_sala") || has_relic(current, PETAL) && !karma);
     }
     if let Some(fragment) = random_trade_cost(choice) {

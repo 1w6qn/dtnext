@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::bindings::PlayerResponse;
 use crate::multiplay_v3::{BattleStart, MatchOptions};
-use crate::server::{PostContext, json_value, send_to_shard, service_unavailable};
+use crate::server::{PostContext, json_value, service_unavailable};
 
 macro_rules! lobby_commands {
     ($domain:ident => $version:ident($op:ident); $($specific:tt)*) => {
@@ -115,7 +115,6 @@ impl Lobby {
     ) -> PlayerResponse {
         let state = ctx.state;
         let uid = ctx.uid.as_str();
-        let now = ctx.now;
         let gateway = &state.multiplay_v3;
         let mut args = json!({"activityId": activity});
         let (v3, verify2, destination) = match request {
@@ -132,8 +131,8 @@ impl Lobby {
             Request::Query(leave) => (V3::QueryMatch, Verify2::QueryMatch, Destination::Query(leave)),
         };
         let out = match self {
-            Self::V3 => send_to_shard(state, uid, now, MultiplayV3 { action: v3, args }).await,
-            Self::Verify2 => send_to_shard(state, uid, now, MultiplayVerify2 { action: verify2, args }).await,
+            Self::V3 => ctx.player().dispatch(MultiplayV3 { action: v3, args }).await,
+            Self::Verify2 => ctx.player().dispatch(MultiplayVerify2 { action: verify2, args }).await,
         };
         let reply: LobbyReply = match super::decode_reply(out, Some("invalid lobby reply")) {
             Ok(reply) => reply,

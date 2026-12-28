@@ -7,6 +7,14 @@ pub fn verified_basic<'a>(package: &'a Package, id: &str, kind: &str) -> Option<
     (name == kind && row.str("Id") == Some(id)).then_some(row)
 }
 
+pub fn activity_ids(package: &Package, kind: &str) -> Vec<String> {
+    use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+    let mut ids = package.keys(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO).unwrap_or_default();
+    ids.retain(|id| verified_basic(package, id, kind).is_some());
+    ids.sort();
+    ids
+}
+
 pub fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
     package.activity_data()?.list(field)
 }

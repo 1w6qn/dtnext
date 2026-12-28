@@ -25,7 +25,7 @@ pub fn v1_unlock_map_rank_live(
     now: i64,
     map_id: &str,
     requested: Option<i64>,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let season = Season::enter(state, tables, now)?;
     let known = [
         &season.data["trainingInfo"]["stages"],

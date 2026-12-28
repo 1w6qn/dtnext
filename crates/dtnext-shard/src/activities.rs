@@ -1,4 +1,4 @@
-use crate::{PlayerWorker, ShardError, ShardResult, response};
+use crate::{PlayerState, PlayerWorker, RuleError, ShardError, ShardResult, random_battle_id, response};
 use serde_json::{Value, to_vec};
 
 pub(crate) mod checkin;
@@ -15,6 +15,16 @@ pub(crate) fn response_field(body: &Value, activity: &str, field: &str) -> Shard
 }
 
 impl PlayerWorker {
+    pub(crate) fn start_activity_battle(
+        &mut self,
+        encode: fn(&[u8], &[u8]) -> Vec<u8>,
+        start: impl FnOnce(&mut PlayerState, &str) -> Result<(), RuleError>,
+    ) -> ShardResult<Vec<u8>> {
+        let battle_id = random_battle_id();
+        start(&mut self.player, &battle_id)?;
+        self.json_delta_body(&battle_id, encode)
+    }
+
     pub(crate) fn milestone_body(
         &mut self,
         claim_all: bool,

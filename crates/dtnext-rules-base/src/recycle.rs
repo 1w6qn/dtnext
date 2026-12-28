@@ -6,6 +6,7 @@ use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::building_skills::ActiveBuff;
 use dtnext_rules_core::prelude::*;
 use crate::mood;
+use crate::room_speed::round4 as round_speed;
 use std::collections::{BTreeMap, HashMap};
 
 const MOOD_COST_PROJECTION: &[&str] = &["building", "recycleMoodCostProjectionAt"];
@@ -56,9 +57,7 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> RuleResult<O
 fn phase_data(package: &Package, level: i64) -> Option<Phase> {
     let root = package.root(TABLE)?;
     let data = root.table("RecycleData")?;
-    let info = data
-        .list("Phases")?
-        .table(usize::try_from(level.checked_sub(1)?).ok()?)?;
+    let info = crate::construction::phase_at(data, level)?;
     let constants = root.table("RecycleRoomConsts")?;
     let work = constants.i64("RecycleTimeRequirement").filter(|n| *n > 0)?;
     let capacity = constants
@@ -174,31 +173,23 @@ fn draw(
         let id = item.require_str("ItemId")?;
         let count = item.i64("Count").filter(|n| *n > 0).or_internal("回收站产物数量无效")?;
         let ty = crate::item::item_type_name(package, id).or_internal("回收站产物类型无效")?;
-        rewards.push((weight as u64, id, count, ty, item.require_i64("ExtraPoolValueChange")?));
+        let reward = (id, count, ty, item.require_i64("ExtraPoolValueChange")?);
+        rewards.push((reward, weight as u64));
     }
-    let weight: u64 = rewards.iter().map(|entry| entry.0).sum();
+    let weight: u64 = rewards.iter().map(|entry| entry.1).sum();
     RuleError::internal_if(weight == 0, "回收站奖池为空")?;
     // 只依赖持久化的抽取序号和玩家/房间标识，切分区间不改变下一件产物。
     let uid = state.uid().unwrap_or_default();
     let seed = crate::random::fnv1a_from(
         serial as u64, &[uid.as_bytes(), slot.as_bytes(), pool_id.as_bytes()],
     );
-    let mut ticket = crate::random::splitmix64(seed) % weight;
-    for (weight, id, count, ty, change) in rewards {
-        if ticket >= weight {
-            ticket -= weight;
-            continue;
-        }
-        ext_set_i64(state, &serial_path, serial)?;
-        let remaining = if extra {
-            points.saturating_sub(pool.requirement)
-        } else {
-            points
-        };
-        ext_set_i64(state, &points_path, remaining.saturating_add(change).max(0))?;
-        return Ok(json!({"id": id, "count": count, "type": ty}));
-    }
-    Err(RuleError::internal("回收站奖池权重与产物不符"))
+    let ticket = crate::random::splitmix64(seed) % weight;
+    let (id, count, ty, change) = crate::random::weighted_at(ticket, rewards)
+        .or_internal("回收站奖池权重与产物不符")?;
+    ext_set_i64(state, &serial_path, serial)?;
+    let remaining = if extra { points.saturating_sub(pool.requirement) } else { points };
+    ext_set_i64(state, &points_path, remaining.saturating_add(change).max(0))?;
+    Ok(json!({"id": id, "count": count, "type": ty}))
 }
 
 fn speed(phase: Phase, bonus: f64, boosted: bool) -> f64 {
@@ -232,10 +223,6 @@ fn write_boost(state: &mut PlayerState, slot: &str, remaining: f64) -> RuleResul
     )?;
     state.set_i64(&room_path(slot, "boostRemainTime"), remaining.ceil() as i64)?;
     Ok(())
-}
-
-fn round_speed(value: f64) -> f64 {
-    (value * 10_000.0).round() / 10_000.0
 }
 
 fn same_completion_time(a: f64, b: f64, fixed: bool) -> bool {
@@ -303,7 +290,7 @@ pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> R
             }
         }
         if products.len() != before {
-            crate::medal::record_recycle(state, (products.len() - before) as i64);
+            crate::medal::record_recycle(state, (products.len() - before) as i64)?;
             state.set_value(&room_path(&slot, "productList"), Value::Array(products))?;
         }
         state.set_f64(&room_path(&slot, "curPoint"), progress.min(phase.work))?;
@@ -460,8 +447,8 @@ pub fn settle_with(
     package: &Package,
     now: i64,
     requested: &[String],
-    grant: impl FnOnce(&mut PlayerState, &[RewardBundle]) -> RuleResult<Vec<GrantedItem>>,
-) -> RuleResult<Vec<GrantedItem>> {
+    grant: impl FnOnce(&mut PlayerState, &[RewardBundle]) -> RuleResult<Vec<RewardBundle>>,
+) -> RuleResult<Vec<RewardBundle>> {
     let mut candidate = state.fork();
     prepare(&mut candidate, package, now)?;
     let mut rewards = Vec::new();

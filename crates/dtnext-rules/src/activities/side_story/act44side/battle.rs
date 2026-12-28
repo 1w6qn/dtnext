@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive};
 use super::{
-    FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN, RETRO, content, edition_at, passed,
+    FAVOR_CHARACTERS, ORIGINAL, RERUN, RETRO, content, edition_at,
     shop_currency,
 };
 
@@ -16,7 +16,7 @@ pub(super) fn archive_open(package: &Package, now: i64) -> bool {
 crate::activities::shared::sidestory::story_stages! {
     PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
     active: |pkg, now| edition_at(pkg, now, false),
-    entered: |state| passed(state, MAIN_ENTRY),
+    entered: super::entry_unlocked,
     allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
     entries: ["act44side_st01", "act44side_ex01", "act44side_s01", "act44side_sp01"],
     favor: FAVOR_CHARACTERS,

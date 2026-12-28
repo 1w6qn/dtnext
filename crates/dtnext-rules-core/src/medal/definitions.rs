@@ -90,8 +90,8 @@ impl MedalActivity {
 
 pub struct MedalDef {
     pub activity: MedalActivity,
-    pub roster_slot: Option<usize>,
-    pub counter_key: Option<String>,
+    pub roster: Option<(RosterRule, usize)>,
+    pub counter: Option<MedalCounter>,
     pub stages: Option<Box<StageList>>,
     pub story_ids: Option<Box<HashSet<String>>>,
     pub id: String,
@@ -117,15 +117,19 @@ impl MedalDef {
             ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
             _ => None,
         };
-        let roster_slot = allocate_roster_slot(template, roster_count);
+        let roster = RosterRule::parse(template).map(|rule| {
+            let slot = *roster_count;
+            *roster_count += 1;
+            (rule, slot)
+        });
         let story_ids = match (template, params.first()) {
             ("UnlockStoryGroup", Some(group)) => story_ids(package, group).map(Box::new),
             _ => None,
         };
         Self {
             activity: MedalActivity::of(id),
-            roster_slot,
-            counter_key: counter_key(template, &params),
+            roster,
+            counter: counter_definition(template, &params),
             stages,
             story_ids,
             id: id.to_owned(),
@@ -139,16 +143,34 @@ impl MedalDef {
     }
 }
 
-// 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
-fn allocate_roster_slot(template: &str, count: &mut usize) -> Option<usize> {
-    match template {
-        "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount" | "CharEvolvePhase"
-        | "CharPotential" | "CharSkillCount" | "CharSkillSpecCount" | "CharFavorCount" => {
-            let slot = *count;
-            *count += 1;
-            Some(slot)
-        }
-        _ => None,
+/// 仅依赖 troop.chars 和内容包的规则可以跨同步复用结果。
+#[derive(Clone, Copy)]
+pub enum RosterRule {
+    Count,
+    Owned,
+    GainedBefore,
+    Evolved,
+    Phase,
+    Potential,
+    SkillLevel,
+    Specialization,
+    Favor,
+}
+
+impl RosterRule {
+    fn parse(template: &str) -> Option<Self> {
+        Some(match template {
+            "CharNum" => Self::Count,
+            "GotChars" => Self::Owned,
+            "GotCharsBeforeTime" => Self::GainedBefore,
+            "CharEvolveCount" => Self::Evolved,
+            "CharEvolvePhase" => Self::Phase,
+            "CharPotential" => Self::Potential,
+            "CharSkillCount" => Self::SkillLevel,
+            "CharSkillSpecCount" => Self::Specialization,
+            "CharFavorCount" => Self::Favor,
+            _ => return None,
+        })
     }
 }
 

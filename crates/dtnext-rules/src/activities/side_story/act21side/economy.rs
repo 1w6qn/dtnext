@@ -64,23 +64,3 @@ pub(crate) fn favor_gain(
     );
     base as f64 * if boosted { 1.5 } else { 1.0 }
 }
-
-pub(crate) fn replicate_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-    reward: &RewardBundle,
-) -> RuleResult<Vec<RewardBundle>> {
-    let entries = dtnext_rules_core::reward::replication_entries(package, RERUN)
-        .or_internal("缺少叙拉古人复刻家具转换表")?;
-    let (entry, item) = dtnext_rules_core::reward::matching_replication_items(entries, &reward.id)
-        .next().or_internal("缺少叙拉古人复刻家具转换定义")?;
-    let limit = item.i64("Count").filter(|count| *count > 0).or_internal("叙拉古人复刻家具数量上限无效")?;
-    dtnext_rules_core::reward::split_furniture(state, reward, limit, |duplicates| {
-        entry
-            .table("ReplicateTokenItem")
-            .filter(|item| item.str("Id") == Some("REP_COIN"))
-            .and_then(|item| item.i64("Count"))
-            .and_then(|count| count.checked_mul(duplicates))
-            .filter(|count| *count > 0).or_internal("叙拉古人复刻家具转换数量无效")
-    })
-}

@@ -36,3 +36,11 @@ fn activity_seed_from(state: &mut dtnext_state::PlayerState, id: &str, initial: 
     let uid = state.uid().unwrap_or_default();
     crate::random::fnv1a_from(initial, &[uid.as_bytes(), id.as_bytes()])
 }
+
+fn sample_without_replacement<T>(
+    mut pool: Vec<T>,
+    count: usize,
+    mut index: impl FnMut(usize) -> usize,
+) -> impl Iterator<Item = T> {
+    (0..count.min(pool.len())).map(move |_| pool.swap_remove(index(pool.len())))
+}

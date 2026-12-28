@@ -207,17 +207,7 @@ pub(in crate::rlv2) mod chests {
         let mut boxes = Map::new();
         let total = rules.type_weights.iter().sum();
         for _ in 0..count {
-            let mut roll = rng_below(rng, total);
-            let trap = traps.into_iter()
-                .zip(rules.type_weights)
-                .find_map(|(trap, weight)| {
-                    if roll < weight {
-                        Some(trap)
-                    } else {
-                        roll -= weight;
-                        None
-                    }
-                })
+            let trap = crate::random::weighted_pick(rng, total, traps.into_iter().zip(rules.type_weights))
                 .expect("validated chest weights");
             if let Some(id) = trap {
                 let amount = boxes.get(id).and_then(Value::as_i64).unwrap_or(0);

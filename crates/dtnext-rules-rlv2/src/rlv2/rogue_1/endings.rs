@@ -100,7 +100,7 @@ pub(in crate::rlv2) fn scene(
             } else { 1 };
             let weight=usize::try_from(weight).map_err(|_|RuleError::internal("古堡事件权重过大"))?;
             cumulative=cumulative.checked_add(weight).or_internal("古堡事件总权重溢出")?;
-            candidates.push((cumulative,id));
+            candidates.push((id, weight));
         }
     }
     if candidates.is_empty() {
@@ -109,8 +109,8 @@ pub(in crate::rlv2) fn scene(
     let mut rng = SeededRng::new(random::keyed(state, current, "castle-route", &format!("{zone}|{node_index}")));
     let ordinary = profile["baseIncidentWeight"].as_u64().or_internal("缺少古堡普通事件权重")?;
     let ordinary=usize::try_from(ordinary).map_err(|_|RuleError::internal("古堡普通事件权重过大"))?;
-    let pick = rng_below(&mut rng, cumulative.checked_add(ordinary).or_internal("古堡事件总权重溢出")?);
-    let Some((_,id))=candidates.into_iter().find(|(until,_)|pick<*until) else { return Ok(None); };
+    let total = cumulative.checked_add(ordinary).or_internal("古堡事件总权重溢出")?;
+    let Some(id) = crate::random::weighted_pick(&mut rng, total, candidates) else { return Ok(None) };
     crate::ext::ext_set_i64(state, &["rlv2", "run", "phantomScenes", id], 1)?;
     Ok(Some(id))
 }
@@ -251,23 +251,25 @@ fn unlock_bands(
 ) -> RuleResult {
     let mut total = |name: &str| -> RuleResult<i64> {
         let path = ["rlv2", "progress", THEME, name];
-        let added = crate::ext::ext_get_i64(state, &["rlv2", "run", name]).unwrap_or(0);
+        let added = common::run_count(state, name);
         let new = crate::ext::ext_get_i64(state, &path).unwrap_or(0).saturating_add(added);
         crate::ext::ext_set_i64(state, &path, new)?;
         Ok(new)
     };
     let reached_4 = current.pointer("/map/zones/4").is_some();
     let hp = brief["endProperty"]["hp"].i64_or_zero();
-    let profession = |id: &str| record["cntRecruitProfession"][id].i64_or_zero();
+    let band_ready = |group: &[&str]| {
+        success && group.iter().map(|&id| record["cntRecruitProfession"][id].i64_or_zero()).sum::<i64>() >= 5
+    };
     let count = record["cntRecruitChar"].i64_or_zero();
     for (id, unlocked) in [
         (2, reached_4),
         (3, total("goldGained")? >= 200),
         (4, success && hp >= 10),
-        (5, success && profession("PIONEER") + profession("WARRIOR") >= 5),
-        (6, success && profession("TANK") + profession("SUPPORT") >= 5),
-        (7, success && profession("MEDIC") + profession("SNIPER") >= 5),
-        (8, success && profession("CASTER") + profession("SPECIAL") >= 5),
+        (5, band_ready(common::TACTICAL_PROFESSIONS[0])),
+        (6, band_ready(common::TACTICAL_PROFESSIONS[1])),
+        (7, band_ready(common::TACTICAL_PROFESSIONS[2])),
+        (8, band_ready(common::TACTICAL_PROFESSIONS[3])),
         (9, total("phantomExp")? >= 1000),
         (10, success && count >= 20),
     ] {

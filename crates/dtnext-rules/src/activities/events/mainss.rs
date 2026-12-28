@@ -6,7 +6,7 @@ use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
 
 const TYPE: &str = "TYPE_MAINSS";
-pub(crate) const ENTRY: &str = "main_03-08";
+pub(crate) use dtnext_rules_core::activity::{stage_3_8_cleared as entered, STAGE_3_8 as ENTRY};
 const FIRST_CLEAR_TOKEN_COUNT: i64 = 40;
 
 struct Chapter {
@@ -83,10 +83,6 @@ pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
 
 pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
     basic(package, id).is_some_and(|record| in_window(&record, "RewardEndTime", now))
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    stage_cleared(state, ENTRY)
 }
 
 pub(crate) fn permanent_missions_open(

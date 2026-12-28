@@ -76,11 +76,7 @@ impl Settlement<'_, Cost> {
                 GOLD_TYPE,
                 outcome.gold_gain,
             )?;
-            outcome.rewards.push(GrantedItem {
-                id: GOLD_ID.to_string(),
-                count: outcome.gold_gain,
-                ty: GOLD_TYPE.to_string(),
-            });
+            outcome.rewards.push(RewardBundle::new(GOLD_ID, outcome.gold_gain, GOLD_TYPE));
         }
         grant_player_exp(state, package, now, outcome.exp_gain)
     }

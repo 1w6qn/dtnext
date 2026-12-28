@@ -17,7 +17,7 @@ use production::economy;
 use production::harvest;
 mod objectives;
 
-pub(crate) use economy::{coin_mirror, grant_currency, replicate_furniture};
+pub(crate) use economy::{coin_mirror, grant_currency};
 
 pub(crate) const KIND: &str = "TYPE_ACT25SIDE";
 const ENTRY: &str = "act25side_tr01";
@@ -230,8 +230,8 @@ pub struct Harvest {
 }
 
 pub struct HarvestRewards {
-    pub items: Vec<GrantedItem>,
-    pub additional_items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
+    pub additional_items: Vec<RewardBundle>,
 }
 
 pub struct Investigate {
@@ -245,7 +245,7 @@ pub struct FinishInvestigation {
 }
 
 pub struct InvestigationRewards {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
 }
 
 fn load<T: for<'a> Deserialize<'a> + Default>(value: Option<Value>) -> RuleResult<T> {
@@ -572,7 +572,7 @@ pub(crate) fn settle_battle(
     let active = some_or!(ext_get(state, &PENDING), return Ok(()));
     let active: ActiveMissions = serde_json::from_value(active)
         .map_err(|error| RuleError::internal(format!("孤星开战记录无效：{error}")))?;
-    if rank < 2 || content::edition_at(package, now, true) != Some(active.edition.as_str()) {
+    if !rank_passed(rank) || content::edition_at(package, now, true) != Some(active.edition.as_str()) {
         return Ok(());
     }
     let tables = tables(package);
@@ -636,11 +636,11 @@ pub(crate) fn completed_areas(state: &mut PlayerState, package: &Package, editio
 pub(crate) mod mission_rules {
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
-    use crate::act25side::content::{self, ENTRY_STAGE, ORIGINAL, RERUN};
+    use crate::act25side::content::{self, ORIGINAL, RERUN};
 
     pub fn refresh_lone_trail(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let edition = some_or!(content::edition_at(pkg, now, true), return Ok(()));
-        if !content::stage_clear(state, ENTRY_STAGE) {
+        if !content::main_entry_cleared(state) {
             return Ok(());
         }
         stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, None)
@@ -653,7 +653,7 @@ pub(crate) mod mission_rules {
         stage: &str,
         rank: i64,
     ) -> RuleResult {
-        if !content::stage_belongs(stage) || rank < 2 {
+        if !content::stage_belongs(stage) || !rank_passed(rank) {
             return Ok(());
         }
         let edition = some_or!(content::edition_at(pkg, started_at, false), return Ok(()));
@@ -666,7 +666,7 @@ pub(crate) mod mission_rules {
         now: i64,
         activity_id: &str,
     ) -> bool {
-        content::edition_at(pkg, now, true) == Some(activity_id) && content::stage_clear(state, ENTRY_STAGE)
+        content::edition_at(pkg, now, true) == Some(activity_id) && content::main_entry_cleared(state)
     }
 
     pub(crate) fn is_edition(id: &str) -> bool {

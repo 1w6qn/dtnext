@@ -7,10 +7,10 @@ use dtnext_state::{ObjectRow, ObjectSnapshot};
 use crate::mood::read_building_ap;
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
-pub const ROOMS_FIELD: &str = "Rooms";
+pub use crate::construction::ROOMS_CONTAINER as ROOMS_FIELD;
 pub const TRAINING_ROOM: &str = "TRAINING";
 pub const DORMITORY_ROOM: &str = "DORMITORY";
-pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
+pub const TRAINING_ROOMS_FIELD: &str = TRAINING_ROOM;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomSlot {
@@ -45,7 +45,7 @@ impl RoomSlot {
         Some(Self::ordered(rows.map(|(id, row)| {
             let room_type = row.get_str("roomId").unwrap_or_default();
             let dorm = room_type == DORMITORY_ROOM;
-            let level = dorm.then(|| crate::diy::completed_dorm_level_of(row)).flatten()
+            let level = dorm.then(|| crate::construction::completed_level(row)).flatten()
                 .or_else(|| row.get_i64("level"))
                 .unwrap_or(1);
             Self {
@@ -68,7 +68,11 @@ pub(crate) fn slot_ids(state: &mut PlayerState, room: &str) -> Vec<String> {
 }
 
 pub fn occupied_seats(row: ObjectRow<'_>) -> impl Iterator<Item = (usize, i64)> {
-    let ids = match row.get_value("charInstIds") {
+    occupied_ids(row.get_value("charInstIds"))
+}
+
+pub(crate) fn occupied_ids(value: Option<Value>) -> impl Iterator<Item = (usize, i64)> {
+    let ids = match value {
         Some(Value::Array(ids)) => ids,
         _ => Vec::new(),
     };
@@ -90,13 +94,7 @@ pub(crate) fn room_members(state: &mut PlayerState, slot: &str) -> impl Iterator
 }
 
 pub fn room_capacity(package: &Package, room_id: &str, level: i64) -> Option<i64> {
-    if level < 1 {
-        return None;
-    }
-    let room = package.record(BUILDING_TABLE, ROOMS_FIELD, room_id)?;
-    let phases = room.list("Phases")?;
-    let phase = phases.table((level - 1) as usize)?;
-    phase.i64("MaxStationedNum")
+    crate::construction::phase_record(package, room_id, level)?.i64("MaxStationedNum")
 }
 
 /// 派驻被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
@@ -225,27 +223,10 @@ fn assign_in_rooms(
     {
         return Ok(AssignOutcome { changed: current.write(state)?, reject: None });
     }
-    let previous = (room_id == DORMITORY_ROOM).then(|| current.members());
-
     // 换班会改写房间 speed；先用旧速度推进到请求时刻，禁止把新速度追溯应用到历史区间。
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
-    let mut changed = replace_assignment(state, rooms, index, char_inst_ids, &wanted)?;
-
-    if !tracked && room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
-        changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
-    }
-
-    if let Some(previous) = previous {
-        count_dorm_entries(state, package, now, &previous, char_inst_ids)?;
-        if DORM_ENTRY_ORDER.enabled(state) {
-            changed |= apply_dorm_entries(
-                state, package, room_slot_id, &previous, char_inst_ids,
-            )?;
-        } else {
-            changed |= crate::mood::apply_dorm_mood_exchange(state, package, room_slot_id)? > 0;
-        }
-    }
-
+    let mut changed = clear_other_rooms(state, rooms, index, &wanted)?;
+    changed |= rooms[index].assign(state, package, now, char_inst_ids, Assignment::Direct { tracked })?;
     crate::accrue::refresh_staffing(state, package, now)?;
 
     Ok(AssignOutcome {
@@ -320,14 +301,17 @@ fn sync_training_room(
     Ok(changed)
 }
 
-// 仅指定槽位时自动选组，空请求覆盖全基建。平均心情比例相同取靠前的组。
-
-pub const FULL_AP: i64 = 8_640_000;
+pub use crate::mood::MAX_AP as FULL_AP;
 pub const TIMED_AUTO_PRESET: ActivationFlag = ActivationFlag(&["building", "timedAutoPresetSince"]);
 pub const DORM_ENTRY_ORDER: ActivationFlag = ActivationFlag(&["building", "dormEntryOrderSince"]);
 
 pub fn room_slots(state: &mut PlayerState) -> ObjectSnapshot {
     state.object_snapshot(&["building", "roomSlots"]).unwrap_or_default()
+}
+
+enum Assignment {
+    Direct { tracked: bool },
+    Batch,
 }
 
 // 一轮排班按存档顺序保留各房间的座位。后续房间抢位时只改动命中的位置，保留其他原始值。
@@ -382,6 +366,29 @@ impl<'a> RoomSeats<'a> {
             self.write(state)?;
         }
         Ok(removed)
+    }
+
+    fn assign(
+        &mut self, state: &mut PlayerState, package: Option<&Package>, now: i64,
+        ids: &[i64], mode: Assignment,
+    ) -> RuleResult<bool> {
+        let room = self.row.get_str("roomId");
+        let previous = (room.as_deref() == Some(DORMITORY_ROOM)).then(|| self.members());
+        self.ids = OnceCell::from(Value::from(ids));
+        let mut changed = self.write(state)?;
+        if let Some(previous) = previous {
+            count_dorm_entries(state, package, now, &previous, ids)?;
+            if DORM_ENTRY_ORDER.enabled(state) {
+                changed |= apply_dorm_entries(state, package, self.id, &previous, ids)?;
+            } else if matches!(mode, Assignment::Direct { .. }) {
+                changed |= crate::mood::apply_dorm_mood_exchange(state, package, self.id)? > 0;
+            }
+        } else if matches!(mode, Assignment::Direct { tracked: false })
+            && room.as_deref() == Some(TRAINING_ROOM) && ids.len() >= 2
+        {
+            changed |= sync_training_room(state, self.id, ids[0], ids[1])?;
+        }
+        Ok(changed)
     }
 
     fn write(&self, state: &mut PlayerState) -> RuleResult<bool> {
@@ -603,24 +610,15 @@ fn apply_preset(
     state: &mut PlayerState, package: Option<&Package>, now: i64,
     rooms: &mut [RoomSeats<'_>], index: usize, ids: &[i64],
 ) -> RuleResult {
-    let room = &rooms[index];
-    let slot = room.id;
-    let previous = (room.row.get_str("roomId").as_deref() == Some(DORMITORY_ROOM)).then(|| room.members());
-    replace_assignment(state, rooms, index, ids, &working_members(ids))?;
-    if let Some(previous) = previous {
-        count_dorm_entries(state, package, now, &previous, ids)?;
-        if DORM_ENTRY_ORDER.enabled(state) {
-            apply_dorm_entries(state, package, slot, &previous, ids)?;
-        }
-    }
+    clear_other_rooms(state, rooms, index, &working_members(ids))?;
+    rooms[index].assign(state, package, now, ids, Assignment::Batch)?;
     Ok(())
 }
 
-fn replace_assignment(
+fn clear_other_rooms(
     state: &mut PlayerState,
     rooms: &mut [RoomSeats<'_>],
     index: usize,
-    ids: &[i64],
     wanted: &HashSet<i64>,
 ) -> RuleResult<bool> {
     let mut changed = false;
@@ -631,9 +629,6 @@ fn replace_assignment(
             }
         }
     }
-    let target = &mut rooms[index];
-    target.ids = OnceCell::from(Value::from(ids));
-    changed |= target.write(state)?;
     Ok(changed)
 }
 
@@ -685,7 +680,7 @@ fn working_members(ids: &[i64]) -> HashSet<i64> {
     ids.iter().copied().filter(|id| *id > 0).collect()
 }
 
-fn preset_members(group: &Value) -> Option<Vec<i64>> {
+pub(crate) fn exact_seats(group: &Value) -> Option<Vec<i64>> {
     // 保留座次，损坏的条目不能使后续干员前移。
     group.as_array()?.iter().map(Value::as_i64).collect()
 }
@@ -721,7 +716,7 @@ fn pick_highest_ap_preset(
         Some(package) => preset_limit(package, &room_id)?,
         None => queue.len(),
     };
-    for ids in queue.iter().take(limit).filter_map(preset_members) {
+    for ids in queue.iter().take(limit).filter_map(exact_seats) {
         let Ok(members) = validate_assignment(state, package, room, &ids) else { continue };
         if members.is_empty() || members == working || !members.is_disjoint(excluded) {
             continue;
@@ -850,9 +845,7 @@ pub fn batch_rest_char(
             let locked = preset_queue_locked(state, sid);
             let seat_locks = if modern { locked_rest_seats(state, sid) } else { Vec::new() };
             // 新建宿舍与撤空后的 charInstIds 可以是 []，不代表没有空床。
-            let level = crate::construction::completed_slot_level(
-                room.row.get_i64_or_zero("state"), room.row.get_i64_or_zero("level"),
-            );
+            let level = crate::construction::completed_level(room.row).unwrap_or_default();
             let capacity = some_or!(room_capacity(native, DORMITORY_ROOM, level), continue).max(0) as usize;
             let mut next = room.members();
             next.resize(next.len().max(capacity), -1);
@@ -869,13 +862,7 @@ pub fn batch_rest_char(
             }
             if cursor != start {
                 outcome.filled += cursor - start;
-                let previous = room.members();
-                room.ids = OnceCell::from(Value::from(next.as_slice()));
-                room.write(state)?;
-                count_dorm_entries(state, package, now, &previous, &next)?;
-                if DORM_ENTRY_ORDER.enabled(state) {
-                    apply_dorm_entries(state, package, sid, &previous, &next)?;
-                }
+                room.assign(state, package, now, &next, Assignment::Batch)?;
             }
         }
     }
@@ -910,7 +897,7 @@ pub fn use_one_preset_queue_at(
         return Ok(UsePresetOutcome::default());
     };
     let (room_type, queue) = some_or!(read_preset_queue(state, room_slot_id), return Ok(UsePresetOutcome::default()));
-    let group = some_or!(queue.get(index).and_then(preset_members), return Ok(UsePresetOutcome::default()));
+    let group = some_or!(queue.get(index).and_then(exact_seats), return Ok(UsePresetOutcome::default()));
     if package.is_some_and(|pkg| preset_limit(pkg, &room_type).is_none_or(|n| index >= n)) {
         return Ok(UsePresetOutcome::default());
     }
@@ -999,11 +986,38 @@ pub fn add_preset_queue(
     room_slot_id: &str,
     char_inst_ids: Option<&[i64]>,
 ) -> RuleResult<PresetQueueOutcome> {
+    save_preset_group(state, package, room_slot_id, None, char_inst_ids)
+}
+
+pub fn edit_preset_queue(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+    index: Option<i64>,
+    queue: Option<&[i64]>,
+) -> RuleResult<PresetQueueOutcome> {
+    let list = some_or!(queue, return Ok(PresetQueueOutcome::default()));
+    save_preset_group(state, package, room_slot_id, Some(index.unwrap_or(0)), Some(list))
+}
+
+fn save_preset_group(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+    replace: Option<i64>,
+    char_inst_ids: Option<&[i64]>,
+) -> RuleResult<PresetQueueOutcome> {
     let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
-    if package.and_then(|pkg| preset_limit(pkg, &room_type)).is_none_or(|limit| groups.len() >= limit) {
-        return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
+    let queue_len = groups.len();
+    let rejected = PresetQueueOutcome { queue_len, ..Default::default() };
+    let index = match replace {
+        Some(index) => some_or!(preset_index(index, queue_len), return Ok(rejected)),
+        None => queue_len,
+    };
+    if package.and_then(|pkg| preset_limit(pkg, &room_type)).is_none_or(|limit| index >= limit) {
+        return Ok(rejected);
     }
     let assigned;
     let ids = if let Some(list) = char_inst_ids {
@@ -1024,14 +1038,22 @@ pub fn add_preset_queue(
         }
     };
     if !valid_preset_members(state, package, room_slot_id, ids) {
-        return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
+        return Ok(rejected);
     }
-    groups.push(Value::from(ids));
+    let group = Value::from(ids);
+    if let Some(current) = groups.get_mut(index) {
+        if *current == group {
+            return Ok(PresetQueueOutcome { applied: true, changed: false, queue_len });
+        }
+        *current = group;
+    } else {
+        groups.push(group);
+    }
     write_preset_queue(state, &room_type, room_slot_id, groups)
 }
 
-fn preset_index(index: Option<i64>, len: usize) -> Option<usize> {
-    usize::try_from(index.unwrap_or(0)).ok().filter(|&index| index < len)
+fn preset_index(index: i64, len: usize) -> Option<usize> {
+    usize::try_from(index).ok().filter(|&index| index < len)
 }
 
 pub fn delete_preset_queue(
@@ -1042,7 +1064,7 @@ pub fn delete_preset_queue(
     let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
-    let Some(index) = preset_index(index, groups.len()) else {
+    let Some(index) = preset_index(index.unwrap_or(0), groups.len()) else {
         return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
     };
     groups.remove(index);
@@ -1059,34 +1081,6 @@ fn valid_preset_members(
     room.row.get_i64("state") == Some(2)
         && !ids.iter().any(|id| locked.contains(id))
         && validate_assignment(state, package, room, ids).is_ok()
-}
-
-pub fn edit_preset_queue(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    room_slot_id: &str,
-    index: Option<i64>,
-    queue: Option<&[i64]>,
-) -> RuleResult<PresetQueueOutcome> {
-    let list = some_or!(queue, return Ok(PresetQueueOutcome::default()));
-    let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
-        return Ok(PresetQueueOutcome::default());
-    };
-    let queue_len = groups.len();
-    let Some(index) = preset_index(index, queue_len) else {
-        return Ok(PresetQueueOutcome { queue_len, ..Default::default() });
-    };
-    if package.and_then(|pkg| preset_limit(pkg, &room_type)).is_none_or(|limit| index >= limit)
-        || !valid_preset_members(state, package, room_slot_id, list)
-    {
-        return Ok(PresetQueueOutcome { queue_len, ..Default::default() });
-    }
-    let group = Value::from(list);
-    if groups[index] == group {
-        return Ok(PresetQueueOutcome { applied: true, changed: false, queue_len });
-    }
-    groups[index] = group;
-    write_preset_queue(state, &room_type, room_slot_id, groups)
 }
 
 fn read_preset_queue(

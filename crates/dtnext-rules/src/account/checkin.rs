@@ -1,5 +1,6 @@
 pub use dtnext_data::tables::CHECKIN_TABLE;
 use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::shop::PurchaseHistory;
 use dtnext_data::List;
 use dtnext_rules_core::favor::FavorCurve;
 use dtnext_rules_core::prelude::*;
@@ -136,8 +137,8 @@ pub(crate) fn subscription_rewards(
 
 #[derive(Debug, Default)]
 pub struct CheckInOutcome {
-    pub sign_in: Vec<GrantedItem>,
-    pub subscription: Vec<GrantedItem>,
+    pub sign_in: Vec<RewardBundle>,
+    pub subscription: Vec<RewardBundle>,
     pub changed: bool,
 }
 
@@ -267,7 +268,7 @@ pub fn long_term_check_in_reward(
     package: &Package,
     now: i64,
     group_id: &str,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少累计签到档位")?;
     let Some(data) = package
@@ -318,7 +319,7 @@ pub fn team_collection_reward(
     package: &Package,
     now: i64,
     reward_id: &str,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let Some(mission) = package.record(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, reward_id)
     else {
         return Ok(Vec::new());
@@ -427,14 +428,9 @@ fn new_pack_def<'a>(
 }
 
 fn pack_bought(state: &mut PlayerState, id: &str) -> bool {
-    state
-        .get(&["shop", "GP", "oneTime", "info"])
-        .is_some_and(|list| {
-            list.array_items().any(|row| {
-                row.field_str("id") == Some(id) && row.field_i64("count").is_some_and(|n| n > 0)
-            })
-        })
+    PurchaseHistory::pack_count(state, "oneTime", id) > 0
 }
+
 pub(crate) fn newbie_offer<'a>(
     state: &mut PlayerState,
     pkg: &'a Package,
@@ -507,7 +503,7 @@ fn release_newbie_days(
     now: i64,
     def: Record<'_>,
     history: &Value,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let id = def
         .nonempty_str("GroupId")
         .or_internal("新人补给缺少组编号")?;
@@ -552,7 +548,7 @@ pub(crate) fn buy_newbie_pack(
     pkg: &Package,
     now: i64,
     id: &str,
-) -> RuleResult<Option<Vec<GrantedItem>>> {
+) -> RuleResult<Option<Vec<RewardBundle>>> {
     let Some((def, _)) = newbie_offer(state, pkg, now, id) else {
         return Ok(None);
     };
@@ -562,12 +558,7 @@ pub(crate) fn buy_newbie_pack(
         .get("newbiePackage")
         .or_internal("新人累计登录记录缺失")?;
     let items = release_newbie_days(state, pkg, now, def, history)?;
-    let path = ["shop", "GP", "oneTime", "info"];
-    let mut info = state.get(&path).unwrap_or_else(|| json!([]));
-    info.as_array_mut()
-        .or_internal("组合包购买记录不是数组")?
-        .push(json!({"id":id,"count":1}));
-    state.set_value(&path, info)?;
+    PurchaseHistory::record_pack(state, "oneTime", id)?;
     state.set_value(&["checkIn"], Value::Object(map))?;
     Ok(Some(items))
 }

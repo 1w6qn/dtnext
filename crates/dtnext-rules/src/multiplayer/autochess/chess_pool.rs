@@ -17,10 +17,6 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or("")
 }
 
-fn skin(current: &Value) -> &str {
-    current.get("skinId").or_else(|| current.get("skin")).and_then(Value::as_str).unwrap_or("")
-}
-
 pub(crate) fn unlocked(equip: &Value) -> bool {
     equip.field_i64("locked") == Some(0) && equip["level"].i64_or_zero() > 0
 }
@@ -86,11 +82,20 @@ pub(crate) fn definition<'a>(package: &'a Package, char_id: &str, template: &str
     }
 }
 
-fn effect(data: &AutoChessData, character: &Value) -> RuleResult<String> {
-    cultivate_effect(&data.shared["cultivateEffectList"], character)
+pub(in crate::multiplayer) fn populate_profile(
+    slot: &mut Value,
+    effects: &Value,
+    unit: &Value,
+    current: &Value,
+    potential: i64,
+) -> RuleResult {
+    slot["potentialRank"] = json!(potential);
+    slot["cultivateEffect"] = json!(cultivate_effect(effects, unit)?);
+    slot["skin"] = json!(current["skinId"].as_str().unwrap_or_else(|| text(current, "skin")));
+    Ok(())
 }
 
-pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> RuleResult<String> {
+fn cultivate_effect(rows: &Value, character: &Value) -> RuleResult<String> {
     let phase = character.field_i64("evolvePhase").unwrap_or(0);
     let level = character.field_i64("level").unwrap_or(1);
     let rows = rows.as_array().or_internal("missing AutoChess cultivate effects")?;
@@ -109,6 +114,10 @@ pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> RuleResult<St
     Ok(selected.map(|(_, id)| id).unwrap_or_default())
 }
 
+fn chess_growth(status: &Value) -> Option<(i64, i64)> {
+    Some((ordinal(&status["evolvePhase"], "PHASE_")?, status.field_i64("charLevel").unwrap_or(1)))
+}
+
 fn skill_allowed(
     package: &Package,
     season: &Value,
@@ -117,8 +126,7 @@ fn skill_allowed(
     index: i64,
 ) -> bool {
     let status = &season["charChessDataDict"][chess_id]["status"];
-    let phase = some_or!(ordinal(&status["evolvePhase"], "PHASE_"), return false);
-    let growth = (phase, status.field_i64("charLevel").unwrap_or(1));
+    let growth = some_or!(chess_growth(status), return false);
     skill_at_level(package, text(slot, "charId"), text(slot, "tmplId"), index, growth)
 }
 
@@ -166,27 +174,30 @@ fn equip_allowed(package: &Package, slot: &Value, equip_id: &str, owned: &Roster
         .is_some_and(|profile| unlocked(&profile["equip"][equip_id]))
 }
 
-fn slot_value(previous: Option<&Value>, chess_id: &str) -> Value {
+fn slot_value(previous: Option<&Value>, chess_id: &str, kind: i64, char_id: &str, template: &str) -> Value {
     let mut slot = json!({
-        "chessId":chess_id, "charId":"", "tmplId":"", "diyBackupChessId":"",
-        "cultivateEffect":"", "currentEquip":"", "skin":"", "type":OWN,
+        "chessId":chess_id, "charId":char_id, "tmplId":template, "diyBackupChessId":"",
+        "cultivateEffect":"", "currentEquip":"", "skin":"", "type":kind,
         "potentialRank":0, "skillIndex":0, "assistInfo":null,
     });
     if let Some(old) = previous.and_then(Value::as_object) {
-        slot.as_object_mut().unwrap().extend(old.clone());
+        let fields = slot.as_object_mut().unwrap();
+        for (key, value) in old {
+            if (kind != DIY && matches!(key.as_str(), "skillIndex" | "currentEquip"))
+                || !fields.contains_key(key)
+            {
+                fields.insert(key.clone(), value.clone());
+            }
+        }
     }
     slot
 }
 
 fn clear_diy(previous: &Value, chess_id: &str) -> Value {
-    let mut cleared = previous.clone();
-    let defaults = slot_value(None, chess_id);
-    for (key, value) in defaults.object_entries() {
-        if key != "chessId" || previous.get(key).is_none() {
-            cleared[key] = value.clone();
-        }
+    let mut cleared = slot_value(Some(previous), chess_id, DIY, "", "");
+    if let Some(id) = previous.get("chessId") {
+        cleared["chessId"] = id.clone();
     }
-    cleared["type"] = json!(DIY);
     cleared
 }
 
@@ -227,18 +238,14 @@ fn fixed_slot(
         char_id.is_empty() || definition(package, char_id, template).is_none(),
         "missing AutoChess character definition",
     )?;
-    let mut slot = slot_value(previous, chess_id);
-    slot["chessId"] = json!(chess_id);
-    slot["charId"] = json!(char_id);
-    slot["tmplId"] = json!(template);
-    slot["type"] = json!(source);
-    slot["diyBackupChessId"] = json!("");
-    slot["potentialRank"] = json!(character.and_then(|(unit, _)| unit.field_i64("potentialRank"))
-        .unwrap_or_else(|| row["backupCharPotRank"].i64_or_zero()));
-    slot["cultivateEffect"] = json!(character.map(|(unit, _)| effect(data, unit)).transpose()?.unwrap_or_default());
-    slot["skin"] = json!(character.map_or("", |(_, current)| skin(current)));
-    // 旧档中的空出借人对象也要还原为非借用状态。
-    slot["assistInfo"] = Value::Null;
+    let mut slot = slot_value(previous, chess_id, source, char_id, template);
+    let backup_rank = row["backupCharPotRank"].i64_or_zero();
+    if let Some((unit, current)) = character {
+        populate_profile(&mut slot, &data.shared["cultivateEffectList"], unit, current,
+            unit.field_i64("potentialRank").unwrap_or(backup_rank))?;
+    } else {
+        slot["potentialRank"] = json!(backup_rank);
+    }
     let reset = backup || previous.is_none_or(|old| {
         text(old, "charId") != char_id || text(old, "tmplId") != template || old.get("type") != slot.get("type")
     });
@@ -284,7 +291,7 @@ pub(super) fn add_strategy_reward_slots(
     Ok(())
 }
 
-pub(crate) fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
+fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
     let left = if left.is_empty() { char_id } else { left };
     let right = if right.is_empty() { char_id } else { right };
     left == right
@@ -298,6 +305,18 @@ pub fn system_assist_chess_id(uid: &str) -> Option<&str> {
     uid.strip_prefix(SYSTEM_ASSIST_UID_PREFIX).filter(|id| !id.is_empty())
 }
 
+fn assist_available(package: &Package, row: &Value) -> bool {
+    row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
+}
+
+fn assist_row<'a>(package: &Package, rows: &'a Squad, chess_id: &str) -> RuleResult<&'a Value> {
+    rows.get(chess_id).filter(|row| assist_available(package, row)).or_bad_request("该棋位不提供助战")
+}
+
+fn matches_query(query: &str, char_id: &str, template: &str) -> bool {
+    !query.is_empty() && (query == char_id || query == template)
+}
+
 pub fn system_assist_candidate(
     package: &Package,
     data: &AutoChessData,
@@ -309,13 +328,10 @@ pub fn system_assist_candidate(
     let rows = season["charShopChessDatas"].as_object().or_internal("missing AutoChess chess catalog")?;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
-    let eligible = |row: &Value| {
-        row["isHidden"] != true && !text(row, "charId").is_empty()
-            && matches!(chess_type(package, row), Ok("NORMAL"))
-    };
+    let eligible = |row: &Value| !text(row, "charId").is_empty() && assist_available(package, row);
     let found = if chess_id.is_empty() {
         rows.iter().find(|(_, row)| {
-            !query.is_empty() && (text(row, "charId") == query || text(row, "tmplId") == query)
+            matches_query(query, text(row, "charId"), text(row, "tmplId"))
                 && eligible(row)
         })
     } else {
@@ -326,9 +342,7 @@ pub fn system_assist_candidate(
     let char_id = text(row, "charId");
     let template = text(row, "tmplId");
     let status = &season["charChessDataDict"][id]["status"];
-    let Some(phase) = status.get("evolvePhase").and_then(|v| ordinal(v, "PHASE_"))
-        else { return Ok(Value::Null) };
-    let level = status.field_i64("charLevel").unwrap_or(1);
+    let Some((phase, level)) = chess_growth(status) else { return Ok(Value::Null) };
     let base_profile = Map::from_iter([
         ("evolvePhase".to_owned(), json!(phase)),
         ("level".to_owned(), json!(level)),
@@ -340,14 +354,10 @@ pub fn system_assist_candidate(
     let properties = Value::Object(profile);
     let skin = text(&properties, "skinId");
     let Some(skills) = properties["skills"].as_array() else { return Ok(Value::Null) };
-    let mut slot = slot_value(None, id);
-    slot["type"] = json!(ASSIST);
-    slot["charId"] = json!(char_id);
-    slot["tmplId"] = json!(template);
     let default = row.field_i64("defaultSkillIndex").unwrap_or(0);
     let Some(skill) = std::iter::once(default)
         .chain((0..skills.len()).map(|index| index as i64))
-        .find(|&skill| skill_allowed(package, season, id, &slot, skill))
+        .find(|&skill| skill_at_level(package, char_id, template, skill, (phase, level)))
         else { return Ok(Value::Null) };
     let mut unit = json!({
         "charId":char_id, "skinId":skin, "skills":skills,
@@ -361,26 +371,87 @@ pub fn system_assist_candidate(
         unit["currentTmpl"] = json!(template);
         unit["tmpl"] = json!({(template):profile});
     }
-    slot["skillIndex"] = json!(skill);
-    slot["skin"] = json!(skin);
-    slot["cultivateEffect"] = json!(effect(data, &unit)?);
-    slot["assistInfo"] = json!({
-        "uid":lender_uid, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "alias":"",
-    });
-    let entry = json!({
-        "uid":lender_uid, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"",
-        "serverName":"", "aliasName":"", "level":1, "avatar":null, "recentVisited":false,
+    let social = json!({
+        "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "serverName":"", "level":1, "avatar":null,
         "lastOnlineTime":0, "secretary":char_id, "secretarySkinId":skin, "secretarySkinSp":false,
-        "isFriend":false, "canRequestFriend":false, "isStarFriend":false,
-        "assistSlotIndex":0, "assistCharList":[unit],
     });
-    Ok(json!({"entry":entry,"version":version,"contentHash":data.content_hash,"slot":slot}))
+    let assist = Assist { uid: &lender_uid, social: &social, unit: &unit };
+    let mut entry = assist.season_entry();
+    entry["aliasName"] = json!("");
+    for field in ["isFriend", "canRequestFriend", "isStarFriend"] {
+        entry[field] = Value::Bool(false);
+    }
+    let mut candidate = assist.snapshot(package, data, season, version, id, row)?;
+    candidate["entry"] = entry;
+    Ok(candidate)
 }
 
-pub(in crate::multiplayer) fn assist_info(uid: &str, social: &Value) -> Value {
-    json!({
-        "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
-    })
+pub(in crate::multiplayer) struct Assist<'a> {
+    pub uid: &'a str,
+    pub social: &'a Value,
+    pub unit: &'a Value,
+}
+
+impl Assist<'_> {
+    pub fn entry(&self, index: usize, units: &[Value]) -> Value {
+        let social = self.social;
+        json!({
+            "uid": self.uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
+            "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
+            "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
+            "assistSlotIndex": index, "assistCharList": units,
+        })
+    }
+
+    fn season_entry(&self) -> Value {
+        let mut entry = self.entry(0, std::slice::from_ref(self.unit));
+        for field in ["secretary", "secretarySkinId", "secretarySkinSp"] {
+            entry[field] = self.social[field].clone();
+        }
+        entry
+    }
+
+    pub fn populate(&self, package: &Package, effects: &Value, slot: &mut Value) -> RuleResult {
+        let Self { uid, social, unit } = *self;
+        let template = text(unit, "currentTmpl");
+        let current = profile(unit, template).or_bad_request("助战干员配置无效")?;
+        populate_profile(slot, effects, unit, current, unit["potentialRank"].i64_or_zero().clamp(0, 5))?;
+        slot["skillIndex"] = current["skillIndex"].clone();
+        // 模板中显式的 null 表示未装备，不能沿用基础职业的模组。
+        let equip = current.get("currentEquip").or_else(|| unit.get("currentEquip"))
+            .and_then(Value::as_str).unwrap_or_default();
+        let modules = current.get("equip").or_else(|| current.get("equips"));
+        if !equip.is_empty() && modules.and_then(|items| items.get(equip)).is_some_and(unlocked)
+            && equip_matches(package, text(unit, "charId"), template, equip)
+        {
+            slot["currentEquip"] = json!(equip);
+        }
+        slot["assistInfo"] = json!({
+            "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
+        });
+        Ok(())
+    }
+
+    fn snapshot(
+        &self, package: &Package, data: &AutoChessData, season: &Value, version: &str,
+        chess_id: &str, row: &Value,
+    ) -> RuleResult<Value> {
+        let mut slot = slot_value(None, chess_id, ASSIST, text(row, "charId"), text(row, "tmplId"));
+        self.populate(package, &data.shared["cultivateEffectList"], &mut slot)?;
+        let allowed = |index| skill_allowed(package, season, chess_id, &slot, index);
+        if !slot.field_i64("skillIndex").is_some_and(allowed) {
+            let default = row["defaultSkillIndex"].i64_or_zero();
+            RuleError::internal_if(!allowed(default), "卫戍协议助战技能配置无效")?;
+            slot["skillIndex"] = json!(default);
+        }
+        Ok(json!({"version": version, "contentHash": data.content_hash, "slot": slot}))
+    }
+}
+
+pub(in crate::multiplayer) fn assist_matches(row: &Value, unit: &Value) -> bool {
+    let char_id = text(row, "charId");
+    text(unit, "charId") == char_id
+        && template_matches(text(row, "tmplId"), text(unit, "currentTmpl"), char_id)
 }
 
 pub(in crate::multiplayer) fn check_borrow_limit(
@@ -403,13 +474,10 @@ pub fn assist_candidate(
     let rows = season["charShopChessDatas"].as_object().or_internal("缺少卫戍协议棋池目录")?;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
-    let available = |row: &Value| {
-        row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
-    };
     let target = if chess_id.is_empty() {
         None
     } else {
-        Some(rows.get(chess_id).filter(|row| available(row)).or_bad_request("该棋位不提供助战")?)
+        Some(assist_row(package, rows, chess_id)?)
     };
     let social = crate::social_profile::social_profile_with_package(state, uid, Some(package));
     let units = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
@@ -418,56 +486,18 @@ pub fn assist_candidate(
         if char_id.is_empty() {
             continue;
         }
-        let template = text(unit, "currentTmpl");
-        let matches = |row: &Value| text(row, "charId") == char_id
-            && template_matches(text(row, "tmplId"), template, char_id);
+        let assist = Assist { uid, social: &social, unit };
         let Some(row) = target else {
-            if (char_id == query || (!template.is_empty() && template == query))
-                && rows.values().any(|row| matches(row) && available(row))
+            if matches_query(query, char_id, text(unit, "currentTmpl"))
+                && rows.values().any(|row| assist_matches(row, unit) && assist_available(package, row))
             {
-                return Ok(json!({"entry": {
-                    "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
-                    "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
-                    "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
-                    "secretary": social["secretary"], "secretarySkinId": social["secretarySkinId"],
-                    "secretarySkinSp": social["secretarySkinSp"], "assistSlotIndex": 0,
-                    "assistCharList": [unit],
-                }}));
+                return Ok(json!({"entry":assist.season_entry()}));
             }
             continue;
         };
-        if !matches(row) {
-            continue;
+        if assist_matches(row, unit) {
+            return assist.snapshot(package, data, season, version, chess_id, row);
         }
-        let current = profile(unit, template).unwrap_or(unit);
-        let mut slot = slot_value(None, chess_id);
-        slot["type"] = json!(ASSIST);
-        slot["charId"] = json!(char_id);
-        slot["tmplId"] = json!(text(row, "tmplId"));
-        slot["potentialRank"] = json!(unit.field_i64("potentialRank").unwrap_or(0).clamp(0, 5));
-        slot["cultivateEffect"] = json!(effect(data, unit)?);
-        slot["skin"] = json!(skin(current));
-        let skill = current.field_i64("skillIndex")
-            .or_else(|| current.field_i64("defaultSkillIndex"))
-            .or_else(|| unit.field_i64("skillIndex"))
-            .unwrap_or(0);
-        let skill = if skill_allowed(package, season, chess_id, &slot, skill) {
-            skill
-        } else {
-            row.field_i64("defaultSkillIndex").unwrap_or(0)
-        };
-        RuleError::internal_if(!skill_allowed(package, season, chess_id, &slot, skill), "卫戍协议助战技能配置无效")?;
-        slot["skillIndex"] = json!(skill);
-        let equip = text(unit, "currentEquip");
-        let modules = current
-            .get("equip")
-            .or_else(|| current.get("equips"))
-            .unwrap_or(&Value::Null);
-        if modules.get(equip).is_some_and(unlocked) && equip_allowed(package, &slot, equip, &Roster::new()) {
-            slot["currentEquip"] = json!(equip);
-        }
-        slot["assistInfo"] = assist_info(uid, &social);
-        return Ok(json!({"version": version, "contentHash": data.content_hash, "slot": slot}));
     }
     Ok(Value::Null)
 }
@@ -518,13 +548,8 @@ fn diy_slot(
         _ => return Err(RuleError::bad_request("invalid origChessId")),
     };
     let system = season["constData"]["systemCustomChar"].array_items().any(|value| value == char_id);
-    let mut slot = slot_value(previous, chess_id);
-    slot["chessId"] = json!(chess_id);
-    slot["type"] = json!(DIY);
-    slot["charId"] = json!(char_id);
-    slot["tmplId"] = json!("");
+    let mut slot = slot_value(previous, chess_id, DIY, char_id, "");
     slot["diyBackupChessId"] = json!(original);
-    slot["skin"] = json!("");
     if system {
         let backup = rows
             .get(original)
@@ -537,7 +562,6 @@ fn diy_slot(
             .or_internal("missing backup skill")?);
         slot["currentEquip"] = json!(text(backup, "backupCharUniEquipId"));
         slot["potentialRank"] = json!(backup.field_i64("backupCharPotRank").unwrap_or(0));
-        slot["cultivateEffect"] = json!("");
         if !reconcile {
             deploy(package, season, owned, chess_id, &mut slot, request)?;
         }
@@ -547,10 +571,9 @@ fn diy_slot(
         if definition.i64("Rarity") != Some(rarity) || !original.is_empty() {
             return Err(RuleError::bad_request("invalid DIY rarity or origin"));
         }
-        slot["potentialRank"] = json!(character.field_i64("potentialRank").unwrap_or(0));
-        slot["cultivateEffect"] = json!(effect(data, character)?);
         let current = profile(character, "").or_internal("invalid character profile")?;
-        slot["skin"] = json!(skin(current));
+        populate_profile(&mut slot, &data.shared["cultivateEffectList"], character, current,
+            character["potentialRank"].i64_or_zero())?;
         let mut request = request.clone();
         if reconcile {
             let index = request.field_i64("skillIndex").unwrap_or(-1);
@@ -564,7 +587,6 @@ fn diy_slot(
         }
         deploy(package, season, owned, chess_id, &mut slot, &request)?;
     }
-    slot["assistInfo"] = Value::Null;
     Ok(slot)
 }
 
@@ -818,11 +840,7 @@ pub fn execute(
         "setChessPoolAssist" => {
             let chess_id = text(args, "assistChessId");
             let uid = text(args, "assistUid");
-            let row = rows
-                .get(chess_id)
-                .filter(|row| {
-                    row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
-                }).or_bad_request("该棋位不提供助战")?;
+            let row = assist_row(package, rows, chess_id)?;
             let candidate = &args["candidate"];
             let slot = &candidate["slot"];
             if uid.is_empty()
@@ -843,11 +861,10 @@ pub fn execute(
             let borrow_count = season["constData"].field_i64("borrowCount")
                 .and_then(|count| usize::try_from(count).ok()).or_internal("卫戍协议助战上限配置无效")?;
             check_borrow_limit(&squad, occupied, borrow_count)?;
-            let mut updated = slot_value(squad.get(chess_id), chess_id);
-            updated
-                .as_object_mut()
-                .expect("valid squad slot")
-                .extend(slot.as_object().expect("validated assist snapshot").clone());
+            let mut updated = slot_value(None, chess_id, ASSIST, "", "");
+            let fields = updated.as_object_mut().expect("valid squad slot");
+            fields.extend(squad[chess_id].as_object().expect("occupied squad slot").clone());
+            fields.extend(slot.as_object().expect("validated assist snapshot").clone());
             squad.insert(chess_id.to_owned(), updated);
         }
         _ => {

@@ -134,15 +134,5 @@ fn relic_index(
 fn pick<T>(rows: impl IntoIterator<Item = (T, usize)>, rng: &mut SeededRng) -> Option<T> {
     let rows: Vec<_> = rows.into_iter().collect();
     let count = rows.iter().try_fold(0usize, |sum, row| sum.checked_add(row.1))?;
-    if count == 0 {
-        return None;
-    }
-    let mut roll = rng_below(rng, count);
-    for (item, weight) in rows {
-        if roll < weight {
-            return Some(item);
-        }
-        roll -= weight;
-    }
-    None
+    crate::random::weighted_pick(rng, count, rows)
 }

@@ -13,6 +13,10 @@ use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 
 const RAP_STAGE: &str = "act17d7_01";
 
+fn count(value: &Value) -> Option<i64> {
+    json_integer(value).filter(|n| (0..=i64::from(i32::MAX)).contains(n))
+}
+
 pub(crate) fn fun_data(package: &Package) -> RuleResult<Record<'_>> {
     package
         .root(ACTIVITY_TABLE)
@@ -150,7 +154,7 @@ fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> RuleRe
         .filter_map(|i| stages.table(i)?.str("Key"))
         .filter(|key| *key < id)
         .max();
-    Ok(previous.is_some_and(|key| stage_state(state, "act7fun", key) >= 2))
+    Ok(previous.is_some_and(|key| rank_passed(stage_state(state, "act7fun", key))))
 }
 
 pub(crate) fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
@@ -362,8 +366,7 @@ pub(crate) fn grant(
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")
     {
-        outcome.push(grant_activity_potential(state, package, now, reward,
-        )?);
+        outcome.push(grant_activity_potential(state, package, now, reward)?);
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {
         let mapping = package
@@ -372,19 +375,12 @@ pub(crate) fn grant(
         let add = mapping
             .i64("FavorAddAmt")
             .filter(|n| *n > 0).and_then(|n| n.checked_mul(reward.count)).or_internal("非法信赖增量")?;
-        let mut chars = state.object_keys(&["troop", "chars"]).unwrap_or_default();
-        chars.sort();
-        let key = chars
-            .into_iter()
-            .find(|key| {
-                state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
-            }).or_bad_request("请先取得信赖道具对应的干员，再领取此奖励")?;
+        let key = state.character_key(char_id)
+            .or_bad_request("请先取得信赖道具对应的干员，再领取此奖励")?;
         dtnext_rules_core::favor::add_points(
             state, Some(package), &key, add as f64, Some(dtnext_rules_core::character::load_max_favor(package).or_internal("内容包缺少信赖上限")?),
         )?;
-        outcome.push(
-            json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":null}),
-        );
+        outcome.push(crate::grant::reward_item_without_char(reward));
     }
     for reward in rewards.iter().filter(|r| r.item_type == "EMOTICON_SET") {
         let mut themes = state
@@ -395,7 +391,7 @@ pub(crate) fn grant(
             themes.push(json!(reward.id));
             state.set_value(&["emoticon", "unlockTheme"], Value::Array(themes))?;
         }
-        outcome.push(json!({"id":reward.id,"count":reward.count,"type":reward.item_type}));
+        outcome.push(reward.to_json());
     }
     Ok(outcome)
 }

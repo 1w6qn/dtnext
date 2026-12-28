@@ -33,7 +33,7 @@ fn complete_costumes(
                 .str("CharId")
                 .is_some_and(|character| owned.contains(character))
             || display.require_i64("GetTime")? > now
-            || state.get_i64_or_zero(&["skin", "characterSkins", &id]) > 0
+            || state.owns_skin(&id)
         {
             continue;
         }

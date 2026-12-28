@@ -1,6 +1,6 @@
 use dtnext_data::List;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_state as rank;
+use dtnext_rules_core::activity::{stage_cleared, stage_state as rank};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
@@ -35,7 +35,7 @@ fn node_requirement_met(state: &mut PlayerState, node_id: &str, missions: usize)
         "main_node_2" => rank(state, "hard_14-02") >= COMPLETE_STATE,
         "main_node_3" => missions >= 5,
         "main_node_4" => missions >= 15,
-        "main_node_5" => rank(state, "spst_14-01") >= 2,
+        "main_node_5" => stage_cleared(state, "spst_14-01"),
         _ => false,
     }
 }
@@ -46,7 +46,7 @@ fn archive_state(
     now: i64,
     topic: Record<'_>,
 ) -> RuleResult<Option<Map<String, Value>>> {
-    let cleared = rank(state, ENTRY_STAGE) >= 2;
+    let cleared = stage_cleared(state, ENTRY_STAGE);
     let mut archive = match state.get(ARCHIVE_PATH) {
         Some(Value::Object(archive)) => archive,
         None if cleared || released(package, now) => Map::new(),
@@ -152,7 +152,7 @@ pub fn archive_claim(
     package: &Package,
     now: i64,
     command: ArchiveClaim,
-) -> RuleResult<Rewards<GrantedItem>> {
+) -> RuleResult<Rewards<RewardBundle>> {
     let node_id = command.node_id.as_str();
     update_archive(player, package, now, &command.topic_id, |draft, archive, definitions, entered| {
         RuleError::reject_if(node_id.is_empty(), "缺少尘封密室 nodeId")?;

@@ -695,6 +695,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dtnext-multiplay-types",
+ "dtnext-rules-core",
  "dtnext-store",
  "rand 0.8.8",
  "serde",
@@ -752,6 +753,7 @@ dependencies = [
 name = "dtnext-ops"
 version = "0.1.0"
 dependencies = [
+ "dtnext-json",
  "serde",
  "serde_json",
 ]

@@ -480,7 +480,9 @@ impl Scene {
                         && a.checksum == b.checksum
                         && a.hp == b.hp
                         && a.kills == b.kills
-                        && if self.verify2 { verify2_result_matches(a, b) } else { result_matches(a, b) };
+                        && dtnext_rules::multiplay_v3::results_match(
+                            self.verify2, &a.result_info, &b.result_info,
+                        );
                     self.close(if verified { 0 } else { 5 }, now);
                 }
             }
@@ -544,29 +546,4 @@ impl Scene {
             }
         }
     }
-}
-
-fn result_matches(a: &Settlement, b: &Settlement) -> bool {
-    let (Some(a), Some(b)) = (a.result_info.as_object(), b.result_info.as_object()) else {
-        return false;
-    };
-    if a.contains_key("targets") && b.contains_key("targets") {
-        // 常规赛的倒地次数按席位计算，双方同步的目标进度需一致。
-        let shared = |key: &&String| key.as_str() != "fail";
-        a.keys().filter(shared).count() == b.keys().filter(shared).count()
-            && a.iter()
-                .all(|(key, value)| key == "fail" || b.get(key) == Some(value))
-    } else {
-        a == b
-    }
-}
-
-fn verify2_result_matches(a: &Settlement, b: &Settlement) -> bool {
-    let (a, b) = (&a.result_info, &b.result_info);
-    if let (Some(a), Some(b)) = (a["targets"].as_array(), b["targets"].as_array()) {
-        return a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-            a["complete"].is_boolean() && a["complete"] == b["complete"] && a["progress"] == b["progress"]
-        });
-    }
-    ["goal", "wave"].into_iter().any(|key| !a[key].is_null() && a[key] == b[key])
 }

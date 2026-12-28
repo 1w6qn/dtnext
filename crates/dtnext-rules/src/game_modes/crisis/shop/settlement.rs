@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 
 use super::catalog::{Good, Shelf};
-use super::contracts::Progress;
+use crate::shop::history::Progress;
 use super::{refresh_contracts, ShopVersion};
 
 pub(super) struct Ledger {
@@ -104,7 +104,7 @@ impl Good {
                 (
                     prices[(order - 1) as usize],
                     RewardBundle::new(id, 1, kind),
-                    StockUpdate::Progress(Progress::from_order(order + 1)),
+                    StockUpdate::Progress(Progress::from_order(order + 1, prices.len())),
                 )
             }
             _ => {
@@ -150,7 +150,7 @@ impl Good {
         )?;
         RuleError::reject_if(
             self.item.item_type == "CHAR_SKIN"
-                && state.get_i64_or_zero(&["skin", "characterSkins", &self.item.id]) > 0,
+                && state.owns_skin(&self.item.id),
             "时装已经持有",
         )?;
         Ok(StockUpdate::Normal {
@@ -195,7 +195,7 @@ impl Exchange<'_> {
             }
         }
         Ok(if grant.reward_items.is_empty() {
-            grant.items.iter().map(GrantedItem::to_json).collect()
+            grant.items.iter().map(RewardBundle::to_json).collect()
         } else {
             grant.reward_items
         })

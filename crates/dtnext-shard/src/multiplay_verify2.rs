@@ -2,7 +2,7 @@ use dtnext_rules::multiplay_verify2::{self, Action};
 use super::commit::MULTIPLAYER_RECEIPT;
 use serde_json::Value;
 
-use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
+use super::{ShardError, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn multiplay_verify2_command(
@@ -24,11 +24,8 @@ impl ShardWorker {
                     action,
                     args,
                 )?;
-                if matches!(action, Action::RecordOutcome | Action::QueryMatch) {
-                    ShardReply::json(&response)
-                } else {
-                    ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
-                }
+                let with_delta = !matches!(action, Action::RecordOutcome | Action::QueryMatch);
+                player.multiplay_reply(&response, with_delta)
             };
         let request = self.request(uid, now, persist::OP_MULTIPLAY_VERIFY2);
         match action {

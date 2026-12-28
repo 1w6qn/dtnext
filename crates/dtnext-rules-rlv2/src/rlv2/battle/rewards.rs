@@ -444,28 +444,13 @@ pub(in crate::rlv2) mod award {
                     candidates.push((id, weight));
                 }
             }
-            let additions = if !weighted {
-                let ids: Vec<_> = candidates.into_iter().map(|(id, _)| id).collect();
-                pick_pool_n(rng_seed, &ids, extra_options, None, PoolKind::RecruitTicket)
-            } else {
-                let mut rng = SeededRng::new(rng_seed);
-                let mut remaining: Vec<_> = (0..candidates.len()).collect();
-                let mut picked = Vec::new();
-                for _ in 0..extra_options.min(remaining.len()) {
-                    let total = remaining.iter().map(|&index| candidates[index].1).sum();
-                    let mut draw = rng_below(&mut rng, total);
-                    let position = remaining.iter().position(|&index| {
-                        let weight = candidates[index].1;
-                        if draw < weight { true } else { draw -= weight; false }
-                    }).expect("positive recruit option weights");
-                    picked.push(remaining.remove(position));
-                }
-                picked.sort_unstable();
-                picked.into_iter().map(|index| candidates[index].0.clone()).collect()
-            };
-            for id in additions {
+            let additions = random::pick_indices(
+                &mut SeededRng::new(rng_seed), candidates.len(), extra_options,
+                weighted.then_some(|index: usize| candidates[index].1),
+            );
+            for index in additions {
                 let sub = items.len();
-                items.push(json!({"sub":sub,"id":id,"count":1}));
+                items.push(json!({"sub":sub,"id":candidates[index].0,"count":1}));
             }
         }
         for extra in 0..extra_tickets {

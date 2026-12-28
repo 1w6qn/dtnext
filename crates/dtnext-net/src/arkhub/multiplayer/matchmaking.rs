@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::{Duels, Game, MATCHING};
 use crate::arkhub::duel_round::{DuelConfig, LOADING, SETTLE};
-use crate::arkhub::play::player_alter;
 use crate::arkhub::scene::HALL_MAP_ID;
 use crate::arkhub::{Context, Packet, Session};
 
@@ -86,7 +85,7 @@ pub(in crate::arkhub) fn join(
     }
     session.play.multiplayer_mode = Some(mode);
     session.state_mask |= MATCHING;
-    Some(player_alter(Some(session.state_mask), None, None))
+    Some(session.mask_packet())
 }
 
 impl Duels {

@@ -3,6 +3,8 @@
 use crate::PlayerEdit;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
+use dtnext_rules_core::activity::MAIN_ENTRY;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
@@ -23,7 +25,6 @@ const TYPE: &str = "TYPE_ACT54SIDE";
 pub(crate) const ID: &str = "act54side";
 pub(crate) const SHOP: &str = "shop_act54side";
 pub(crate) const COIN: &str = "act54side_token_tape";
-const MAIN_ENTRY: &str = "main_01-10";
 const STAGE_PREFIX: &str = "act54side_";
 const FAVOR: [&str; 4] = [
     "char_4217_makoto",
@@ -58,10 +59,6 @@ pub fn stage_belongs(stage: &str) -> bool {
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     sidestory::stage_valid(package, stage, now)
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    cleared(state, MAIN_ENTRY)
 }
 
 pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
@@ -354,7 +351,7 @@ pub fn refresh_compiled(
 }
 
 fn pick_card<'a>(pool: &mut Vec<&'a str>, seed: &mut u64) -> (&'a str, bool) {
-    let index = (next_u64(seed) % pool.len() as u64) as usize;
+    let index = crate::random::index(seed, pool.len());
     (pool.swap_remove(index), next_u64(seed) & 1 == 0)
 }
 

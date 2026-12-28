@@ -157,12 +157,11 @@ pub(in crate::activities) fn seed_player_entries<'a>(
 pub(in crate::activities) fn seed_static_entries<'a>(
     state: &mut PlayerState,
     package: &Package,
-    now: i64,
     stages: impl IntoIterator<Item = &'a str>,
-    open: impl Fn(&Package, &str, i64) -> bool,
+    open: impl Fn(&str) -> bool,
 ) -> RuleResult {
     seed_missing_entries(state, stages, |_, id| {
-        open(package, id, now).then(|| resolve_stage(package, id)).flatten()
+        open(id).then(|| resolve_stage(package, id)).flatten()
     })
 }
 

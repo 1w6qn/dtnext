@@ -393,7 +393,7 @@ mod validate {
                         "body field {} in {} declares {} but client class {} has {} {}",
                         field.name,
                         row.path,
-                        field.ty.as_str(),
+                        serde_json::to_string(&field.ty)?,
                         request.class,
                         client.ty,
                         client.name
@@ -406,12 +406,12 @@ mod validate {
 
     fn allowed_field_types(client_ty: &str) -> Option<&'static [FieldTy]> {
         const STR: &[FieldTy] = &[
-            FieldTy::Str,
-            FieldTy::NullableStr,
-            FieldTy::StrOrNumber,
-            FieldTy::StrOrInteger,
+            FieldTy::String,
+            FieldTy::StringOrNull,
+            FieldTy::StringOrNumber,
+            FieldTy::StringOrInteger,
         ];
-        const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber, FieldTy::StrOrInteger];
+        const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StringOrNumber, FieldTy::StringOrInteger];
         const INT_LIST: &[FieldTy] = &[FieldTy::I64List, FieldTy::I64Items];
         const STR_LIST: &[FieldTy] = &[FieldTy::StringList, FieldTy::StringItems];
         match client_ty.trim() {

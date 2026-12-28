@@ -4,7 +4,7 @@ use super::content::{Activity, Challenge, Round};
 use super::processing::{self, Processing};
 use super::shop::Shop;
 use dtnext_rules_core::prelude::*;
-use crate::random::next_u64;
+use crate::random;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -204,16 +204,14 @@ fn round_material(round: &Round, rng: &mut u64) -> BTreeMap<String, i64> {
     }
     let mut remaining = 100;
     let mut ids = MATERIALS;
-    for index in (1..ids.len()).rev() {
-        ids.swap(index, (next_u64(rng) % (index + 1) as u64) as usize);
-    }
+    random::shuffle_by(&mut ids, |n| random::index(rng, n));
     ids.into_iter()
         .enumerate()
         .map(|(index, id)| {
             let rest = (MATERIALS.len() - index - 1) as i64;
             let low = (remaining - rest * 37).max(13);
             let high = (remaining - rest * 13).min(37);
-            let amount = low + (next_u64(rng) % (high - low + 1) as u64) as i64;
+            let amount = low + random::uniform(rng, (high - low + 1) as u64) as i64;
             remaining -= amount;
             (id.to_owned(), amount)
         })

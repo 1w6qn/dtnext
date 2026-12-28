@@ -79,10 +79,9 @@ pub(in crate::rlv2) fn bind_boss_variants(
         let Some(pool) = pools.get(base).filter(|pool| !pool.invalid && !pool.choices.is_empty()) else { continue };
         let total: f64 = pool.choices.iter().map(|(_, weight)| weight).sum();
         if !total.is_finite() { continue; }
-        let mut roll = Rng::new(seed, &format!("map|native_boss_variant|{zone}|{node_id}|{base}")).next_f64() * total;
-        let selected = pool.choices.iter().find_map(|&(id, weight)| {
-            if roll < weight { Some(id) } else { roll -= weight; None }
-        }).unwrap_or(pool.choices.last().expect("nonempty native pool").0);
+        let roll = Rng::new(seed, &format!("map|native_boss_variant|{zone}|{node_id}|{base}")).next_f64() * total;
+        let selected = crate::random::weighted_at(roll, pool.choices.iter().copied())
+            .unwrap_or(pool.choices.last().expect("nonempty native pool").0);
         if selected == base { continue; }
         if public.field_str("stage").is_some() {
             public["stage"] = json!(selected);

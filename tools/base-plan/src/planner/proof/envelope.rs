@@ -308,7 +308,7 @@ impl Envelope {
     ) -> Option<Self> {
         let start = shifts.first()?.start;
         let opts = model.options;
-        if opts.orundum.is_some() || opts.max_drones > 0 || opts.drain_natural_drones {
+        if opts.uses_drones_or_orundum() {
             return None;
         }
         let mut occupants = BTreeSet::new();
@@ -538,8 +538,7 @@ impl Envelope {
         let cap = (|| {
             let [first, last] = shifts else { return None; };
             if !first.can_plan() || !last.can_plan() || !first.visit_at_end || !last.visit_at_end
-                || first.end != last.start || model.options.max_drones != 0
-                || model.options.drain_natural_drones || model.options.orundum.is_some()
+                || first.end != last.start || model.options.uses_drones_or_orundum()
                 || model.staff_limit(opening) == 0 || opening.steps.iter().next().is_some()
             { return None; }
             let long = self.long_orders.as_ref()?;
@@ -624,8 +623,7 @@ impl Envelope {
             long.crew_order_clock_after_paying_premiums(
                 &mut state, first.start, seconds, need, None, allowed)
         } else { None };
-        let force_legacy_here = (requires_fresh_boundary_lock && model.options.max_drones == 0
-            && !model.options.drain_natural_drones && model.options.orundum.is_none())
+        let force_legacy_here = (requires_fresh_boundary_lock && !model.options.uses_drones_or_orundum())
             .then(|| long.legacy_premium_terminal_cap.as_ref()).flatten()
             .filter(|(_, cap, _)| *cap < final_full).map(|(slot, _, _)| slot.as_str());
         if force_legacy_here.is_some() {
@@ -720,8 +718,8 @@ impl Envelope {
         let max_spend = (i128::from(opening.bars) + ready + i128::from(total_new_gold) - i128::from(keep)).max(0);
         // 这里只报告总工时估计，不参与剪枝。
         let paid_trade_work = (|| -> std::result::Result<_, &'static str> {
-            if !all_trade_auto || model.options.orundum.is_some() || model.options.max_drones != 0
-                || model.options.drain_natural_drones || shifts.iter().any(|s| !s.can_plan() || !s.visit_at_end)
+            if !all_trade_auto || model.options.uses_drones_or_orundum()
+                || shifts.iter().any(|s| !s.can_plan() || !s.visit_at_end)
             { return Err("unsupported-actions"); }
             let durations = shifts.iter().map(|s| s.end.checked_sub(s.start)).collect::<Option<Vec<_>>>()
                 .ok_or("invalid-visit-duration")?;
@@ -778,8 +776,8 @@ impl Envelope {
             let clock = long.crew_order_clock(&mut state, first.start, duration);
             let needed_premiums = i64::try_from(covers).ok()?;
             // 旧单留到末班会挤占新单溢价。若一笔溢价也不能少，持有者必须首班在该站赚取旧单溢价，交单可延后。
-            let anchored_legacy = model.options.max_drones == 0 && !model.options.drain_natural_drones
-                && model.options.orundum.is_none() && long.first_synchronized_ids.is_some()
+            let anchored_legacy = !model.options.uses_drones_or_orundum()
+                && long.first_synchronized_ids.is_some()
                 && long.legacy_premium_terminal_cap.is_some();
             let all_premiums_required = anchored_legacy && covers == i128::from(first_full)
                 && i128::from(model.options.min_lmd)
@@ -1053,7 +1051,7 @@ impl Envelope {
         let base = regular.checked_add(terminal_old_surplus_upper(old, visible, bonus, self.imported_premium)?)?;
         let with_legacy = terminal_new_premium_cash_floor(target, base, bonus)?;
         let outside_legacy_room = (|| {
-            if model.options.max_drones != 0 || model.options.drain_natural_drones || model.options.orundum.is_some()
+            if model.options.uses_drones_or_orundum()
                 || old <= visible.map_or(0, |(count, _)| count)
             { return None; }
             let (site, _) = long.surviving_legacy_premium_room(&mut state, shift.start, shift.end)?;
@@ -1072,8 +1070,8 @@ impl Envelope {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?);
         let unit = model.trading.gold_rate;
-        if bonus <= 0 || unit <= 0 || long.full_orders.len() != 2 || model.options.orundum.is_some()
-            || model.options.max_drones > 0 || model.options.drain_natural_drones || !shift.visit_at_end
+        if bonus <= 0 || unit <= 0 || long.full_orders.len() != 2
+            || model.options.uses_drones_or_orundum() || !shift.visit_at_end
             || !rules::trading::fixed_orders_enabled(state)
             || rules::accrue::building_clock(state) != Some(shift.start) { return None; }
         let actual = state.object_keys(&["building","rooms","TRADING"])?;
@@ -1122,7 +1120,7 @@ impl Envelope {
     ) -> Option<i64> {
         let bound = self.long_orders.as_ref()?;
         bound.first_synchronized_ids?;
-        if model.options.max_drones > 0 || model.options.drain_natural_drones || model.options.orundum.is_some() {
+        if model.options.uses_drones_or_orundum() {
             return None;
         }
         super::trade_opening::TradeOpening::capture(state, bound.holder, 1, shift)?;

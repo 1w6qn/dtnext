@@ -25,7 +25,7 @@ struct FieldSets {
 }
 
 impl FieldSets {
-    fn expand(&self, row: &mut Value) -> Result<()> {
+    fn endpoint(&self, mut row: Value) -> Result<EndpointDef> {
         for (section, definitions) in [
             ("/body/fields", &self.request),
             ("/response_fields", &self.response),
@@ -41,7 +41,7 @@ impl FieldSets {
                 }
             }
         }
-        Ok(())
+        Ok(serde_json::from_value(row)?)
     }
 }
 
@@ -93,6 +93,12 @@ pub struct Route<'a> {
     pub file: &'a Path,
 }
 
+pub struct UpdateShape {
+    pub command: String,
+    pub outcome: String,
+    pub update: UpdateBinding,
+}
+
 impl Contracts {
     pub fn from_directory(root: &Path) -> Result<Self> {
         let codes = root.join("response-codes.json");
@@ -105,9 +111,41 @@ impl Contracts {
         )
     }
 
-    pub fn expand_fields(&self, mut row: Value) -> Result<Value> {
-        self.fields.expand(&mut row)?;
-        Ok(row)
+    pub fn update_shape(&self, row: Value) -> Result<UpdateShape> {
+        use std::fmt::Write as _;
+
+        let endpoint = self.fields.endpoint(row)?;
+        let update = endpoint.update;
+        let mut command = String::new();
+        for field in endpoint.body.context("缺少请求字段")?.fields {
+            if field.command.via != CommandRead::Skip {
+                let name = field.command.name.as_ref().unwrap_or(&field.name);
+                writeln!(command, "    pub {name}: {},", field.command_type())?;
+            }
+        }
+        let mut outcome = String::new();
+        let mut activity_id = update.force_activity.is_some();
+        for field in endpoint.response_fields.context("缺少响应字段")? {
+            if field.fixed.is_some() {
+                continue;
+            }
+            let name = field.name;
+            let ty = match field.kind {
+                RespKind::Delta => continue,
+                RespKind::Json if activity_id && name == "activity_id" => {
+                    activity_id = false;
+                    "String"
+                }
+                RespKind::Json => "serde_json::Value",
+                RespKind::OptionalJson => "Option<serde_json::Value>",
+                kind @ (RespKind::I64 | RespKind::Bool) => kind.parameter_type(),
+            };
+            writeln!(outcome, "    pub {name}: {ty},")?;
+        }
+        if activity_id {
+            outcome.push_str("    pub activity_id: String,\n");
+        }
+        Ok(UpdateShape { command, outcome, update })
     }
 
     pub fn routes(&self) -> impl Iterator<Item = Route<'_>> {
@@ -254,7 +292,7 @@ enum PostInput {
     Ignored,
 }
 
-fn handler_variant(name: &str) -> String {
+pub fn handler_variant(name: &str) -> String {
     name.split(['-', ':', '_'])
         .filter_map(|part| {
             let mut chars = part.chars();
@@ -288,11 +326,10 @@ fn load_endpoints(base: &Path, manifest: &Manifest) -> Result<Vec<EndpointDef>> 
             }
         };
         let file = base.join(file);
-        for mut row in rows {
+        for row in rows {
             let path = row["path"].as_str().unwrap_or_default().to_owned();
             let location = || format!("{}: {path}", file.display());
-            manifest.fields.expand(&mut row).with_context(location)?;
-            let mut endpoint: EndpointDef = serde_json::from_value(row).with_context(location)?;
+            let mut endpoint = manifest.fields.endpoint(row).with_context(location)?;
             endpoint.file.clone_from(&file);
             endpoints.push(endpoint);
         }
@@ -454,7 +491,7 @@ struct FieldInfoDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct BodyDef {
-    mode: String,
+    mode: GenBodyMode,
     #[serde(default)]
     fields: Vec<FieldDef>,
 }
@@ -464,7 +501,7 @@ struct FieldDef {
     name: String,
     /// JSON 线名：第一个是主名，其余是客户端版本差异的兼容别名。
     wire: Vec<String>,
-    ty: String,
+    ty: FieldTy,
     #[serde(default)]
     required: bool,
     #[serde(default)]
@@ -478,6 +515,30 @@ struct FieldDef {
     check: Option<CheckDef>,
 }
 
+impl FieldDef {
+    fn command_type(&self) -> String {
+        let required = match self.command.via {
+            CommandRead::Parse => return "i64".into(),
+            CommandRead::NonZero => return "bool".into(),
+            CommandRead::NonNull => return "Option<serde_json::Value>".into(),
+            CommandRead::OrDefault | CommandRead::Required => true,
+            _ => self.required && self.ty != FieldTy::StringOrNull,
+        };
+        let ty = match self.ty {
+            FieldTy::String | FieldTy::StringOrInteger | FieldTy::StringOrNumber
+            | FieldTy::StringOrNull => "String",
+            FieldTy::I64 => "i64",
+            FieldTy::Bool => "bool",
+            FieldTy::I64List => "Vec<i64>",
+            FieldTy::StringList => "Vec<String>",
+            FieldTy::I64Items => "Vec<Option<i64>>",
+            FieldTy::StringItems => "Vec<Option<String>>",
+            FieldTy::Json => return "serde_json::Value".into(),
+        };
+        if required { ty.to_owned() } else { format!("Option<{ty}>") }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum FieldRead {
@@ -488,7 +549,7 @@ enum FieldRead {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CommandField {
+struct CommandField {
     pub name: Option<String>,
     pub or: Option<String>,
     #[serde(default)]
@@ -496,7 +557,7 @@ pub struct CommandField {
 }
 
 impl CommandField {
-    pub fn argument(&self, source: &str) -> Option<String> {
+    fn argument(&self, source: &str) -> Option<String> {
         let target = self.name.as_deref().unwrap_or(source);
         match self.via {
             CommandRead::Skip => None,
@@ -511,7 +572,7 @@ impl CommandField {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum CommandRead {
+enum CommandRead {
     #[default]
     Direct,
     Decode,
@@ -565,7 +626,7 @@ struct ResponseFieldDef {
     /// JSON 顶层字段名；与参数名不同时用它（例如 Rust 关键字 "box"）。
     #[serde(default)]
     wire: Option<String>,
-    kind: String,
+    kind: RespKind,
     /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
     #[serde(default)]
     source: Option<String>,
@@ -575,7 +636,8 @@ fn fixed_value<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Valu
     Value::deserialize(input).map(Some)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum RespKind {
     I64,
     Bool,
@@ -593,20 +655,10 @@ impl RespKind {
             Self::OptionalJson => "Option<&[u8]>",
         }
     }
-
-    fn parse(text: &str) -> Result<Self> {
-        Ok(match text {
-            "i64" => RespKind::I64,
-            "bool" => RespKind::Bool,
-            "json" => RespKind::Json,
-            "optional-json" => RespKind::OptionalJson,
-            "delta" => RespKind::Delta,
-            other => bail!("unsupported response field kind: {other}"),
-        })
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum GenBodyMode {
     Lenient,
     NullableObject,
@@ -615,25 +667,13 @@ enum GenBodyMode {
     JsonObject,
 }
 
-impl GenBodyMode {
-    fn parse(raw: &str) -> Result<Self> {
-        match raw {
-            "lenient" => Ok(Self::Lenient),
-            "nullable-object" => Ok(Self::NullableObject),
-            "optional-object" => Ok(Self::OptionalObject),
-            "strict-object" => Ok(Self::StrictObject),
-            "json-object" => Ok(Self::JsonObject),
-            other => bail!("unsupported body mode: {other}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 enum FieldTy {
-    Str,
-    NullableStr,
-    StrOrNumber,
-    StrOrInteger,
+    String,
+    StringOrNull,
+    StringOrNumber,
+    StringOrInteger,
     I64,
     I64List,
     StringList,
@@ -644,40 +684,9 @@ enum FieldTy {
 }
 
 impl FieldTy {
-    fn parse(raw: &str) -> Result<Self> {
-        match raw {
-            "string" => Ok(Self::Str),
-            "string-or-null" => Ok(Self::NullableStr),
-            "string-or-number" => Ok(Self::StrOrNumber),
-            "string-or-integer" => Ok(Self::StrOrInteger),
-            "i64" => Ok(Self::I64),
-            "i64-list" => Ok(Self::I64List),
-            "string-list" => Ok(Self::StringList),
-            "i64-items" => Ok(Self::I64Items),
-            "string-items" => Ok(Self::StringItems),
-            "json" => Ok(Self::Json),
-            "bool" => Ok(Self::Bool),
-            other => bail!("unsupported body field type: {other}"),
-        }
-    }
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Str => "string",
-            Self::NullableStr => "string-or-null",
-            Self::StrOrNumber => "string-or-number",
-            Self::StrOrInteger => "string-or-integer",
-            Self::I64 => "i64",
-            Self::I64List => "i64-list",
-            Self::StringList => "string-list",
-            Self::I64Items => "i64-items",
-            Self::StringItems => "string-items",
-            Self::Json => "json",
-            Self::Bool => "bool",
-        }
-    }
     fn projection(self) -> Option<&'static str> {
         match self {
-            Self::Str => Some("project_string"),
+            Self::String => Some("project_string"),
             Self::I64 => Some("project_i64"),
             Self::I64List => Some("project_i64_list"),
             Self::I64Items => Some("project_i64_items"),
@@ -687,13 +696,13 @@ impl FieldTy {
     }
     fn accessor(self, required: bool) -> &'static str {
         match (self, required) {
-            (Self::Str | Self::NullableStr, false) => "string",
-            (Self::Str, true) => "required_string",
-            (Self::NullableStr, true) => "required_nullable_string",
-            (Self::StrOrInteger, false) => "string_or_integer",
-            (Self::StrOrInteger, true) => "required_string_or_integer",
-            (Self::StrOrNumber, false) => "string_or_number",
-            (Self::StrOrNumber, true) => "required_string",
+            (Self::String | Self::StringOrNull, false) => "string",
+            (Self::String, true) => "required_string",
+            (Self::StringOrNull, true) => "required_nullable_string",
+            (Self::StringOrInteger, false) => "string_or_integer",
+            (Self::StringOrInteger, true) => "required_string_or_integer",
+            (Self::StringOrNumber, false) => "string_or_number",
+            (Self::StringOrNumber, true) => "required_string",
             (Self::I64, false) => "i64",
             (Self::I64, true) => "required_i64",
             (Self::I64List, false) => "i64_list",

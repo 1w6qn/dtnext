@@ -72,7 +72,7 @@ impl Edition {
             return false;
         }
         let gate = match self.id.as_str() {
-            "act4collection" => "main_01-10",
+            "act4collection" => crate::activity::MAIN_ENTRY,
             "act1collection" | "act2collection" | "act3collection" | "act5collection"
             | "act6collection" | "act7collection" => "main_00-11",
             _ => return true,
@@ -227,7 +227,7 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
             return false;
         };
         let last = some_or!(phases.len().checked_sub(1), return false);
-        let max = some_or!(phases.table(last).and_then(|phase| phase.i64("MaxLevel")), return false);
+        let max = some_or!(crate::character::phase_max_level(phases, last), return false);
         if char.get_i64("evolvePhase").unwrap_or_default() != last as i64
             || char.get_i64("level").unwrap_or_default() < max
         {

@@ -284,6 +284,6 @@ fn ladders(package: &Package, stage_id: &str) -> RuleResult<Vec<Ladder>> {
 #[derive(Debug, Clone, Default)]
 pub struct BreakRewardOutcome {
     pub fee_add: i64,
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub all_claimed: bool,
 }

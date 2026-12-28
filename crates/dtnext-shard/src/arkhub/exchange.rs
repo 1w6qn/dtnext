@@ -116,12 +116,12 @@ impl ShardWorker {
             journal.applied(&id, uid)?;
             return Ok(Some(receipt));
         }
-        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+        let Some(player) = self.find_player_mut(uid)? else {
             return Err(ShardError::internal(
                 "committed ArkHub exchange has no player baseline",
             ));
-        }
-        let mut state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        };
+        let mut state = player.player.fork();
         decision.install(&mut state).map_err(anyhow_to_shard)?;
         let receipt = ExchangeReceipt {
             id,

@@ -12,7 +12,7 @@ impl crate::execution::Operation for AssistBatch {
         let package = worker.resources.package.clone();
         let mut profiles = Vec::new();
         for (index, uid) in self.0 {
-            let Some(player) = worker.find_social_player(&uid)? else { continue };
+            let Some(player) = worker.find_player_mut(&uid)? else { continue };
             if let Some(profile) = dtnext_rules::social_profile::assist_profile(&mut player.player, package.as_deref()) {
                 profiles.push((index, profile));
             }
@@ -58,7 +58,7 @@ pub(super) fn record_battle_assist(
     pending: Option<&serde_json::Value>,
     outcome: &dtnext_rules::StandardBattleFinishOutcome,
 ) -> Result<bool, ShardError> {
-    if !outcome.applied || outcome.complete_state < 2 || !outcome.assist_friend
+    if !outcome.applied || !dtnext_rules::rank_passed(outcome.complete_state) || !outcome.assist_friend
         || outcome.is_practice || outcome.is_replay
     {
         return Ok(false);
@@ -132,15 +132,8 @@ impl ShardWorker {
     }
 
     pub(super) fn existing_social_player(&mut self, uid: &str) -> ShardResult<&mut PlayerWorker> {
-        self.find_social_player(uid)?
+        self.find_player_mut(uid)?
             .ok_or_else(|| RuleError::bad_request("玩家不存在").into())
-    }
-
-    fn find_social_player(&mut self, uid: &str) -> ShardResult<Option<&mut PlayerWorker>> {
-        if !self.known_player(uid).map_err(anyhow_to_shard)? {
-            return Ok(None);
-        }
-        self.player_mut(uid).map(Some).map_err(anyhow_to_shard)
     }
 
     pub(super) fn social_context(&mut self, uid: &str, now: i64, phase_now: i64) -> ShardResult<SocialProfileContext> {
@@ -158,7 +151,7 @@ impl ShardWorker {
 
     pub(super) fn social_outbox(&mut self, uid: &str) -> ShardResult<Vec<SocialOutboxEntry>> {
         // 首次同步先尝试排空发件箱，角色尚未建立时没有可投递事件。
-        let Some(player) = self.find_social_player(uid)? else {
+        let Some(player) = self.find_player_mut(uid)? else {
             return Ok(Vec::new());
         };
         let state = &mut player.player;
@@ -186,12 +179,12 @@ impl ShardWorker {
     }
 
     pub(super) fn social_friend_access(&mut self, uid: &str) -> ShardResult<Option<bool>> {
-        Ok(self.find_social_player(uid)?.map(|p| dtnext_rules::social_profile::accepts_friend_requests(&mut p.player)))
+        Ok(self.find_player_mut(uid)?.map(|p| dtnext_rules::social_profile::accepts_friend_requests(&mut p.player)))
     }
 
     pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult<Option<usize>> {
         let package = self.resources.package.clone();
-        self.find_social_player(uid)?
+        self.find_player_mut(uid)?
             .map(|p| dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut p.player))
             .transpose().map_err(Into::into)
     }
@@ -254,7 +247,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let path = &["pushFlags", "hasFriendRequest"];
         let flag = i64::from(pending);
-        let Some(player) = self.find_social_player(uid)? else {
+        let Some(player) = self.find_player_mut(uid)? else {
             return if !pending && !take_delta {
                 Ok(ShardReply::plain(Bytes::new()))
             } else {

@@ -22,7 +22,7 @@ pub fn v1_claim_live(
     requested_season: &str,
     kind: StageKind,
     claim: &V1Claim,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let season = Season::enter(state, tables, now)?;
     season.check_id(requested_season)?;
     RuleError::reject_if(!season.rules.rewards_open(now), "危机合约 V1 领奖期未开放")?;

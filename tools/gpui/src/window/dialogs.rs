@@ -488,47 +488,22 @@ impl Desktop {
             body,
             mut submit,
         } = self.modal_content(dialog, cx);
-        let mut content = panel(p)
-            .w(px(440.))
-            .max_h(relative(0.86))
-            .shadow_xl()
-            .p(px(21.))
-            .gap(px(16.))
-            .child(
-                row()
-                    .justify_between()
-                    .child(bold(title, 22., p.text))
-                    .child(click("dismiss", ghost("x", "", p.muted), cx, |a, _, _| {
-                        a.dialog.close();
-                    })),
-            );
+        let mut content = modal_panel(440., p).child(
+            row()
+                .justify_between()
+                .child(bold(title, 22., p.text))
+                .child(click("dismiss", ghost("x", "", p.muted), cx, |a, _, _| {
+                    a.dialog.close();
+                })),
+        );
         if matches!(dialog, Dialog::ClientInfo | Dialog::PluginSummary) {
             content = self.component_notice(content, &mut submit);
         }
-        content = content.child(body.id("dialog-body").min_h_0().overflow_y_scroll());
-        if let Some(text) = submit {
-            content = content.child(
-                row()
-                    .justify_end()
-                    .gap(px(10.))
-                    .child(click(
-                        "cancel",
-                        secondary("", "取消", p),
-                        cx,
-                        |a, _, _| a.dialog.close(),
-                    ))
-                    .child(click("confirm", primary("", text, p), cx, Self::confirm)),
-            );
-        }
-        row()
-            .absolute()
-            .top(px(34.))
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .justify_center()
-            .bg(black().opacity(0.56))
-            .occlude()
-            .child(content)
+        let actions = submit.map(|text| {
+            modal_actions()
+                .child(click("cancel", secondary("", "取消", p), cx, |a, _, _| a.dialog.close()))
+                .child(click("confirm", primary("", text, p), cx, Self::confirm))
+        });
+        modal_overlay(34., content, "dialog-body", body, actions)
     }
 }

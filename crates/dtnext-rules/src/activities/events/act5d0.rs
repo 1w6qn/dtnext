@@ -1,6 +1,7 @@
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as accessible;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::reward::replicate_furniture;
+use dtnext_rules_core::reward::replicate_rewards;
 use crate::PlayerEdit;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
@@ -8,7 +9,6 @@ use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
 pub const RERUN: &str = "act14d7";
-pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const RETRO: &str = "permanent_sidestory_3_Code_Of_Brawl";
 const KIND: &str = "TYPE_ACT5D0";
 const MILESTONE: &str = "point_reward";
@@ -23,10 +23,6 @@ crate::activities::shared::sidestory::story_stages! {
 
 pub fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
     window::edition_at(package, now, rewards, [ORIGINAL, RERUN])
-}
-
-pub(crate) fn accessible(state: &mut PlayerState) -> bool {
-    sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn retro_open(state: &mut PlayerState) -> bool {
@@ -121,11 +117,7 @@ pub fn get_reward(
         .table("NormalItem")
         .map(|row| RewardBundle::from_record(package, row)).transpose()?
         .filter(|reward| !reward.id.is_empty() && reward.count > 0).or_internal("缺少喧闹法则里程碑奖励")?;
-    let rewards = if id == RERUN && reward.item_type == "FURN" {
-        replicate_furniture(state, package, id, &reward)?
-    } else {
-        vec![reward]
-    };
+    let rewards = replicate_rewards(state, package, id, vec![reward])?;
     state.try_update(|draft| {
         let outcome = grant_rewards_with_chars(draft, package, now, &rewards)?;
         crate::reward_claim::mark(draft, &mark, json!({"ts": now, "count": 1}), "终极企鹅勋章达到领奖档位")?;
@@ -137,6 +129,7 @@ pub(crate) mod mission_rules {
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
     use crate::act5d0::{accessible, edition_at};
+    use dtnext_rules_core::battle_stats::{char_counter, nonnegative_stat, required_total};
 
     pub fn refresh_act5d0(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let id = some_or!(edition_at(pkg, now, true), return Ok(()));
@@ -189,15 +182,16 @@ pub(crate) mod mission_rules {
                 .is_ok_and(|required| rank >= required)
         };
         match (meta.template.as_str(), param(0)) {
-            ("CompleteAnyStage", "0") => param(1) == stage_id && rank_at_least(2),
-            ("CompleteStageAct", "1") => param(1) == stage_id && rank_at_least(3),
+            ("CompleteAnyStage", "0") | ("CompleteStageAct", "1") => {
+                param(1) == stage_id && stage_clear::meets_rank(meta, rank, None)
+            }
             ("CompleteStageCondition", condition) if param(2) == stage_id && rank_at_least(1) => {
                 let Ok(required) = param(4).parse::<i64>() else {
                     return false;
                 };
                 let key = param(3);
                 let count = match condition {
-                    "0" | "4" => stat_count(&stats["skillTrigStats"], |row| row["skillId"] == key),
+                    "0" | "4" => required_total(&stats["skillTrigStats"], |row| row["skillId"] == key),
                     "2" | "3" => deployments(stats, key),
                     _ => None,
                 };
@@ -210,28 +204,12 @@ pub(crate) mod mission_rules {
         }
     }
 
-    fn stat_count(rows: &Value, matches: impl Fn(&Value) -> bool) -> Option<i64> {
-        rows.as_array()?
-            .iter()
-            .filter(|row| matches(&row["Key"]))
-            .try_fold(0i64, |sum, row| {
-                Some(sum.saturating_add(nonnegative(&row["Value"])?))
-            })
-    }
-
-    fn nonnegative(value: &Value) -> Option<i64> {
-        value
-            .as_i64()
-            .or_else(|| value.as_str()?.parse().ok())
-            .filter(|&count| count >= 0)
-    }
-
     fn deployments(stats: &Value, id: &str) -> Option<i64> {
-        let deployed = stat_count(&stats["charStats"], |key| {
-            key["counterType"] == "SPAWN" && key["charId"] == id
+        let deployed = required_total(&stats["charStats"], |key| {
+            char_counter(key) == Some("SPAWN") && key["charId"] == id
         });
         // 手动部署与装置卡生成的统计可能同时出现，取较大值避免重复计数。
-        let spawned = nonnegative(&stats["extraBattleInfo"][format!("SPAWN,{id}")]);
+        let spawned = nonnegative_stat(&stats["extraBattleInfo"][format!("SPAWN,{id}")]);
         deployed.into_iter().chain(spawned).max()
     }
 }

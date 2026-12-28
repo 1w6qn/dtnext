@@ -325,7 +325,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Resul
     );
     let output = &req["sandboxV2Data"];
     ensure!(output.is_object(), "缺少沙洲遗闻战斗数据");
-    let won = complete >= 2;
+    let won = rank_passed(complete);
     let response = if monthly {
         finish_month(ctx, month, output, won, kills)?
     } else {

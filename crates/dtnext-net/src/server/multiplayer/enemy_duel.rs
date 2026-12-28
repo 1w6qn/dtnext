@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_value, send_to_shard, service_unavailable, shard_reply};
+use crate::server::{PostContext, bad_request, json_value, service_unavailable, shard_reply};
 use crate::enemy_duel;
 
 #[derive(Deserialize)]
@@ -17,21 +17,11 @@ struct Admission {
 
 crate::bindings::json_commands! {
     enemy_duel => operation EnemyDuelCommand(owned_path);
-    manual [create_team, join_team, start_match, query_match, multi_battle_start, multi_battle_finish];
-}
-
-pub(crate) async fn create_team(
-    ctx: PostContext<'_>,
-    r: request::EnemyDuelCreateTeamRequest,
-) -> PlayerResponse {
-    enter(ctx, &r.activity_id, &r.mode_id, Entry::Room).await
-}
-
-pub(crate) async fn start_match(
-    ctx: PostContext<'_>,
-    r: request::EnemyDuelStartMatchRequest,
-) -> PlayerResponse {
-    enter(ctx, &r.activity_id, &r.mode_id, Entry::Queue).await
+    manual [join_team, multi_battle_start, multi_battle_finish];
+    handle create_team(ctx, req) => enter(ctx, &req.activity_id, &req.mode_id, Entry::Room).await;
+    handle start_match(ctx, req) => enter(ctx, &req.activity_id, &req.mode_id, Entry::Queue).await;
+    handle query_match(ctx, req) =>
+        json_value(ctx.state.enemy_duel.query(&ctx.uid, &req.activity_id, req.need_leave.unwrap_or(false)));
 }
 
 enum Entry {
@@ -56,17 +46,6 @@ async fn enter(ctx: PostContext<'_>, activity: &str, mode_id: &str, entry: Entry
         (Entry::Queue, false) => json_value(duel.queue(&ctx.uid, player_brief, mode, address)),
         _ => bad_request(),
     }
-}
-
-pub(crate) async fn query_match(
-    ctx: PostContext<'_>,
-    r: request::EnemyDuelQueryMatchRequest,
-) -> PlayerResponse {
-    json_value(ctx.state.enemy_duel.query(
-        ctx.uid.as_str(),
-        &r.activity_id,
-        r.need_leave.unwrap_or(false),
-    ))
 }
 
 pub(crate) async fn join_team(
@@ -150,11 +129,8 @@ async fn admission(
     activity: &str,
     mode: &str,
 ) -> Result<Admission, PlayerResponse> {
-    let now = ctx.now;
     let args = json!({"activityId": activity, "modeId": mode});
-    let result = send_to_shard(ctx.state, &ctx.uid, now, EnemyDuelCommand {
-        action: "mode".to_owned(),
-        args,
-    }).await;
+    let command = EnemyDuelCommand { action: "mode".to_owned(), args };
+    let result = ctx.player().dispatch(command).await;
     super::decode_reply(result, Some("Invalid EnemyDuel admission reply"))
 }

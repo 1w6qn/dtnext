@@ -6,6 +6,7 @@ use super::{
     activity_row_type, activity_state, activity_window, detail, granted_json, require_type,
     write_activity, ITEM_ENUM,
 };
+pub(crate) use dtnext_rules_core::activity::MAIN_ENTRY as LIMITED_ENTRY;
 use dtnext_rules_core::prelude::*;
 
 pub(crate) const ID: &str = "act1mainss";
@@ -15,7 +16,6 @@ pub(crate) const ZONE_ID: &str = "main_14";
 pub(crate) const COIN_ID: &str = "act1mainss_token_medi";
 pub(crate) const SHOP_ID: &str = "shop_act1mainss";
 const SHOP_COIN: &[&str] = &["tshop", SHOP_ID, "coin"];
-pub(crate) const LIMITED_ENTRY: &str = "main_01-10";
 pub(crate) const PERMANENT_ENTRY: &str = "st_13-03";
 const FIRST_STAGE: &str = "st_14-01";
 const FAVOR: &[&str] = &[

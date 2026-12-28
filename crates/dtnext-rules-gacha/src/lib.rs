@@ -1,6 +1,6 @@
 use dtnext_rules_core::character::{char_rarity, character_rarity, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
-use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::CharGetOutcome;

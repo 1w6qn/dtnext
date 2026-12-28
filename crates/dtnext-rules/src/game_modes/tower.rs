@@ -1,7 +1,7 @@
 mod rewards;
 mod roster;
 
-use dtnext_rules_core::str_list;
+use dtnext_rules_core::{character::OperatorProfession, str_list};
 use rewards::{advance_battle_missions, advance_recruit_mission, ensure_period};
 pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_game, sweep_game};
 use roster::{begin_halftime, refresh_owned_cards};
@@ -12,7 +12,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::reward::{merge_item, RewardDecodeError};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
-use dtnext_rules_core::item::{grant, Resource};
+use dtnext_rules_core::item::grant;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
@@ -39,11 +39,6 @@ const SWEEP_ITEM: &str = "EXTERMINATION_AGENT";
 /// 隐藏勋章要求整局无失败，按局统计失败次数，按塔保存无失误记录。
 const RUN_FAILURES: &str = "runFailures";
 const NO_MISTAKE: &str = "noMistake";
-
-/// 战术配置的 8 个职业键（顺序固定，与客户端 TowerTactical 同名）。
-const TACTICAL_KEYS: [&str; 8] = [
-    "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "SUPPORT", "MEDIC", "SPECIAL",
-];
 
 const STATE_NONE: &str = "NONE";
 
@@ -77,7 +72,7 @@ pub struct TallyDrop {
 #[derive(Debug, Clone, Default)]
 pub struct TowerSettleOutcome {
     pub cleared_layers: i64,
-    pub granted: Vec<GrantedItem>,
+    pub granted: Vec<RewardBundle>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -168,7 +163,7 @@ fn level_sort(package: Option<&Package>, level_id: &str) -> RuleResult<i64> {
 
 fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a str> {
     dtnext_rules_core::character::profession_from_mask(package, buff.i64("Profession")?)
-        .filter(|key| TACTICAL_KEYS.contains(key))
+        .filter(|key| OperatorProfession::by_code(key).is_some())
 }
 
 fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
@@ -383,18 +378,14 @@ impl<'a> PeriodTally<'a> {
         })
     }
 
-    fn deposit(self, root: &mut Value) -> Vec<GrantedItem> {
+    fn deposit(self, root: &mut Value) -> Vec<RewardBundle> {
         let items = &mut root["season"]["period"]["items"];
         let mut granted = Vec::new();
         for quota in [self.low, self.high] {
             let count = quota.pending.min(quota.room);
             items[quota.id] = json!(quota.used + count);
             if count > 0 {
-                granted.push(GrantedItem {
-                    id: quota.id.to_owned(),
-                    count,
-                    ty: "MATERIAL".to_owned(),
-                });
+                granted.push(RewardBundle::new(quota.id, count, "MATERIAL"));
             }
         }
         granted
@@ -428,7 +419,7 @@ fn settle_tally(
     package: Option<&Package>,
     root: &mut Value,
     now: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let detail = detail_const(package);
     let (low, high) = current_tally(state, root);
     if low == 0 && high == 0 {
@@ -444,7 +435,7 @@ fn sweep_tally(
     detail: DetailConst<'_>,
     root: &mut Value,
     levels: &[String],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut tally = PeriodTally::new(detail, root, (0, 0))?;
     for level_id in levels {
         for entry in level_drops(package, level_id)? {
@@ -461,19 +452,16 @@ fn sweep_tally(
 struct MissionDef {
     template: String,
     param: Vec<String>,
-    rewards: Result<Vec<GrantedItem>, RewardDecodeError>,
+    rewards: Result<Vec<RewardBundle>, RewardDecodeError>,
 }
 
-fn tower_rewards(package: &Package, row: Record<'_>) -> Result<Vec<GrantedItem>, RewardDecodeError> {
+fn tower_rewards(package: &Package, row: Record<'_>) -> Result<Vec<RewardBundle>, RewardDecodeError> {
     let rewards = row.list("Rewards").ok_or(RewardDecodeError::InvalidRecord)?;
-    Ok(RewardBundle::try_from_list(package, rewards)?
-        .into_iter()
-        .map(|reward| GrantedItem { id: reward.id, count: reward.count, ty: reward.item_type })
-        .collect())
+    RewardBundle::try_from_list(package, rewards)
 }
 
 fn empty_tactical() -> Value {
-    TACTICAL_KEYS.into_iter().map(|key| (key.to_owned(), json!(""))).collect()
+    OperatorProfession::ALL.into_iter().map(|role| (role.code.to_owned(), json!(""))).collect()
 }
 
 fn empty_halftime() -> Value {
@@ -624,25 +612,6 @@ fn load_run(
 
 pub fn tower_seed(uid: &str, seq: u64, now: i64, tag: &str) -> u64 {
     crate::random::fnv1a(&[uid.as_bytes(), &seq.to_le_bytes(), &now.to_le_bytes(), tag.as_bytes()])
-}
-
-struct Rng {
-    state: u64,
-}
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self {
-            state: seed ^ 0x9E37_79B9_7F4A_7C15,
-        }
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        if n <= 1 {
-            return 0;
-        }
-        (crate::random::next_u64(&mut self.state) % n as u64) as usize
-    }
 }
 
 fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: DetailConst<'_>) -> RuleResult<bool> {
@@ -808,14 +777,15 @@ pub fn init_game(
         }
     }
     for (key, value) in map {
-        if TACTICAL_KEYS.contains(&key.as_str()) && (value.is_null() || value.as_str() == Some(""))
+        let known = OperatorProfession::by_code(key).is_some();
+        if known && (value.is_null() || value.as_str() == Some(""))
         {
             continue;
         }
         let buff = value
             .as_str()
             .and_then(|id| pkg.record(TOWER_TABLE, TACTICAL_BUFFS, id));
-        if !TACTICAL_KEYS.contains(&key.as_str())
+        if !known
             || !buff.is_some_and(|buff| {
                 tactical_profession(pkg, buff) == Some(key.as_str())
                     && (can_use_b || buff.bool("IsDefaultActive") == Some(true))
@@ -925,7 +895,7 @@ pub fn battle_finish(
     {
         return Err(RuleError::bad_request("保全派驻战报与当前作战不匹配"));
     }
-    let passed = complete_state >= 2 && !at_bool(&report, "isCheat");
+    let passed = rank_passed(complete_state) && !at_bool(&report, "isCheat");
     let before = current_tally(state, &root);
     let mut outcome = BattleFinishOutcome {
         passed,

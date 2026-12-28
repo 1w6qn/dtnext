@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::squad::SquadSlot;
 use super::{
-    advance_recruit_mission, at_i64, at_str, detail_const, load_run, store_tower, tower_seed, Rng,
-    ASSIST_USED, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
+    advance_recruit_mission, at_i64, at_str, detail_const, load_run, store_tower, tower_seed,
+    ASSIST_USED, EQUIP_DICT, OperatorProfession, UNIEQUIP_TABLE,
 };
 use crate::ext::ext_set;
 
@@ -343,7 +343,7 @@ pub(super) fn card_profession(package: Option<&Package>, card: &Value) -> Option
     } else {
         dtnext_rules_core::character::char_profession(package, at_str(card, "charId"))?
     };
-    TACTICAL_KEYS.contains(&role.as_str()).then_some(role)
+    OperatorProfession::by_code(&role).map(|_| role)
 }
 
 #[derive(Clone)]
@@ -382,16 +382,16 @@ fn build_recruit_candidate(
     let optimize = at_str(&current["status"], "strategy") == "OPTIMIZE";
     let npc = |id: &str| candidate(package, npc_card(package, id)?);
     let mut reserves: Vec<_> = RESERVE_OPERATORS.into_iter().filter_map(npc).collect();
-    let mut rng = Rng::new(seed);
+    let mut rng = crate::random::SeededRng::new(seed);
     if !optimize && pool.len() >= 4 {
         pool.extend(ELITE_OPERATORS.into_iter().filter_map(npc));
         pool.extend(reserves.iter().cloned());
     }
-    shuffle(&mut pool, &mut rng);
+    crate::random::shuffle_by(&mut pool, |n| rng.bounded(n));
     if optimize {
         pool.sort_by_key(|candidate| std::cmp::Reverse(at_i64(&candidate.card, "evolvePhase")));
     }
-    shuffle(&mut reserves, &mut rng);
+    crate::random::shuffle_by(&mut reserves, |n| rng.bounded(n));
     let mut professions = BTreeSet::new();
     let mut families = BTreeSet::new();
     let choices = pool
@@ -419,12 +419,6 @@ fn candidate_group(card: Value) -> Value {
     })
 }
 
-fn shuffle<T>(pool: &mut [T], rng: &mut Rng) {
-    for index in (1..pool.len()).rev() {
-        pool.swap(index, rng.below(index + 1));
-    }
-}
-
 fn candidate(package: Option<&Package>, card: Value) -> Option<Candidate> {
     let profession = card_profession(package, &card)?;
     let char_id = at_str(&card, "charId");
@@ -444,7 +438,7 @@ fn npc_card(package: Option<&Package>, char_id: &str) -> Option<Value> {
     let character = package?.character(char_id)?;
     let phases = character.list("Phases")?;
     let phase = phases.len().checked_sub(1)?;
-    let level = phases.table(phase)?.i64("MaxLevel")?;
+    let level = dtnext_rules_core::character::phase_max_level(phases, phase)?;
     let skills: Vec<_> = character.records("Skills")
         .filter_map(|skill| skill.str("SkillId"))
         .map(|skill| json!({ "skillId": skill, "unlock": true, "specializeLevel": 0 }))

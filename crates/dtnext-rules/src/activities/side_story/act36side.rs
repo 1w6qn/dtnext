@@ -3,6 +3,7 @@
 use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entered;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use serde::Serialize;
@@ -14,7 +15,6 @@ pub(crate) const ID: &str = "act36side";
 pub(crate) const SHOP: &str = "shop_act36side";
 pub(crate) const COIN: &str = "act36side_token_recipe";
 const TYPE: &str = "TYPE_ACT36SIDE";
-pub(crate) const MAIN_ENTRY: &str = "main_01-10";
 const FAVOR: [&str; 4] = [
     "char_4141_marcil",
     "char_4142_laios",
@@ -31,10 +31,6 @@ pub(crate) fn playing(package: &Package, now: i64) -> bool {
 
 pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
     ActivityPeriod::Claim.is_open(package, ID, now)
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn is_stage(stage: &str) -> bool {
@@ -87,7 +83,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Handbook::load(package)?.update_reward_state(state)?;
     if playing(package, now) {
         sidestory::seed_static_entries(
-            state, package, now, ["act36side_01", "act36side_ex01"], stage_open,
+            state, package, ["act36side_01", "act36side_ex01"], |id| stage_open(package, id, now),
         )?;
     }
     crate::activities::missions::refresh_act36side_missions(state, package, now)
@@ -212,7 +208,7 @@ pub(crate) fn record_discoveries(
         .flat_map(|list| list.keys().map(String::as_str));
     let encounters = stats["enemyStats"].array_items()
         .filter_map(|row| {
-            (row["Key"]["counterType"].as_str() == Some("ENCOUNTER")
+            (dtnext_rules_core::battle_stats::enemy_counter(&row["Key"]) == Some("ENCOUNTER")
                 && row["Value"].i64_or_zero() > 0)
                 .then(|| row["Key"]["enemyId"].as_str())
                 .flatten()

@@ -7,14 +7,6 @@ pub fn is_special_operator(pkg: &Package, char_id: &str) -> bool {
     pkg.record(TABLE, "OperatorBasicData", char_id).is_some()
 }
 
-pub fn owned_instance(state: &mut PlayerState, char_id: &str) -> Option<String> {
-    state.object_rows(&["troop", "chars"])?
-        .filter(|(_, row)| row.get_str("charId").as_deref() == Some(char_id))
-        .map(|(inst, _)| inst.as_ref())
-        .min()
-        .map(str::to_owned)
-}
-
 pub fn detail<'a>(pkg: &'a Package, char_id: &str) -> Option<Record<'a>> {
     pkg.record(TABLE, "OperatorDetailData", char_id)
 }
@@ -63,7 +55,7 @@ pub fn mastery_levels(
     char_id: &str,
 ) -> std::collections::BTreeMap<String, i64> {
     let mut levels = std::collections::BTreeMap::new();
-    let inst = some_or!(owned_instance(state, char_id), return levels);
+    let inst = some_or!(state.character_key(char_id), return levels);
     let character = some_or!(state.get(&["troop", "chars", &inst]), return levels);
     let detail = some_or!(detail(pkg, char_id), return levels);
     let rows = some_or!(detail.list("MasterNodeData"), return levels);

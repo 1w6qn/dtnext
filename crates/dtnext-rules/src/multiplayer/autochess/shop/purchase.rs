@@ -92,7 +92,7 @@ impl Ledger {
 pub(super) fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
     let id = reward.id.as_str();
     match reward.item_type.as_str() {
-        "CHAR_SKIN" => state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0,
+        "CHAR_SKIN" => state.owns_skin(id),
         "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
         "EMOTICON_SET" => state
             .get(&["emoticon", "unlockTheme"])

@@ -101,8 +101,18 @@ pub const DUNGEON: &str = "dungeon";
 
 /// 客户端 PlayerStageState 只有 UNLOCKED(0)、PLAYED(1)、PASS(2)、COMPLETE(3)。
 pub const FAIL_STATE: i64 = 1;
+pub const PASS_STATE: i64 = 2;
 pub const COMPLETE_STATE: i64 = 3;
 const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
+
+pub const fn rank_passed(rank: i64) -> bool {
+    rank >= PASS_STATE
+}
+
+pub fn zone_with_type<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Record<'a>)> {
+    let row = package.record(dtnext_data::tables::ZONE_TABLE, "Zones", id)?;
+    Some((row.enum_name("Type", "enum__Torappu_ZoneType")?, row))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StandardBattleStage {

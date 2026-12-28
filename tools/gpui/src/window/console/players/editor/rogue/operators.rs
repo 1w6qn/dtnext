@@ -1,9 +1,7 @@
 use super::*;
-use gpui_component::input::InputEvent;
 
 pub(super) struct Operators {
-    query: Entity<InputState>,
-    page: usize,
+    query: Search,
     selected: String,
 }
 
@@ -13,23 +11,15 @@ fn name<'a>(catalog: &'a Value, id: &'a str) -> &'a str {
 
 impl Operators {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Console>) -> Self {
-        let query = field("输入干员名或 ID 搜索并加入本局", w, cx);
-        cx.subscribe(&query, |app, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(form) = Rogue::current(app)
-            {
-                form.operators.page = 0;
-                cx.notify();
-            }
-        })
-        .detach();
-        Self { query, page: 0, selected: String::new() }
+        let query = Search::new(
+            "输入干员名或 ID 搜索并加入本局", 4, |app| Some(&mut Rogue::current(app)?.operators.query), w, cx,
+        );
+        Self { query, selected: String::new() }
     }
 
     fn search(&self, chars: &Value, catalog: &Value, p: Palette, cx: &Context<Console>) -> Div {
-        const PAGE_SIZE: usize = 4;
-        let term = self.query.read(cx).value().trim().to_ascii_lowercase();
-        let mut body = col().gap(px(6.)).child(Input::new(&self.query));
+        let term = self.query.term(cx);
+        let mut body = col().gap(px(6.)).child(Input::new(&self.query.input));
         if term.is_empty() {
             return body;
         }
@@ -44,9 +34,8 @@ impl Operators {
         if results.is_empty() {
             return body.child(label("未找到可加入的干员", 13., p.muted));
         }
-        let pages = results.len().div_ceil(PAGE_SIZE);
-        let page = self.page.min(pages - 1);
-        for (i, (id, entry)) in results.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate() {
+        let (page, results) = self.query.page(results);
+        for (i, (id, entry)) in results {
             let title = name(catalog, id);
             let mut line = row().gap(px(6.)).child(
                 label(format!("{title}  ·  {id}"), 13., p.text).truncate().flex_1(),
@@ -59,31 +48,16 @@ impl Operators {
                         continue;
                     }
                     let action = json!({"kind":"operators","op":"add","charId":id,"source":key});
-                    let preview = format!("{text} · {title}");
-                    line = line.child(command((key, i), "", text, key == "owned", p, cx, move |app, w, c| {
-                        app.preview_run_action(preview.clone(), action.clone(), w, c);
-                    }));
+                    let preview = on_preview(Console::preview_run_action, format!("{text} · {title}"), action);
+                    line = line.child(command((key, i), "", text, key == "owned", p, cx, preview));
                 }
             }
             body = body.child(line);
         }
-        if pages > 1 {
-            let mut footer = row().gap(px(6.)).child(
-                label(format!("第 {} / {pages} 页", page + 1), 13., p.muted).flex_1(),
-            );
-            for (key, text, next) in [
-                ("operator-prev", "上一页", page.checked_sub(1)),
-                ("operator-next", "下一页", (page + 1 < pages).then_some(page + 1)),
-            ] {
-                if let Some(next) = next {
-                    footer = footer.child(command(key, "", text, false, p, cx, move |app, _, _| {
-                        if let Some(form) = Rogue::current(app) {
-                            form.operators.page = next;
-                        }
-                    }));
-                }
-            }
-            body = body.child(footer);
+        if page.pages > 1 {
+            let count = format!("第 {} / {} 页", page.index + 1, page.pages);
+            let footer = row().gap(px(6.)).child(label(count, 13., p.muted).flex_1());
+            body = body.child(page.buttons(footer, ["operator-prev", "operator-next"], p, cx));
         }
         body
     }
@@ -104,9 +78,7 @@ impl Operators {
             let key = key.clone();
             roster = roster.child(click(
                 ("run-member", i),
-                row().h(px(32.)).px(px(9.)).rounded(px(8.))
-                    .bg(if selected { p.primary } else { p.surface })
-                    .child(bold(text, 13., if selected { p.on_primary } else { p.accent })),
+                choice(text, selected, p),
                 cx,
                 move |app, _, _| {
                     if let Some(form) = Rogue::current(app) {
@@ -119,11 +91,9 @@ impl Operators {
         let title = name(catalog, id);
         let button = |key: &'static str, index: usize, text: &'static str, active: bool,
                       operation: &'static str, value: i64, detail: String| {
-            let preview = format!("{title} · {detail}");
             let action = json!({"kind":"operators","op":operation,"inst":inst,"index":index,"value":value});
-            command((key, index), "", text, active, p, cx, move |app, w, c| {
-                app.preview_run_action(preview.clone(), action.clone(), w, c);
-            })
+            let preview = on_preview(Console::preview_run_action, format!("{title} · {detail}"), action);
+            command((key, index), "", text, active, p, cx, preview)
         };
         let heading = row().gap(px(6.))
             .child(bold(format!("{title}  ·  Lv.{}  ·  {id}", op["level"]), 14., p.text).truncate().flex_1())
@@ -138,8 +108,9 @@ impl Operators {
             }
         }
         body = body.child(phase.child(label("设为对应阶段满级，降阶将清除专精。", 13., p.muted)));
-        let template = op["currentTmpl"].as_str().filter(|s| !s.is_empty()).unwrap_or(id);
-        let profile = op["tmpl"].get(template).unwrap_or(op);
+        let profile = dtnext_ops::save_overview::active_profile(op)
+            .map(|(_, profile)| profile)
+            .unwrap_or(&Value::Null);
         let Some(skills) = profile["skills"].as_array().filter(|rows| !rows.is_empty()) else {
             return body.child(label("该干员没有技能", 13., p.muted));
         };

@@ -87,6 +87,13 @@ struct Provenance {
     dirty: bool,
 }
 
+fn matches_release(data: &serde_json::Value, label: &str, commit: &str) -> bool {
+    data["schema"] == 1
+        && data["release"] == label
+        && data["commit"] == commit
+        && data["dirty"] == false
+}
+
 fn validate_tag(tag: &str) -> Result<()> {
     ensure!(
         Regex::new(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")?.is_match(tag),

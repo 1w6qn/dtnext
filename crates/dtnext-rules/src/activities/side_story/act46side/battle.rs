@@ -1,10 +1,11 @@
 use crate::battle::activity::{DropRound, Drops};
+pub(crate) use dtnext_rules_core::activity::main_entry_cleared as entry_unlocked;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 
-use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
-use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
+use super::{edition_at, FAVOR_CHARACTERS, ORIGINAL, RERUN};
+use crate::activities::shared::sidestory;
 use dtnext_rules_core::stage::StandardBattleStage;
 use crate::template_trap::{TrapUnlock, unlock_traps, valid_template_squad};
 
@@ -16,10 +17,6 @@ const TRAP_UNLOCKS: [(&str, &str); 3] = [
     ("act46side_trap_unlock_2", "act46side_04"),
     ("act46side_trap_unlock_3", "act46side_07"),
 ];
-
-pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
-    cleared(state, MAIN_ENTRY)
-}
 
 pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
     package

@@ -147,8 +147,22 @@ fn unit_excluded<'a>(
     add.peek().is_some() && add.all(|id| banned.contains(id))
 }
 
-/// Resolve an owned DIY slot only where the pinned season has no native override table.
-/// Do not infer how multiple native faction matches or reserve origins are combined.
+fn faction_bonds<'a>(
+    package: &'a Package,
+    shared: &'a Value,
+    slot: &Value,
+) -> Option<impl Iterator<Item = &'a str>> {
+    let char_id = slot["charId"].as_str().filter(|id| !id.is_empty())?;
+    let character = crate::autochess::chess_pool::definition(package, char_id, slot["tmplId"].str_or_empty())?;
+    let factions = ["NationId", "GroupId", "TeamId"].map(|field| character.str(field));
+    Some(shared["bondInfoDict"].as_object()?.iter().filter_map(move |(id, row)| {
+        (row["isPower"] == true
+            && strings(&row["powerIdList"]).any(|group| factions.contains(&Some(group))))
+            .then_some(id.as_str())
+    }))
+}
+
+// 禁选检查所有阵营。局内只在没有原生覆盖表时为自有干员推断唯一的当季阵营。
 pub(super) fn owned_diy_bond<'a>(
     package: &Package,
     shared: &Value,
@@ -163,19 +177,9 @@ pub(super) fn owned_diy_bond<'a>(
     {
         return None;
     }
-    let char_id = slot["charId"].as_str().filter(|id| !id.is_empty())?;
-    let template = slot["tmplId"].str_or_empty();
-    let character = crate::autochess::chess_pool::definition(package, char_id, template)?;
-    let factions = ["NationId", "GroupId", "TeamId"].map(|field| character.str(field));
     let active = season["bondInfoDict"].as_object()?;
-    let mut powers = shared["bondInfoDict"].as_object()?.iter().filter_map(|(id, row)| {
-        if row["isPower"] != true
-            || !strings(&row["powerIdList"]).any(|group| factions.contains(&Some(group)))
-        {
-            return None;
-        }
-        active.get_key_value(id).map(|(season_id, _)| season_id.as_str())
-    });
+    let mut powers = faction_bonds(package, shared, slot)?
+        .filter_map(|id| active.get_key_value(id).map(|(season_id, _)| season_id.as_str()));
     match (powers.next(), powers.next()) {
         (Some(id), None) => Some(id),
         (None, None) => season["constData"]["fallbackBondId"]
@@ -198,7 +202,7 @@ pub(super) fn slot_excluded(
 }
 
 fn slot_members<'a>(
-    package: &Package,
+    package: &'a Package,
     shared: &'a Value,
     season: &'a Value,
     chess_id: &str,
@@ -211,11 +215,5 @@ fn slot_members<'a>(
     if let Some(origin) = slot["diyBackupChessId"].as_str().filter(|id| !id.is_empty()) {
         return strings(&season["charChessDataDict"][origin]["bondIds"]).collect();
     }
-    let Some(char_id) = slot["charId"].as_str().filter(|id| !id.is_empty()) else { return Vec::new() };
-    let template = slot["tmplId"].str_or_empty();
-    let Some(char_row) = crate::autochess::chess_pool::definition(package, char_id, template) else { return Vec::new() };
-    let groups = ["NationId", "GroupId", "TeamId"].map(|field| char_row.str(field));
-    shared["bondInfoDict"].object_entries()
-        .filter(|(_, row)| row["isPower"] == true && strings(&row["powerIdList"]).any(|id| groups.contains(&Some(id))))
-        .map(|(id, _)| id.as_str()).collect()
+    faction_bonds(package, shared, slot).into_iter().flatten().collect()
 }

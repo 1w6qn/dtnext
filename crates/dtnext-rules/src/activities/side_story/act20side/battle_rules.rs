@@ -303,19 +303,20 @@ pub(crate) mod mission_rules {
     }
 
     fn battle_advance(meta: &MissionDef, battle: &Act20sideBattle<'_>) -> Option<Advance> {
-        let stage_matches = param_at(meta, 1).split('^').any(|id| id == battle.stage_id);
         let minimum_stars = |index| int_or(param_at(meta, index), i64::MAX);
         match (meta.template.as_str(), param_at(meta, 0)) {
-            ("CompleteAnyStage", "0") if stage_matches && battle.stars >= minimum_stars(2) => {
-                Some(Advance::Best(1))
+            ("CompleteAnyStage" | "CompleteStageAct", _)
+                if stage_clear::matches_clear(meta, battle.stage_id, battle.stars, Some(i64::MAX)) =>
+            {
+                Some(if meta.template == "CompleteAnyStage" {
+                    Advance::Best(1)
+                } else {
+                    Advance::Add(battle.clears)
+                })
             }
-            ("CompleteStageAct", "0") if stage_matches && battle.stars >= 2 => {
-                Some(Advance::Add(battle.clears))
-            }
-            ("CompleteStageAct", "1") if stage_matches && battle.stars >= minimum_stars(3) => {
-                Some(Advance::Add(battle.clears))
-            }
-            ("StageWithEnemyKill", "6") if stage_matches && battle.stars >= minimum_stars(3) => {
+            ("StageWithEnemyKill", "6")
+                if stage_clear::stage_matches(meta, battle.stage_id) && battle.stars >= minimum_stars(3) =>
+            {
                 Some(Advance::Best(battle.kills))
             }
             ("Act20sidePassStageWithCar", "0")
@@ -323,22 +324,10 @@ pub(crate) mod mission_rules {
             {
                 Some(Advance::Best(1))
             }
-            ("CompleteStageSimpleAtLeastId" | "CompleteStageSimpleAtMostId", "0")
-                if param_at(meta, 2) == battle.stage_id && battle.stars >= minimum_stars(1) =>
-            {
-                let key = format!("SIMPLE,{},{}", param_at(meta, 3), param_at(meta, 4));
-                let count = battle
-                    .extra_info
-                    .get(&key)
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let limit = param_at(meta, 5).parse::<i64>().ok()?;
-                let met = if meta.template == "CompleteStageSimpleAtLeastId" {
-                    count >= limit
-                } else {
-                    count <= limit
-                };
-                met.then_some(Advance::Best(1))
+            ("CompleteStageSimpleAtLeastId" | "CompleteStageSimpleAtMostId", "0") => {
+                stage_records::battle_threshold(
+                    meta, battle.stage_id, battle.stars, battle.extra_info, &Value::Null,
+                ).then_some(Advance::Best(1))
             }
             _ => None,
         }

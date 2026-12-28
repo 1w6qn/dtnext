@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use crate::reward::GrantedItem;
+use crate::reward::RewardBundle;
 pub use crate::reward::ITEM_TYPE_ENUM;
 use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
 use dtnext_state::WalletCurrency;
@@ -10,6 +10,14 @@ pub mod consumable;
 pub use ap::{
     ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap,
 };
+
+pub fn merge_count(items: &mut Vec<(String, i64)>, id: &str, count: i64) {
+    if let Some((_, total)) = items.iter_mut().find(|(key, _)| key == id) {
+        *total += count;
+    } else {
+        items.push((id.to_owned(), count));
+    }
+}
 
 pub fn buy_ap_unlimited(package: &Package) -> Option<bool> {
     crate::gamedata::feature_flag(package, "BuyApTimeNoLimitFlag")
@@ -156,7 +164,7 @@ impl<'a> Resource<'a> {
     }
 
     #[track_caller]
-    fn set(self, state: &mut PlayerState, count: i64) -> RuleResult {
+    pub fn set(self, state: &mut PlayerState, count: i64) -> RuleResult {
         match self {
             Self::Wallet(currency) => state.wallet_set(currency, count)?,
             Self::Inventory(id) => state.inventory_set(id, count)?,
@@ -260,6 +268,17 @@ pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
     rec.enum_name("ItemType", ITEM_TYPE_ENUM).map(str::to_owned)
 }
 
+pub fn reward_type_name(package: &Package, id: &str) -> Option<String> {
+    item_type_name(package, id)
+        .or_else(|| package.character(id).map(|_| "CHAR".to_owned()))
+        .or_else(|| {
+            package.root(crate::tables::BUILDING_TABLE)?
+                .table("CustomData")?
+                .dict_record("Furnitures", id)
+                .map(|_| "FURN".to_owned())
+        })
+}
+
 pub const GOLD_ID: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
 
@@ -277,38 +296,17 @@ pub fn full_potential_target(
     if item_type_name(package, item_id).as_deref() != Some(FULL_POTENTIAL_TYPE) {
         return None;
     }
-    if let Some(inst) = char_inst_id {
-        let key = inst.to_string();
-        let char_id = state
-            .get(&["troop", "chars", &key])?
-            .get("charId")?
-            .as_str()?
-            .to_string();
-        return package
-            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
-            .is_some_and(|row| row.str("ItemId") == Some(item_id))
-            .then_some(inst);
+    let matches = |state: &mut PlayerState, key: &str| {
+        let char_id = state.get_str(&["troop", "chars", key, "charId"])?;
+        package.record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
+            .filter(|row| row.str("ItemId") == Some(item_id))?;
+        key.parse().ok()
+    };
+    match char_inst_id {
+        Some(inst) => matches(state, &inst.to_string()),
+        None => state.object_keys(&["troop", "chars"])?.into_iter()
+            .find_map(|key| matches(state, &key)),
     }
-    let mut keys = state.object_keys(&["troop", "chars"])?;
-    keys.sort();
-    for key in keys {
-        let Ok(inst) = key.parse::<i64>() else {
-            continue;
-        };
-        let Some(char_id) = state
-            .get(&["troop", "chars", &key])
-            .and_then(|row| row.field_str("charId").map(str::to_string))
-        else {
-            continue;
-        };
-        if package
-            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
-            .is_some_and(|row| row.str("ItemId") == Some(item_id))
-        {
-            return Some(inst);
-        }
-    }
-    None
 }
 
 fn is_inventory_type(item_type: &str) -> bool {
@@ -339,42 +337,16 @@ pub fn is_direct_reward_type(ty: &str) -> bool {
         || matches!(ty, "AP_GAMEPLAY" | "FURN" | "CHAR_SKIN" | "HOME_BACKGROUND")
 }
 
-pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<GrantedItem>> {
-    let invalid =
-        || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
+pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<RewardBundle>> {
     RuleError::reject_if(uses <= 0, "数量必须为正整数")?;
-    let list = pkg
-        .item_pack(item_id)
-        .and_then(|pack| pack.list("Content"))
-        .filter(|list| !list.is_empty())
-        .ok_or_else(invalid)?;
-    let mut out = Vec::with_capacity(list.len());
-    for i in 0..list.len() {
-        let bundle = list.table(i).ok_or_else(invalid)?;
-        let ty = bundle.enum_name("Type", ITEM_TYPE_ENUM).ok_or_else(invalid)?;
-        if !is_pack_reward_type(ty) {
-            return Err(RuleError::bad_request(format!(
-                "该礼包包含尚不支持的奖励类型：{ty}"
-            )));
-        }
-        let id = bundle.nonempty_str("Id").ok_or_else(invalid)?;
-        let count = bundle
-            .i64("Count")
-            .filter(|count| *count > 0)
-            .ok_or_else(invalid)?
-            .checked_mul(uses)
-            .or_bad_request("礼包产出数量溢出")?;
-        out.push(GrantedItem {
-            id: id.to_string(),
-            count,
-            ty: ty.to_string(),
-        });
+    let items = RewardBundle::new(item_id, uses, "ITEM_PACK").unpack(pkg)
+        .map_err(|_| RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}")))?;
+    if let Some(item) = items.iter().find(|item| !is_pack_reward_type(&item.item_type)) {
+        return Err(RuleError::bad_request(format!(
+            "该礼包包含尚不支持的奖励类型：{}", item.item_type
+        )));
     }
-    Ok(out)
-}
-
-pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem> {
-    pack_content(pkg, item_id, uses).unwrap_or_default()
+    Ok(items)
 }
 
 #[track_caller]
@@ -404,7 +376,7 @@ pub fn grant(
                 return Ok(());
             }
             // 此路径不携带到期时间，限时物品由各来源单独发放。
-            return consumable::grant(state, item_id, item_type, qty, -1, consumable::GrantSource::General);
+            return consumable::grant(state, item_id, item_type, qty, -1);
         }
         _ => Resource::of(item_type, item_id, None)
             .credit(state, qty)

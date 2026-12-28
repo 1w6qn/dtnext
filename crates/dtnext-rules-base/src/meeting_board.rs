@@ -356,27 +356,12 @@ fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
     i64::try_from(completed_friend_assist_slots(state)).ok().filter(|&level| level > 0)
 }
 
-/// Strict completed-room gate for writing or materializing the player’s assist slots.
 pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
-    let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else { return 0 };
-    let mut meeting = slots.values().filter(|slot| slot["roomId"].as_str() == Some("MEETING"));
-    let Some(slot) = meeting.next() else { return 0 };
-    if meeting.next().is_some() {
-        return 0;
-    }
-    match (slot["state"].as_i64(), slot["level"].as_i64()) {
-        (Some(phase), Some(level)) => usize::try_from(crate::construction::completed_slot_level(phase, level)).unwrap_or(0),
-        _ => 0,
-    }
+    usize::try_from(crate::construction::unique_level(state, "MEETING")).unwrap_or_default()
 }
 
 fn friend_slot_inc(package: &Package, level: i64) -> Option<i64> {
-    let index = usize::try_from(level.checked_sub(1)?).ok()?;
-    package.root(BUILDING_TABLE)?
-        .table("MeetingData")?
-        .list("Phases")?
-        .table(index)?
-        .i64("FriendSlotInc")
+    crate::construction::facility_phase(package, "MeetingData", level)?.i64("FriendSlotInc")
 }
 
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> RuleResult<usize> {

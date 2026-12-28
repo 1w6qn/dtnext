@@ -1,5 +1,6 @@
-use super::{spec, Compiler};
+use super::Compiler;
 use anyhow::{ensure, Context, Result};
+use dtnext_data::schema::spec::{class_key, column_slot, source_scalar};
 use dtnext_data::schema::{ClassSpecs, FieldSpec};
 use std::collections::HashMap;
 
@@ -61,7 +62,7 @@ pub(super) fn align_v080(classes: &mut ClassSpecs) -> Result<()> {
 fn number_slots(fields: &mut [FieldSpec]) {
     fields.sort_by_key(|f| f.slot);
     for (i, field) in fields.iter_mut().enumerate() {
-        field.slot = 4 + i * 2;
+        field.slot = column_slot(i);
     }
 }
 
@@ -72,7 +73,11 @@ fn insert(fields: &mut Vec<FieldSpec>, slot: usize, name: &str, ty: &str) -> Res
             "conflicting slot for {name}: {old:?}"
         );
     } else {
-        fields.push(spec(name.into(), ty.into(), slot));
+        fields.push(FieldSpec {
+            name: name.into(),
+            ty: ty.into(),
+            slot,
+        });
         fields.sort_by_key(|f| f.slot);
     }
     Ok(())
@@ -83,7 +88,7 @@ impl Compiler<'_, '_> {
     pub(super) fn refine_integers(&mut self, classes: &mut ClassSpecs) -> Result<()> {
         let mut types = HashMap::new();
         for (name, &index) in &self.types {
-            let class = super::class_key(name);
+            let class = class_key(name);
             if classes.contains_key(&class) {
                 ensure!(
                     !self.collisions.contains(name) && types.insert(class, index).is_none(),
@@ -121,7 +126,7 @@ impl Compiler<'_, '_> {
                     };
                     let target = pending.swap_remove(i);
                     let ty = self.type_ref(field.type_index)?;
-                    if ty.0 == "int" {
+                    if source_scalar(&ty.0) == Some("int") {
                         target.ty = "int".into();
                     } else if self
                         .types

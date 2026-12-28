@@ -65,6 +65,14 @@ impl TradingConstants {
         self.order_rarities[(level.clamp(1, 3) - 1) as usize]
     }
 
+    pub(crate) fn station_level_and_limit(&self, state: &mut PlayerState, slot: &str) -> (i64, i64) {
+        // 存档中的 stockLimit 已含干员加成。
+        let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
+        let limit = state.get_i64(&tr_path(slot, "stockLimit"))
+            .unwrap_or_else(|| self.order_limit(level)).max(1);
+        (level, limit)
+    }
+
     pub fn drone_unit(&self) -> i64 {
         self.reduce_time_unit.max(1)
     }
@@ -113,24 +121,11 @@ impl TradingAccrual {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bundle {
-    pub id: String,
-    pub ty: String,
-    pub count: i64,
-}
-
-impl Bundle {
-    pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "type": self.ty, "count": self.count })
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccelerateOutcome {
     pub applied: bool,
     pub drone_cost: i64,
-    pub gains: Vec<Bundle>,
+    pub gains: Vec<RewardBundle>,
 }
 
 pub fn tr_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
@@ -181,6 +176,11 @@ fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
     (pending, ceiling.max(pending))
 }
 
+pub(crate) fn countdown_seconds(next: &Value, point: f64) -> i64 {
+    let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
+    work_ratio(point.max(0.0), speed).ceil().max(1.0) as i64
+}
+
 pub fn refresh_trading_timeline(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -195,9 +195,7 @@ pub fn refresh_trading_timeline(
             && room["stock"].is_array()
         {
             let point = next["processPoint"].as_f64().unwrap_or_default();
-            let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
-            let seconds = work_ratio(point.max(0.0), speed).ceil().max(1.0) as i64;
-            now.saturating_add(seconds)
+            now.saturating_add(countdown_seconds(next, point))
         } else {
             -1
         };
@@ -237,15 +235,8 @@ fn roll(uid: i64, inst_id: i64) -> f64 {
 }
 
 fn pick_from(table: &[(i64, i64)], value: f64) -> i64 {
-    let total: i64 = table.iter().map(|(_, weight)| *weight).sum();
-    let mut left = value * total as f64;
-    for (count, weight) in table {
-        left -= *weight as f64;
-        if left <= 0.0 {
-            return *count;
-        }
-    }
-    table.last().map(|(count, _)| *count).unwrap_or(2)
+    crate::random::weighted_product(table, |&(_, weight)| weight, value)
+        .or_else(|| table.last()).map_or(2, |&(count, _)| count)
 }
 
 fn pick_count(rarity: i64, alpha: i64, beta: i64, value: f64) -> i64 {
@@ -470,27 +461,56 @@ fn fixed_order(state: &mut PlayerState, slot: &str, id: i64) -> Option<Value> {
         .filter(|order| order["instId"].as_i64() == Some(id))
 }
 
-/// At a same-time, unaccelerated Gold reassignment, this pending job
-/// prevents the outgoing crew from locking a *distinct* next job. The
-/// caller must not allow sales or strategy changes before the visit ends.
+struct GoldOpeningWork {
+    point: f64,
+    max: i64,
+}
+
+impl GoldOpeningWork {
+    fn read(room: &Value, start: i64) -> Option<Self> {
+        // 未来的房间锚点只会推迟生产，换班不会把它提前。
+        if room["strategy"].as_str() != Some("O_GOLD") || room["lastUpdateTime"].as_i64()? < start {
+            return None;
+        }
+        let next = &room["next"];
+        Some(Self {
+            point: next["processPoint"].as_f64()?,
+            max: next["maxPoint"].as_i64().filter(|&max| max > 0)?,
+        })
+    }
+
+    fn read_order(room: &Value, start: i64) -> Option<(i64, Self)> {
+        let id = room["next"]["order"].as_i64().filter(|&id| id >= 0)?;
+        Some((id, Self::read(room, start)?))
+    }
+
+    fn current_order(state: &mut PlayerState, slot: &str, start: i64) -> Option<(i64, Self)> {
+        let room = state.get(&["building", "rooms", "TRADING", slot])?;
+        let (id, work) = Self::read_order(&room, start)?;
+        (work.point > 0.0 && work.point <= work.max as f64 && trading_order_ids(state, slot).0 == id)
+            .then_some((id, work))
+    }
+
+    fn partial(&self) -> bool {
+        self.point > 0.0 && self.point < self.max as f64
+    }
+
+    fn standard_partial(&self) -> bool {
+        self.point > 1.0e-6 && self.point < self.max as f64
+            && ORDER_SECONDS.iter().any(|&(_, normal)| normal == self.max)
+    }
+}
+
+fn blocking_opening_order(state: &mut PlayerState, slot: &str, start: i64) -> Option<GoldOpeningWork> {
+    let (id, work) = GoldOpeningWork::current_order(state, slot, start)?;
+    (id < i64::MAX && fixed_order(state, slot, id)?["type"].as_str() == Some("O_GOLD"))
+        .then_some(work)
+}
+
+/// 同时刻换班且期间不加速、交付或切换策略时，旧班组无法另锁一单。
 pub fn has_blocking_opening_lock(state: &mut PlayerState, slot: &str, start: i64) -> bool {
-    if !crate::accrue::building_clock(state).is_some_and(|clock| clock >= start) {
-        return false;
-    }
-    let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else { return false; };
-    if room["strategy"].as_str() != Some("O_GOLD") ||
-        !room["lastUpdateTime"].as_i64().is_some_and(|clock| clock >= start)
-    {
-        return false;
-    }
-    let next = &room["next"];
-    let Some(id) = next["order"].as_i64().filter(|&id| (0..i64::MAX).contains(&id)) else { return false; };
-    let Some(max) = next["maxPoint"].as_i64().filter(|&value| value > 0) else { return false; };
-    if !next["processPoint"].as_f64().is_some_and(|p| p.is_finite() && p > 0.0 && p <= max as f64) {
-        return false;
-    }
-    trading_order_ids(state, slot).0 == id
-        && fixed_order(state, slot, id).is_some_and(|o| o["type"].as_str() == Some("O_GOLD"))
+    crate::accrue::building_clock(state).is_some_and(|clock| clock >= start)
+        && blocking_opening_order(state, slot, start).is_some()
 }
 
 fn order_rate(order: Option<&Value>, bonus: f64) -> f64 {
@@ -863,10 +883,8 @@ impl TradeWork {
         if state.get_i64(&tr_path(slot, "state")) != Some(1) {
             return None;
         }
-        // 存档中的 stockLimit 已含干员加成。缺少队列或时间模型时不补单。
-        let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
-        let limit = state.get_i64(&tr_path(slot, "stockLimit"))
-            .unwrap_or_else(|| constants.order_limit(level)).max(1);
+        // 缺少队列或时间模型时不补单。
+        let (level, limit) = constants.station_level_and_limit(state, slot);
         Some(Self {
             level,
             limit,
@@ -1031,7 +1049,7 @@ pub(crate) fn next_order_completion(
         let point = work.point.map_or(work.max_point as f64, |_| work.remaining());
         let speed = current_order_rate(state, &slot, work.bonus);
         let last = state.get_i64(&tr_path(&slot, "lastUpdateTime")).unwrap_or(cursor);
-        let at = last.saturating_add(work_ratio(point, speed).ceil() as i64).max(cursor.saturating_add(1));
+        let at = crate::accrue::production_boundary(last, cursor, point, speed);
         next = Some(next.map_or(at, |prev: i64| prev.min(at)));
     }
     next
@@ -1091,25 +1109,16 @@ pub fn accelerate_production(
         return Ok(AccelerateOutcome::default());
     }
     let remaining = work.remaining();
-    // 原生无人机页按基础工作量除以 TradingReduceTimeUnit 计算需求；
-    // 干员效率只影响自然流逝，不能再次乘到无人机贡献上。
-    let per_drone = constants.drone_unit() as f64;
-    let needed = work_ratio(remaining, per_drone).ceil().max(1.0) as i64;
-    let drone_cost = requested.min(needed);
-    let labor = state.get_i64_or_zero(&["building", "status", "labor", "value"]);
-    if labor < drone_cost {
-        return Ok(AccelerateOutcome {
-            applied: false,
-            drone_cost,
-            gains: Vec::new(),
-        });
-    }
-    let extra = if drone_cost == needed { remaining } else { drone_cost as f64 * per_drone };
+    let charge = match crate::accrue::DroneCharge::plan(state, remaining, constants.drone_unit(), Some(requested)) {
+        Ok(charge) => charge,
+        Err(drone_cost) => return Ok(AccelerateOutcome { drone_cost, ..Default::default() }),
+    };
+    let extra = if charge.finishes { remaining } else { charge.work };
     work.advance(state, constants, package, slot_id, now, Some(extra))?;
-    state.set_i64(&["building", "status", "labor", "value"], labor - drone_cost)?;
+    charge.spend(state)?;
     Ok(AccelerateOutcome {
         applied: true,
-        drone_cost,
+        drone_cost: charge.cost,
         gains: Vec::new(),
     })
 }
@@ -1244,8 +1253,8 @@ pub fn delete_order(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeliveredOrder {
     pub inst_id: Option<i64>,
-    pub delivery: Vec<Bundle>,
-    pub gain: Option<Bundle>,
+    pub delivery: Vec<RewardBundle>,
+    pub gain: Option<RewardBundle>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1267,7 +1276,7 @@ impl DeliveryOutcome {
             *by_item.entry(item).or_insert(0i64) += 1;
             if let Some(gain) = &order.gain {
                 // 与实际货币入账采用同一物品类型；合成玉没有第二次折算。
-                if matches!(gain.ty.as_str(), "GOLD" | "DIAMOND_SHD") && !gain.id.is_empty() {
+                if matches!(gain.item_type.as_str(), "GOLD" | "DIAMOND_SHD") && !gain.id.is_empty() {
                     let (count, orders) = report_totals.entry(&gain.id).or_default();
                     *count = count.saturating_add(gain.count.max(0));
                     *orders = orders.saturating_add(1);
@@ -1291,26 +1300,24 @@ enum DeliveryMode {
     Single(Option<i64>),
 }
 
-fn order_resource(bundle: &Bundle) -> crate::item::Resource<'_> {
-    match bundle.ty.as_str() {
-        "GOLD" | "DIAMOND_SHD" => crate::item::Resource::of(&bundle.ty, &bundle.id, None),
+fn order_resource(bundle: &RewardBundle) -> crate::item::Resource<'_> {
+    match bundle.item_type.as_str() {
+        "GOLD" | "DIAMOND_SHD" => crate::item::Resource::of(&bundle.item_type, &bundle.id, None),
         _ => crate::item::Resource::Inventory(&bundle.id),
     }
 }
 
-fn order_costs(order: &Value) -> Option<Vec<Bundle>> {
+fn order_costs(order: &Value) -> Option<Vec<RewardBundle>> {
     order
         .get("delivery")?
         .as_array()?
         .iter()
         .map(|item| {
-            Some(Bundle {
-                id: item.get("id")?.as_str()?.to_owned(),
-                ty: item.field_str("type")
-                    .unwrap_or("MATERIAL")
-                    .to_owned(),
-                count: item.get("count")?.as_i64()?,
-            })
+            Some(RewardBundle::new(
+                item.get("id")?.as_str()?,
+                item.get("count")?.as_i64()?,
+                item.field_str("type").unwrap_or("MATERIAL"),
+            ))
             .filter(|cost| !cost.id.is_empty() && cost.count >= 0)
         })
         .collect()
@@ -1336,13 +1343,11 @@ fn settle_one(
     }
     let gain = order.get("gain").and_then(|gain| {
         let id = gain.get("id")?.as_str()?.to_owned();
-        (!id.is_empty()).then(|| Bundle {
+        (!id.is_empty()).then(|| RewardBundle::new(
             id,
-            ty: gain.field_str("type")
-                .unwrap_or("MATERIAL")
-                .to_owned(),
-            count: gain.field_i64("count").unwrap_or(0),
-        })
+            gain.field_i64("count").unwrap_or_default(),
+            gain.field_str("type").unwrap_or("MATERIAL"),
+        ))
     });
     if let Some(bundle) = &gain {
         order_resource(bundle).credit(state, bundle.count)?;

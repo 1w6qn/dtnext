@@ -9,9 +9,9 @@ pub mod battle {
 
     #[derive(Debug, Clone, Default)]
     pub struct BattleRewards {
-        pub regular: Vec<GrantedItem>,
-        pub first: Vec<GrantedItem>,
-        pub meal: Vec<GrantedItem>,
+        pub regular: Vec<RewardBundle>,
+        pub first: Vec<RewardBundle>,
+        pub meal: Vec<RewardBundle>,
         pub unlocked_tools: Vec<String>,
     }
 
@@ -170,7 +170,7 @@ pub mod battle {
         battle: &Battle<'_>,
     ) -> RuleResult<BattleRewards> {
         let mut rewards = BattleRewards::default();
-        if battle.rank < 2 {
+        if !rank_passed(battle.rank) {
             return Ok(rewards);
         }
         let activity = content::load(package, battle.id)?;
@@ -312,15 +312,8 @@ pub mod hunt {
             let key = &entry["Key"];
             let enemy = some_or!(key["enemyId"].as_str().and_then(base_enemy), continue);
             let killed = encounters.entry(enemy).or_default();
-            if matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                && key["isInvalidKilled"].as_bool() != Some(true)
-                && key["isInvalidKilled"].i64_or_zero() == 0
-            {
-                let count = entry["Value"]
-                    .as_i64()
-                    .or_else(|| entry["Value"].as_str()?.parse().ok())
-                    .unwrap_or_default()
-                    .max(0);
+            if dtnext_rules_core::battle_stats::enemy_killed(key) {
+                let count = dtnext_rules_core::mission::battle_stat_count(&entry["Value"]);
                 *killed = killed.saturating_add(count);
             }
         }

@@ -1,3 +1,4 @@
+use dtnext_rules_core::battle_stats;
 use dtnext_rules_core::prelude::*;
 use super::super::*;
 
@@ -331,13 +332,7 @@ pub(in crate::rlv2) fn knight_lost(pkg: &Package, report: &Value) -> bool {
     let Some(trap) = pkg.rogue_detail(THEME).and_then(|detail| detail.table("GameConst"))
         .and_then(|constants| constants.nonempty_str("SpecialTrapId"))
     else { return false; };
-    report["battleData"]["stats"]["charStats"].array_items()
-        .any(|row| {
-            let key = &row["Key"];
-            (key["counterType"].as_str() == Some("DEAD") || key["counterType"].as_i64() == Some(1))
-                && row["Value"].as_i64().is_some_and(|count| count > 0)
-                && key["charId"].as_str() == Some(trap)
-        })
+    battle_stats::char_total(&report["battleData"]["stats"]["charStats"], "DEAD", |id| id == trap) > 0
 }
 
 pub(in crate::rlv2) fn after_battle(
@@ -369,17 +364,12 @@ const NO_LEVITATION_BREAK: u8 = 8;
 const ENDBOOK_BATTLE: &[&str] = &["rlv2", "run", "endingArchive"];
 
 fn simple_event(info: &Value, key: &str) -> Option<bool> {
-    if let Some(entries) = info.as_object() {
-        return entries.get(key).map_or(Some(false), |count| {
-            count
-                .as_i64()
-                .filter(|count| *count >= 0)
-                .map(|count| count > 0)
-        });
+    if !info.is_object() && !info.is_array() {
+        return None;
     }
     let mut found = false;
-    for entry in info.as_array()?.iter().filter(|entry| entry["Key"] == key) {
-        let count = entry["Value"].as_i64().filter(|count| *count >= 0)?;
+    for value in crate::rlv2::battle::facts::event_values(info, key) {
+        let count = value.as_i64().filter(|count| *count >= 0)?;
         found |= count > 0;
     }
     Some(found)
@@ -397,17 +387,8 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
     if simple_event(extra, "SIMPLE,enemy_2039_syskad,withdraw") == Some(false) {
         facts |= NO_CONFLICT_DEPARTURE;
     }
-    if let Some(chars) = stats["charStats"].as_array() {
-        let mut rubble_destroyed = 0_i64;
-        for row in chars {
-            let id = some_or!(row["Key"]["charId"].as_str(), continue);
-            let count = row["Value"].i64_or_zero().max(0);
-            let kind = &row["Key"]["counterType"];
-            let died = kind == "DEAD" || kind == 1;
-            if died && id == "trap_027_stone" {
-                rubble_destroyed = rubble_destroyed.saturating_add(count);
-            }
-        }
+    if stats["charStats"].is_array() {
+        let rubble_destroyed = battle_stats::char_total(&stats["charStats"], "DEAD", |id| id == "trap_027_stone");
         // ro2_b_5 的 Predefines 固定部署三块 trap_027_stone。
         if rubble_destroyed < 3 {
             facts |= RUBBLE_LEFT;
@@ -415,9 +396,8 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
     }
     if let Some(enemies) = stats["enemyStats"].as_array() {
         let unit_arrived = enemies.iter().any(|row| {
-            let kind = &row["Key"]["counterType"];
             row["Value"].i64_or_zero() > 0
-                && (kind == "REACH_EXIT" || kind == "DEADLIKE_REACH_EXIT" || kind == 2 || kind == 4)
+                && matches!(battle_stats::enemy_counter(&row["Key"]), Some("REACH_EXIT" | "DEADLIKE_REACH_EXIT"))
         });
         if !unit_arrived {
             facts |= NO_EXIT;

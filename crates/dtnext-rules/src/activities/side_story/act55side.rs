@@ -4,13 +4,12 @@ mod content;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_rules_core::activity::stage_state;
 use crate::activities::shared::window::{validated_play_times, ActivityPeriod};
 use std::collections::BTreeSet;
+pub(crate) use dtnext_rules_core::activity::{main_entry_cleared as entered, MAIN_ENTRY};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{self, ActivityEntry, stage_cleared as passed};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) const DROP_RULE: crate::activities::shared::SingleEditionCurrency =
@@ -21,7 +20,6 @@ pub(crate) const DROP_RULE: crate::activities::shared::SingleEditionCurrency =
     };
 
 pub const ID: &str = "act55side";
-pub(crate) const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const SHOP: &str = "shop_act55side";
 pub(crate) const COIN: &str = "act55side_token_record";
 const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
@@ -89,10 +87,6 @@ pub fn stage_belongs(stage: &str) -> bool {
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
     content::basic_info(package, ID).is_some_and(|row| ActivityPeriod::Claim.contains(row, now))
-}
-
-pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    passed(state, MAIN_ENTRY)
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
@@ -167,9 +161,7 @@ fn refresh_papers(state: &mut PlayerState, activity: &Activity, now: i64) -> Rul
     let base = ["activity", TYPE, id];
     state.set_if_missing_or_null(&base, || json!({}))?;
     let previous = state.object_row(&base).and_then(|row| row.get_bool("outerOpen"));
-    let entry = ActivityEntry::resolve(previous, || {
-        stage_state(state, &activity.entry_stage) >= COMPLETE_STATE
-    });
+    let entry = ActivityEntry::resolve(previous, || passed(state, &activity.entry_stage));
     let mut unlocks = Unlocks {
         activity_id: id.clone(),
         outer: entry.newly_opened(),

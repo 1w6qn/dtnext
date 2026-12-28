@@ -1,3 +1,4 @@
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::reward_claim::{slots::collect_levels, Selection};
@@ -312,7 +313,7 @@ pub fn layer_reward(
     tower: Option<&str>,
     layers: Option<&Value>,
     now: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     let status = &root["current"]["status"];
@@ -370,7 +371,7 @@ fn claim_layer_rewards(
     root: &mut Value,
     tower: &str,
     layers: impl IntoIterator<Item = i64>,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let package = package.or_internal("保全派驻奖励缺少内容包")?;
     let Some(rows) = tower_record(Some(package), tower).and_then(|record| record.list("TaskInfo"))
     else {
@@ -380,7 +381,7 @@ fn claim_layer_rewards(
     let mut claimed: Vec<i64> = existing.array_items()
         .filter_map(Value::as_i64)
         .collect();
-    let mut granted: Vec<GrantedItem> = Vec::new();
+    let mut granted: Vec<RewardBundle> = Vec::new();
     let rewards = collect_levels(layers, &mut claimed, |layer| {
         let Some(row) = rows.find_by_i64("LevelNum", layer) else { return Ok(None) };
         let rewards = tower_rewards(package, row)
@@ -401,10 +402,10 @@ pub(super) fn grant_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    items: &[GrantedItem],
+    items: &[RewardBundle],
 ) -> RuleResult {
     for item in items {
-        grant(state, package, now, &item.id, &item.ty, item.count)?;
+        grant(state, package, now, &item.id, &item.item_type, item.count)?;
     }
     Ok(())
 }
@@ -434,7 +435,7 @@ pub fn sweep_game(
         if !detail.sweep_available(hard, best, now) {
             break 'sweep None;
         }
-        let Some(costs) = sweep_costs(state, detail, item_id, inst_ids, now) else {
+        let Some(costs) = sweep_costs(state, detail, item_id, inst_ids, now)? else {
             break 'sweep None;
         };
         let lower = detail.text("LowerItemId")?;
@@ -448,13 +449,8 @@ pub fn sweep_game(
         if payout.is_empty() {
             break 'sweep None;
         }
-        let name = package
-            .and_then(|pkg| pkg.item(SWEEP_ITEM))
-            .and_then(|record| record.str("Name"))
-            .unwrap_or("常态事务代理卡");
-        for (inst, count) in costs {
-            Resource::of("EXTERMINATION_AGENT", SWEEP_ITEM, Some(&inst.to_string()))
-                .debit(state, package.map(|pkg| (pkg, now)), name, count)?;
+        for payment in costs {
+            payment.apply(state)?;
         }
         grant_rewards(state, package, now, &payout)?;
         if historical && !hard {
@@ -485,28 +481,25 @@ fn sweep_costs(
     item_id: Option<&str>,
     inst_ids: &[i64],
     now: i64,
-) -> Option<BTreeMap<i64, i64>> {
-    if item_id.map(str::trim) != Some(SWEEP_ITEM) || inst_ids.len() as i64 != detail.positive("SweepCostCount")? {
-        return None;
+) -> RuleResult<Option<Vec<consumable::Payment>>> {
+    if item_id.map(str::trim) != Some(SWEEP_ITEM) || Some(inst_ids.len() as i64) != detail.positive("SweepCostCount") {
+        return Ok(None);
     }
     let mut costs = BTreeMap::new();
     for &inst in inst_ids {
         if inst <= 0 {
-            return None;
+            return Ok(None);
         }
         *costs.entry(inst).or_insert(0) += 1;
     }
-    for (&inst, &count) in &costs {
-        let inst = inst.to_string();
-        let held = state.get_i64_or_zero(&["consumable", SWEEP_ITEM, &inst, "count"]);
-        let expires = state
-            .get_i64(&["consumable", SWEEP_ITEM, &inst, "ts"])
-            .unwrap_or(-1);
-        if held < count || (expires > 0 && expires <= now) {
-            return None;
-        }
+    let mut payments = Vec::with_capacity(costs.len());
+    for (id, count) in costs {
+        let Some(payment) = consumable::payment(state, now, SWEEP_ITEM, Some(id), count)? else {
+            return Ok(None);
+        };
+        payments.push(payment);
     }
-    Some(costs)
+    Ok(Some(payments))
 }
 
 pub fn season_mission_award(
@@ -514,7 +507,7 @@ pub fn season_mission_award(
     package: Option<&Package>,
     mission_ids: &[String],
     now: i64,
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut root = read_tower(state);
     let Some(info) = ensure_period(state, package, &mut root, now)? else {
         store_tower(state, root)?;
@@ -529,7 +522,7 @@ pub fn season_mission_award(
     Ok(granted)
 }
 
-fn claim_missions(info: &SeasonInfo, season: &mut Value, mission_ids: &[String]) -> RuleResult<Vec<GrantedItem>> {
+fn claim_missions(info: &SeasonInfo, season: &mut Value, mission_ids: &[String]) -> RuleResult<Vec<RewardBundle>> {
     let mut granted = Vec::new();
     let selection = if mission_ids.is_empty() { Selection::All } else { Selection::List(mission_ids) };
     let missions = info.missions.iter().map(|(id, def)| (id.as_str(), def));

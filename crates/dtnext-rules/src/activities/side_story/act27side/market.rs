@@ -147,7 +147,7 @@ impl Market {
         offer: &Offer<'_>,
         business_day: i64,
         inquiries: i64,
-        seed: u64,
+        mut seed: u64,
     ) -> RuleResult {
         if self.state == Phase::Purchase {
             return Ok(());
@@ -169,7 +169,7 @@ impl Market {
         // 次日为 810 和 50。后续增长与上限由服务端拟合。
         let growth = business_day.saturating_sub(1).clamp(0, 5);
         let food_and_drink = 7 + growth * 2;
-        let drink = 1 + (random::splitmix64(seed) % (food_and_drink as u64 - 1)) as i64;
+        let drink = 1 + random::uniform(&mut seed, food_and_drink as u64 - 1) as i64;
         let traffic = [drink * 90, (food_and_drink - drink) * 90, 30 + growth * 20];
         self.sale = Some(Sale {
             inquire: Inquiries {
@@ -616,17 +616,16 @@ fn remaining(previous: i64, bought: i64, sold: i64) -> i64 {
 }
 
 fn rival_strategy(seed: u64, good: &Good, shop: &str) -> i64 {
-    (rival_roll(seed, good, shop, 0) % 3) as i64
+    rival_index(seed, good, shop, 0, 3) as i64
 }
 
 fn rival_price(seed: u64, good: &Good, shop: &str) -> i64 {
-    let index = rival_roll(seed, good, shop, 1) % good.sell_prices.len() as u64;
-    good.sell_prices[index as usize]
+    good.sell_prices[rival_index(seed, good, shop, 1, good.sell_prices.len())]
 }
 
-fn rival_roll(seed: u64, good: &Good, shop: &str, salt: u64) -> u64 {
-    let hash = random::fnv1a_from(seed ^ salt, &[good.id.as_bytes(), &[0], shop.as_bytes()]);
-    random::splitmix64(hash)
+fn rival_index(seed: u64, good: &Good, shop: &str, salt: u64, len: usize) -> usize {
+    let mut hash = random::fnv1a_from(seed ^ salt, &[good.id.as_bytes(), &[0], shop.as_bytes()]);
+    random::index(&mut hash, len)
 }
 
 fn distribute(buyers: i64, bids: &[i64]) -> Vec<i64> {

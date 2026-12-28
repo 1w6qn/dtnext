@@ -6,10 +6,6 @@ pub(super) struct Route {
     elite: bool,
 }
 
-fn note(text: &'static str, p: Palette) -> Div {
-    div().text_color(p.muted).text_size(px(13.)).child(text)
-}
-
 fn option(text: String, selected: bool, p: Palette) -> Div {
     row().h(px(30.)).px(px(9.)).rounded(px(7.)).bg(if selected { p.primary } else { p.surface }).child(label(
         text,
@@ -40,16 +36,12 @@ impl Route {
                 if active {
                     grades = grades.child(button);
                 } else {
-                    grades = grades.child(click(("route-grade", i), button, cx, move |app, w, c| {
-                        app.preview_run_action(
-                            format!("将本局难度改为 {grade}"),
-                            json!({
-                                "kind":"route", "op":"grade", "grade":grade
-                            }),
-                            w,
-                            c,
-                        );
-                    }));
+                    let preview = on_preview(
+                        Console::preview_run_action,
+                        format!("将本局难度改为 {grade}"),
+                        json!({"kind":"route", "op":"grade", "grade":grade}),
+                    );
+                    grades = grades.child(click(("route-grade", i), button, cx, preview));
                 }
             }
             body = body.child(grades).child(note("影响后续规则和结算，保留开局资源与已生成地图。", p));
@@ -126,10 +118,9 @@ impl Route {
             };
             let text = format!("{title} {}", coord(to));
             let action = json!({"kind":"route", "op":op, "zone":zone, "node":selected, "to":id});
-            let preview = format!("{title} {} → {}", coord(pos), coord(to));
-            links = links.child(click(("route-edge", i), option(text, false, p), cx, move |app, w, c| {
-                app.preview_run_action(preview.clone(), action.clone(), w, c)
-            }));
+            let detail = format!("{title} {} → {}", coord(pos), coord(to));
+            let preview = on_preview(Console::preview_run_action, detail, action);
+            links = links.child(click(("route-edge", i), option(text, false, p), cx, preview));
         }
         body.child(links)
             .child(note("可解锁单向通路或改动下一列连线。断开后须保留起点的免费前进路线和目标的免费入口。", p))
@@ -158,10 +149,8 @@ impl Route {
         if !grid && node["type"] != 32 {
             let action = json!({"kind":"route", "op":"node", "zone":zone, "node":selected, "type":32});
             let at = coord(pos);
-            controls =
-                controls.child(command("route-incident", "", "改为不期而遇", false, p, cx, move |app, w, c| {
-                    app.preview_run_action(format!("将 {at} 改为不期而遇"), action.clone(), w, c)
-                }));
+            let preview = on_preview(Console::preview_run_action, format!("将 {at} 改为不期而遇"), action);
+            controls = controls.child(command("route-incident", "", "改为不期而遇", false, p, cx, preview));
         }
         let ty = if self.elite { 2 } else { 1 };
         let body = col().gap(px(6.)).child(controls);
@@ -178,10 +167,9 @@ impl Route {
                     let action =
                         json!({"kind":"route", "op":"node", "zone":zone, "node":selected, "type":ty, "stage":id});
                     let kind = if self.elite { "紧急作战" } else { "普通作战" };
-                    let preview = format!("将 {} 改为{kind}「{title}」", coord(pos));
-                    stages = stages.child(click(("route-stage", i), button, cx, move |app, w, c| {
-                        app.preview_run_action(preview.clone(), action.clone(), w, c);
-                    }));
+                    let detail = format!("将 {} 改为{kind}「{title}」", coord(pos));
+                    let preview = on_preview(Console::preview_run_action, detail, action);
+                    stages = stages.child(click(("route-stage", i), button, cx, preview));
                 }
             }
             body.child(stages)

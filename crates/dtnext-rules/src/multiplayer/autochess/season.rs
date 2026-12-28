@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::{Arc, Weak};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_state::{ObjectStamp, PartitionStamp};
 use super::{chess_pool, data::is_legacy_activity, legacy, simulation, AutoChessData};
 
@@ -50,12 +50,12 @@ pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> RuleResult {
     Ok(())
 }
 
-pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
-    stage_cleared(state, "main_01-10")
+pub(in crate::multiplayer) fn require_entry(state: &mut PlayerState) -> RuleResult {
+    RuleError::reject_if(!main_entry_cleared(state), "卫戍协议需要通关主线 1-10")
 }
 
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> RuleResult {
-    RuleError::reject_if(!has_entry_clear(state), "卫戍协议需要通关主线 1-10")?;
+    require_entry(state)?;
     let ban_path = if is_legacy_activity(activity) {
         state_path(activity, &["globalBan"])
     } else {
@@ -434,7 +434,7 @@ fn refresh_default_band_unlocks(
 }
 
 fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> RuleResult {
-    if !has_entry_clear(state) {
+    if !main_entry_cleared(state) {
         return Ok(());
     }
     // The native terminal reads PlayerActivity.actAutoChessActivityList (JSON

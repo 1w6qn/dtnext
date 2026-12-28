@@ -703,9 +703,7 @@ mod seed_seat {
                 && first.visit_at_end
                 && second.visit_at_end
                 && first.end == second.start
-                && model.options.max_drones == 0
-                && !model.options.drain_natural_drones
-                && model.options.orundum.is_none()
+                && !model.options.uses_drones_or_orundum()
                 && (1..=8).contains(&requested.len()),
             "first-seat refinement requires two continuous planning visits and no drones or orundum"
         );
@@ -894,9 +892,7 @@ mod seed_seat {
             "request one to eight witness seats"
         );
         ensure!(
-            model.options.max_drones == 0
-                && !model.options.drain_natural_drones
-                && model.options.orundum.is_none(),
+            !model.options.uses_drones_or_orundum(),
             "witness seat refinement requires no drones or orundum"
         );
         let mut refined = Refined::new(model, best);

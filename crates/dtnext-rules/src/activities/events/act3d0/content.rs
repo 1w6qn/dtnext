@@ -189,18 +189,3 @@ pub(super) fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle>
     let kind = package.enum_name(ITEM_TYPE_ENUM, row.i64("Type")?)?;
     Some(RewardBundle::new(id, count, kind))
 }
-
-pub(super) fn replication(package: &Package, item_id: &str) -> Option<(i64, RewardBundle)> {
-    let rows = package
-        .replication(RERUN)?
-        .list("ReplicateList")?;
-    rows.records().find_map(|entry| {
-        let item = entry.table("Item")?;
-        if item.str("Id") != Some(item_id) {
-            return None;
-        }
-        let cap = item.i64("Count").filter(|&value| value > 0)?;
-        let token = reward(package, entry.table("ReplicateTokenItem")?)?;
-        (token.item_type == "REP_COIN").then_some((cap, token))
-    })
-}

@@ -6,7 +6,7 @@ use dtnext_rules_core::character::{char_rarity, character_rarity, AMIYA};
 use serde::{Deserialize, Deserializer, Serialize};
 use super::{entries, rows, strings, Content, Progress, Upgrade};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::random::next_u64;
+use crate::random;
 
 const PITY: &[&str] = &["halfidle", "normalPity"];
 
@@ -291,27 +291,14 @@ fn roll_normal<'a>(
         8 * (100 - six_star),
         six_star * 98,
     ];
-    let total = weights
-        .iter()
-        .zip(candidates)
-        .filter(|(_, group)| !group.is_empty())
-        .map(|(weight, _)| *weight)
-        .sum::<u64>();
+    let groups = weights.into_iter().enumerate().filter(|&(i, _)| !candidates[i].is_empty());
+    let total = groups.clone().map(|(_, weight)| weight).sum::<u64>();
     if total == 0 {
         return None;
     }
-    let mut roll = next_u64(seed) % total;
-    for (index, (weight, group)) in weights.into_iter().zip(candidates).enumerate() {
-        if group.is_empty() {
-            continue;
-        }
-        if roll < weight {
-            let member = (next_u64(seed) % group.len() as u64) as usize;
-            return Some((index, group[member]));
-        }
-        roll -= weight;
-    }
-    None
+    let rank = random::weighted_at(random::uniform(seed, total), groups)?;
+    let group = &candidates[rank];
+    Some((rank, group[random::index(seed, group.len())]))
 }
 
 pub(super) fn recruit_normal(
@@ -352,7 +339,7 @@ pub(super) fn recruit_normal(
                 .collect();
             RuleError::reject_if(remaining.len() < count as usize, "专项任命池中的剩余干员不足")?;
             for _ in 0..count {
-                let index = (next_u64(&mut seed) % remaining.len() as u64) as usize;
+                let index = random::index(&mut seed, remaining.len());
                 targets.push((remaining.remove(index), 0));
             }
         }

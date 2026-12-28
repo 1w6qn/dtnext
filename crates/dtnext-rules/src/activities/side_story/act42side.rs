@@ -7,6 +7,7 @@ mod objectives;
 use crate::PlayerEdit;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use dtnext_rules_core::activity::main_entry_cleared;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{ActivityEntry, stage_cleared as passed};
 use crate::activities::shared::battle::GrantedBattle;
@@ -17,7 +18,6 @@ use crate::reset::game_day_key;
 use content::{Activity, TYPE};
 
 pub(crate) const EXT: &str = "act42side";
-const MAIN_ENTRY: &str = "main_01-10";
 const LOCKED: i64 = 0;
 const UNLOCKED: i64 = 1;
 const ACCEPTED: i64 = 2;
@@ -130,7 +130,7 @@ fn update_unlocks(state: &mut PlayerState, id: &str, activity: &Activity) -> Rul
 fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i64) -> RuleResult<ActivityEntry> {
     let path = ["activity", TYPE, id, "outerPlayerOpen"];
     let previous = state.object_row(&path).and_then(|row| row.as_bool());
-    let entry = ActivityEntry::resolve(previous, || passed(state, MAIN_ENTRY) && passed(state, &activity.entry));
+    let entry = ActivityEntry::resolve(previous, || main_entry_cleared(state) && passed(state, &activity.entry));
     let coffee = activity.daily_coffee;
     let has_path = ["activity", TYPE, id, "trustedItem", "has"];
     let got_path = ["activity", TYPE, id, "trustedItem", "got"];
@@ -418,7 +418,7 @@ impl<'a> Battle<'a> {
         id: &str,
         push: &mut Vec<Value>,
     ) -> RuleResult {
-        if battle.rank < 2 {
+        if !rank_passed(battle.rank) {
             return Ok(());
         }
         let activity = content::load(package, id)?;

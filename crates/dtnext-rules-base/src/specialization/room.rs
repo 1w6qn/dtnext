@@ -118,16 +118,7 @@ pub(super) fn room_level(state: &mut PlayerState, slot_id: &str) -> i64 {
         .unwrap_or(DEFAULT_ROOM_LEVEL)
 }
 
-pub(super) fn room_chars(state: &mut PlayerState, slot_id: &str) -> Vec<i64> {
-    state
-        .get(&["building", "roomSlots", slot_id, "charInstIds"])
-        .and_then(|value| {
-            value
-                .as_array()
-                .map(|list| list.iter().filter_map(Value::as_i64).collect::<Vec<i64>>())
-        })
-        .unwrap_or_default()
-}
+pub(super) use crate::room::current_assignment as room_chars;
 
 pub(super) fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
     let from_room = room

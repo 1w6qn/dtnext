@@ -2,20 +2,19 @@ use super::OPEN_SERVER_TABLE;
 use crate::reward_claim::slots::{collect_levels, SlotRule, SlotSelection};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
 use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
-use dtnext_rules_core::item::pack_rewards;
 use dtnext_rules_core::mission::{
     MISSION_STATE_CLAIMED, MISSION_TABLE, load_group, mission_index, mission_node,
 };
+pub(crate) use dtnext_rules_core::activity::MAIN_ENTRY as UNLOCK_STAGE;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::GrantOutcome;
 use std::{collections::BTreeSet, sync::Arc};
 
 // 「时间啊，向前！」版本中的新人欢迎系统于 2026-11-01 12:00（UTC+8）升级。
 pub(crate) const START_TS: i64 = 1_793_505_600;
-pub(crate) const UNLOCK_STAGE: &str = "main_01-10";
 const REFRESH_DAY: &[&str] = &["openServerV3", "refreshDay"];
 const FULL_OPEN_DAY: &[&str] = &["openServerV3", "fullOpenDay"];
 const CHECK_IN: &[&str] = &["openServerV3", "checkIn"];
@@ -91,7 +90,7 @@ pub(crate) fn available_data<'a>(
     now: i64,
 ) -> Option<Record<'a>> {
     if now < START_TS
-        || !stage_cleared(state, UNLOCK_STAGE)
+        || !main_entry_cleared(state)
         || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
         return None;
@@ -586,7 +585,7 @@ pub(crate) fn resource_zone_available(
             {
                 return false;
             }
-            Some("EVOLVE") if !stage_cleared(state, UNLOCK_STAGE) => return false,
+            Some("EVOLVE") if !main_entry_cleared(state) => return false,
             _ => {}
         }
     }
@@ -603,7 +602,7 @@ pub(crate) fn resource_zone_available(
             rules.eligible(state, now)
                 && (match zone_type {
                     Some("MATERIAL" | "SPECIAL") => true,
-                    Some("EVOLVE") => stage_cleared(state, UNLOCK_STAGE),
+                    Some("EVOLVE") => main_entry_cleared(state),
                     _ => false,
                 })
                 && full_open_remaining(state, rules.duration, day, &rules.force_open)
@@ -686,13 +685,7 @@ pub(crate) fn grant(
             "新人欢迎奖励配置无效",
         )?;
         if reward.item_type == "ITEM_PACK" {
-            let packs = pack_rewards(package, &reward.id, reward.count);
-            RuleError::internal_if(packs.is_empty(), "新人欢迎奖励礼包配置无效")?;
-            contents.extend(
-                packs
-                    .into_iter()
-                    .map(|item| RewardBundle::new(item.id, item.count, item.ty)),
-            );
+            contents.extend(reward.unpack(package)?);
         } else {
             contents.push(reward);
         }

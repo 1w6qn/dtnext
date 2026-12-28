@@ -1,8 +1,8 @@
 //! Each (wave, fragment, group) selects one alternative and its local pack.
 //! Coverage includes blank and zero-weight choices and makes no assumption about native RNG.
 use crate::{
-    Catalog, End, Entry, Observation, Options, Outcome, Plan, Stage, World, compact, map::Board,
-    rules::Rules, source::Identity,
+    Catalog, End, Entry, Observation, Options, Outcome, Plan, Stage, World, compact, rules::Rules,
+    source::Identity,
 };
 use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Record, resources::sha256};
@@ -67,11 +67,7 @@ impl Deck {
                         bail!("interrupted")
                     }
                     let flags = c.layout.flags(buf, a)?;
-                    if !flags.random
-                        || flags
-                            .hidden
-                            .is_some_and(|h| !rules.hidden.get(h).copied().unwrap_or(false))
-                    {
+                    if !flags.random || !rules.group_enabled(flags.hidden) {
                         continue;
                     }
                     let key = a.str("Key").unwrap_or_default().to_owned();
@@ -158,10 +154,7 @@ impl Catalog {
     pub fn variants(&self, key: &str, b: &Budget) -> Result<(Identity, Deck)> {
         let e = self.stage(key)?;
         let (row, bytes, id) = self.root(e)?;
-        let mut warnings = BTreeSet::new();
-        let mut board = Board::load(row, &mut warnings)?;
-        let mut ops = self.roster.ops.clone();
-        let rules = Rules::load(e, row, &mut board, &mut ops, &mut warnings)?;
+        let (_, _, rules) = Rules::load(e, row, &self.roster.ops, &mut BTreeSet::new())?;
         Ok((id, Deck::read(self, row, bytes, &rules, b)?))
     }
 }

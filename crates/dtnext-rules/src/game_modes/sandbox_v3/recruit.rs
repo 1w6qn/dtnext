@@ -241,9 +241,7 @@ fn record_char(package: &Package, id: &str, char_type: i64) -> Result<Value> {
     } else {
         0
     };
-    let level = phases
-        .table(phase)
-        .and_then(|row| row.i64("MaxLevel"))
+    let level = dtnext_rules_core::character::phase_max_level(phases, phase)
         .context("缺少招募干员等级上限")?;
     let skills: Vec<_> = dtnext_rules_core::character::official_skills(package, id)
         .into_iter()

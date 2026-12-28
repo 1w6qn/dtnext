@@ -1,5 +1,6 @@
 use std::{collections::BTreeSet, path::Path, process::Command, sync::LazyLock};
 
+use crate::version_stamp::sidecar_name;
 use anyhow::{Result, bail, ensure};
 
 // 启动器只随发行包构建，不注册为开发工具。
@@ -19,12 +20,15 @@ const DESKTOP_VENDOR_LICENSES: &[&str] = &[
     "tools/gpui/vendor/proc-macro-error2/LICENSE-MIT",
 ];
 
-pub fn desktop_static_files() -> impl Iterator<Item = &'static str> {
+pub fn release_static_files(include_gameplay: bool) -> impl Iterator<Item = &'static str> {
     PROJECT_LICENSE_FILES
         .iter()
-        .chain(GAMEPLAY_CATALOGS)
-        .chain(DESKTOP_VENDOR_LICENSES)
+        .chain(if include_gameplay { GAMEPLAY_CATALOGS } else { &[] })
         .copied()
+}
+
+pub fn desktop_static_files() -> impl Iterator<Item = &'static str> {
+    release_static_files(true).chain(DESKTOP_VENDOR_LICENSES.iter().copied())
 }
 
 #[derive(Clone, Copy)]
@@ -52,10 +56,9 @@ impl DesktopBundle {
     }
 
     pub fn entries(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let service_only = matches!(self, Self::Management);
         tools()
-            .filter(move |tool| {
-                tool.id != "gui" && tool.desktop && (matches!(self, Self::Full) || tool.service)
-            })
+            .filter(move |tool| tool.desktop && tool.in_core(service_only))
             .map(|tool| (tool.id, tool.windows_path()))
             .chain([
                 ("gui", required("gui").windows_path()),
@@ -69,7 +72,7 @@ impl DesktopBundle {
             .map(str::to_owned)
             .chain(
                 self.entries()
-                    .flat_map(|(_, file)| [file.to_owned(), format!("{file}.version.json")]),
+                    .flat_map(|(_, file)| [file.to_owned(), sidecar_name(file)]),
             )
     }
 }
@@ -96,6 +99,10 @@ fn default_check_help() -> bool {
 }
 
 impl Tool {
+    pub fn in_core(&self, service_only: bool) -> bool {
+        self.id != "gui" && (!service_only || self.service)
+    }
+
     pub fn runnable(&self) -> bool {
         self.windows.extension().is_some_and(|ext| ext == "exe")
     }

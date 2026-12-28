@@ -6,7 +6,7 @@ crate::bindings::json_commands! {
     april_fool => call execute(path);
 }
 
-async fn execute(ctx: &PostContext<'_>, _: i64, action: &str, args: serde_json::Value) -> PlayerResponse {
+async fn execute(ctx: &PostContext<'_>, action: &str, args: serde_json::Value) -> PlayerResponse {
     let family = ctx.endpoint.path.rsplit('/').nth(1).expect("April Fool contract path");
     ctx.player()
         .execute(AprilFoolCommand {

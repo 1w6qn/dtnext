@@ -135,7 +135,7 @@ pub(super) fn end(
     let outcome = report["completeState"]
         .as_i64().filter(|&value| (0..=3).contains(&value)).or_bad_request("灰蕈迷境战报缺少作战结果")?;
     let stats = &report["battleData"]["stats"];
-    let won = outcome >= 2 && report["giveUp"] != true && report["interrupt"] != true;
+    let won = rank_passed(outcome) && report["giveUp"] != true && report["interrupt"] != true;
     let left =
         stats["leftHp"]
             .as_i64()
@@ -147,7 +147,7 @@ pub(super) fn end(
     let mut chest_killed = false;
     for enemy in stats["enemyStats"].array_items() {
         let key = &enemy["Key"];
-        if key["isInvalidKilled"] == true || (key["counterType"] != 0 && key["counterType"] != "KILL") {
+        if !dtnext_rules_core::battle_stats::enemy_killed(key) {
             continue;
         }
         let Some(id) = key["enemyId"].as_str().filter(|id| !id.is_empty()) else {

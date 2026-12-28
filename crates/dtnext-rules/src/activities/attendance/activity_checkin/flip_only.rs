@@ -1,14 +1,13 @@
 use super::Event;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::item::{item_type_name, pack_rewards};
+use dtnext_rules_core::item::item_type_name;
 use serde::{Deserialize, Serialize};
 use super::{
-    activity_window, checkin_window, game_day_key, json_reward,
-    require_dyn_act_config, require_type, response_field, SWITCH,
+    game_day_key, json_reward, require_dyn_act_config, response_field, SWITCH,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::random::next_u64;
+use crate::random;
 
 const FAMILY: &str = "FLIP_ONLY";
 const GRILL: &str = "furni_act36d0_grill_01";
@@ -145,8 +144,7 @@ pub(super) fn raffle(
     mut seed: u64,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, FAMILY)?;
-    let (_, end) = checkin_window(package, id, now)?;
+    let end = event.checkin_end(FAMILY)?;
     RuleError::reject_if(now > end, "当前不在可翻牌时间内")?;
     let config = require_dyn_act_config(package, id)?;
     let pool = prizes(id, &config)?;
@@ -171,8 +169,8 @@ pub(super) fn raffle(
             .or_internal("翻牌存档包含超出奖池的奖品")?;
         remaining.remove(index);
     }
-    let index = next_u64(&mut seed).checked_rem(remaining.len() as u64).or_internal("翻牌活动奖池已空")?;
-    let (item_id, count) = remaining[index as usize];
+    RuleError::internal_if(remaining.is_empty(), "翻牌活动奖池已空")?;
+    let (item_id, count) = remaining[random::index(&mut seed, remaining.len())];
     let prize_ids = match item_id {
         STORAGE_BOX => 15..=15,
         GRILL => 16..=16,
@@ -215,8 +213,8 @@ pub(super) fn raffle(
     } else if board.today_raffle_count == 1 {
         let day = game_day_key(now);
         // 官服只公开了次日保底。没有保底时按等概率决定是否触发。
-        extra =
-            ext_get_i64(state, &miss_day_path(id)) == Some(day - 1) || next_u64(&mut seed) % 2 == 0;
+        extra = ext_get_i64(state, &miss_day_path(id)) == Some(day - 1)
+            || random::uniform(&mut seed, 2) == 0;
         board.lucky_today = extra;
         if extra {
             board.remaining_raffle_count = 1;
@@ -236,8 +234,7 @@ pub(super) fn grand(
     event: Event<'_>,
 ) -> RuleResult<Map<String, Value>> {
     let Event { package, now, id } = event;
-    require_type(package, id, FAMILY)?;
-    activity_window(package, id, now)?;
+    event.require_reward(FAMILY)?;
     let config = require_dyn_act_config(package, id)?;
     let size = prizes(id, &config)?.len();
     let mut board = board(state, id, now, false, size)?;
@@ -247,12 +244,7 @@ pub(super) fn grand(
     }
     let reward = json_reward(package, &config["grandRewards"])?;
     let rewards = if reward.item_type == "ITEM_PACK" {
-        let contents = pack_rewards(package, &reward.id, reward.count);
-        RuleError::internal_if(contents.is_empty(), "翻牌大奖礼包配置无效")?;
-        contents
-            .into_iter()
-            .map(|item| RewardBundle::new(&item.id, item.count, &item.ty))
-            .collect()
+        reward.unpack(package)?
     } else {
         vec![reward]
     };

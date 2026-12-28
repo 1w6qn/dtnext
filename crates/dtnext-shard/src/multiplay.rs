@@ -2,7 +2,17 @@ use dtnext_rules::multiplay::{self, Action};
 use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
-use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
+use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker, persist};
+
+impl PlayerWorker {
+    pub(super) fn multiplay_reply(&mut self, body: &Value, with_delta: bool) -> ShardResult {
+        if with_delta {
+            ShardReply::json_with_delta(body, &mut self.player, &[], "无效的促融共竞响应")
+        } else {
+            ShardReply::json(body)
+        }
+    }
+}
 
 impl ShardWorker {
     pub(super) fn multiplay_command(
@@ -33,7 +43,7 @@ impl ShardWorker {
                 let package = package.ok_or_else(|| ShardError::unavailable("缺少多维合作内容包"))?;
                 let response =
                     multiplay::execute(&mut player.player, package, uid, now, action, args)?;
-                if matches!(
+                let with_delta = matches!(
                     action,
                     Action::CopySquad
                         | Action::CreateTeam
@@ -42,11 +52,8 @@ impl ShardWorker {
                         | Action::SetSquadName
                         | Action::BattleFinish
                         | Action::StartMatch
-                ) {
-                    ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
-                } else {
-                    ShardReply::json(&response)
-                }
+                );
+                player.multiplay_reply(&response, with_delta)
             })
     }
 }

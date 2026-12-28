@@ -18,15 +18,7 @@ pub(in crate::rlv2) fn id(current: &Value) -> Option<i64> {
 }
 
 fn challenge_id(game: &Value) -> Option<i64> {
-    (game["theme"].as_str() == Some(THEME) && game["mode"].as_str() == Some("CHALLENGE"))
-        .then(|| {
-            game["predefined"]
-                .as_str()?
-                .strip_prefix("rogue_4_challenge_")?
-                .parse()
-                .ok()
-        })
-        .flatten()
+    common::challenge_number(game, THEME)
 }
 
 pub(in crate::rlv2) fn initialise(current: &mut Value) {
@@ -51,11 +43,7 @@ pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> RuleRes
         .then(|| brief["ending"].as_str())
         .flatten();
     let missions = tasks(state, pkg, &current, ending)?;
-    let path = ["rlv2", "current", "player", "innerMission"];
-    if state.get(&path).as_ref() != Some(&missions) {
-        state.set_value(&path, missions)?;
-    }
-    Ok(())
+    common::save_missions(state, missions)
 }
 
 pub(in crate::rlv2) fn tasks(
@@ -69,10 +57,9 @@ pub(in crate::rlv2) fn tasks(
     let challenge = detail.dict_record("Challenges", predefined).or_bad_request("深入探索条目无效")?;
     let missions = challenge.records("ChallengeTasks").filter_map(|row| row.table("Value"))
         .filter_map(|task| {
-            let tmpl = task.str("CompletionClass")?;
-            let args = task.list("CompletionParams")?;
-            let target = args.str(0)?.parse::<i64>().ok()?.max(1);
-            let progress = task_value(state, pkg, current, tmpl, args.str(1).unwrap_or_default(), ending);
+            let common::ChallengeTask { kind: tmpl, target, param } = common::ChallengeTask::read(&task)?;
+            let target = target.max(1);
+            let progress = task_value(state, pkg, current, tmpl, param, ending);
             Some(json!({"tmpl":tmpl,"id":task.str("TaskId")?,"progress":[progress.clamp(0,target),target]}))
         }).collect::<Vec<_>>();
     Ok(Value::Array(missions))
@@ -86,14 +73,8 @@ fn task_value(
     param: &str,
     ending: Option<&str>,
 ) -> i64 {
-    let read = |state: &mut PlayerState, path: &[&str]| {
-        crate::ext::ext_get_i64(state, &[&["rlv2", "run"][..], path].concat()).unwrap_or(0)
-    };
     let enemy_kills = |state: &mut PlayerState| {
-        param
-            .split(',')
-            .map(|id| read(state, &["enemyKills", id]))
-            .sum::<i64>()
+        common::run_counts(state, "enemyKills", param.split(',')).sum::<i64>()
     };
     let trace = current["player"]["trace"].array_items();
     let zones = &current["map"]["zones"];
@@ -107,7 +88,7 @@ fn task_value(
             i64::from(have_visited)
         }
         "CERTAIN_ENEMY_KILL" => enemy_kills(state),
-        "ENEMY_KILL_EXCLUDE" => read(state, &["killEnemy"]).saturating_sub(enemy_kills(state)),
+        "ENEMY_KILL_EXCLUDE" => common::run_count(state, "killEnemy").saturating_sub(enemy_kills(state)),
         "NODE_ENTER" => trace
             .filter(|entry| {
                 let node_type = entry["zone"]
@@ -125,8 +106,8 @@ fn task_value(
         "ENDING_PASS" => {
             i64::from(ending.is_some_and(|active| param.split(',').any(|id| active == id)))
         }
-        "ENEMY_ESCAPE" => read(state, &["sarkaz", "enemyEscape"]),
-        "ITEM_GET" if param == "GOLD" => read(state, &["sarkaz", "goldGained"]),
+        "ENEMY_ESCAPE" => rogue_4_progress::run_count(state, "enemyEscape"),
+        "ITEM_GET" if param == "GOLD" => rogue_4_progress::run_count(state, "goldGained"),
         _ => 0,
     }
 }

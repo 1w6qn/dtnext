@@ -216,14 +216,7 @@ pub(super) fn stage_event_count(report: &Value) -> i64 {
         let Some(rest) = key.strip_prefix("SIMPLE,") else { return false; };
         rest == RADIAN_EVENT || rest.split_once(',').is_some_and(|(_, event)| event == RADIAN_EVENT)
     };
-    let event = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = event.object_entries()
-        .filter(|(key, _)| matches(key))
-        .filter_map(|(_, count)| count.as_i64());
-    let pairs = event.array_items()
-        .filter(|entry| entry["Key"].as_str().is_some_and(matches))
-        .filter_map(|entry| entry["Value"].as_i64());
-    keyed.chain(pairs).max().unwrap_or(0).max(0)
+    crate::rlv2::battle::facts::max_event_count(report, matches).unwrap_or(0)
 }
 
 pub(super) fn victory(

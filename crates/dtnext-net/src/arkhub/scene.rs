@@ -17,21 +17,24 @@ use super::messages::*;
 use super::wire::{Frame, ProtoBuilder, HEADER_LEN, MAX_FRAME_LEN};
 use super::{
     code_body, command, error_packet, fields, packet, pixel, play, sequenced, with_sequence,
-    Context, Packet, Session,
+    Context, Packet, Session, OK,
 };
 
 pub(super) const HALL_MAP_ID: i32 = -1_520_665_757;
 const CAPTURE_MAP_1: i32 = -820_616_879;
 const CAPTURE_MAP_2: i32 = -820_813_487;
 const PROTECTED_MAP: i32 = -820_747_951;
-const OK: u64 = 100;
 const SERVER_INTERNAL: u64 = 105;
 const SCENE_NOT_FOUND: u64 = 501;
-const CAPTURE_AREA_REQUIRED: u64 = 609;
-const MOVE_MASK: u64 = 0x3;
+pub(super) const CAPTURE_AREA_REQUIRED: u64 = 609;
+pub(super) const MOVE_MASK: u64 = 0x3;
 const INTERACT_MASK: u64 = 0x100;
 const PIXEL_CREATE_MASK: u64 = 0x1000;
 const SCENE_MASK: u64 = MOVE_MASK | INTERACT_MASK | PIXEL_CREATE_MASK;
+
+pub(super) fn in_capture_area(map: i32) -> bool {
+    matches!(map, CAPTURE_MAP_1 | CAPTURE_MAP_2 | PROTECTED_MAP)
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Room {
@@ -174,10 +177,7 @@ fn modify_action(session: &mut Session, bytes: &[u8]) -> io::Result<Vec<Packet>>
         Some(2) => session.state_mask &= !mask,
         _ => return Ok(vec![error_packet(SERVER_INTERNAL)]),
     }
-    Ok(vec![packet(
-        SYNC_ALTER_DATA_NOTIFY,
-        code_body(session.state_mask),
-    )])
+    Ok(vec![session.mask_packet()])
 }
 
 pub(super) fn int_pair(key: u64, value: u64) -> ProtoBuilder {

@@ -27,7 +27,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             let phase = ["mission", "missions", TRAINING, id, "state"];
             if meta.ty != TRAINING
                 || draft.get_i64(&phase) != Some(MISSION_STATE_ACTIVE)
-                || catalog::owned_instance(&mut draft, &meta.mission_group).is_none()
+                || !draft.owns_character(&meta.mission_group)
             {
                 continue;
             }
@@ -52,7 +52,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
     }
 
     for operator in package.keys(TABLE, "OperatorBasicData").unwrap_or_default() {
-        let Some(inst) = catalog::owned_instance(&mut draft, &operator) else { continue };
+        let Some(inst) = draft.character_key(&operator) else { continue };
         let Some(detail) = catalog::detail(package, &operator) else { continue };
         let Some(definitions) = detail.list("NodeUnlockData") else { continue };
         loop {
@@ -127,14 +127,15 @@ fn initialize_weekly(
     if jobs.is_empty() { return Ok(None); }
     let Some(total) = jobs.iter().try_fold(0i64, |sum, job| sum.checked_add(job.3)) else { return Ok(None); };
     let Some(recipient) = special_operator::pinned_recipient(state, package) else { return Ok(None); };
-    let Some(inst) = catalog::owned_instance(state, &recipient) else { return Ok(None); };
+    let Some(inst) = state.character_key(&recipient) else { return Ok(None); };
     let level_path = ["troop", "chars", &inst, "level"];
     let exp_path = ["troop", "chars", &inst, "exp"];
     let phase_path = ["troop", "chars", &inst, "evolvePhase"];
     let Some(phase) = state.get_i64(&phase_path).and_then(|phase| usize::try_from(phase).ok()) else { return Ok(None); };
     let Some(cap) = package.character(&recipient)
-        .and_then(|def| def.list("Phases")).and_then(|phases| phases.table(phase))
-        .and_then(|row| row.i64("MaxLevel")).filter(|&level| level > 1)
+        .and_then(|def| def.list("Phases"))
+        .and_then(|phases| dtnext_rules_core::character::phase_max_level(phases, phase))
+        .filter(|&level| level > 1)
     else { return Ok(None); };
     if state.get_i64(&level_path) != Some(cap) || state.get_i64(&exp_path) != Some(0) {
         return Ok(None);
@@ -183,7 +184,7 @@ fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) 
     if state.get_i64(&phase) != Some(MISSION_STATE_ACTIVE) { return Ok(0); }
     let mut claim = state.fork();
     let result = mission::confirm_mission(&mut claim, package, now, id)?;
-    let amount = result.items.iter().filter(|item| item.ty == "SO_CHAR_EXP" && item.count > 0)
+    let amount = result.items.iter().filter(|item| item.item_type == "SO_CHAR_EXP" && item.count > 0)
         .fold(0i64, |sum, item| sum.saturating_add(item.count));
     if result.changed && amount > 0 && claim.get_i64(&phase) == Some(MISSION_STATE_CLAIMED) {
         *state = claim;
@@ -223,7 +224,7 @@ fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -
 
         let Some(meta) = paradox_meta(package, stage) else { continue; };
         if meta.unlock_phase < 0 || meta.unlock_level < 0 { continue; }
-        let Some(instance) = catalog::owned_instance(&mut draft, character) else { continue; };
+        let Some(instance) = draft.character_key(character) else { continue; };
         let char_path = ["troop", "chars", &instance];
         let Some(profile) = draft.get(&char_path) else { continue; };
         if profile["charId"].as_str() != Some(character)

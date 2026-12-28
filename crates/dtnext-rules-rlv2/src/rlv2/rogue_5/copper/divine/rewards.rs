@@ -51,9 +51,7 @@ impl Settlement<'_> {
         let suffixes: &[&str] = if professions >= 2 {
             &["double_2", "double_3"]
         } else {
-            &[
-                "pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special",
-            ]
+            &dtnext_rules_core::character::OperatorProfession::ALL.map(|role| role.ticket)
         };
         let roll = random::keyed(self.state, self.current, "divine-ticket", self.event);
         let suffix = suffixes[rng_below(&mut SeededRng::new(roll), suffixes.len())];

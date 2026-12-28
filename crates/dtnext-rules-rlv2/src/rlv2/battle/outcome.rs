@@ -3,6 +3,7 @@
 pub(in crate::rlv2) mod facts {
     use crate::rlv2::*;
     use crate::rlv2::battle::policy::{BattleRules, report::{ReportContext, ThemeFacts}};
+    use dtnext_rules_core::battle_stats;
     use dtnext_rules_core::prelude::*;
     use std::collections::BTreeMap;
 
@@ -42,14 +43,9 @@ pub(in crate::rlv2) mod facts {
             self.result == 0
         }
 
-        fn from_stats(stats: &Value) -> Self {
-            let extra = &stats["extraBattleInfo"];
-            let keyed = extra.object_entries().map(|(k, v)| (k.as_str(), v));
-            let pairs = extra
-                .array_items()
-                .filter_map(|r| Some((r["Key"].as_str()?, &r["Value"])));
+        fn from_report(report: &Value) -> Self {
             let mut duel = Self::default();
-            for (key, value) in keyed.chain(pairs) {
+            for (key, value) in extra_events(report) {
                 if value.as_i64().is_none_or(|n| n <= 0) {
                     continue;
                 }
@@ -88,7 +84,7 @@ pub(in crate::rlv2) mod facts {
             let mut leaked_enemies = 0_i64;
             for entry in stats["enemyStats"].array_items() {
                 let key = &entry["Key"];
-                if key["counterType"].as_i64() != Some(2) && key["counterType"].as_str() != Some("REACH_EXIT") {
+                if battle_stats::enemy_counter(key) != Some("REACH_EXIT") {
                     continue;
                 }
                 let Some(count) = entry.field_i64("Value").filter(|n| *n >= 0) else { continue; };
@@ -105,15 +101,15 @@ pub(in crate::rlv2) mod facts {
                 enemy_exits: exits,
                 interrupt: report.field_bool("interrupt").unwrap_or(false),
                 give_up: report.field_bool("giveUp").unwrap_or(false),
-                deployments: counts(stats, "charStats", "charId", Some("SPAWN")),
-                skill_triggers: counts(stats, "skillTrigStats", "skillId", None),
-                enemy_kills: counts(stats, "enemyStats", "enemyId", Some("HP_ZERO")),
+                deployments: counts(&stats["charStats"], "charId", |key| battle_stats::char_counter(key) == Some("SPAWN")),
+                skill_triggers: counts(&stats["skillTrigStats"], "skillId", |_| true),
+                enemy_kills: counts(&stats["enemyStats"], "enemyId", battle_stats::enemy_killed),
                 radian_kill_event: training::stage_event_count(report),
                 hp_left: stats["leftHp"].as_i64().filter(|hp| *hp >= 0),
                 total_heal_milli: stats["totalHeal"].as_f64()
                     .filter(|heal| heal.is_finite() && *heal >= 0.0)
                     .map(|heal| (heal * 1_000.0).round() as i64),
-                duel: DuelFacts::from_stats(stats),
+                duel: DuelFacts::from_report(report),
             }
         }
     }
@@ -156,7 +152,7 @@ pub(in crate::rlv2) mod facts {
         }
 
         pub(in crate::rlv2) fn victory(&self) -> bool {
-            self.complete_state >= 2
+            rank_passed(self.complete_state)
         }
 
         pub(in crate::rlv2) fn played_out(&self) -> bool {
@@ -164,51 +160,62 @@ pub(in crate::rlv2) mod facts {
         }
     }
 
-    /// A named native receipt is identified by the complete kind, actor and event.
-    /// Old and new report envelopes are alternatives, not additive receipts.
-    pub(in crate::rlv2) fn simple_counter(report: &Value, actor: &str, event: &str) -> Option<i64> {
+    fn event_pairs(info: &Value) -> impl Iterator<Item = (&str, &Value)> {
+        info.array_items().filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])))
+    }
+
+    pub(in crate::rlv2) fn extra_events(report: &Value) -> impl Iterator<Item = (&str, &Value)> {
         let info = &report["battleData"]["stats"]["extraBattleInfo"];
         let keyed = info.object_entries().map(|(key, value)| (key.as_str(), value));
-        let pairs = info.array_items().filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
-        keyed.chain(pairs)
-            .filter(|(key, _)| key.strip_prefix("SIMPLE,").and_then(|fields| fields.split_once(','))
-                == Some((actor, event)))
+        keyed.chain(event_pairs(info))
+    }
+
+    pub(in crate::rlv2) fn event_values<'a>(info: &'a Value, key: &'a str) -> impl Iterator<Item = &'a Value> {
+        info.get(key).into_iter().chain(
+            event_pairs(info).filter_map(move |(name, value)| (name == key).then_some(value))
+        )
+    }
+
+    pub(in crate::rlv2) fn first_event_count(report: &Value, key: &str) -> i64 {
+        event_values(&report["battleData"]["stats"]["extraBattleInfo"], key)
+            .find_map(Value::as_i64)
+            .unwrap_or(0)
+            .max(0)
+    }
+
+    pub(in crate::rlv2) fn max_event_count(report: &Value, matches: impl Fn(&str) -> bool) -> Option<i64> {
+        extra_events(report)
+            .filter(|(key, _)| matches(key))
             .filter_map(|(_, value)| value.as_i64().filter(|count| *count >= 0))
             .max()
+    }
+
+    pub(in crate::rlv2) fn simple_event_key(key: &str) -> Option<(&str, &str)> {
+        key.strip_prefix("SIMPLE,")?.split_once(',')
+    }
+
+    pub(in crate::rlv2) fn simple_counter(report: &Value, actor: &str, event: &str) -> Option<i64> {
+        max_event_count(report, |key| simple_event_key(key) == Some((actor, event)))
             .map(|count| count.min(1_000))
     }
 
     pub(in crate::rlv2) fn logged_counter(report: &Value, suffix: &str) -> i64 {
-        let info = &report["battleData"]["stats"]["extraBattleInfo"];
-        let values = info
-            .array_items()
-            .filter_map(|r| Some((r["Key"].as_str()?, &r["Value"])));
-        let keyed = info
-            .object_entries()
-            .map(|(key, value)| (key.as_str(), value));
-        values
-            .chain(keyed)
-            .filter(|(key, _)| key.rsplit(',').next() == Some(suffix))
-            .filter_map(|(_, value)| value.as_i64())
-            .max()
+        max_event_count(report, |key| key.rsplit(',').next() == Some(suffix))
             .unwrap_or(0)
-            .clamp(0, 999)
+            .min(999)
     }
 
-    fn counts(stats: &Value, branch: &str, id: &str, kind: Option<&str>) -> BTreeMap<String, i64> {
+    fn counts(rows: &Value, id: &str, accept: impl Fn(&Value) -> bool) -> BTreeMap<String, i64> {
         let mut result = BTreeMap::<String, i64>::new();
-        for row in stats[branch].array_items() {
+        for row in rows.array_items() {
             let key = &row["Key"];
-            if kind.is_some_and(|kind| {
-                key["counterType"].as_str() != Some(kind) && key["counterType"].as_i64() != Some(0)
-            }) || key["isInvalidKilled"].as_bool() == Some(true)
-            {
+            if !accept(key) {
                 continue;
             }
             let Some(id) = key[id].as_str().filter(|id| !id.is_empty()) else {
                 continue;
             };
-            let Some(n) = row["Value"].as_i64().filter(|&n| n > 0) else {
+            let Some(n) = battle_stats::nonnegative_stat(&row["Value"]).filter(|&n| n > 0) else {
                 continue;
             };
             let total = result.entry(id.to_owned()).or_insert(0);

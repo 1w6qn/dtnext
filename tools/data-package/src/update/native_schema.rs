@@ -1,6 +1,9 @@
 mod layout;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use dtnext_data::schema::spec::{
+    class_key, enum_key, field_name, source_scalar, split_at_top_level_comma, CollectionTables,
+};
 use dtnext_data::schema::{ClassSpecs, FieldSpec};
 use il2cpp_metadata::{Metadata, PeFile, RuntimeView, TypeDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,22 +31,13 @@ impl Ty {
             return Ok(Self(text.into(), Vec::new()));
         };
         let body = body.strip_suffix('>').context("incomplete generic type")?;
-        let mut start = 0;
-        let mut depth = 0usize;
         let mut args = Vec::new();
-        for (i, ch) in body.char_indices() {
-            match ch {
-                '<' => depth += 1,
-                '>' => depth = depth.checked_sub(1).context("unbalanced native type")?,
-                ',' if depth == 0 => {
-                    args.push(Self::parse(&body[start..i])?);
-                    start = i + 1;
-                }
-                _ => {}
-            }
+        let mut rest = Some(body);
+        while let Some(text) = rest {
+            let (arg, tail) = split_at_top_level_comma(text)?;
+            args.push(Self::parse(arg)?);
+            rest = tail;
         }
-        ensure!(depth == 0, "unbalanced native type");
-        args.push(Self::parse(&body[start..])?);
         Ok(Self(name.into(), args))
     }
     fn bind(&self, vars: &HashMap<String, Ty>) -> Self {
@@ -58,24 +52,13 @@ impl Ty {
         )
     }
 }
-fn spec(name: String, ty: String, slot: usize) -> FieldSpec {
-    FieldSpec { name, ty, slot }
-}
-fn pascal(name: &str) -> Result<String> {
-    let mut c = name.chars();
-    let first = c.next().context("empty native field")?;
-    Ok(first.to_uppercase().chain(c).collect())
-}
-fn class_key(name: &str) -> String {
-    format!("clz_{}", name.replace('.', "_"))
-}
 
 struct Compiler<'m, 'p> {
     md: &'m Metadata,
     view: RuntimeView<'p>,
     types: HashMap<String, usize>,
     collisions: HashSet<String>,
-    fields: BTreeMap<String, Vec<FieldSpec>>,
+    fields: ClassSpecs,
     enums: BTreeMap<String, BTreeMap<String, i64>>,
     defaults: HashMap<usize, (i32, usize)>,
 }
@@ -134,17 +117,6 @@ impl<'m, 'p> Compiler<'m, 'p> {
                 .map_err(|msg| anyhow!(msg))?,
         )
     }
-    fn vector(&mut self, elem: String, nested: bool) -> String {
-        let vec = format!("vec:{elem}");
-        if !nested {
-            return vec;
-        }
-        let name = format!("list_{elem}");
-        self.fields
-            .entry(name.clone())
-            .or_insert_with(|| vec![spec("Items".into(), vec, 4)]);
-        name
-    }
     fn vars(&self, def: &TypeDef, args: &[Ty]) -> Result<HashMap<String, Ty>> {
         if args.is_empty() {
             return Ok(HashMap::new());
@@ -173,19 +145,14 @@ impl<'m, 'p> Compiler<'m, 'p> {
     fn dictionary(&mut self, k: &Ty, v: &Ty, element: bool, depth: usize) -> Result<String> {
         let k = self.convert(k, false, depth + 1)?;
         let v = self.convert(v, false, depth + 1)?;
-        let pair = format!("dict__{k}__{v}");
-        self.fields
-            .entry(pair.clone())
-            .or_insert_with(|| vec![spec("Key".into(), k, 4), spec("Value".into(), v, 6)]);
-        Ok(self.vector(pair, element))
+        Ok(self.fields.dictionary(k, v, element))
     }
     fn convert(&mut self, ty: &Ty, element: bool, depth: usize) -> Result<String> {
         ensure!(depth <= 64, "resource type nesting exceeds limit");
+        if let Some(scalar) = source_scalar(&ty.0) {
+            return Ok(scalar.into());
+        }
         match ty.0.as_str() {
-            "bool" | "string" | "short" | "ushort" | "int" | "uint" | "long" | "ulong"
-            | "float" | "double" => return Ok(ty.0.clone()),
-            "sbyte" => return Ok("byte".into()),
-            "byte" => return Ok("ubyte".into()),
             "[]" | "System.Collections.Generic.List`1" => {
                 let [e] = ty.1.as_slice() else {
                     bail!("invalid list element");
@@ -197,7 +164,7 @@ impl<'m, 'p> Compiler<'m, 'p> {
                     return self.dictionary(key, value, element, depth);
                 }
                 let field = self.convert(e, true, depth + 1)?;
-                return Ok(self.vector(field, element));
+                return Ok(self.fields.vector(field, element));
             }
             "System.Collections.Generic.Dictionary`2" => {
                 let [key, value] = ty.1.as_slice() else {
@@ -209,7 +176,7 @@ impl<'m, 'p> Compiler<'m, 'p> {
         }
         let def = self.definition(&ty.0)?;
         if def.is_enum() {
-            let key = format!("enum__{}", ty.0.replace('.', "_"));
+            let key = enum_key(&ty.0);
             if !self.enums.contains_key(&key) {
                 let rows = self
                     .md
@@ -240,8 +207,8 @@ impl<'m, 'p> Compiler<'m, 'p> {
                 .find(|f| self.md.field_name(f) == "value__")
                 .context("missing enum storage")?;
             let underlying = self.type_ref(storage.type_index)?;
-            return match underlying.0.as_str() {
-                "int" => Ok("enum".into()),
+            return match source_scalar(&underlying.0) {
+                Some("int") => Ok("enum".into()),
                 _ => self.convert(&underlying, false, depth + 1),
             };
         }
@@ -254,7 +221,7 @@ impl<'m, 'p> Compiler<'m, 'p> {
                 continue;
             }
             columns.push((
-                pascal(self.md.field_name(f))?,
+                field_name(self.md.field_name(f))?,
                 self.type_ref(f.type_index)?.bind(&vars),
             ));
         }
@@ -276,7 +243,7 @@ impl<'m, 'p> Compiler<'m, 'p> {
                 let converted = self
                     .convert(&t, false, depth + 1)
                     .with_context(|| format!("{}.{name}", ty.0))?;
-                fields.push(spec(name, converted, 4 + 2 * fields.len()));
+                fields.push(FieldSpec::column(fields.len(), name, converted));
             }
             self.fields.insert(key.clone(), fields);
         }
@@ -288,7 +255,7 @@ impl<'m, 'p> Compiler<'m, 'p> {
             .md
             .fields_of(def)
             .iter()
-            .find(|f| pascal(self.md.field_name(f)).is_ok_and(|n| n == name))
+            .find(|f| field_name(self.md.field_name(f)).is_ok_and(|n| n == name))
             .with_context(|| format!("missing resource declaration {owner}.{name}"))?;
         self.type_ref(f.type_index)
     }

@@ -338,20 +338,7 @@ fn decode_form(data: &[u8]) -> Result<String, PayError> {
 fn china_datetime(epoch: i64) -> String {
     let seconds = epoch.saturating_add(8 * 3600);
     let t = seconds.rem_euclid(86400);
-    let days = seconds.div_euclid(86400) + 719468;
-    let era = days.div_euclid(146097);
-    let day_of_era = days.rem_euclid(146097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let march_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
-    let month = if march_month < 10 {
-        march_month + 3
-    } else {
-        march_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let (year, month, day) = dtnext_rules::calendar::civil_from_days(seconds.div_euclid(86400));
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
         t / 3600,

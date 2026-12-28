@@ -1,4 +1,4 @@
-use dtnext_rules_core::item::consumable::{self, GrantSource};
+use dtnext_rules_core::item::consumable;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::ITEM_TABLE;
@@ -8,7 +8,7 @@ use super::{check_entry, json_i64, progress, CrisisTables, MAX_CLIENT};
 pub(super) const SUPPLY_TYPE: &str = "VOUCHER_MGACHA";
 
 pub struct V1Items {
-    pub items: Vec<GrantedItem>,
+    pub items: Vec<RewardBundle>,
     pub shop: Value,
     pub boxes: Value,
 }
@@ -126,7 +126,7 @@ pub(super) fn grant(
     state: &mut PlayerState,
     package: Option<&Package>,
     bundle: RewardBundle,
-    items: &mut Vec<GrantedItem>,
+    items: &mut Vec<RewardBundle>,
 ) -> RuleResult {
     if let Some(pkg) = package {
         let ty = pkg
@@ -139,14 +139,10 @@ pub(super) fn grant(
             return Err(RuleError::internal("危机合约 V1 物资补给类型或期限不符"));
         }
     }
-    consumable::grant(state, &bundle.id, &bundle.item_type, bundle.count, -1, GrantSource::Crisis)?;
+    consumable::grant(state, &bundle.id, &bundle.item_type, bundle.count, -1)?;
     merge_item(
         items,
-        GrantedItem {
-            id: bundle.id,
-            count: bundle.count,
-            ty: bundle.item_type,
-        },
+        bundle,
     );
     Ok(())
 }

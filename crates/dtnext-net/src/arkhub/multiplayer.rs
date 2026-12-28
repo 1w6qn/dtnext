@@ -8,17 +8,14 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use super::duel_round::{DuelConfig, DuelStage, Lineup, RoundResult, SETTLE};
-use super::play::player_alter;
-use super::{Packet, Session};
+use super::duel_round::{DuelConfig, DuelStage, Lineup, RoundResult, DUEL_BATTLE, SETTLE};
+use super::Session;
 pub(super) use dispatch::dispatch;
 pub(super) use matchmaking::join;
 use matchmaking::Waiting;
 pub(super) use poll::poll;
 
 const MATCHING: u64 = 0x200;
-const DUEL_BATTLE: u64 = 0x800;
-const OK: u64 = 100;
 
 #[derive(Default)]
 pub(super) struct Duels {
@@ -64,10 +61,9 @@ impl Duels {
     }
 }
 
-fn clear(session: &mut Session) -> Packet {
+fn clear(session: &mut Session) {
     session.play.multiplayer_mode = None;
     session.play.multiplayer_id = None;
     session.play.multiplayer_revision = None;
     session.state_mask &= !(MATCHING | DUEL_BATTLE);
-    player_alter(Some(session.state_mask), None, None)
 }

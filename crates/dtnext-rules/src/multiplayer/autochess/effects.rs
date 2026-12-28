@@ -270,29 +270,41 @@ impl EffectState {
     }
 }
 
+fn unlocked_effect(skill: &Value) -> Option<&str> {
+    skill["unlockEffectId"].as_str().filter(|id| !id.is_empty())
+}
+
+fn advance_skill<'a>(
+    season: &'a Value,
+    effect: &mut &'a str,
+    shop_level: i32,
+    other_progress: impl Fn(&str, &Value) -> Option<(i32, usize)>,
+) -> Result<(i32, i32), &'static str> {
+    let mut seen = BTreeSet::new();
+    while seen.insert(*effect) {
+        let skill = &season["skillInfoDataDict"][*effect];
+        let args = &skill["unlockParam"];
+        let condition = match skill["unlockType"].as_str() {
+            Some("band_skill_load_by_shop_lv") => Some((shop_level, 0)),
+            Some(kind) => other_progress(kind, args),
+            None => None,
+        };
+        let Some((progress, index)) = condition else { return Ok((0, 0)) };
+        let target = args[index].as_str().and_then(|value| value.parse::<i32>().ok())
+            .ok_or("无效的卫戍协议策略升级等级")?;
+        let next = unlocked_effect(skill);
+        if progress < target {
+            return Ok(if next.is_some() { (progress, target) } else { (0, 0) });
+        }
+        *effect = next.ok_or("未配置卫戍协议策略升级效果")?;
+    }
+    Err("卫戍协议策略升级循环")
+}
+
 fn shop_level_effect<'a>(season: &'a Value, band_id: &str, level: i32) -> RuleResult<&'a str> {
     let mut effect = band_effect(season, band_id);
-    let mut seen = BTreeSet::new();
-    while seen.insert(effect) {
-        let skill = &season["skillInfoDataDict"][effect];
-        if skill["unlockType"] != "band_skill_load_by_shop_lv" {
-            return Ok(effect);
-        }
-        let required = skill["unlockParam"]
-            .as_array()
-            .and_then(|values| values.first())
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<i32>().ok())
-            .or_internal("无效的卫戍协议策略升级等级")?;
-        if level < required {
-            return Ok(effect);
-        }
-        effect = skill["unlockEffectId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .or_internal("未配置卫戍协议策略升级效果")?;
-    }
-    Err(RuleError::internal("卫戍协议策略升级循环"))
+    advance_skill(season, &mut effect, level, |_, _| None).map_err(RuleError::internal)?;
+    Ok(effect)
 }
 
 fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {

@@ -83,7 +83,7 @@ pub mod battle {
             package: &Package,
             battle: &GrantedBattle<'_>,
         ) -> RuleResult {
-            if battle.rank < 2 {
+            if !rank_passed(battle.rank) {
                 return Ok(());
             }
             let group = some_or!(Group::load(package, self.group)?, return Ok(()));
@@ -599,34 +599,6 @@ pub(crate) mod mission_rules {
         })
     }
 
-    pub(in crate::activities) fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
-        let info = some_or!(extra_info.as_object(), return false);
-        let param = |index| param_at(meta, index);
-        let limit = |index| param(index).parse::<i64>().ok().filter(|value| *value >= 0);
-        let sum_matching = |stat: &str| {
-            info.iter()
-                .filter(|(key, _)| key.contains(stat))
-                .map(|(_, value)| battle_stat_count(value))
-                .fold(0i64, i64::saturating_add)
-        };
-        match param(0) {
-            "8" => limit(5).is_some_and(|need| {
-                info.iter().any(|(key, value)| {
-                    key.contains(param(3))
-                        && key.contains(param(4))
-                        && battle_stat_count(value) >= need
-                })
-            }),
-            "10" => limit(4).is_some_and(|need| sum_matching(param(3)) >= need),
-            "11" => limit(4).is_some_and(|max| sum_matching(param(3)) <= max),
-            "14" => limit(3).is_some_and(|need| {
-                info.keys().filter(|key| key.contains(param(4))).count() >= need as usize
-            }),
-            "15" => limit(3).is_some_and(|max| sum_matching(param(4)) <= max),
-            _ => false,
-        }
-    }
-
     fn deepsea_battle_progress(meta: &MissionDef, ctx: &DeepSeaBattleMissionCtx<'_>) -> i64 {
         let param = |index| param_at(meta, index);
         let reaches = |index| param(index).parse().is_ok_and(|gate: i64| ctx.complete_state >= gate);
@@ -634,18 +606,12 @@ pub(crate) mod mission_rules {
         match (meta.template.as_str(), param(0)) {
             ("CompleteStageAct", "0") => i64::from(stage_matches(1)),
             ("CompleteStageAct", "1") => i64::from(stage_matches(1) && reaches(3)),
-            ("StageWithCondition", "0") if stage_matches(1) => ctx
-                .enemy_stats.array_items()
-                .filter(|row| {
-                    let key = &row["Key"];
-                    key["enemyId"].as_str() == Some(param(2))
-                        && key["counterType"].as_str() == Some("HP_ZERO")
-                })
-                .map(|row| battle_stat_count(&row["Value"]))
-                .fold(0i64, i64::saturating_add),
-            ("CompleteStageCondition", _) if stage_matches(2) && reaches(1) => {
-                i64::from(activity_stage_condition(meta, ctx.extra_info))
+            ("StageWithCondition", "0") if stage_matches(1) => {
+                dtnext_rules_core::battle_stats::enemy_total(ctx.enemy_stats, "killed", |id| id == param(2))
             }
+            ("CompleteStageCondition", _) => i64::from(stage_records::battle_threshold(
+                meta, ctx.stage_id, ctx.complete_state, ctx.extra_info, ctx.enemy_stats,
+            )),
             ("CompleteStageWithTechTree", "0") if ctx.tech_recorded && stage_matches(2) && reaches(1) => {
                 let equipped = param(3)
                     .split(';')
@@ -666,7 +632,7 @@ pub(crate) mod mission_rules {
         now: i64,
         ctx: &DeepSeaBattleMissionCtx<'_>,
     ) -> RuleResult<usize> {
-        if ctx.is_practice || ctx.complete_state < 2 {
+        if ctx.is_practice || !rank_passed(ctx.complete_state) {
             return Ok(0);
         }
         update_deepsea_missions(state, pkg, now, ctx.activity_id, |meta| {

@@ -17,7 +17,7 @@ pub use super::mission_progress::{
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::mission::{
     ACTIVITY_MISSION_TYPE, SPECIAL_OPERATOR_MISSION_TYPE, MissionProgress, activity_group,
-    activity_mission, activity_missions, advance_collection_branch, battle_stat_count, binary_progress,
+    activity_mission, activity_missions, advance_collection_branch, binary_progress,
     claimable_progress, complete_rewardless_activity_group, conditions_met, group_unlocked, int_or,
     mission_node, param_at, saved_value, state_of, state_path, write_mission_node, write_node,
 };
@@ -43,9 +43,9 @@ use std::sync::Arc;
 
 use crate::activities::missions::stage_clear::StageMissionActivity;
 use crate::activities::missions::{
-    act3d0_daily, act9d0, act19side, act20side, act21side, act24side, act25side, act27side,
+    act3d0_daily, act9d0, act19side, act20side, act24side, act25side, act27side,
     act29side, act42side, act44side, act45side, act53side, activity_reward_window_open,
-    default_activity, mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
+    mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
     update_act13d5_missions,
 };
 pub use crate::activities::missions::{
@@ -130,7 +130,7 @@ pub(crate) fn on_newcomer_unlock(
 }
 
 /// Used for composed receipts only; item aggregation never merges character projections.
-fn append_granted(out: &mut MissionOutcome, items: Vec<GrantedItem>, details: Vec<Value>) {
+fn append_granted(out: &mut MissionOutcome, items: Vec<RewardBundle>, details: Vec<Value>) {
     merge_items(&mut out.items, items);
     out.reward_items.extend(details);
 }

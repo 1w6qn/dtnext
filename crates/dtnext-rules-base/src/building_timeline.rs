@@ -409,9 +409,7 @@ pub fn refresh_events(
                 "MANUFACTURE" => tick_manufacture(player, formulas, &slot, ts)?.map(|(next, _)| next),
                 "TRADING" if player.get_i64(&tr_path(&slot, "state")) == Some(1) => {
                     let Some(trading) = trading else { continue };
-                    let level = player.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(1);
-                    let limit = player.get_i64(&tr_path(&slot, "stockLimit"))
-                        .unwrap_or_else(|| trading.order_limit(level)).max(1);
+                    let (_, limit) = trading.station_level_and_limit(player, &slot);
                     let full = player.array_len(&tr_path(&slot, "stock")).is_some_and(|len| len as i64 >= limit);
                     if player.get_i64(&tr_next_path(&slot, "maxPoint")).is_some_and(|max| max > 0) {
                         let speed = 1.0 + player.get_f64(&["building", "rooms", "TRADING", &slot, "buff", "speed"])
@@ -491,8 +489,7 @@ pub fn tick_manufacture(
             .get_f64(&slot_field(slot_id, "processPoint"))
             .unwrap_or(accrual.process_point);
         let speed = crate::manufacture::production_speed(player, slot_id).max(f64::EPSILON);
-        let points = formula.cost_point as f64;
-        let left = crate::room_speed::stable_points(points - process_point, points).max(0.0);
+        let left = formula.work_left(1, process_point).max(0.0);
         let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
         ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS))
     } else {
@@ -522,9 +519,8 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
             if let Some(next) = player.get(&["building", "rooms", rtype, slot_id, "next"]) {
                 // 贸易站 processPoint 为剩余工作量，可含小数。
                 if let (Some(_), Some(point)) = (next["maxPoint"].as_i64(), next["processPoint"].as_f64()) {
-                    let speed = next["speed"].as_f64().filter(|speed| *speed > 0.0).unwrap_or(1.0);
-                    let seconds = crate::room_speed::work_ratio(point.max(0.0), speed).ceil() as i64;
-                    return ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS));
+                    let seconds = crate::trading::countdown_seconds(&next, point);
+                    return ts.saturating_add(seconds.min(MAX_REFRESH_SECONDS));
                 }
             }
             ts.saturating_add(FALLBACK_REFRESH_SECONDS)

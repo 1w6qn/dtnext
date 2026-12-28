@@ -756,12 +756,9 @@ fn move_reward(
         .map(|text| text.parse::<usize>().ok()).collect::<Option<Vec<_>>>()?;
     let total = weights.iter().sum::<usize>();
     if total == 0 { return None; }
-    let mut roll = rng_below(&mut rng_for(state, current, salt), total);
-    let index = weights.iter().position(|weight| {
-        if roll < *weight { return true; }
-        roll -= *weight;
-        false
-    })?;
+    let index = crate::random::weighted_pick(
+        &mut rng_for(state, current, salt), total, weights.into_iter().enumerate(),
+    )?;
     let count = buff.text("counts")?.split(',').nth(index)?.parse().ok()?;
     let id = match buff.text("rewards")?.split(',').nth(index)? {
         "EMPTY" => return None,
@@ -920,15 +917,9 @@ pub(in crate::rlv2) fn box_gold(pkg: &Package, current: &Value, report: &Value) 
     .filter_map(|(field, gold)| {
         let id = consts.str(field)?;
         let key = format!("SIMPLE,{id},{id}");
-        let count = events[&key]
-            .as_i64()
-            .or_else(|| {
-                events
-                    .as_array()?
-                    .iter()
-                    .find(|entry| entry["Key"].as_str() == Some(key.as_str()))?["Value"]
-                    .as_i64()
-            })
+        let count = crate::rlv2::battle::facts::event_values(events, &key)
+            .next()
+            .and_then(Value::as_i64)
             .unwrap_or(0)
             .clamp(0, 99);
         let extra: i64 = bonuses.iter()

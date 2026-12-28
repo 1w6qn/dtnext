@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::mission::{
@@ -18,7 +18,6 @@ const TOKEN: &str = "act1mainlinebp_token_star";
 const TIMELY_DROP: &str = "exDrop_act1mainlinebp";
 const ACTIVITY_PATH: &[&str] = &["activity", KIND, ID];
 const ARCHIVE_PATH: &[&str] = &["dnExt", "mainlineBp", ID];
-const ENTRY_STAGE: &str = "main_01-10";
 const EP11_FAVOR_STAGE: &str = "st_11-01";
 const EP13_FAVOR_STAGE: &str = "st_13-01";
 const PHASE_ONE_OPERATORS: &[&str] = &[
@@ -362,7 +361,7 @@ pub(crate) fn settle_battle(
         ..Default::default()
     };
     if eligible {
-        if phase_two && three_stars && ap > 0 && stage_cleared(state, ENTRY_STAGE) {
+        if phase_two && three_stars && ap > 0 && main_entry_cleared(state) {
             bonus.points = ap.saturating_mul(100 + point_buff(state, &content)) / 10;
             add_points(state, bonus.points)?;
         }
@@ -387,12 +386,8 @@ pub(crate) fn settle_battle(
     Ok(bonus)
 }
 
-pub(crate) fn fragment_item(count: i64) -> GrantedItem {
-    GrantedItem {
-        id: TOKEN.into(),
-        count,
-        ty: "ACTIVITY_ITEM".into(),
-    }
+pub(crate) fn fragment_item(count: i64) -> RewardBundle {
+    RewardBundle::new(TOKEN, count, "ACTIVITY_ITEM")
 }
 
 pub(crate) fn claim_missions(
@@ -443,7 +438,7 @@ pub(crate) fn claim_missions(
     *state = prepared;
     Ok(MissionOutcome {
         changed: !claimed.is_empty(),
-        reward_items: items.iter().map(GrantedItem::to_json).collect(),
+        reward_items: items.iter().map(RewardBundle::to_json).collect(),
         items,
         ..MissionOutcome::default()
     })
@@ -455,7 +450,7 @@ fn grant(
     now: i64,
     content: &Content,
     rewards: &[RewardBundle],
-) -> RuleResult<Vec<GrantedItem>> {
+) -> RuleResult<Vec<RewardBundle>> {
     RuleError::internal_if(
         rewards.iter().any(|row| row.id.is_empty() || row.count <= 0 || row.item_type == "NONE"),
         "战备支援奖励配置无效",
@@ -570,7 +565,7 @@ fn claim(
     }
     let items = grant(&mut prepared, package, now, &content, &rewards)?;
     *state = prepared;
-    Ok(Rewards { reward: items.iter().map(GrantedItem::to_json).collect() })
+    Ok(Rewards { reward: items.iter().map(RewardBundle::to_json).collect() })
 }
 
 fn collect_honor_rewards(

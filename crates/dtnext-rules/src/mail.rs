@@ -497,49 +497,23 @@ pub fn grant_claim_rewards(
     now: i64,
     rewards: &[MailReward],
 ) -> RuleResult<dtnext_rules_core::reward::GrantOutcome> {
-    use crate::grant::{GrantOutcome, grant_rewards_with_chars, merge_item, merge_items};
-    use crate::{GrantedItem, RuleError};
-    use dtnext_rules_core::item::consumable::{self, GrantSource};
+    use crate::grant::{GrantOutcome, grant_rewards_with_chars, merge_items, record_item};
+    use crate::{RewardBundle, RuleError};
+    use dtnext_rules_core::item::consumable;
 
     let mut out = GrantOutcome::default();
     for reward in rewards {
+        let bundle = RewardBundle::new(&reward.id, reward.count, &reward.ty);
         if let Some(expiry) = attachment_expiry(package, reward)? {
-            RuleError::reject_if(expiry > 0 && now >= expiry, "邮件内的寻访券已过期")?;
-            consumable::grant(
-                state,
-                &reward.id,
-                &reward.ty,
-                reward.count,
-                expiry,
-                GrantSource::Activity,
-            )?;
-            merge_item(
-                &mut out.items,
-                GrantedItem {
-                    id: reward.id.clone(),
-                    count: reward.count,
-                    ty: reward.ty.clone(),
-                },
-            );
-            out.reward_items.push(serde_json::json!({
-                "id": reward.id, "count": reward.count, "type": reward.ty, "charGet": null,
-            }));
+            RuleError::reject_if(!consumable::active(expiry, now), "邮件内的消耗品已过期")?;
+            consumable::grant(state, &reward.id, &reward.ty, reward.count, expiry)?;
         } else if reward.ty == "AP_ITEM" {
             let ap = history::historical_ap(&reward.id)
                 .and_then(|value| value.checked_mul(reward.count))
                 .or_internal("历史理智数量无效")?;
             dtnext_rules_core::item::grant_ap(state, Some(package), now, ap)?;
             state.record_grant(&reward.id, &reward.ty, reward.count);
-            let item = GrantedItem {
-                id: reward.id.clone(),
-                count: reward.count,
-                ty: reward.ty.clone(),
-            };
-            out.reward_items
-                .push(crate::grant::reward_item_without_char(&item));
-            merge_item(&mut out.items, item);
         } else {
-            let bundle = RewardBundle::new(&reward.id, reward.count, &reward.ty);
             let grant =
                 grant_rewards_with_chars(state, package, now, std::slice::from_ref(&bundle))?;
             if reward.ty == "CHAR" && grant.reward_items.len() as i64 != reward.count {
@@ -547,7 +521,9 @@ pub fn grant_claim_rewards(
             }
             merge_items(&mut out.items, grant.items);
             out.reward_items.extend(grant.reward_items);
+            continue;
         }
+        record_item(&mut out.items, &mut out.reward_items, bundle);
     }
     Ok(out)
 }

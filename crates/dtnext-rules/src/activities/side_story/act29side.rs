@@ -58,7 +58,7 @@ pub(crate) fn on_battle_clear(
     stage: &str,
     state_before: i64,
 ) -> RuleResult<Option<String>> {
-    if !stage_belongs(stage) || state_before >= 2 {
+    if !stage_belongs(stage) || rank_passed(state_before) {
         return Ok(None);
     }
     let activity = some_or!(content::active(package, now)?, return Ok(None));
@@ -208,8 +208,7 @@ fn daily_selection(state: &mut PlayerState, activity: &Activity, day: i64) -> Ru
         .collect();
     let mut chosen = Vec::new();
     while chosen.len() < DAILY_SLOTS.len() && !pool.is_empty() {
-        let index = (crate::random::next_u64(&mut seed) % pool.len() as u64) as usize;
-        let id = pool[index];
+        let id = pool[crate::random::index(&mut seed, pool.len())];
         let story = &activity.investigations[id].story_id;
         chosen.push(id.clone());
         pool.retain(|other| &activity.investigations[*other].story_id != story);
@@ -497,6 +496,7 @@ pub(crate) fn discovered_forms(
 }
 
 pub(crate) mod mission_rules {
+    use dtnext_rules_core::activity::main_entry_cleared as unlocked;
     use dtnext_rules_core::prelude::*;
     use crate::activities::missions::*;
     use crate::act29side::{active_id, daily_completed, ORIGINAL, RERUN};
@@ -509,10 +509,6 @@ pub(crate) mod mission_rules {
 
     pub(crate) fn is_edition(id: &str) -> bool {
         matches!(id, ORIGINAL | RERUN)
-    }
-
-    fn unlocked(state: &mut PlayerState) -> bool {
-        stage_cleared(state, "main_01-10")
     }
 
     pub(crate) fn claim_open(
@@ -592,7 +588,7 @@ pub(crate) mod mission_rules {
         rank: i64,
         extra_info: &Value,
     ) -> RuleResult {
-        if rank < 2 || !unlocked(state) {
+        if !rank_passed(rank) || !unlocked(state) {
             return Ok(());
         }
         let id = some_or!(active_id(pkg, started_at), return Ok(()));
@@ -622,15 +618,12 @@ pub(crate) mod mission_rules {
             ),
             ("CompleteAnyStage" | "CompleteStageAct", _) => {
                 let clear = battle.map(|(stage, rank, _)| (stage, rank));
-                let value = some_or!(stage_records::edition_progress(state, meta, saved, clear), return Ok(false));
-                let target = if meta.template == "CompleteAnyStage" { 1 } else { target_of(meta) };
-                (target, value)
+                let value = some_or!(EditionClears::RankOnce.progress(state, meta, saved, clear), return Ok(false));
+                (target_of(meta), value)
             }
             ("CompleteStageCondition", "8" | "10" | "11") => {
                 let reached = battle.is_some_and(|(stage, rank, info)| {
-                    param(2).split('^').any(|id| id == stage)
-                        && param(1).parse::<i64>().is_ok_and(|gate| rank >= gate)
-                        && activity_stage_condition(meta, info)
+                    stage_records::battle_threshold(meta, stage, rank, info, &Value::Null)
                 });
                 (1, saved.max(i64::from(reached)))
             }
