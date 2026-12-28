@@ -144,7 +144,7 @@ mod rogue_4 {
 }
 mod rogue_5 {
     use super::*;
-    use crate::rlv2::{development, rogue_5::{mechanics, progress}, training};
+    use crate::rlv2::{development, rogue_5::{mechanics, progress}};
 
     struct Rogue5;
     pub(in crate::rlv2) const RULES: SettlementRules = SettlementRules {

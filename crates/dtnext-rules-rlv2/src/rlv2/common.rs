@@ -120,7 +120,8 @@ pub(super) fn settle_standard_bands(
     };
     let zone3 = crate::ext::ext_get_i64(state, &["rlv2", "run", "clearedZones", "zone_3"]).unwrap_or(0);
     let gold_gained = run_count(state, gold);
-    let exp_earned = run_count(state, "expEarned");
+    let exp = "expEarned";
+    let exp_earned = run_count(state, exp);
     let bands = &mut outer["collect"]["band"];
     let mut track = |id: i64, value: i64, target: i64, cumulative: Option<&str>| {
         let slot = &mut bands[format!("{theme}_band_{id}")];

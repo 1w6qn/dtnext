@@ -1734,6 +1734,12 @@ fn exclusive_group<'a>(coin: &Record<'a>) -> Option<&'a str> {
     (!group.starts_with("rogue_5_copper_B_") && group != "rogue_5_copper_S_4").then_some(group)
 }
 
+fn occupied_groups<'a>(current: &Value, coins: &BTreeMap<&str, Record<'a>>) -> BTreeSet<&'a str> {
+    current["module"]["copper"]["bag"].object_values()
+        .filter_map(|item| exclusive_group(coins.get(item["id"].as_str()?)?))
+        .collect()
+}
+
 fn ordinary_coin(id: &str) -> bool {
     let Some(code) = id.strip_prefix("rogue_5_copper_").and_then(|s| s.strip_suffix("_a")) else {
         return false;
@@ -1746,9 +1752,7 @@ fn ordinary_coin(id: &str) -> bool {
 fn coin_candidates<'a>(pkg: &Package, detail: &Record<'a>, current: &Value) -> Vec<(&'a str, i64)> {
     let Some(module) = document(pkg, "Copper") else { return Vec::new() };
     let coins = records(&module, "CopperData");
-    let occupied = current["module"]["copper"]["bag"].object_values()
-        .filter_map(|item| exclusive_group(coins.get(item["id"].as_str()?)?))
-        .collect::<BTreeSet<_>>();
+    let occupied = occupied_groups(current, &coins);
     records(detail, "Items").into_iter().filter_map(|(id, row)| {
         if !ordinary_coin(id) || exclusive_group(coins.get(id)?).is_some_and(|group| occupied.contains(group)) {
             return None;

@@ -205,20 +205,18 @@ impl PlayerState {
             };
             let section = part.key.name.clone();
             let Ok(tree) = part.tree_ref() else { continue };
-            let mut fields = paths.into_iter().filter_map(|segments| {
-                tree.client_field_bytes(&section, &segments).map(|bytes| (segments, bytes))
-            }).peekable();
-            // 已删除的路径可能没有对应值，避免输出空的 modified 分区。
-            if fields.peek().is_none() {
-                continue;
-            }
             let appearance = section == CHAR_ROTATION;
-            let target = node.child(section);
-            for (mut segments, bytes) in fields {
+            let mut target = DeltaNode::default();
+            for mut segments in paths {
+                let Some(bytes) = tree.client_field_bytes(&section, &segments) else { continue };
                 if appearance {
                     project_appearance_field(&mut segments);
                 }
                 target.insert(segments, bytes);
+            }
+            // 已删除的路径可能没有对应值，避免输出空的 modified 分区。
+            if !target.is_empty() {
+                *node.child(section) = target;
             }
         }
         node

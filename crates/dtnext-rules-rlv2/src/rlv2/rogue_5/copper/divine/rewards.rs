@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
 
-use super::super::{document, offer_coin, random_coin, records, THEME};
+use super::super::{document, occupied_groups, offer_coin, random_coin, records, THEME};
 use super::{Outcome, Settlement};
 use crate::rlv2::{portal, random, rng_below, RunRewards, SeededRng};
 
@@ -13,8 +13,9 @@ impl Settlement<'_> {
             let module = document(self.pkg, "Copper").or_internal("通宝内容缺失")?;
             let coins = records(&module, "CopperData");
             let mut rng = SeededRng::new(random::keyed(self.state, self.current, "divine-coin", self.event));
+            let mut occupied = occupied_groups(self.current, &coins);
             for _ in 0..outcome.coins {
-                let id = random_coin(self.pkg, &coins, "", "", &mut rng)
+                let id = random_coin(self.pkg, &coins, "pool_reroll_copper", &mut occupied, &mut rng)
                     .or_internal("投钱检定的随机通宝内容缺失")?;
                 offer_coin(
                     self.state,

@@ -130,10 +130,7 @@ fn finish_reply(
     final_trial: bool,
 ) -> Result<Vec<u8>, ShardError> {
     let fields = crate::combat::FinishFields::encode(&outcome)?;
-    let push = push::encode(
-        push::equipment_mission(&outcome.equip_missions).into_iter()
-            .chain(push::medal_finish(&outcome.medals)),
-    )?;
+    let push = push::encode(push::equipment_mission(&outcome.equip_missions))?;
     let delta = player.take_delta_part();
     let stages = final_trial.then(|| to_vec(&outcome.interlock.stages)).transpose()?;
     let trial = stages.as_deref().map(|drops| (outcome.interlock.basic, drops));

@@ -10,7 +10,6 @@ use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::activity::{main_entry_cleared, stage_cleared};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reward_claim::{Medals, Request, Requirement};

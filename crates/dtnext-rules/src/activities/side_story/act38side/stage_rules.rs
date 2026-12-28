@@ -3,7 +3,7 @@
 pub mod battle {
     use crate::battle::activity::{DropRound, Drops};
     use dtnext_rules_core::prelude::*;
-    use super::super::{ORIGINAL, RERUN, RETRO, content, edition_at};
+    use super::super::{RETRO, content, edition_at};
 
     const STAGE_PREFIX: &str = "act38side_";
     pub(in super::super) const TRUST_BONUS: [&str; 4] = [

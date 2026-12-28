@@ -2,7 +2,7 @@
 
 pub mod drops {
     use dtnext_rules_core::prelude::*;
-    use super::super::super::drop_patterns;
+    use super::super::super::{compatibility, drop_patterns};
     use super::super::SharedStage;
     use super::super::{crystal_arrow, obsidian, volcano, Battle, BattleStage, StandardBattleFinishOutcome};
     use crate::act20side::battle as cart;
@@ -97,7 +97,7 @@ pub mod drops {
             total_won_ap: i64,
             runs: i64,
             first_pass: bool,
-            linked: &super::super::compatibility::Links,
+            linked: &compatibility::Links,
             drop_patterns: Option<&drop_patterns::DropPatterns>,
         ) -> RuleResult {
             let activities = &self.activities;

@@ -51,7 +51,7 @@ pub(crate) use act25side::record_lone_trail_battle;
 pub use act25side::refresh_lone_trail;
 pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
 pub(crate) use act29side::{
-    act29side_reward_edition, record_act29side_battle, refresh_act29side_missions, refresh_tuning_missions,
+    record_act29side_battle, refresh_act29side_missions, refresh_tuning_missions,
     saved_tuning_completions,
 };
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};

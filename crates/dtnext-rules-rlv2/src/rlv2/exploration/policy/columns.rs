@@ -166,7 +166,7 @@ pub(in crate::rlv2) mod rogue_2 {
             return Ok(FloorContinuation::default());
         }
         let (state, pkg, current, player) = (&mut *f.state, f.pkg, &mut *f.current, &mut *f.player);
-        let (zone, next_zone, now, detail, theme, pool) = (f.source_zone, f.entry.next_zone, f.now, f.detail, f.theme, f.pool);
+        let (next_zone, now, detail, theme, pool) = (f.entry.next_zone, f.now, f.detail, f.theme, f.pool);
         let mut events = Vec::new();
         let mut floor_pushes = Vec::new();
         floor_pushes.extend(crate::rlv2::exploration::policy::rogue_2_difficulty::enter_floor(state, pkg, current, next_zone, now)?);

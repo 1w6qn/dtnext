@@ -461,7 +461,6 @@ fn prepare_store_purchase(
     kind: ShopListKind,
     count: i64,
 ) -> RuleResult {
-    use ShopListKind::*;
     let ShopInputs {
         package,
         shop: tables,

@@ -851,7 +851,6 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]

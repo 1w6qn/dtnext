@@ -37,7 +37,7 @@ pub(super) mod conditions {
                 .map(|(progress, target)| Derived::Progress { progress, target });
         }
         let template = def.template.as_str();
-        if let Some(counter) = &def.counter {
+        if def.counter.is_some() {
             match template {
                 // 商店按活动期汇总，装置激活只在战报事件内结算。
                 "ActivityCoinCost" | "PassStageWithActiveTotal" => return None,

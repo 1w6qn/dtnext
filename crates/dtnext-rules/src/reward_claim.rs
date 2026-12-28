@@ -204,7 +204,7 @@ pub(crate) struct Batch {
 impl<K: Into<String> + AsRef<str>, R> Reached<K, R> {
     pub fn prepare<I: IntoIterator<Item = RewardBundle>>(
         self,
-        got: &[String],
+        got: &[impl PartialEq<str>],
         mut resolve: impl FnMut(&str, R) -> RuleResult<I>,
     ) -> RuleResult<Batch> {
         Batch::collect(self.0.into_iter().map(Ok), got, |key, row| {

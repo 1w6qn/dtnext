@@ -118,7 +118,7 @@ pub mod battle {
     }
 
     pub(crate) fn save_replay(state: &mut PlayerState, stage: &str, battle_id: &str) -> RuleResult {
-        if !is_stage(stage) {
+        if !stage_belongs(stage) {
             return Ok(());
         }
         let tech = [PENDING_BATTLE, LAST_BATTLE].into_iter().find_map(|key| {
