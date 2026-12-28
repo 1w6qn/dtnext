@@ -2,7 +2,7 @@ use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 use super::*;
-use std::collections::HashMap;
+use crate::reward_claim::Selection;
 use crate::activities::missions::{act11d0, halfidle, stage_records};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -393,11 +393,6 @@ pub fn confirm_activity_missions(
     confirm_activity_ids(state, pkg, now, activity_id, claim, duplicates)
 }
 
-pub(super) enum DuplicateIds {
-    Keep,
-    Skip,
-}
-
 fn confirm_activity_ids(
     state: &mut PlayerState,
     pkg: &Package,
@@ -451,22 +446,11 @@ pub(super) fn requested_missions<'a>(
     missions: &'a [MissionDef],
     duplicates: DuplicateIds,
 ) -> impl Iterator<Item = &'a MissionDef> {
-    let (single, ids): (_, &[String]) = match claim {
-        ActivityClaim::Single(id) => (missions.iter().find(|meta| meta.id == id), &[]),
-        ActivityClaim::List(ids) => (None, ids),
-        ActivityClaim::Group(id) if id == activity_id => (None, &group.mission_ids),
-        ActivityClaim::Group(_) => (None, &[]),
+    let selection = match Selection::missions(activity_id, claim) {
+        Selection::All => Selection::List(&group.mission_ids),
+        selection => selection,
     };
-    let mut by_id = HashMap::new();
-    if !ids.is_empty() {
-        for meta in missions {
-            by_id.entry(meta.id.as_str()).or_insert(meta);
-        }
-    }
-    single.into_iter().chain(ids.iter().filter_map(move |id| match duplicates {
-        DuplicateIds::Keep => by_id.get(id.as_str()).copied(),
-        DuplicateIds::Skip => by_id.remove(id.as_str()),
-    }))
+    selection.in_request_order(missions, |meta| meta.id.as_str(), duplicates)
 }
 
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";

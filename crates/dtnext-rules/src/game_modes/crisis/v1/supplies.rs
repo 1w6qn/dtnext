@@ -139,7 +139,7 @@ pub(super) fn grant(
             return Err(RuleError::internal("危机合约 V1 物资补给类型或期限不符"));
         }
     }
-    consumable::grant(state, &bundle.id, bundle.count, -1, GrantSource::Crisis)?;
+    consumable::grant(state, &bundle.id, &bundle.item_type, bundle.count, -1, GrantSource::Crisis)?;
     merge_item(
         items,
         GrantedItem {

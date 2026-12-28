@@ -1,7 +1,6 @@
 use super::{BattleActivity as Activity, Schedule};
-use std::collections::BTreeSet;
 use crate::PlayerEdit;
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{DuplicateIds, Medals, Selection};
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
@@ -293,48 +292,28 @@ pub fn recv_milestone(
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone"]);
     let got_path = ["activity", TYPE, activity.id, "milestoneRecv"];
-    let mut got = state
-        .get(&got_path)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
-    let requested: BTreeSet<_> = command.milestones.iter().map(String::as_str).collect();
+    let got = state.get(&got_path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    let requested = Selection::List(&command.milestones);
     let mut selected = Vec::new();
     for row in activity.milestones() {
         let id = row.require_str("MilestoneId")?;
-        if requested.contains(id) {
+        if requested.includes(id) {
             selected.push((row.require_i64("OrderId")?, id, row));
         }
     }
-    RuleError::reject_if(selected.len() != requested.len(), "思维下潜奖励不存在")?;
-    selected.sort_by_key(|(order, id, _)| (*order, *id));
-    let mut bundles = Vec::new();
-    for (_, id, row) in selected {
-        if got.iter().any(|value| value.as_str() == Some(id)) {
-            continue;
-        }
-        if !(1..=points).contains(&row.require_i64("TokenNum")?) {
-            return Err(RuleError::bad_request("思维下潜奖励尚未达成"));
-        }
-        let bundle = row
-            .table("Item")
-            .map(|item| RewardBundle::from_record(package, item)).transpose()?
-            .filter(|bundle| !bundle.id.is_empty() && bundle.count > 0)
-            .or_internal("思维下潜奖励配置无效")?;
-        bundles.push(bundle);
-        got.push(json!(id));
-    }
-    if bundles.is_empty() {
-        return Ok(Claim {
-            items: Vec::new(),
-            push_message: None,
-        });
-    }
-    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
-    state.set_value(&got_path, Value::Array(got))?;
-    let medals =
-        crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?;
+    let claim = requested.ordered(selected, "思维下潜奖励不存在")?
+        .prepare(&got, DuplicateIds::Skip, |_, row| {
+            RuleError::reject_if(!(1..=points).contains(&row.require_i64("TokenNum")?), "思维下潜奖励尚未达成")?;
+            let bundle = row.table("Item")
+                .map(|item| RewardBundle::from_record(package, item)).transpose()?
+                .filter(|bundle| !bundle.id.is_empty() && bundle.count > 0)
+                .or_internal("思维下潜奖励配置无效")?;
+            Ok([bundle])
+        })?
+        .grant_recorded(state, package, now, &got_path, got, Medals::Return(activity_id))?;
+    let medals = claim.medals;
     let push_message = (!medals.is_empty()).then(|| {
         vec![json!({"path":"medalFinish","payload":{"idList":medals}})]
     });
-    Ok(Claim { items, push_message })
+    Ok(Claim { items: claim.items, push_message })
 }

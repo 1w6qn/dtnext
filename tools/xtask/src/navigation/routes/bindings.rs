@@ -1,5 +1,5 @@
 use super::{
-    File, Report, Result, Route, Token, Trace, function, path, source, statement, walk, word,
+    BTreeSet, File, Report, Result, Route, Token, Trace, function, path, statement, walk, word,
 };
 use anyhow::Context;
 
@@ -17,11 +17,9 @@ impl Trace {
         let mut line = None;
         for (i, token) in tokens.iter().enumerate() {
             if own && token.word == "fn" && word(tokens, i + 1) == action {
-                line = Some(token.line);
-                if let Some(body) = function(&tokens[i + 2..]) {
-                    self.find_constructors(body, tokens, file, report);
-                }
-                break;
+                report.add("handler", format!("{domain}::{action}"), &file.path, token.line);
+                self.follow_handlers(tokens, action, file, report);
+                return Ok(());
             }
             if own
                 && token.word == "macro_rules"
@@ -39,6 +37,21 @@ impl Trace {
             }
             let args = &tokens[i + 2].inner;
             match token.word.as_str() {
+                "bind_update" if word(args, 0) == domain && word(args, 3) == action => {
+                    line = Some(token.line);
+                    let policy = args.last().context("单动作绑定缺少提交策略")?;
+                    self.updates.insert(policy.word.clone());
+                    self.rules.push(format!("{domain}::{action}"));
+                    report.add(
+                        "command",
+                        format!(
+                            "PlayerUpdate → {domain}::{}",
+                            route.variant.context("契约缺少动作类型")?
+                        ),
+                        &file.path,
+                        token.line,
+                    );
+                }
                 "forward_commands" if word(args, 0) == domain => {
                     let header = statement(args);
                     if let Some(block) = header.last().filter(|t| t.word == "{")
@@ -48,7 +61,7 @@ impl Trace {
                             .find(|row| word(row, 0) == action)
                     {
                         line = Some(row[0].line);
-                        self.find_constructors(row, tokens, file, report);
+                        self.find_constructors(row);
                         continue;
                     }
                     let mut scope = header.get(3);
@@ -73,7 +86,22 @@ impl Trace {
                             self.requests.insert(input.into());
                         }
                     } else if word(&scope.inner, 1) == "{" {
-                        self.commands.insert(word(&scope.inner, 0).into());
+                        let wrapper = word(&scope.inner, 0);
+                        let fields = &scope.inner[1].inner;
+                        if word(fields, 1) == "(" {
+                            self.constructor(wrapper, word(fields, 0));
+                            self.constructor(
+                                word(&fields[1].inner, 0),
+                                name.context("转发缺少契约变体")?,
+                            );
+                        } else {
+                            self.commands.insert(wrapper.into());
+                            let slot = if word(fields, 0) == "activity_id" { 2 } else { 0 };
+                            self.constructor(
+                                word(fields, slot + 2),
+                                name.context("转发缺少契约变体")?,
+                            );
+                        }
                     } else if let Some(parent) = scope.inner.last() {
                         self.constructor(&parent.word, name.context("转发缺少契约变体")?);
                     }
@@ -97,21 +125,8 @@ impl Trace {
                     for row in args.split(|t| t.word == ";") {
                         if word(row, 0) == action {
                             line = Some(row[0].line);
-                            self.find_constructors(row, tokens, file, report);
+                            self.find_constructors(row);
                         }
-                    }
-                }
-                "scoped_commands" if own => {
-                    if let Some(block) = args.last()
-                        && let Some(entry) = block.inner.iter().find(|t| t.word == action)
-                    {
-                        line = Some(entry.line);
-                        let name = if word(args, 0) == "contract" {
-                            word(args, 4)
-                        } else {
-                            word(args, 0)
-                        };
-                        self.commands.insert(name.into());
                     }
                 }
                 "json_commands" | "lobby_commands" if word(args, 0) == domain => {
@@ -121,6 +136,8 @@ impl Trace {
                         self.commands.insert(word(&args[4].inner, 0).into());
                     } else if word(args, 3) == "operation" {
                         self.commands.insert(word(args, 4).into());
+                    } else if word(args, 3) == "call" {
+                        self.follow_handlers(tokens, word(args, 4), file, report);
                     }
                 }
                 _ => {}
@@ -130,6 +147,36 @@ impl Trace {
             report.add("handler", format!("{domain}::{action}"), &file.path, line);
         }
         Ok(())
+    }
+
+    fn follow_handlers(&mut self, tokens: &[Token], entry: &str, file: &File, report: &mut Report) {
+        let mut pending = vec![entry];
+        let mut visited = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if !visited.insert(name) {
+                continue;
+            }
+            let Some(index) = tokens.windows(2).position(|t| t[0].word == "fn" && t[1].word == name)
+            else {
+                continue;
+            };
+            let Some(body) = function(&tokens[index + 2..]) else {
+                continue;
+            };
+            if name != entry {
+                report.add("handler", name, &file.path, tokens[index].line);
+            }
+            self.find_constructors(body);
+            walk(body, "", &mut |ts, i, _| {
+                if word(ts, i + 1) != "(" || (i > 0 && matches!(word(ts, i - 1), "." | ":")) {
+                    return;
+                }
+                let args = &ts[i + 1].inner;
+                if word(args, usize::from(word(args, 0) == "&")) == "ctx" {
+                    pending.push(&ts[i].word);
+                }
+            });
+        }
     }
 
     fn purchase(&mut self, factory: &str, line: usize, file: &File, report: &mut Report) {
@@ -145,39 +192,8 @@ impl Trace {
         ));
     }
 
-    fn find_constructors(
-        &mut self,
-        tokens: &[Token],
-        declarations: &[Token],
-        file: &File,
-        report: &mut Report,
-    ) {
+    fn find_constructors(&mut self, tokens: &[Token]) {
         walk(tokens, "", &mut |ts, i, _| {
-            if word(ts, i) == "PlayerUpdate" && word(ts, i + 3) == "new" && word(ts, i + 4) == "(" {
-                let mut args = ts[i + 4].inner.split(|t| t.word == ",");
-                if let (Some([.., policy]), Some(rule @ [.., _])) = (args.next(), args.next()) {
-                    let rule = path(rule, rule.len() - 1);
-                    self.updates.insert(policy.word.clone());
-                    report.add(
-                        "command",
-                        format!("PlayerUpdate::new({}, {rule}, …)", policy.word),
-                        &file.path,
-                        ts[i].line,
-                    );
-                    self.rules.push(rule);
-                }
-                return;
-            }
-            if word(ts, i + 1) == "."
-                && word(ts, i + 2) == "bind"
-                && let Some(index) = declarations
-                    .windows(2)
-                    .position(|pair| pair[0].word == "const" && pair[1].word == ts[i].word)
-                && let Some((_, value)) = source::binding(declarations, index)
-            {
-                self.find_constructors(value, &[], file, report);
-                return;
-            }
             if !ts[i].word.starts_with(char::is_uppercase) {
                 return;
             }

@@ -206,24 +206,12 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         id: u64,
-        mut state: PlayerState,
+        state: PlayerState,
         row: &Value,
     ) -> Result<(), ShardError> {
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("画像存储需要分片持久化"))?
-            .commit_player_aux(
-                uid,
-                &mut self.players.get_mut(uid).expect("prepared player").player,
-                &mut state,
-                &[(format!("{PIXELS}{id}"), encode(row)?)],
-            )
-            .map_err(anyhow_to_shard)?;
-        self.players
-            .get_mut(uid)
-            .expect("player was prepared")
-            .publish_state(state);
-        Ok(())
+        let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB)
+            .with_rows([(format!("{PIXELS}{id}"), encode(row)?)], "画像存储需要分片持久化");
+        self.commit_state(uid, write, state)
     }
 }
 

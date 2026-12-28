@@ -3,36 +3,10 @@ use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
 use dtnext_rules::backflow::NativeRewardClaim;
 use dtnext_shard::player_ops;
-use dtnext_shard::player_ops::activity::Act5D1Action;
+use dtnext_shard::player_ops::activity::{Act5D1, Act5D1Action};
 
 crate::bindings::forward_commands! {
     event_routes => request {
-        act5d1_get_info(req) => player_ops::activity::Act5D1 {
-            action: Act5D1Action::GetInfo {
-                activity_id: req.activity_id,
-                keys: req.keys.unwrap_or_default(),
-            },
-        };
-        act5d1_get_goods_list(req) =>
-            player_ops::activity::Act5D1 {
-                action: Act5D1Action::GetGoodsList { activity_id: req.activity_id },
-            };
-        act5d1_buy_rune(req) => player_ops::activity::Act5D1 {
-            action: Act5D1Action::BuyRune {
-                activity_id: req.activity_id,
-                stage_id: req.stage_id,
-                rune_id: req.rune_id,
-            },
-        };
-        act5d1_buy_goods(req) => player_ops::activity::Act5D1 {
-            action: Act5D1Action::BuyGoods {
-                activity_id: req.activity_id,
-                good_id: req.good_id,
-                count: req.count,
-            },
-        };
-        backflow_v2_get_show_detail(req) =>
-            player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list };
         backflow_v2_get_disposable_reward(_) =>
             player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome };
         backflow_v2_get_sign_in_reward(req) =>
@@ -45,10 +19,15 @@ crate::bindings::forward_commands! {
             player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Points };
     };
     manual { survey_start_survey, }
+    [Act5D1 { action: Act5D1Action }] {
+        act5d1_get_info as GetInfo, act5d1_get_goods_list as GetGoodsList,
+        act5d1_buy_rune as BuyRune, act5d1_buy_goods as BuyGoods,
+    }
     [player_ops::activity] {
         user_check_in as CheckIn, backflow_claim,
         default_activity_shop_info,
         template_trap_set_trap_squad as TemplateTrapSetSquad,
+        backflow_v2_get_show_detail as BackflowV2ShopPreview,
     }
 }
 

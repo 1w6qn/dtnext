@@ -43,6 +43,7 @@ enum PackageRule<C, O> {
 
 enum UpdateRule<C, O> {
     WithPackage {
+        name: &'static str,
         missing_package: &'static str,
         apply: PackageRule<C, O>,
         forced: Option<ForcedPath<O>>,
@@ -54,12 +55,14 @@ macro_rules! package_update {
     ($name:ident, $variant:ident $(, $arg:ty)?) => {
         pub const fn $name(
             policy: UpdatePolicy,
+            name: &'static str,
             rule: fn(PlayerEdit<'_>, &Package, i64, C $(, $arg)?) -> Result<O, RuleError>,
             project: Project<O>,
         ) -> Self {
             Self {
                 operation: policy.operation,
                 rule: UpdateRule::WithPackage {
+                    name,
                     missing_package: policy.missing_package,
                     apply: PackageRule::$variant(rule),
                     forced: None,
@@ -102,11 +105,18 @@ impl<C: Send + 'static, O: 'static> Operation for BoundUpdate<C, O> {
     type Output = ShardReply;
     const PERIODS: Periods = Periods::Ordinary;
 
+    fn command_name(&self) -> &'static str {
+        match &self.update.rule {
+            UpdateRule::WithPackage { name, .. } => name,
+            UpdateRule::WithShardResources(_) => std::any::type_name::<C>().rsplit("::").next().unwrap(),
+        }
+    }
+
     fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
         let Self { update, command } = self;
         match update.rule {
-            UpdateRule::WithPackage { missing_package, apply, forced } => {
-                worker.commit_update(uid, now, update.operation, update.project, forced, |player, package| {
+            UpdateRule::WithPackage { name, missing_package, apply, forced } => {
+                worker.commit_update(uid, now, update.operation, name, update.project, forced, |player, package| {
                     let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
                     Ok(match apply {
                         PackageRule::Plain(f) => f(player, package, now, command),
@@ -125,16 +135,19 @@ impl<C: Send + 'static, O: 'static> Operation for BoundUpdate<C, O> {
 }
 
 impl ShardWorker {
+    #[track_caller]
     fn commit_update<O>(
         &mut self,
         uid: &str,
         now: i64,
         operation: u16,
+        name: &'static str,
         project: Project<O>,
         forced: Option<ForcedPath<O>>,
         rule: impl FnOnce(PlayerEdit<'_>, Option<&Package>) -> Result<O, ShardError>,
     ) -> ShardResult {
         self.commit_event_request(uid, now, operation, |candidate, package| {
+            candidate.player.record_rule(name);
             let version = candidate.player.version();
             let outcome = rule(PlayerEdit::new(&mut candidate.player), package)?;
             let delta = match forced.and_then(|path| path(&outcome, version != candidate.player.version())) {

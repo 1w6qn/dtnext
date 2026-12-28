@@ -140,6 +140,7 @@ export function createPlayerPage() {
     setText("detailShard", player.shard);
     setText("detailVersion", player.version);
     setText("partitionMeta", "");
+    $("partitionHistory").hidden = true;
     setText("partitionView", "选择分区以查看内容");
     renderPartitions(player.partitions || []);
     syncBuilding();
@@ -210,11 +211,13 @@ export function createPlayerPage() {
       item.setAttribute("aria-pressed", String(item === button));
     }
     setText("partitionMeta", key);
+    $("partitionHistory").hidden = key === "dnExt";
+    $("partitionHistory").dataset.key = key;
     setText("partitionView", "正在读取分区…");
     const path = playerPath(uid, "/partitions/" + encodeURIComponent(key));
     return partition.run(() => get(path), (data) => {
-      if (data.json == null) setText("partitionView", data.textPreview || "（空内容）");
-      else renderPartition($("partitionView"), key, data.json);
+      if (data.textPreview !== undefined) setText("partitionView", data.textPreview || "（空内容）");
+      else renderPartition($("partitionView"), [key], data.json);
       setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
     }, message => setText("partitionView", message), () => { view.pendingPartition = null; });
   }

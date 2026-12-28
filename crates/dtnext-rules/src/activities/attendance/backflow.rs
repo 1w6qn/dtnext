@@ -14,6 +14,7 @@ pub use dtnext_rules_core::backflow::{needs_status_refresh, projects_campaign};
 pub use dtnext_rules_core::reward::GrantOutcome;
 
 use super::open_server::Welcome;
+use crate::reward_claim::slots::{SlotRule, SlotSelection};
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     reset::{game_day_key, latest_game_day_start},
@@ -123,9 +124,9 @@ fn initialize(
     let end = start + duration * DAY;
     let resource_days = cfg.require_i64("AllOpenDays")?.clamp(0, 90);
     let campaign_days = cfg.require_i64("CampAllOpenDays")?.clamp(0, 90);
-    let price_slots = MILESTONE
+    let price_slots = MILESTONE.rule
         .rows(data, cfg.require_str(MILESTONE.group_id)?)
-        .or_internal(MILESTONE.missing_row)?
+        .or_internal(MILESTONE.rule.missing_row)?
         .len();
     let login_pack = if let Some(id) = cfg.nonempty_str("CheckinGpId") {
         let row = lookup(data, "CheckinGpData", id).or_internal("缺少回归累计登录礼包配置")?;
@@ -233,85 +234,36 @@ pub fn refresh_online(state: &mut PlayerState, pkg: &Package, now: i64, login: b
 struct TierRule {
     slots: [&'static str; 2],
     group_id: &'static str,
-    table: &'static str,
-    list: &'static str,
-    order: &'static str,
-    points_required: Option<&'static str>,
-    missing_row: &'static str,
-    missing_reward: &'static str,
+    rule: SlotRule,
 }
 
 const CHECK_IN: TierRule = TierRule {
     slots: ["checkIn", "history"],
     group_id: "CheckinGroupId",
-    table: "CheckinDataMap",
-    list: "CheckinItemList",
-    order: "Order",
-    points_required: None,
-    missing_row: "缺少回归签到奖励",
-    missing_reward: "缺少回归签到奖励",
+    rule: SlotRule {
+        table: "CheckinDataMap",
+        list: "CheckinItemList",
+        order: "Order",
+        points_required: None,
+        read_flag: value_i64,
+        missing_row: "缺少回归签到奖励",
+        missing_reward: "缺少回归签到奖励",
+    },
 };
 
 const MILESTONE: TierRule = TierRule {
     slots: ["mission", "stageAwardSt"],
     group_id: "PriceGroupId",
-    table: "PriceDataMap",
-    list: "Content",
-    order: "SortId",
-    points_required: Some("PointRequire"),
-    missing_row: "缺少回归馈赠配置",
-    missing_reward: "缺少回归馈赠奖励",
+    rule: SlotRule {
+        table: "PriceDataMap",
+        list: "Content",
+        order: "SortId",
+        points_required: Some("PointRequire"),
+        read_flag: value_i64,
+        missing_row: "缺少回归馈赠配置",
+        missing_reward: "缺少回归馈赠奖励",
+    },
 };
-
-enum TierSelection {
-    One(Option<i64>),
-    All,
-}
-
-impl TierRule {
-    fn rows<'a>(&self, data: Record<'a>, id: &str) -> Option<dtnext_data::List<'a>> {
-        lookup(data, self.table, id)?.list(self.list)
-    }
-
-    fn collect(
-        &self,
-        pkg: &Package,
-        data: Record<'_>,
-        cfg: Record<'_>,
-        cur: &mut Value,
-        selection: TierSelection,
-    ) -> RuleResult<Vec<RewardBundle>> {
-        let [parent, field] = self.slots;
-        let threshold = self.points_required.map(|key| (key, value_i64(&cur["mission"]["point"])));
-        let slots = some_or!(cur[parent][field].as_array_mut(), return Ok(Vec::new()));
-        let indices = match selection {
-            TierSelection::All => 0..slots.len(),
-            TierSelection::One(index) => index
-                .and_then(|i| usize::try_from(i).ok())
-                .filter(|&i| i < slots.len())
-                .map_or(0..0, |i| i..i + 1),
-        };
-        let rows = cfg.str(self.group_id).and_then(|id| self.rows(data, id));
-        let mut rewards = Vec::new();
-        for index in indices {
-            let slot = &mut slots[index];
-            if value_i64(slot) != 1 {
-                continue;
-            }
-            let row = rows.and_then(|rows| rows.find_by_i64(self.order, index as i64 + 1))
-                .or_internal(self.missing_row)?;
-            if let Some((required, points)) = threshold {
-                if points < row.require_i64(required)? {
-                    continue;
-                }
-            }
-            let items = row.list("RewardList").or_internal(self.missing_reward)?;
-            rewards.extend(RewardBundle::from_list(pkg, items)?);
-            *slot = json!(0);
-        }
-        Ok(rewards)
-    }
-}
 
 enum MissionSelection<'a> {
     One(Option<&'a str>),
@@ -321,7 +273,7 @@ enum MissionSelection<'a> {
 
 enum RewardClaim<'a> {
     Welcome,
-    Tiers(&'static TierRule, TierSelection),
+    Tiers(&'static TierRule, SlotSelection),
     Missions(MissionSelection<'a>),
     LoginPack,
 }
@@ -336,9 +288,9 @@ pub fn claim(
 ) -> RuleResult<GrantOutcome> {
     let claim = match kind {
         "once" => RewardClaim::Welcome,
-        "checkIn" => RewardClaim::Tiers(&CHECK_IN, TierSelection::One(index)),
+        "checkIn" => RewardClaim::Tiers(&CHECK_IN, SlotSelection::One(index)),
         "mission" => RewardClaim::Missions(MissionSelection::One(id)),
-        "milestone" => RewardClaim::Tiers(&MILESTONE, TierSelection::One(index)),
+        "milestone" => RewardClaim::Tiers(&MILESTONE, SlotSelection::One(index)),
         "loginPack" => RewardClaim::LoginPack,
         _ => return Ok(GrantOutcome::default()),
     };
@@ -362,10 +314,10 @@ pub fn claim_native(
 ) -> RuleResult<GrantOutcome> {
     let claim = match action {
         NativeRewardClaim::Welcome => RewardClaim::Welcome,
-        NativeRewardClaim::SignIn(index) => RewardClaim::Tiers(&CHECK_IN, TierSelection::One(Some(*index))),
+        NativeRewardClaim::SignIn(index) => RewardClaim::Tiers(&CHECK_IN, SlotSelection::One(Some(*index))),
         NativeRewardClaim::MissionGroup(id) => RewardClaim::Missions(MissionSelection::Group(id)),
         NativeRewardClaim::AllMissions => RewardClaim::Missions(MissionSelection::All),
-        NativeRewardClaim::Points => RewardClaim::Tiers(&MILESTONE, TierSelection::All),
+        NativeRewardClaim::Points => RewardClaim::Tiers(&MILESTONE, SlotSelection::All),
     };
     claim_inner(state, pkg, now, claim)
 }
@@ -391,6 +343,13 @@ fn claim_inner(
         return Ok(GrantOutcome::default());
     }
     let cfg = some_or!(cur["groupId"].as_str().and_then(|id| group(data, id)), return Ok(GrantOutcome::default()));
+    let rule = match &claim {
+        RewardClaim::Welcome => "领取回归欢迎奖励",
+        RewardClaim::Tiers(tier, _) if tier.rule.points_required.is_some() => "回归积分达到领取档位",
+        RewardClaim::Tiers(..) => "领取回归签到奖励",
+        RewardClaim::Missions(_) => "领取已完成的回归任务奖励",
+        RewardClaim::LoginPack => "领取回归累计登录礼包",
+    };
     let selected = match claim {
         RewardClaim::Welcome => {
             if is_true(&cur["reward"]) {
@@ -404,7 +363,13 @@ fn claim_inner(
             cur["reward"] = json!(true);
             rewards
         }
-        RewardClaim::Tiers(rule, selection) => rule.collect(pkg, data, cfg, &mut cur, selection)?,
+        RewardClaim::Tiers(tier, selection) => {
+            let [parent, field] = tier.slots;
+            let points = value_i64(&cur["mission"]["point"]);
+            let rows = cfg.str(tier.group_id).and_then(|id| tier.rule.rows(data, id));
+            let slots = some_or!(cur[parent][field].as_array_mut(), return Ok(GrantOutcome::default()));
+            tier.rule.collect(pkg, rows, slots, selection, points)?.unwrap_or_default()
+        }
         RewardClaim::Missions(selection) => {
             let mut rewards = Vec::new();
             for bucket in ["daily", "long"] {
@@ -460,6 +425,7 @@ fn claim_inner(
     state.try_update(|draft| {
         let outcome = Welcome::Returning(&mut cur).grant(draft, pkg, now, selected)?;
         draft.set_value(CURRENT, cur)?;
+        draft.record_rule(rule);
         Ok(outcome)
     })
 }

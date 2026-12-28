@@ -5,7 +5,6 @@ use dtnext_shard::player_ops;
 
 crate::bindings::forward_commands! {
     crisis => [player_ops::crisis] {
-        get_info(_) => player_ops::crisis::GetInfo {};
         battle_start(req) prepare {
             let Some(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
                 return bad_request();
@@ -27,8 +26,6 @@ crate::bindings::forward_commands! {
             stage_type,
             start_ts: req.start_ts,
         };
-        battle_finish(req) =>
-            player_ops::crisis::BattleFinish { data: req.data.unwrap_or_default() };
         challenge_reward_task(req) prepare {
             let Some(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
                 return bad_request();
@@ -80,11 +77,6 @@ crate::bindings::forward_commands! {
                 rune_slots: req.rune_slots,
                 squad: req.squad,
                 assist,
-            };
-        v2_battle_finish(req) =>
-            player_ops::crisis::V2BattleFinish {
-                encrypted: req.data.unwrap_or_default(),
-                battle_data: req.battle_data,
             };
     };
 }

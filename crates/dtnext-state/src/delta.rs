@@ -75,6 +75,7 @@ impl PlayerState {
         Ok(())
     }
 
+    #[track_caller]
     pub fn import_partition_with_delta(&mut self, key: &str, value: serde_json::Value) -> anyhow::Result<()> {
         anyhow::ensure!(key != EXT_PARTITION && value.is_object(), "invalid public partition");
         anyhow::ensure!(self.index.contains_key(key), "missing partition {key}");

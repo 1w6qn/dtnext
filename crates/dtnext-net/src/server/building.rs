@@ -3,7 +3,7 @@ use crate::server::{bad_request, PostContext};
 use crate::server::{json_ok, send_to_shard, shard_reply};
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
-use player_ops::building::{parse_recycle_cost_items, BuildingCommand, ClueOp};
+use player_ops::building::{parse_recycle_cost_items, BuildingCommand, Clue, ClueOp};
 
 pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     ctx.player()
@@ -15,15 +15,6 @@ pub(crate) async fn sync(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
 
 crate::bindings::forward_commands! {
     building => [player_ops::building] {
-        settle_manufacture(req) =>
-            BuildingCommand::SettleManufacture {
-                room_slot_ids: req.room_slot_ids.unwrap_or_default(),
-                supplement: req.supplement.unwrap_or(0),
-            };
-        settle_recycle_room(req) =>
-            BuildingCommand::SettleRecycleRoom {
-                room_slot_ids: req.room_slot_id_list,
-            };
         boost_recycle_room(req) prepare {
             let Some(costs) = parse_recycle_cost_items(&req.cost_item_list) else {
                 return bad_request();
@@ -32,25 +23,6 @@ crate::bindings::forward_commands! {
             room_slot_id: req.room_slot_id,
             costs,
         };
-        settle_sale(req) => BuildingCommand::SettleSale {
-            room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
-        };
-        change_sale_solution(req) =>
-            BuildingCommand::ChangeSaleSolution {
-                slot_id: req.room_slot_id,
-                strategy: req.target_formula_id,
-                stock_limit: req.solution_count,
-            };
-        buy_labor(req) => player_ops::building::BuyLabor { buy_count: req.buy_count, cost_ap: req.cost_ap };
-        set_private_dorm_owner(req) prepare {
-            // 客户端存在 charInstId 和 charInsId 两种拼写。
-            let char_inst_id = req.char_inst_id.or(req.char_ins_id);
-        } => player_ops::building::SetPrivateDormOwner {
-            slot_id: req.slot_id,
-            char_inst_id,
-        };
-        get_daily_clue(_) =>
-            player_ops::building::Clue { op: ClueOp::Daily };
         receive_clue_to_stock(req) prepare {
             // 旧客户端可能用单个 id 代替 clues 列表。
             let mut clue_ids = req.clues.unwrap_or_default();
@@ -62,39 +34,6 @@ crate::bindings::forward_commands! {
         } => player_ops::building::Clue {
             op: ClueOp::Receive { clue_ids },
         };
-        put_clue_to_the_board(req) prepare {
-            let op = ClueOp::PutBoard {
-                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-            };
-        } => player_ops::building::Clue { op };
-        put_clue_to_the_board_auto(_) =>
-            player_ops::building::Clue {
-                op: ClueOp::PutBoardAuto,
-            };
-        take_clue_from_board(req) =>
-            player_ops::building::Clue {
-                op: ClueOp::TakeBoard { ty: req.ty },
-            };
-        delete_own_clue(req) prepare {
-            let op = ClueOp::DeleteOwn {
-                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-            };
-        } => player_ops::building::Clue { op };
-        delete_receive_clue(req) prepare {
-            let op = ClueOp::DeleteReceive {
-                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-            };
-        } => player_ops::building::Clue { op };
-        get_clue_box(_) =>
-            player_ops::building::Clue { op: ClueOp::Box };
-        get_meetingroom_reward(_) =>
-            player_ops::building::Clue {
-                op: ClueOp::MeetingReward,
-            };
-        get_thumbnail_url(req) =>
-            player_ops::building::GetThumbnailUrl {
-                solution_ids: req.solution_ids.unwrap_or_default(),
-            };
         change_preset_name(req) prepare {
             let slot_id = req
                 .slot_id
@@ -111,50 +50,10 @@ crate::bindings::forward_commands! {
                     "solution": req.solution,
                 }),
             };
-        edit_lock_queue(req) prepare {
-            let lock_pos = if req.lock_pos.is_null() {
-                None
-            } else {
-                Some(req.lock_pos)
-            };
-        } => player_ops::building::EditLockQueue {
-            lock_pos,
-            slot_id: req.slot_id,
-            locked: req.locked,
-        };
         complete_upgrade_specialization(_) =>
             player_ops::building::CompleteUpgradeSpecialization {
                 char_inst_id: None,
                 target_skill: None,
-            };
-        confirm_message_board_reward(_) =>
-            player_ops::building::Clue {
-                op: ClueOp::ConfirmBoardReward,
-            };
-        get_message_board_content(_) =>
-            player_ops::building::Clue {
-                op: ClueOp::BoardContent,
-            };
-        use_one_preset_queue(req) =>
-            player_ops::building::UseOnePresetQueue {
-                room_slot_id: req.slot_id.unwrap_or_default(),
-                index: req.index,
-            };
-        add_preset_queue(req) =>
-            player_ops::building::AddPresetQueue {
-                room_slot_id: req.slot_id.unwrap_or_default(),
-                char_inst_ids: req.char_inst_ids,
-            };
-        delete_preset_queue(req) =>
-            player_ops::building::DeletePresetQueue {
-                room_slot_id: req.slot_id.unwrap_or_default(),
-                index: req.index,
-            };
-        edit_preset_queue(req) =>
-            player_ops::building::EditPresetQueue {
-                room_slot_id: req.slot_id.unwrap_or_default(),
-                index: req.index,
-                queue: req.queue,
             };
     };
     manual { sync, get_others_message_board_content, }
@@ -165,6 +64,15 @@ crate::bindings::forward_commands! {
     [BuildingCommand] {
         change_manufacture_solution, accelerate_solution, delivery_order, delivery_batch_order,
         accelerate_order, change_strategy, delete_order,
+        settle_manufacture, settle_recycle_room, settle_sale, change_sale_solution,
+    }
+    [Clue { op: ClueOp }] {
+        get_daily_clue as Daily, put_clue_to_the_board as PutBoard,
+        put_clue_to_the_board_auto as PutBoardAuto, take_clue_from_board as TakeBoard,
+        delete_own_clue as DeleteOwn, delete_receive_clue as DeleteReceive,
+        get_clue_box as Box, get_meetingroom_reward as MeetingReward,
+        confirm_message_board_reward as ConfirmBoardReward,
+        get_message_board_content as BoardContent,
     }
 }
 

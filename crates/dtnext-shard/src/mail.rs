@@ -167,7 +167,7 @@ impl ShardWorker {
             None => self.mail_seed_row(uid, now)?,
         };
         self.refresh_collection(uid, now)?;
-        let mut list = self.mail_deliver_collection_refunds(uid, list)?;
+        let mut list = self.mail_deliver_collection_refunds(uid, now, list)?;
         self.resolve_mail_archive(uid, &mut list)?;
         Ok(list)
     }
@@ -265,7 +265,8 @@ impl ShardWorker {
         self.store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?
-            .commit_aux_only(uid, &rows, &[])
+            .commit_aux_only(uid, crate::commit::PlayerWrite::joint(0, crate::persist::OP_MAIL_DELIVERY)
+                .with_rows(rows, "邮件存储需要分片持久化"))
             .map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         Ok(())
@@ -280,6 +281,7 @@ impl ShardWorker {
     fn mail_deliver_collection_refunds(
         &mut self,
         uid: &str,
+        now: i64,
         mut list: Vec<MailItem>,
     ) -> Result<Vec<MailItem>, ShardError> {
         use dtnext_rules::mission::collection;
@@ -317,23 +319,10 @@ impl ShardWorker {
 
         let mut rows = inbox_rows(uid, &list)?;
         rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&next)?));
-        let store = self
-            .store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
-        store
-            .commit_player_aux(
-                uid,
-                &mut self.players.get_mut(uid).expect("prepared player").player,
-                &mut prepared,
-                &rows,
-            )
-            .map_err(anyhow_to_shard)?;
+        let write = crate::commit::PlayerWrite::joint(now, crate::persist::OP_MAIL_DELIVERY)
+            .with_rows(rows, "邮件存储需要分片持久化");
+        self.commit_state(uid, write, prepared)?;
         self.invalidate_mail_meta(uid);
-        self.players
-            .get_mut(uid)
-            .expect("player was prepared")
-            .publish_state(prepared);
         Ok(list)
     }
 
@@ -351,7 +340,7 @@ impl ShardWorker {
                 return Ok(ShardReply::plain(bytes));
             }
             let list = self.mail_row(uid)?.unwrap_or_default();
-            self.mail_deliver_collection_refunds(uid, list)?
+            self.mail_deliver_collection_refunds(uid, now, list)?
         } else {
             self.mail_ensure_row(uid, now)?
         };
@@ -670,21 +659,14 @@ impl ShardWorker {
         } else {
             inbox_rows(uid, inbox)?
         };
-        let store = self
-            .store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
-        store
-            .commit_player_aux(
-                uid,
-                &mut self.players.get_mut(uid).expect("prepared player").player,
-                &mut staged.player,
-                &rows,
-            )
-            .map_err(anyhow_to_shard)?;
+        let operation = match kind {
+            MailReplyKind::Remove => crate::persist::OP_MAIL_REMOVE,
+            _ => crate::persist::OP_MAIL_CLAIM,
+        };
+        let write = crate::commit::PlayerWrite::joint(now, operation)
+            .with_rows(rows, "邮件存储需要分片持久化");
+        self.commit_state(uid, write, staged.player)?;
         self.invalidate_mail_meta(uid);
-        let player = self.players.get_mut(uid).expect("player was prepared");
-        player.publish_state(staged.player);
         tracing::info!(
             uid,
             claims = claim.claims.len(),

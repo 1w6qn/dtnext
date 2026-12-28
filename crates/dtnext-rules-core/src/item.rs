@@ -135,6 +135,7 @@ impl<'a> Resource<'a> {
         }
     }
 
+    #[track_caller]
     fn set(self, state: &mut PlayerState, count: i64) -> RuleResult {
         match self {
             Self::Wallet(currency) => state.wallet_set(currency, count)?,
@@ -146,6 +147,7 @@ impl<'a> Resource<'a> {
         Ok(())
     }
 
+    #[track_caller]
     pub fn credit(self, state: &mut PlayerState, count: i64) -> RuleResult<i64> {
         RuleError::reject_if(count < 0, "到账数量不能为负")?;
         let next = self
@@ -166,6 +168,7 @@ impl<'a> Resource<'a> {
     }
 
     /// 预付制造成本在收货时统一记进度，预扣和退还均不发事件。
+    #[track_caller]
     pub fn debit(
         self,
         state: &mut PlayerState,
@@ -175,6 +178,11 @@ impl<'a> Resource<'a> {
     ) -> RuleResult {
         let remaining = self.check(state, name, count)?;
         self.set(state, remaining)?;
+        state.record_rule(match self {
+            Self::Wallet(_) => "钱包余额足够，扣除费用",
+            Self::Inventory(_) => "库存足够，扣除材料",
+            Self::Consumable(_, _) => "消耗指定道具实例",
+        });
         if let (Self::Wallet(WalletCurrency::Gold), Some((package, now))) = (self, event) {
             crate::mission::mission_only::record_gold(state, package, now, count)?;
         }
@@ -202,6 +210,7 @@ pub fn first_shortage<'a>(
     None
 }
 
+#[track_caller]
 pub fn pay_materials<'a>(
     state: &mut PlayerState,
     event: Option<(&Package, i64)>,
@@ -218,6 +227,7 @@ pub fn pay_materials<'a>(
     Ok(())
 }
 
+#[track_caller]
 pub fn debit_gold(state: &mut PlayerState, package: &Package, now: i64, amount: i64) -> RuleResult {
     if amount <= 0 {
         return Ok(());
@@ -339,6 +349,7 @@ pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem>
     pack_content(pkg, item_id, uses).unwrap_or_default()
 }
 
+#[track_caller]
 pub fn grant(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -347,6 +358,7 @@ pub fn grant(
     item_type: &str,
     qty: i64,
 ) -> RuleResult {
+    let version = state.version();
     match item_type {
         "AP_GAMEPLAY" => {
             grant_ap(state, package, now, qty)?;
@@ -364,10 +376,14 @@ pub fn grant(
                 return Ok(());
             }
             // 此路径不携带到期时间，限时物品由各来源单独发放。
-            consumable::grant(state, item_id, qty, -1, consumable::GrantSource::General)
+            return consumable::grant(state, item_id, item_type, qty, -1, consumable::GrantSource::General);
         }
         _ => Resource::of(item_type, item_id, None)
             .credit(state, qty)
             .map(|_| ()),
+    }?;
+    if qty > 0 && state.version() != version {
+        state.record_grant(item_id, item_type, qty);
     }
+    Ok(())
 }

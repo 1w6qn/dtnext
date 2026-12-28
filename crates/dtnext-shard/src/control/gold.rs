@@ -44,23 +44,12 @@ impl ShardWorker {
                 &json!({"uid":uid,"before":before,"after":edit.gold,"requestId":request_id}),
             )
             .map_err(|_| GoldError::Storage)?;
-            self.store
-                .as_mut()
-                .ok_or(GoldError::Storage)?
-                .commit_player_aux(
-                    uid,
-                    &mut self.players.get_mut(uid).expect("prepared player").player,
-                    &mut candidate,
-                    &[(format!("ops-gold:{request_id}"), audit)],
-                )
-                .map_err(|err| {
-                    tracing::warn!(%err,"commit operator gold");
-                    GoldError::Storage
-                })?;
-            self.players
-                .get_mut(uid)
-                .expect("player resident after update")
-                .publish_state(candidate);
+            let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_OPERATOR_GOLD)
+                .with_rows([(format!("ops-gold:{request_id}"), audit)], "运营操作需要持久化");
+            self.commit_state(uid, write, candidate).map_err(|err| {
+                tracing::warn!(?err,"commit operator gold");
+                GoldError::Storage
+            })?;
             tracing::info!(
                 uid,
                 before,

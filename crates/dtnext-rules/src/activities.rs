@@ -11,7 +11,6 @@ pub(crate) mod shared {
     pub(crate) mod medals;
     pub(crate) mod stages;
     pub(crate) mod currency;
-    pub(super) mod milestone;
     pub(crate) mod sidestory;
     pub(crate) use sidestory::battle::SingleEditionCurrency;
     pub(crate) use dtnext_rules_core::activity::tables;

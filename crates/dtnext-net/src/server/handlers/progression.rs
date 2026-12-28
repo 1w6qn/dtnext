@@ -16,48 +16,26 @@ crate::bindings::forward_commands! {
                 return bad_request();
             };
         } => player_ops::operators::ChangeSquadName { squad_id, name: req.name };
-        quest_get_mainline_record_rewards(req) =>
-            player_ops::mainline::GetMainlineRecordRewards {
-                stage_ids: req.stage_id,
-            };
-        mainline_clue_unlock(req) =>
-            player_ops::collection::MainlineClueUnlock { clue_id: req.id };
-        mainline_clue_read(req) =>
-            player_ops::collection::MainlineClueRead { clue_id: req.id };
-        storyreview_trail_reward(req) =>
-            player_ops::collection::StoryReviewTrailReward {
-                group_id: req.group_id,
-                reward_ids: req.reward_id_list,
-            };
-        get_break_reward(req) =>
-            player_ops::campaign::CampaignBreakReward {
-                stage_id: req.stage_id,
-                index_list: req.index_list.unwrap_or_default(),
-            };
-        get_ex_mission_reward(req) =>
-            player_ops::campaign::CampaignExMissionReward { mission_id: req.id };
-        confirm_mission_list(req) =>
-            player_ops::mission::ConfirmMissionList {
-                mission_ids: req.mission_ids.unwrap_or_default(),
-            };
-        confirm_multi_group_mission_list(req) =>
-            player_ops::mission::ConfirmMultiGroupMissionList {
-                mission_ids: req.mission_ids.unwrap_or_default(),
-                mission_group_ids: req.mission_group_ids.unwrap_or_default(),
-            };
     };
     manual { quest_unlock_stage_fog, }
     [player_ops::mainline] {
         quest_finish_story_stage as FinishStoryStage,
         quest_get_cow_level_reward as GetCowLevelReward,
+        quest_get_mainline_record_rewards as GetMainlineRecordRewards,
     }
     [player_ops::collection] {
         medal_set_custom_data, story_finish_story as FinishStory,
         cg_get_collection, retro_unlock_block, retro_trail_reward,
+        mainline_clue_unlock, mainline_clue_read,
+        storyreview_trail_reward as StoryReviewTrailReward,
+    }
+    [player_ops::campaign] {
+        get_break_reward as CampaignBreakReward,
+        get_ex_mission_reward as CampaignExMissionReward,
     }
     [player_ops::mission] {
         confirm_mission, auto_confirm_missions, confirm_mission_group,
-        exchange_mission_rewards,
+        confirm_mission_list, confirm_multi_group_mission_list, exchange_mission_rewards,
     }
 }
 

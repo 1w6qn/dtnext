@@ -67,6 +67,7 @@ impl PlayerState {
     }
 
     /// 余额上限、溢出和扣款条件由规则层判定。
+    #[track_caller]
     pub fn wallet_set(&mut self, currency: WalletCurrency, balance: i64) -> Result<bool> {
         self.set_leaf(&["status", currency.status_field()], Val::Int(balance))
     }
@@ -75,15 +76,18 @@ impl PlayerState {
         self.get_i64(&["inventory", item_id]).unwrap_or(0)
     }
 
+    #[track_caller]
     pub fn inventory_set(&mut self, item_id: &str, count: i64) -> Result<bool> {
         self.set_leaf(&["inventory", item_id], Val::Int(count))
     }
 
     /// 初始化清理不会向客户端下发删除标记。
+    #[track_caller]
     pub fn inventory_remove(&mut self, item_id: &str) -> Result<bool> {
         self.remove_value_inner(&["inventory", item_id], false)
     }
 
+    #[track_caller]
     pub fn inventory_remove_with_delta(&mut self, item_id: &str) -> Result<bool> {
         self.remove_value_inner(&["inventory", item_id], true)
     }

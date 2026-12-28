@@ -202,8 +202,8 @@
                 </form>
                 <h3>存档分区</h3>
                 <ul class="partitions" id="partitionList"></ul>
-                <h3 id="partitionTitle">分区内容 <span class="muted" id="partitionMeta"></span></h3>
-                <pre class="jsonview" id="partitionView" tabindex="0" aria-labelledby="partitionTitle">选择分区以查看内容</pre>
+                <h3 id="partitionTitle">分区内容 <span class="muted" id="partitionMeta"></span> <button type="button" id="partitionHistory" class="row-link" hidden>追溯整个分区</button></h3>
+                <div class="jsonview" id="partitionView" role="region" tabindex="0" aria-labelledby="partitionTitle">选择分区以查看内容</div>
               </div>
             </aside>
           </div>
@@ -211,19 +211,30 @@
             <div class="panel-head">
               <div>
                 <h2 id="timelineTitle" tabindex="-1">操作时间轴 <span class="mono muted" id="timelineUid"></span></h2>
-                <p class="panel-note muted">点击物品可追溯来源。仅显示已提交的变更，替换整份存档后重新记录。</p>
+                <p class="panel-note muted">只读 · 点击字段或物品可追溯来源。仅显示已提交的变更，替换整份存档后重新记录。</p>
               </div>
               <button type="button" id="timelineRefresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
             </div>
             <form class="toolbar timeline-filter" id="timelineFilter" autocomplete="off">
-              <select id="timelineField" aria-label="筛选条件">
-                <option value="itemId">物品 ID 或资源字段</option>
-                <option value="operation">操作名</option>
-              </select>
-              <input type="search" id="timelineQuery" aria-label="时间轴筛选值" placeholder="例如 30012、gold、ap" spellcheck="false">
+              <label>来源
+                <select id="timelineSource" name="source">
+                  <option value="">全部来源</option>
+                  <option value="endpoint">契约请求</option>
+                  <option value="command">分片指令</option>
+                  <option value="control">管理操作</option>
+                  <option value="period">周期结算</option>
+                  <option value="system">后台写入</option>
+                </select>
+              </label>
+              <label>物品 ID 或资源<input type="search" name="itemId" placeholder="30012、gold、ap" spellcheck="false"></label>
+              <label>分区或字段路径<input type="search" name="path" placeholder="/status/gold" spellcheck="false" list="timelinePaths"></label>
+              <label>操作或指令<input type="search" name="operation" placeholder="操作号、名称或请求路径" spellcheck="false" list="timelineOperations"></label>
               <datalist id="timelineOperations"></datalist>
-              <button class="primary" type="submit">筛选</button>
-              <button type="button" id="timelineClear" hidden>清除筛选</button>
+              <datalist id="timelinePaths"></datalist>
+              <div class="actions">
+                <button class="primary" type="submit">筛选</button>
+                <button type="button" id="timelineClear">清除筛选</button>
+              </div>
             </form>
             <p class="muted module-hint" id="timelineStatus" role="status"></p>
             <p class="feedback amber module-hint" id="timelineWarning" hidden></p>
@@ -241,19 +252,22 @@
                   <div class="catalog-categories" id="timelineModes" role="group" aria-label="查看方式">
                     <button type="button" data-mode="event" aria-pressed="true">操作详情</button>
                     <button type="button" data-mode="compare" aria-pressed="false">区间比较</button>
-                    <button type="button" data-mode="partition" aria-pressed="false">当时分区</button>
+                    <button type="button" data-mode="partition" aria-pressed="false">当时状态</button>
                   </div>
-                  <form class="actions" id="timelineCompare" autocomplete="off" hidden>
-                    <label for="timelineFrom">起始序号</label>
-                    <input type="text" id="timelineFrom" inputmode="numeric" pattern="[0-9]+" maxlength="20" list="timelineStarts" required>
-                    <datalist id="timelineStarts"></datalist>
-                    <span id="timelineTo"></span>
-                    <button type="submit">比较</button>
+                  <form id="timelineInspect" autocomplete="off" hidden>
+                    <div class="actions" id="timelineCompare">
+                      <label for="timelineFrom">起始序号</label>
+                      <input type="text" id="timelineFrom" inputmode="numeric" pattern="[0-9]+" maxlength="20" list="timelineStarts" required>
+                      <datalist id="timelineStarts"></datalist>
+                      <span id="timelineTo"></span>
+                    </div>
+                    <div class="actions">
+                      <label for="timelinePath">字段路径</label>
+                      <input type="search" id="timelinePath" class="mono" list="timelinePaths" spellcheck="false" aria-describedby="timelinePathHint">
+                      <button id="timelineRead" type="submit">查看</button>
+                    </div>
+                    <p id="timelinePathHint" class="field-hint">以 / 开头，字段名中的 ~ 写作 ~0，/ 写作 ~1。</p>
                   </form>
-                  <div class="actions" id="timelinePartition" hidden>
-                    <label for="timelineKey">操作后的分区</label>
-                    <select id="timelineKey"></select>
-                  </div>
                   <p id="timelineMessage" class="muted" role="status"></p>
                   <div id="timelineResult"></div>
                 </div>

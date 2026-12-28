@@ -1,6 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
+use crate::reward_claim::{slots::collect_levels, DuplicateIds, Selection};
 
 const CYCLE_RECORDS: &str = "cycleRecords";
 
@@ -352,6 +353,9 @@ pub fn layer_reward(
     };
     let new_record = root["outer"]["towers"].get(&tower).is_none();
     let granted = claim_layer_rewards(package, &mut root, &tower, wanted)?;
+    if !granted.is_empty() {
+        state.record_rule("按保全派驻通关层数领取首次奖励");
+    }
     if new_record {
         if let Some(record) = root["outer"]["towers"].get_mut(&tower) {
             refresh_sweep_flags(state, package, &season, &tower, record, now, detail);
@@ -378,17 +382,14 @@ fn claim_layer_rewards(
         .filter_map(Value::as_i64)
         .collect();
     let mut granted: Vec<GrantedItem> = Vec::new();
-    for layer in layers {
-        if claimed.contains(&layer) {
-            continue;
-        }
-        let row = some_or!(rows.records().find(|row| row.i64("LevelNum") == Some(layer)), continue);
+    let rewards = collect_levels(layers, &mut claimed, |layer| {
+        let Some(row) = rows.find_by_i64("LevelNum", layer) else { return Ok(None) };
         let rewards = tower_rewards(package, row)
             .map_err(|err| RuleError::internal(format!("保全派驻 {tower} 第 {layer} 层奖励无效：{err:?}")))?;
-        for reward in rewards {
-            merge_item(&mut granted, reward);
-        }
-        claimed.push(layer);
+        Ok(Some(rewards))
+    })?;
+    for reward in rewards {
+        merge_item(&mut granted, reward);
     }
     if !claimed.is_empty() {
         claimed.sort_unstable();
@@ -521,6 +522,9 @@ pub fn season_mission_award(
         return Ok(Vec::new());
     };
     let granted = claim_missions(&info, &mut root["season"], mission_ids)?;
+    if !granted.is_empty() {
+        state.record_rule("领取已达标的保全派驻赛季任务奖励");
+    }
     grant_rewards(state, package, now, &granted)?;
     store_tower(state, root)?;
     Ok(granted)
@@ -528,25 +532,16 @@ pub fn season_mission_award(
 
 fn claim_missions(info: &SeasonInfo, season: &mut Value, mission_ids: &[String]) -> RuleResult<Vec<GrantedItem>> {
     let mut granted = Vec::new();
-    let mut claim = |(id, def): &(String, MissionDef)| -> RuleResult {
+    let selection = if mission_ids.is_empty() { Selection::All } else { Selection::List(mission_ids) };
+    for (id, def) in selection.in_request_order(&info.missions, |(id, _)| id.as_str(), DuplicateIds::Keep) {
         let entry = &mut season["missions"][id];
         if at_bool(entry, "hasRecv") || at_i64(entry, "value") < at_i64(entry, "target") {
-            return Ok(());
+            continue;
         }
         let rewards = def.rewards.as_ref()
             .map_err(|err| RuleError::internal(format!("保全派驻任务 {id} 奖励无效：{err:?}")))?;
         granted.extend_from_slice(rewards);
         entry["hasRecv"] = json!(true);
-        Ok(())
-    };
-    if mission_ids.is_empty() {
-        info.missions.iter().try_for_each(claim)?;
-    } else {
-        for id in mission_ids {
-            if let Some(mission) = info.missions.iter().find(|(key, _)| key == id) {
-                claim(mission)?;
-            }
-        }
     }
     Ok(granted)
 }

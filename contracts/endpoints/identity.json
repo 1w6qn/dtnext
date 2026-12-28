@@ -437,6 +437,7 @@
         "fields": [
           {
             "name": "shop_id_list",
+            "command": { "name": "shop_ids" },
             "wire": [
               "shopIdList"
             ],
@@ -921,6 +922,7 @@
         "fields": [
           {
             "name": "new_value",
+            "command": { "via": "non-zero", "name": "enabled" },
             "wire": [
               "newValue"
             ],
@@ -1494,6 +1496,7 @@
           },
           {
             "name": "skin_id",
+            "command": { "via": "into" },
             "wire": [
               "skinId"
             ],
@@ -2210,6 +2213,7 @@
           },
           {
             "name": "battle_data",
+            "command": { "via": "skip" },
             "wire": [
               "battleData"
             ],
@@ -2355,6 +2359,7 @@
           },
           {
             "name": "stage_type",
+            "command": { "via": "skip" },
             "wire": [
               "stageType"
             ],
@@ -2817,6 +2822,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "or-default" },
             "wire": [
               "instId"
             ],
@@ -2906,6 +2912,7 @@
         "fields": [
           {
             "name": "char_inst_ids",
+            "command": { "via": "or-default" },
             "wire": [
               "charInstIdList"
             ],
@@ -2944,6 +2951,7 @@
         "fields": [
           {
             "name": "char_inst_ids",
+            "command": { "via": "or-default" },
             "wire": [
               "charInstIdList"
             ],
@@ -3258,6 +3266,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "or-default" },
             "wire": [
               "itemInsId",
               "instId"
@@ -3497,6 +3506,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "or-default" },
             "wire": [
               "itemInsId",
               "instId"
@@ -3571,6 +3581,7 @@
         "fields": [
           {
             "name": "inst_id",
+            "command": { "name": "preset_id" },
             "wire": [
               "instId"
             ],
@@ -3609,6 +3620,7 @@
         "fields": [
           {
             "name": "inst_id",
+            "command": { "name": "preset_id" },
             "wire": [
               "instId"
             ],
@@ -3655,6 +3667,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "or-default", "name": "preset_id" },
             "wire": [
               "instId"
             ],
@@ -3693,6 +3706,7 @@
         "fields": [
           {
             "name": "inst_id",
+            "command": { "name": "preset_id" },
             "wire": [
               "instId"
             ],
@@ -3872,6 +3886,7 @@
         "fields": [
           {
             "name": "from",
+            "command": { "via": "skip" },
             "wire": [
               "from"
             ],
@@ -3901,6 +3916,7 @@
         "fields": [
           {
             "name": "mail_id_list",
+            "command": { "via": "or-default", "name": "mail_ids" },
             "wire": [
               "mailIdList"
             ],
@@ -3910,6 +3926,7 @@
           },
           {
             "name": "sys_mail_id_list",
+            "command": { "via": "or-default", "name": "sys_mail_ids" },
             "wire": [
               "sysMailIdList"
             ],
@@ -3919,6 +3936,7 @@
           },
           {
             "name": "survey_mail_id_list",
+            "command": { "via": "or-default", "name": "survey_mail_ids" },
             "wire": [
               "surveyMailIdList"
             ],
@@ -3969,6 +3987,7 @@
         "fields": [
           {
             "name": "mail_id_list",
+            "command": { "via": "or-default", "name": "mail_ids" },
             "wire": [
               "mailIdList"
             ],
@@ -3978,6 +3997,7 @@
           },
           {
             "name": "sys_mail_id_list",
+            "command": { "via": "or-default", "name": "sys_mail_ids" },
             "wire": [
               "sysMailIdList"
             ],
@@ -3987,6 +4007,7 @@
           },
           {
             "name": "survey_mail_id_list",
+            "command": { "via": "or-default", "name": "survey_mail_ids" },
             "wire": [
               "surveyMailIdList"
             ],
@@ -4086,6 +4107,7 @@
         "fields": [
           {
             "name": "mail_id_list",
+            "command": { "via": "or-default", "name": "mail_ids" },
             "wire": [
               "mailIdList"
             ],
@@ -4095,6 +4117,7 @@
           },
           {
             "name": "sys_mail_id_list",
+            "command": { "via": "or-default", "name": "sys_mail_ids" },
             "wire": [
               "sysMailIdList"
             ],
@@ -4104,6 +4127,7 @@
           },
           {
             "name": "survey_mail_id_list",
+            "command": { "via": "or-default", "name": "survey_mail_ids" },
             "wire": [
               "surveyMailIdList"
             ],

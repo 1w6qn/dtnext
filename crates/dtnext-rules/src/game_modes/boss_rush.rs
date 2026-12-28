@@ -13,6 +13,7 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_read, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
 use crate::mission::{
     record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx,
@@ -64,10 +65,7 @@ pub struct Finish {
     pub medals: Vec<String>,
 }
 
-pub struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::reward_claim::Claim;
 
 pub use dtnext_rules_core::activity::{boss_rush::rewarding, is_boss_rush as is_activity};
 
@@ -475,27 +473,13 @@ pub fn claim(
     let season = active_season(state, package, id, now)?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let mut got = match state.get(&path) {
+    let got = match state.get(&path) {
         Some(Value::Array(got)) => got,
         _ => Vec::new(),
     };
-    let available: Vec<_> = season
-        .milestones()
-        .filter(|(key, need, _)| *need <= point && milestone_id.is_none_or(|id| id == *key))
-        .collect();
-    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "试炼之路奖励尚未达成")?;
-    let mut milestones = Vec::new();
-    let mut bundles = Vec::new();
-    for (key, _, reward) in available {
-        if !got.iter().any(|value| value.as_str() == Some(key)) {
-            got.push(json!(key));
-            milestones.push(key.to_owned());
-            bundles.push(RewardBundle::from_record(package, reward)?);
-        }
-    }
-    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
-    if !milestones.is_empty() {
-        state.set_value(&path, Value::Array(got))?;
-    }
-    Ok(Claim { milestones, items })
+    let rows = season.milestones().map(|(id, points, item)| (id, Requirement::Points(points), item));
+    Request::one_or_all(milestone_id, point, now)
+        .select(rows, "试炼之路奖励尚未达成")?
+        .prepare(&got, DuplicateIds::Skip, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
+        .grant_recorded(state, package, now, &path, got, Medals::None)
 }

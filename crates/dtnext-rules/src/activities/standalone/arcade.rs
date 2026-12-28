@@ -9,7 +9,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::milestone;
+use crate::reward_claim::{self, DuplicateIds, Medals, Request, Selection};
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
 
@@ -46,7 +46,7 @@ pub struct Finish {
     pub unlock_badges: Vec<String>,
 }
 
-pub use crate::activities::shared::milestone::Claim;
+pub use crate::reward_claim::Claim;
 
 fn entry_unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
@@ -355,26 +355,11 @@ pub fn claim(
         return Err(RuleError::bad_request("博物馆兑换台未开放"));
     }
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
-    let got = milestone::claimed(state, &got_path)?;
+    let got = reward_claim::claimed(state, &got_path)?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
-    for id in milestones.into_iter().flatten() {
-        if !milestone::request_reachable(&activity.milestones, Some(id), points) {
-            return Err(RuleError::bad_request("博物馆兑换台奖励不存在或积分不足"));
-        }
-    }
-    let claim = milestone::grant_reached(
-        state,
-        package,
-        now,
-        &got_path,
-        got,
-        activity.milestones,
-        |id| milestones.is_none_or(|ids| ids.contains(id)),
-        points,
-        |_, _, reward| Ok([reward]),
-    )?;
-    if !claim.milestone_list.is_empty() {
-        crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
-    }
-    Ok(claim)
+    let selection = milestones.map_or(Selection::All, Selection::List);
+    Request { selection, points, now }
+        .milestones(activity.milestones, "博物馆兑换台奖励不存在或积分不足")?
+        .direct(&got, DuplicateIds::Keep)?
+        .grant_recorded(state, package, now, &got_path, got, Medals::Push(activity_id))
 }

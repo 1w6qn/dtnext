@@ -118,7 +118,7 @@ fn trace(
         let binding = "crates/dtnext-net/src/bindings/ordinary.rs";
         let line = fs::read_to_string(binding)?
             .lines()
-            .position(|s| s.contains("for_each_delta_handler!"))
+            .position(|s| s.contains("for_each_delta_handler!($domain, emit)"))
             .map_or(0, |i| i + 1);
         report.add(
             "handler",
@@ -159,7 +159,7 @@ fn trace(
             f.path.ends_with(&format!("/{domain}.rs"))
                 || (f.text.contains(domain)
                     && f.text.contains(action)
-                    && f.text.contains("commands!"))
+                    && (f.text.contains("commands!") || f.text.contains("bind_update!")))
         }) {
             trace.handler(file, route, domain, action, report)?;
         }
@@ -170,7 +170,13 @@ fn trace(
             .notes
             .push("处理器由间接绑定生成或未定位到，请按契约处理器名核对。".into());
     }
-    trace.shard(report, route.variant)?;
+    let bound_action = trace
+        .variants
+        .get("Action")
+        .filter(|actions| actions.len() == 1)
+        .and_then(|actions| actions.first().cloned());
+    let variant = bound_action.as_deref().or(route.variant);
+    trace.shard(report, variant)?;
     for op in operations
         .iter()
         .filter(|op| trace.operations.contains(&op.name))
@@ -182,16 +188,7 @@ fn trace(
             op.line,
         );
     }
-    let bound_action = trace
-        .variants
-        .get("Action")
-        .filter(|actions| !trace.updates.is_empty() && actions.len() == 1)
-        .and_then(|actions| actions.first());
-    trace.rules(
-        report,
-        bound_action.map(String::as_str).or(route.variant),
-        with_state,
-    )?;
+    trace.rules(report, variant, with_state)?;
     if !report.findings.contains_key("rule") {
         report
             .notes
@@ -224,6 +221,7 @@ struct Trace {
     rules: Vec<String>,
     operations: BTreeSet<String>,
     policies: BTreeSet<String>,
+    write_inputs: BTreeMap<String, BTreeSet<String>>,
     updates: BTreeSet<String>,
 }
 

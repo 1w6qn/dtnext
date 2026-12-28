@@ -12,7 +12,7 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{self, DuplicateIds, Medals, Selection};
 use crate::BattleMedalStats;
 
 pub use content::is_activity;
@@ -58,11 +58,7 @@ pub struct TrapUnlock {
     pub is_first: bool,
 }
 
-pub struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-    pub medals: Vec<String>,
-}
+pub use crate::reward_claim::Claim;
 
 pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
     stage_id
@@ -392,46 +388,27 @@ pub fn claim(
         .find(|cup| cup.id == activity_id && cup.rewarding(now))
         .filter(|_| entry_open(state)).or_bad_request("阵地足球锦标奖杯未开放")?;
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
-    let mut got = match state.get(&got_path) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<String>>(value)?,
-    };
+    let got = reward_claim::claimed(state, &got_path)?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
+    let selection = Selection::one_or_all(milestone_id);
     let mut available = Vec::new();
     for (need, row) in cup.milestones(now)? {
         if need > points {
             continue;
         }
         let id = row.require_str("MilestoneId")?;
-        if milestone_id.is_none_or(|selected| selected == id) {
+        if selection.includes(id) {
             let reward = row.table("Reward").or_internal("阵地足球奖杯档位缺少奖励")?;
             available.push((row.require_i64("OrderId")?, id, reward));
         }
     }
-    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "阵地足球奖杯档位未开放或积分不足")?;
-    available.sort_by_key(|(order, id, _)| (*order, *id));
-    let mut milestones = Vec::new();
-    let mut rewards = Vec::new();
-    for (_, id, reward) in available {
-        if !got.iter().any(|claimed| claimed == id) {
-            milestones.push(id.to_owned());
-            got.push(id.to_owned());
-            rewards.push(RewardBundle::from_record(package, reward)?);
-        }
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    let medals = if milestones.is_empty() {
-        Vec::new()
-    } else {
+    let claim = selection.ordered(available, "阵地足球奖杯档位未开放或积分不足")?
+        .prepare(&got, DuplicateIds::Skip, |_, item| Ok([RewardBundle::from_record(package, item)?]))?
+        .grant(state, package, now)?;
+    if !claim.milestones.is_empty() {
         initialize(state, &cup)?;
-        state.set_value(&got_path, json!(got))?;
-        crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?
-    };
-    Ok(Claim {
-        milestones,
-        items,
-        medals,
-    })
+    }
+    claim.record(state, package, now, &got_path, got, Medals::Return(activity_id))
 }
 
 fn integer(value: &Value) -> Option<i64> {

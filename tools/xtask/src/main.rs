@@ -33,11 +33,13 @@ fn help() {
   coupling [--commits N] [--path 路径]     统计经常共同变更的文件
   hotspots [--commits N] [--path 路径]     按包汇总变更频率、依赖方与跨包共改
   以上查询支持 --json、--limit N 和 --help，不构建服务端。
-  player timeline <uid> [--item ID]       查看玩家最近的提交，按物品追溯变更
-  player event <uid> <seq>                查看单次提交的变更和战斗结算依据
-  player diff <uid> --from N --to M       查看序号区间 (N, M] 的净变化
+  player timeline <uid> [--operation 操作]  从新到旧查看玩家提交
+  player event <uid> <seq>                查看单次提交的来源、规则、奖励和变更
+  explain [操作] [--uid UID]              解释最近一条匹配的提交，例如 battleFinish
+  timeline 和 explain 可组合 --item ID、--source 来源、--path /status/gold 筛选。
+  player diff <uid> --from N --to M [--path 路径]  查看序号区间 (N, M] 的净变化
+  player field <uid> /status/gold --at N  用绝对 JSON Pointer 查看序号 N 提交后的字段
   player partition <uid> <key> --at N     查看序号 N 提交后的分区
-  explain <操作> [--uid UID]              解释最近一次匹配的提交，例如 battleFinish
   以上玩家查询连接本地管理面，支持 --addr、--token-file、--json 和 --help。
   scaffold <endpoint|activity> <目标>      预览接入骨架，--out 新目录 分文件输出
   check [--plan] [--offline] [--dependents] [目标 ...]  按改动或指定目标检查，可追加一层直接依赖方

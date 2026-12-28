@@ -12,7 +12,7 @@ impl ExternalPayCommand {
     ) -> Result<ShardResult, ShardDispatchError> {
         shard
             .try_dispatch(|reply| {
-                PlayerTask::new(move |worker| {
+                PlayerTask::new("ExternalPay", now, move |worker| {
                     let _ = reply.send(worker.external_pay(now, self));
                 })
             })

@@ -13,7 +13,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
 use crate::activities::shared::sidestory::stage_cleared;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 
 pub(crate) use battle::{
@@ -439,18 +439,13 @@ fn claim_milestone(
 ) -> RuleResult<Outcome> {
     let progress = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let mut already = read_list(state, &path);
-    let mut claimed = Vec::new();
-    let mut rewards = Vec::new();
-    let rows = content::milestones(package, id)?;
-    if let Some(requested) = requested {
-        if !rows.iter().any(|row| {
-            row.id == requested
-                && (row.points <= progress || already.iter().any(|key| key == requested))
-        }) {
-            return Err(RuleError::bad_request("未知或尚未达成的荣誉陈列区奖励"));
-        }
-    }
+    let already = read_list(state, &path);
+    let rows = content::milestones(package, id)?.into_iter().map(|row| {
+        let claimed = already.iter().any(|key| key == row.id);
+        (row.id, Requirement::PointsOrClaimed { points: row.points, claimed }, row.reward)
+    });
+    let reached = Request::one_or_all(requested, progress, now)
+        .select(rows, "未知或尚未达成的荣誉陈列区奖励")?;
     let originally_claimed = if id == RERUN {
         let got = read_list(state, &["activity", TYPE, ORIGINAL, "milestone", "got"]);
         content::milestones(package, ORIGINAL)?
@@ -461,28 +456,15 @@ fn claim_milestone(
     } else {
         BTreeSet::new()
     };
-    for row in rows {
-        if requested.is_some_and(|wanted| wanted != row.id)
-            || row.points > progress
-            || already.iter().any(|key| key == row.id)
-        {
-            continue;
-        }
-        claimed.push(row.id.to_owned());
-        let converted = if originally_claimed.contains(&row.reward.id) {
-            content::repeat_reward(package, &row.reward.id, row.reward.count)
-        } else {
-            None
-        };
-        rewards.push(converted.unwrap_or(row.reward));
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !claimed.is_empty() {
-        already.extend(claimed.iter().cloned());
-        state.set_value(&path, json!(already))?;
+    let claim = reached.prepare(&already, DuplicateIds::Keep, |_, reward| {
+        let converted = originally_claimed.contains(&reward.id)
+            .then(|| content::repeat_reward(package, &reward.id, reward.count)).flatten();
+        Ok([converted.unwrap_or(reward)])
+    })?.grant_recorded(state, package, now, &path, already, Medals::None)?;
+    if !claim.milestones.is_empty() {
         settle_activity_medals(state, package, now, ActivityScope::Dossoles)?;
     }
-    Ok(Outcome::Milestone { items, claimed })
+    Ok(Outcome::Milestone { items: claim.items, claimed: claim.milestones })
 }
 
 pub fn apply(

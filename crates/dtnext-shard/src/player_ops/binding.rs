@@ -95,6 +95,7 @@ macro_rules! player_rules {
             $(#[$doc])* $name $fields [Ordinary] |worker, uid, $now|
                 player_rules!(@commit $policy, worker, uid, $now, $op, |$player, $package| {
                     $(let $package = $package.ok_or_else(|| $crate::ShardError::internal($missing))?;)?
+                    $player.player.record_rule(stringify!($($rule)::+));
                     let $result = $($rule)::+(&mut $player.player $(, $arg)*)$(.map_err($map))? ?;
                     $(operation_info!($($log)+);)?
                     $(if $condition {
@@ -174,7 +175,14 @@ macro_rules! player_commands {
                         $worker.$method($uid, $now $(, $param)*), )+
                 }
             }
+            ; fn command_name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant $( { $($field: _,)+ } )? $( (player_commands!(@ignore $value)) )? =>
+                        concat!(stringify!($command), "::", stringify!($variant)),)+
+                }
+            }
             $(; $extra)*
         }
     };
+    (@ignore $field:ident) => { _ };
 }

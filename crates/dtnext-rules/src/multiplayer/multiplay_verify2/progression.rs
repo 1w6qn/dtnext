@@ -1,7 +1,8 @@
-use std::collections::BTreeSet;
+use crate::reward_claim::{Claim, DuplicateIds, Medals, Request, Requirement};
 use dtnext_rules_core::prelude::*;
 use super::super::multiplay_battle::claimed_milestones;
-use crate::{ext, grant::grant_rewards_with_chars};
+use crate::ext;
+use crate::grant::{grant_rewards_with_chars, granted_item, reward_item_without_char, unlock_name_card_skin};
 use super::{
     EXT, ID, ROOT,
     content::{self, Content},
@@ -121,11 +122,6 @@ pub(super) fn stage_rewards<'a>(
     Ok(award)
 }
 
-pub(super) struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-}
-
 pub(super) fn claim(
     state: &mut PlayerState,
     package: &Package,
@@ -134,36 +130,18 @@ pub(super) fn claim(
     id: Option<&str>,
 ) -> RuleResult<Claim> {
     let point = state.get_i64_or_zero(&POINT);
-    let mut got = claimed_milestones(state, &GOT)?;
-    let known: BTreeSet<_> = got.iter().map(String::as_str).collect();
-    let rows: Vec<_> = data
-        .mile_stone_list
-        .iter()
-        .filter(|row| {
-            row.need_point_cnt <= point
-                && id.is_none_or(|id| row.mile_stone_id == id)
-                && !known.contains(row.mile_stone_id.as_str())
-        })
-        .collect();
-    let milestones: Vec<_> = rows.iter().map(|row| row.mile_stone_id.clone()).collect();
-    if milestones.is_empty() {
-        return Ok(Claim {
-            milestones,
-            items: Vec::new(),
-        });
-    }
+    let got = claimed_milestones(state, &GOT)?;
+    let rows = data.mile_stone_list.iter().map(|row| {
+        (row.mile_stone_id.as_str(), Requirement::Points(row.need_point_cnt), &row.reward_item)
+    });
+    let batch = Request::one_or_all(id, point, now)
+        .available(rows)
+        .prepare(&got, DuplicateIds::Keep, |_, item| Ok([item.clone()]))?;
     let mut items = Vec::new();
-    for reward in rows.into_iter().map(|row| &row.reward_item) {
+    for reward in &batch.rewards {
         if reward.item_type == "NAME_CARD_SKIN" {
-            let id = reward.id.as_str();
-            state.set_value(&["nameCardStyle", "skin", "state", id, "unlock"], json!(true))?;
-            let progress = ["nameCardStyle", "skin", "state", id, "progress"];
-            if !state.contains(&progress) {
-                state.set_value(&progress, Value::Null)?;
-            }
-            items.push(
-                json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":null}),
-            );
+            unlock_name_card_skin(state, &reward.id)?;
+            items.push(reward_item_without_char(&granted_item(reward)));
         } else {
             items.extend(
                 grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
@@ -171,7 +149,9 @@ pub(super) fn claim(
             );
         }
     }
-    got.extend_from_slice(&milestones);
-    state.set_value(&GOT, json!(got))?;
-    Ok(Claim { milestones, items })
+    if !batch.ids.is_empty() {
+        state.record_rule("促融共竞积分达到领取档位");
+    }
+    Claim { milestones: batch.ids, items, medals: Vec::new() }
+        .record(state, package, now, &GOT, got, Medals::None)
 }

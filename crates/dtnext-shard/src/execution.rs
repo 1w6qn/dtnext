@@ -3,6 +3,48 @@
 use crate::{ShardResult, ShardWorker};
 use tokio::sync::oneshot;
 
+// 仅在请求 Future 被轮询时读取静态契约路径，投递前复制到队列任务。
+tokio::task_local! {
+    static ENDPOINT: &'static str;
+}
+
+pub async fn with_endpoint<F: std::future::Future>(path: &'static str, dispatch: F) -> F::Output {
+    ENDPOINT.scope(path, dispatch).await
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Endpoint(&'static str),
+    Command,
+    Control,
+    Period,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RequestOrigin {
+    pub source: Source,
+    pub command: &'static str,
+    pub now: i64,
+}
+
+impl ShardWorker {
+    pub(super) fn in_request<R>(
+        &mut self,
+        origin: RequestOrigin,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self
+            .store
+            .as_mut()
+            .and_then(|store| store.request.replace(origin));
+        let result = run(self);
+        if let Some(store) = &mut self.store {
+            store.request = previous;
+        }
+        result
+    }
+}
+
 pub(crate) enum Periods {
     Ordinary,
     SocialOnly,
@@ -11,20 +53,33 @@ pub(crate) enum Periods {
 
 impl Periods {
     pub(crate) fn prepare(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult<()> {
-        match self {
-            Self::Ordinary => {
-                worker.prepare_social_period(uid, now)?;
-                worker.prepare_mission_period(uid, now)
-            }
-            Self::SocialOnly => worker.prepare_social_period(uid, now),
-            Self::Skip => Ok(()),
+        if matches!(self, Self::Skip) {
+            return Ok(());
         }
+        let period = |command| RequestOrigin {
+            source: Source::Period,
+            command,
+            now,
+        };
+        worker.in_request(period("SocialPeriod"), |worker| {
+            worker.prepare_social_period(uid, now)
+        })?;
+        if matches!(self, Self::Ordinary) {
+            worker.in_request(period("MissionPeriod"), |worker| {
+                worker.prepare_mission_period(uid, now)
+            })?;
+        }
+        Ok(())
     }
 }
 
 pub(crate) trait Operation: Sized + Send + 'static {
     type Output: Send + 'static;
     const PERIODS: Periods;
+
+    fn command_name(&self) -> &'static str {
+        std::any::type_name::<Self>().rsplit("::").next().unwrap()
+    }
 
     fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult<Self::Output>;
 
@@ -42,8 +97,20 @@ pub(crate) trait Operation: Sized + Send + 'static {
 pub struct PlayerTask(Box<dyn FnOnce(&mut ShardWorker) + Send>);
 
 impl PlayerTask {
-    pub(crate) fn new(run: impl FnOnce(&mut ShardWorker) + Send + 'static) -> Self {
-        Self(Box::new(run))
+    pub(crate) fn new(
+        command: &'static str,
+        now: i64,
+        run: impl FnOnce(&mut ShardWorker) + Send + 'static,
+    ) -> Self {
+        let source = ENDPOINT
+            .try_with(|&path| Source::Endpoint(path))
+            .unwrap_or(Source::Command);
+        let origin = RequestOrigin {
+            source,
+            command,
+            now,
+        };
+        Self(Box::new(move |worker| worker.in_request(origin, run)))
     }
 
     pub(crate) fn run(self, worker: &mut ShardWorker) {
@@ -64,7 +131,6 @@ pub trait PlayerOperation: sealed::Sealed + Send + 'static {
         self,
         uid: String,
         now: i64,
-        endpoint: Option<&'static str>,
         reply: oneshot::Sender<ShardResult<Self::Output>>,
     ) -> PlayerTask;
 }
@@ -80,22 +146,14 @@ where
         self,
         uid: String,
         now: i64,
-        endpoint: Option<&'static str>,
         reply: oneshot::Sender<ShardResult<T>>,
     ) -> PlayerTask {
-        PlayerTask::new(move |worker| match C::PERIODS.prepare(worker, &uid, now) {
-            Ok(()) => {
-                // 周期结算独立提交，只有本次业务操作携带触发它的契约路径。
-                if let Some(store) = &mut worker.store {
-                    store.request = endpoint.map(|path| (path, now));
+        PlayerTask::new(self.command_name(), now, move |worker| {
+            match C::PERIODS.prepare(worker, &uid, now) {
+                Ok(()) => self.deliver(worker, &uid, now, reply),
+                Err(error) => {
+                    let _ = reply.send(Err(error));
                 }
-                self.deliver(worker, &uid, now, reply);
-                if let Some(store) = &mut worker.store {
-                    store.request = None;
-                }
-            }
-            Err(error) => {
-                let _ = reply.send(Err(error));
             }
         })
     }

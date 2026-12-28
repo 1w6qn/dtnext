@@ -30,10 +30,22 @@ pub struct PlayerMeta {
 }
 
 pub enum TimelineQuery {
-    List { item_id: Option<String>, operation: Option<String> },
+    List {
+        item_id: Option<String>,
+        operation: Option<String>,
+        path: Option<Vec<String>>,
+        source: Option<String>,
+    },
     Event(u64),
-    Diff { from: u64, to: u64 },
-    At { seq: u64, partition: String },
+    Diff {
+        from: u64,
+        to: u64,
+        path: Option<Vec<String>>,
+    },
+    At {
+        seq: u64,
+        path: Vec<String>,
+    },
 }
 
 pub type TimelineResult = Result<Option<serde_json::Value>, String>;

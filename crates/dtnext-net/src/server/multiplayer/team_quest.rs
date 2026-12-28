@@ -4,13 +4,11 @@ use crate::bindings::PlayerResponse;
 use crate::server::{send_to_shard, shard_reply, PostContext};
 use crate::state::ServerState;
 
-crate::bindings::scoped_commands! {
-    contract team_quest => TeamQuest(req) { activity_id: req.activity_id, command } {
-        refresh_info => TeamQuestCommand::Refresh;
-        confirm_mission_list =>
-            TeamQuestCommand::Confirm { mission_ids: req.mission_ids };
-        join_team => TeamQuestCommand::Join { team_id: req.team_id };
-        leave_team => TeamQuestCommand::Leave { operate: req.operate };
+crate::bindings::forward_commands! {
+    team_quest;
+    [TeamQuest { activity_id, command: TeamQuestCommand }] {
+        refresh_info as Refresh, confirm_mission_list as Confirm,
+        join_team as Join, leave_team as Leave,
     }
 }
 

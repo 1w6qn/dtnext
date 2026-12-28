@@ -51,7 +51,7 @@ mod vec_break;
 use player::PlayerWorker;
 use social::SocialDirectory;
 use control::validate_control_token;
-pub use execution::PlayerOperation;
+pub use execution::{with_endpoint, PlayerOperation};
 pub use arkhub::{
     arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES,
     ARKHUB_PIXEL_PUBLISH_LIMIT,

@@ -28,6 +28,15 @@ pub(super) fn build(endpoint: &EndpointDef, method: Method) -> Result<Row> {
     let body = request_body(endpoint)?;
     let response_layout = response_layout(endpoint, envelope)?;
     let handler = handler(endpoint, method)?;
+    if endpoint.update != Default::default()
+        && (envelope != Envelope::Delta
+            || !endpoint.auth
+            || endpoint.status != 200
+            || response_layout.is_none()
+            || !matches!(handler.as_ref().map(|h| &h.input), Some(HandlerInput::Post(PostInput::Request(_)))))
+    {
+        bail!("update requires an authenticated, typed POST delta binding at {path}");
+    }
     let client_surface = match endpoint.surface.as_deref() {
         None | Some("client") => true,
         Some("generic") => false,
@@ -124,6 +133,7 @@ fn handler(endpoint: &EndpointDef, method: Method) -> Result<Option<HandlerDecl>
         domain: domain.to_owned(),
         action: action.to_owned(),
         input,
+        update: endpoint.update.clone(),
     }))
 }
 
@@ -181,6 +191,15 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
             bail!("duplicate body field in {path}: {name}");
         }
         let command = &field.command;
+        if let Some(other) = &command.or {
+            let fallback = body.fields.iter().find(|f| &f.name == other);
+            if !matches!(command.via, CommandRead::Direct | CommandRead::OrDefault)
+                || field.required || field.ty == "json"
+                || !fallback.is_some_and(|f| !f.required && f.ty == field.ty && f.command.via == CommandRead::Skip)
+            {
+                bail!("expected a skipped optional field of the same type for {name} or {other} in {path}");
+            }
+        }
         if command.via == CommandRead::Skip {
             if command.name.is_some() {
                 bail!("skipped command field {name} in {path} cannot be renamed");
@@ -210,8 +229,21 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
 fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
     let name = &field.name;
     let ty = FieldTy::parse(&field.ty)?;
-    if field.command.via == CommandRead::Decode && ty != FieldTy::Json {
-        bail!("decoding {name} in {path} requires a JSON field");
+    match field.command.via {
+        CommandRead::NonZero if ty != FieldTy::I64 => {
+            bail!("non-zero for {name} in {path} requires an integer field");
+        }
+        CommandRead::Decode | CommandRead::DecodeOrDefault | CommandRead::NonNull
+            if ty != FieldTy::Json =>
+        {
+            bail!("JSON command projection for {name} in {path} requires a JSON field");
+        }
+        CommandRead::OrDefault
+            if ty == FieldTy::Json || (field.required && ty != FieldTy::NullableStr) =>
+        {
+            bail!("or-default for {name} in {path} requires an optional field");
+        }
+        _ => {}
     }
     if field.required && ty == FieldTy::StrOrNumber {
         bail!("required string-or-number field is not supported: {name}");

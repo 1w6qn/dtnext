@@ -15,7 +15,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::activities::shared::milestone;
+use crate::reward_claim::{self, DuplicateIds, Medals, Request};
 use content::{Activity, Challenge, ACTIVITY_TYPE};
 use course::{Course, Phase};
 use shop::ShopCounters;
@@ -80,7 +80,7 @@ pub struct Settlement {
     pub push_message: Option<Vec<Value>>,
 }
 
-pub use crate::activities::shared::milestone::Claim;
+pub use crate::reward_claim::Claim;
 
 #[derive(Serialize, Deserialize)]
 struct RunState {
@@ -559,31 +559,22 @@ pub fn claim(
     let got_path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"];
     let got = milestone_got(state, activity_id)?;
     let points = state.get_i64_or_zero(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"]);
-    RuleError::reject_if(!milestone::request_reachable(&activity.milestones, milestone_id, points), "结业奖励不存在或经验不足")?;
+    let reached = Request::one_or_all(milestone_id, points, now)
+        .milestones(activity.milestones, "结业奖励不存在或经验不足")?;
     let original_got = if activity.is_replicate {
         milestone_got(state, "act35side")?
     } else {
         Vec::new()
     };
-    milestone::grant_reached(
-        state,
-        package,
-        now,
-        &got_path,
-        got,
-        activity.milestones,
-        |key| milestone_id.is_none_or(|id| id == key),
-        points,
-        |_, key, reward| {
-            let converted = original_got.iter().any(|id| id == key)
-                .then(|| repeat_reward(&reward.id)).flatten();
-            Ok([converted.unwrap_or(reward)])
-        },
-    )
+    reached.prepare(&got, DuplicateIds::Keep, |key, reward| {
+        let converted = original_got.iter().any(|id| id == key)
+            .then(|| repeat_reward(&reward.id)).flatten();
+        Ok([converted.unwrap_or(reward)])
+    })?.grant_recorded(state, package, now, &got_path, got, Medals::None)
 }
 
 fn milestone_got(state: &mut PlayerState, activity_id: &str) -> RuleResult<Vec<String>> {
-    milestone::claimed(state, &["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
+    reward_claim::claimed(state, &["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
         .map_err(invalid_save)
 }
 

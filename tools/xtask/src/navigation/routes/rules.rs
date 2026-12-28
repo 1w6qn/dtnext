@@ -122,7 +122,7 @@ impl Trace {
             let resolved = export.filter(|path| path.rsplit("::").next() != Some(public));
             let source = if let Some((domain, action)) =
                 export.map_or(public, String::as_str).rsplit_once("::")
-                && (export.is_some() || !self.updates.is_empty())
+                && (export.is_some() || aliases.contains_key(domain) || !self.updates.is_empty())
             {
                 rule_file(&files, &aliases, domain, action)?
             } else {

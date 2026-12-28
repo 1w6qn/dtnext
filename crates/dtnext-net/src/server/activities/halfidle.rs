@@ -4,30 +4,12 @@ use dtnext_rules::halfidle::{Action, Upgrade};
 use dtnext_shard::player_ops::halfidle::Halfidle;
 use serde_json::json;
 
-crate::bindings::scoped_commands! {
-    contract halfidle => Halfidle(r) { activity_id: r.activity_id, command } {
-        battle_start =>
-            Action::Start { stage: r.stage_id, slots: r.slots, traps: r.traps };
-        battle_finish =>
-            Action::Finish { data: r.data, stats: r.battle_data, settlement: r.halfidle_data };
-        refresh_product => Action::RefreshProduct;
-        harvest => Action::Harvest;
-        unlock_tech => Action::UnlockTech(r.tech_id);
-        recruit_normal =>
-            Action::RecruitNormal { pool: r.pool_id, count: r.count };
-        recruit_direct =>
-            Action::RecruitDirect { pool: r.pool_id, character: r.char_id };
-        upgrade_char =>
-            Action::Upgrade { character: r.char_id, target: r.dest_lvl, kind: Upgrade::Level };
-        upgrade_skill =>
-            Action::Upgrade { character: r.char_id, target: r.dest_lvl, kind: Upgrade::Skill };
-        evolve_char =>
-            Action::Upgrade { character: r.char_id, target: r.dest_evolve_phase, kind: Upgrade::Evolve };
-    }
-}
-
 crate::bindings::forward_commands! {
     halfidle {
+        unlock_tech(r) => Halfidle {
+            activity_id: r.activity_id,
+            command: Action::UnlockTech(r.tech_id),
+        };
         replace_rate(r) prepare {
             if !matches!(r.replace, 0 | 1) {
                 return bad_request();
@@ -44,4 +26,11 @@ crate::bindings::forward_commands! {
             }
         };
     };
+    [Halfidle { activity_id, command: Action }] {
+        battle_start as Start, battle_finish as Finish, refresh_product, harvest,
+        recruit_normal, recruit_direct,
+    }
+    [Halfidle { activity_id, command: Action, kind = Upgrade::Level }] { upgrade_char as Upgrade, }
+    [Halfidle { activity_id, command: Action, kind = Upgrade::Skill }] { upgrade_skill as Upgrade, }
+    [Halfidle { activity_id, command: Action, kind = Upgrade::Evolve }] { evolve_char as Upgrade, }
 }

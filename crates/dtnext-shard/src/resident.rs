@@ -142,6 +142,7 @@ impl ShardWorker {
         uid: &str,
         mut state: PlayerState,
     ) -> &mut PlayerWorker {
+        state.clear_evidence();
         self.social_directory.observe_name(
             self.shard_id,
             uid,

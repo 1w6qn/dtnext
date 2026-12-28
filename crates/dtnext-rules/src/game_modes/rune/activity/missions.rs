@@ -7,6 +7,7 @@ use serde::Deserialize;
 use super::{balance, check_entry, currency_bundle, is_unlocked, rune_bits, set_balance};
 use super::{COIN_ID, DAY_SECONDS, PT_ID};
 use crate::mission::ActivityClaim;
+use crate::reward_claim::Selection;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
 
 const BUCKET: &str = "ACTIVITY";
@@ -393,38 +394,22 @@ pub fn claim(
 ) -> RuleResult<Vec<Value>> {
     let day = tables.battle_day()?;
     check_entry(state, ACTIVITY_ID)?;
-    let active: Vec<_> = tables
-        .economy
-        .missions
-        .iter()
-        .filter(|mission| mission.active(day))
-        .collect();
-    let mut selected = BTreeSet::new();
-    match claim {
-        ActivityClaim::Single(mission_id) => {
-            selected.insert(mission_id);
-        }
-        ActivityClaim::List(ids) => selected.extend(ids.iter().map(String::as_str)),
+    let mut active: Vec<_> = tables.economy.missions.iter().filter(|mission| mission.active(day)).collect();
+    let selection = match claim {
         ActivityClaim::Group(group) => {
-            selected.extend(
-                active
-                    .iter()
-                    .filter(|mission| mission.group == group)
-                    .map(|mission| mission.id.as_str()),
-            );
-            RuleError::reject_if(selected.is_empty(), "初代危机合约任务组不在当前周期")?;
+            active.retain(|mission| mission.group == group);
+            RuleError::reject_if(active.is_empty(), "初代危机合约任务组不在当前周期")?;
+            Selection::All
         }
-    }
-    RuleError::reject_if(
-        selected.iter().any(|id| !active.iter().any(|mission| mission.id == *id)),
-        "初代危机合约任务不在当前周期",
-    )?;
+        claim => Selection::missions(ACTIVITY_ID, claim),
+    };
+    selection.require(|id| active.iter().any(|mission| mission.id == id), "初代危机合约任务不在当前周期")?;
     let mut totals = Rewards { coin: 0, pt: 0 };
     let mut receivable = BTreeSet::new();
     let mut earned = Vec::new();
     for mission in active
         .into_iter()
-        .filter(|mission| selected.contains(mission.id.as_str()))
+        .filter(|mission| selection.includes(&mission.id))
     {
         if mission_state(state, &mission.id) != MISSION_STATE_CLAIMED
             && (available(state, mission)
@@ -458,6 +443,7 @@ pub fn claim(
         )?;
     }
     super::refresh(state, tables)?;
+    state.record_rule("领取当前周期已完成的危机合约任务奖励");
     let mut items = totals.items();
     for item in &mut items {
         item["charGet"] = Value::Null;

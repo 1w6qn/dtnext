@@ -7,7 +7,7 @@ use dtnext_rules_core::tables::{
     BUILDING_TABLE, DISPLAY_META_TABLE,
 };
 
-use crate::grant::grant_reward;
+use crate::grant::{grant_reward, unlock_name_card_skin};
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
     entries(list).filter_map(|entry| {
@@ -117,11 +117,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Rul
                 .get(&path)
                 .is_some_and(|value| value == true || value == 1);
             if !unlocked {
-                state.set_value(&path, json!(true))?;
-                let progress = ["nameCardStyle", "skin", "state", id, "progress"];
-                if !state.contains(&progress) {
-                    state.set_value(&progress, Value::Null)?;
-                }
+                unlock_name_card_skin(state, id)?;
             }
         }
         if let Some(default) = data

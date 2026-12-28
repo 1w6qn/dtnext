@@ -11,6 +11,7 @@ use dtnext_rules_core::mission::{
 use serde::Deserialize;
 use crate::grant::grant_activity_rewards;
 use crate::mission::{ActivityClaim, MissionOutcome};
+use crate::reward_claim::Selection;
 
 pub const ID: &str = "act1mainlinebp";
 const KIND: &str = "MAINLINE_BP";
@@ -410,13 +411,9 @@ pub(crate) fn claim_missions(
     refresh_missions(&mut prepared, &missions)?;
     let mut rewards = Vec::new();
     let mut claimed = Vec::new();
+    let selection = Selection::missions(ID, claim);
     for mission in &missions {
-        let selected = match &claim {
-            ActivityClaim::Single(id) => *id == mission.id,
-            ActivityClaim::List(ids) => ids.contains(&mission.id),
-            ActivityClaim::Group(id) => *id == ID,
-        };
-        if selected
+        if selection.includes(&mission.id)
             && prepared.get_i64(&mission_path(&mission.id)) == Some(MISSION_STATE_ACTIVE)
             && prepared
                 .get(&["mission", "missions", "ACTIVITY", &mission.id, "progress"])
@@ -436,6 +433,9 @@ pub(crate) fn claim_missions(
     if points > 0 {
         add_points(&mut prepared, points)?;
         items.insert(0, fragment_item(points));
+    }
+    if !claimed.is_empty() {
+        prepared.record_rule("领取已完成的战备支援任务奖励");
     }
     for id in &claimed {
         prepared.set_i64(&mission_path(id), MISSION_STATE_CLAIMED)?;
@@ -543,20 +543,25 @@ fn claim(
     restore_activity(&mut prepared)?;
     refresh_milestones(&mut prepared, &content, period)?;
     let mut rewards = Vec::new();
-    let mut groups: Vec<_> = content.mile_stone_group_map.values().collect();
-    groups.sort_by_key(|group| group.sort_id);
-    if !matches!(claim, Claim::Infinite(_)) {
+    let (selection, honor_count) = match claim {
+        Claim::Milestone(id) => (Some(Selection::One(id)), None),
+        Claim::All(count) => (Some(Selection::All), Some(count)),
+        Claim::Infinite(count) => (None, Some(count)),
+    };
+    if let Some(selection) = selection {
+        let mut groups: Vec<_> = content.mile_stone_group_map.values().collect();
+        groups.sort_by_key(|group| group.sort_id);
         for row in groups.into_iter().flat_map(|group| &group.bp_data_list) {
-            if matches!(claim, Claim::Milestone(id) if id != row.id)
-                || reward_state(&mut prepared, &row.id) != Some(OPEN)
-            {
-                continue;
+            if selection.includes(&row.id) && reward_state(&mut prepared, &row.id) == Some(OPEN) {
+                rewards.push(row.reward.clone());
+                set_reward_state(&mut prepared, &row.id, CONFIRMED)?;
             }
-            rewards.push(row.reward.clone());
-            set_reward_state(&mut prepared, &row.id, CONFIRMED)?;
+        }
+        if !rewards.is_empty() {
+            prepared.record_rule("领取已开放的战备支援里程碑");
         }
     }
-    if let Claim::All(count) | Claim::Infinite(count) = claim {
+    if let Some(count) = honor_count {
         collect_honor_rewards(
             &mut prepared,
             &content.unlimit_bp_data_list,
@@ -605,5 +610,6 @@ fn collect_honor_rewards(
     RuleError::reject_if(cost > points, "战备支援荣耀奖励点数不足")?;
     state.set_i64(&path("unconfirmedInfPoints"), points - cost)?;
     state.set_i64(&path("nextRewardIndex"), (start + tail) % cycle_len)?;
+    state.record_rule("扣除战备支援荣耀点数并推进奖励周期");
     Ok(())
 }

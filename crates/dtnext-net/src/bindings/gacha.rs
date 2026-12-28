@@ -5,10 +5,6 @@ use crate::server::{bad_request, PostContext};
 
 crate::bindings::forward_commands! {
     gacha => [gacha] {
-        get_pool_detail(req) => gacha::GachaPoolDetail {
-            pool_id: req.pool_id,
-            group_type: req.gacha_obj_group_type,
-        };
         ten_advanced_gacha(req) prepare {
             let Some(item_list) = ticket_items(req.item_list) else {
                 return bad_request();
@@ -20,6 +16,7 @@ crate::bindings::forward_commands! {
         };
     };
     [gacha] {
+        get_pool_detail as GachaPoolDetail,
         advanced_gacha as GachaAdvanced,
         choose_pool_up as GachaChoosePoolUp,
         get_free_char as GachaFreeChar,

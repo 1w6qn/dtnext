@@ -2,7 +2,7 @@
 
 pub mod content {
     use crate::activities::shared::content::{rows, positive, identifiers, pairs};
-    use crate::activities::shared::milestone::Milestone;
+    use crate::reward_claim::Milestone;
     use dtnext_rules_core::prelude::*;
     use std::collections::BTreeMap;
     use dtnext_data::List;

@@ -158,11 +158,11 @@ impl PlayerBackups<'_> {
             .ok_or(BackupError::Storage)?
             .commit_aux_only(
                 self.uid,
-                &[
-                    (self.index_key, encode(&self.entries)?),
-                    (snapshot_key, raw),
-                ],
-                &[],
+                crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_OPERATOR_BACKUP)
+                    .with_rows([
+                        (self.index_key, encode(&self.entries)?),
+                        (snapshot_key, raw),
+                    ], "保存备份需要分片持久化"),
             )
             .map_err(storage)?;
         tracing::info!(
@@ -187,8 +187,9 @@ impl PlayerBackups<'_> {
             .ok_or(BackupError::Storage)?
             .commit_aux_only(
                 self.uid,
-                &[(self.index_key, encode(&self.entries)?)],
-                &[snapshot_key],
+                crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_OPERATOR_BACKUP)
+                    .with_rows([(self.index_key, encode(&self.entries)?)], "删除备份需要分片持久化")
+                    .without_row(snapshot_key),
             )
             .map_err(storage)?;
         tracing::info!(

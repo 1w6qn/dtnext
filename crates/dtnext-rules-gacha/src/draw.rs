@@ -394,7 +394,7 @@ fn grant_extra_item_v3(
         .limited_shop_end(pool)
         .filter(|_| !pool.lmtgsid.is_empty())
         .or_internal("限定寻访契约币缺少精确商店到期配置")?;
-    consumable::grant(state, &pool.lmtgsid, 1, end, GrantSource::LimitedGacha)?;
+    consumable::grant(state, &pool.lmtgsid, "LMTGS_COIN", 1, end, GrantSource::LimitedGacha)?;
     dtnext_rules_core::reward::merge_items(
         &mut outcome.items,
         vec![dtnext_rules_core::reward::GrantedItem {

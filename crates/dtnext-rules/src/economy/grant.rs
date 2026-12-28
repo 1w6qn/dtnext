@@ -3,6 +3,7 @@ use sources::activity;
 pub(crate) use sources::gallery;
 
 mod standard;
+pub(crate) use standard::unlock_name_card_skin;
 
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -42,6 +43,7 @@ pub(crate) fn reward_item_without_char(item: &GrantedItem) -> Value {
 }
 
 /// 发货与 charGet 来自同一次干员获取，避免重复入队或合并丢失潜能/凭证明细。
+#[track_caller]
 pub fn grant_rewards_with_chars(
     state: &mut PlayerState,
     package: &Package,
@@ -53,6 +55,7 @@ pub fn grant_rewards_with_chars(
     })
 }
 
+#[track_caller]
 pub(crate) fn grant_rewards_with_char_granter(
     state: &mut PlayerState,
     package: &Package,
@@ -90,6 +93,7 @@ pub(crate) fn grant_rewards_with_char_granter(
 }
 
 /// 活动文件夹首次授予干员，之后在领取时直接提升该干员的潜能。
+#[track_caller]
 pub(crate) fn grant_activity_potential(
     state: &mut PlayerState,
     package: &Package,
@@ -138,12 +142,27 @@ pub(crate) fn grant_activity_potential(
             received.potent = Some(CharPotent { delta: next - current, now: next });
         }
     }
+    state.record_rule("按活动文件夹授予干员或提升潜能");
     Ok(json!({
         "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get_json(&received),
     }))
 }
 
+#[track_caller]
 pub fn grant_reward(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    reward: &RewardBundle,
+) -> RuleResult<bool> {
+    if let Some(granted) = activity::try_grant_points(state, package, now, reward, activity::Receipt::Single)? {
+        return Ok(!granted.is_empty());
+    }
+    grant_item_or_bundle(state, package, now, reward)
+}
+
+#[track_caller]
+fn grant_item_or_bundle(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -152,7 +171,12 @@ pub fn grant_reward(
     if reward.id.is_empty() || reward.count <= 0 {
         return Ok(false);
     }
+    let version = state.version();
     if let Some(granted) = activity::try_grant(state, package, now, reward)? {
+        if granted && state.version() != version {
+            state.record_rule("活动专属奖励入账");
+            state.record_grant(&reward.id, &reward.item_type, reward.count);
+        }
         return Ok(granted);
     }
     let id = reward.id.as_str();
@@ -202,6 +226,7 @@ pub fn grant_reward(
     Ok(granted)
 }
 
+#[track_caller]
 pub fn grant_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -210,7 +235,7 @@ pub fn grant_rewards(
 ) -> RuleResult<Vec<GrantedItem>> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
-        if let Some(granted) = activity::try_grant_batch(state, package, now, reward)? {
+        if let Some(granted) = activity::try_grant_points(state, package, now, reward, activity::Receipt::Batch)? {
             merge_items(&mut out, granted);
             continue;
         }
@@ -226,13 +251,14 @@ pub fn grant_rewards(
                     merge_item(&mut out, granted_item(nested));
                 }
             }
-        } else if grant_reward(state, package, now, reward)? {
+        } else if grant_item_or_bundle(state, package, now, reward)? {
             merge_item(&mut out, granted_item(reward));
         }
     }
     Ok(out)
 }
 
+#[track_caller]
 pub(crate) fn grant_confirmed_bundle(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -271,10 +297,12 @@ pub(crate) fn grant_confirmed_bundle(
         }
         merge_items(&mut items, granted);
     }
+    draft.record_rule("整包奖励全部发放成功");
     *state = draft;
     Ok(Some(items))
 }
 
+#[track_caller]
 pub(crate) fn grant_activity_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -314,7 +342,7 @@ pub(crate) fn grant_activity_rewards(
                 RuleError::internal(format!("活动 {activity_id} 奖励缺少有效期：{}", reward.id))
             })?;
         RuleError::reject_if(expiry > 0 && now > expiry, "活动奖励中的限时道具已过期")?;
-        consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
+        consumable::grant(state, &reward.id, &reward.item_type, reward.count, expiry, GrantSource::Activity)?;
         merge_item(&mut items, granted_item(reward));
     }
     RuleError::internal_if(items.is_empty() && !rewards.is_empty(), "活动奖励未实际发放")?;

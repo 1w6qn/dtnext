@@ -6,7 +6,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{self, DuplicateIds, Medals, Request, Requirement};
 use content::{active_stage, Activity, TYPE};
 pub(crate) use settle::rank_progress;
 use settle::ResultData;
@@ -421,33 +421,20 @@ fn claim(
 ) -> RuleResult<Value> {
     let milestones = activity.milestones(package).or_internal("争锋频道缺少计划奖励配置")?;
     let path = ["activity", TYPE, activity.id, "milestone", "got"];
-    let mut got = state
-        .get(&path)
-        .filter(|value| !value.is_null())
-        .map(serde_json::from_value::<Vec<String>>)
-        .transpose()
-        .map_err(|_| RuleError::internal("争锋频道奖励记录无效"))?
-        .unwrap_or_default();
+    let got = reward_claim::claimed(state, &path)
+        .map_err(|_| RuleError::internal("争锋频道奖励记录无效"))?;
     let point = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone", "point"]);
-    let eligible = |row: &content::Milestone| now >= row.available_at && point >= row.points;
-    if id.is_some_and(|id| !milestones.iter().any(|row| row.id == id && eligible(row))) {
-        return Err(RuleError::bad_request("争锋频道奖励尚未开放或积分不足"));
-    }
-    let (ids, rewards): (Vec<_>, Vec<_>) = milestones
-        .into_iter()
-        .filter(|row| eligible(row) && id.is_none_or(|id| row.id == id) && !got.contains(&row.id))
-        .map(|row| (row.id, row.reward))
-        .unzip();
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !ids.is_empty() {
-        got.extend(ids.iter().cloned());
-        state.set_value(&path, json!(got))?;
-        crate::system_push::settle_activity_medals(state, package, now, activity.id)?;
-    }
+    let rows = milestones.into_iter().map(|row| {
+        (row.id, Requirement::Timed { points: row.points, since: row.available_at }, row.reward)
+    });
+    let claim = Request::one_or_all(id, point, now)
+        .select(rows, "争锋频道奖励尚未开放或积分不足")?
+        .direct(&got, DuplicateIds::Keep)?
+        .grant_recorded(state, package, now, &path, got, Medals::Push(activity.id))?;
     Ok(if id.is_some() {
-        json!({"items":items})
+        json!({"items":claim.items})
     } else {
-        json!({"items":items,"milestoneList":ids})
+        json!({"items":claim.items,"milestoneList":claim.milestones})
     })
 }
 

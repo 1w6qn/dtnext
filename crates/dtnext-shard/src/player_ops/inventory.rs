@@ -181,8 +181,9 @@ impl ShardWorker {
         ) -> ShardResult<Value>,
     ) -> ShardResult {
         let vouchers = self.resources.voucher.clone();
-        self.commit_staged_request(
+        let (reply, changed) = self.commit_with_receipt(
             uid,
+            crate::commit::PlayerWrite::ordinary(now, op),
             |staged, package| {
                 let package =
                     package.ok_or_else(|| ShardError::internal("内容包缺失，无法读取凭证配置"))?;
@@ -204,15 +205,13 @@ impl ShardWorker {
                 }
                 let reply =
                     ShardReply::json_with_delta(&body, staged, &[], "depot 响应体不是对象")?;
-                if changed {
-                    worker.append_player_result(uid, now, op, staged)?;
-                    if worker.store.is_none() {
-                        worker.synthesis_seq = worker.synthesis_seq.wrapping_add(1);
-                    }
-                }
-                Ok(reply)
+                Ok((reply, changed))
             },
-        )
+        )?;
+        if changed && self.store.is_none() {
+            self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
+        }
+        Ok(reply)
     }
 
     fn voucher_seed(&self, uid: &str, now: i64, item_id: &str, count: i64) -> u64 {

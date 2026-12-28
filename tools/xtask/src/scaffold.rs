@@ -6,7 +6,6 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use contract_gen::Contracts;
 use plan::{Mode, Plan};
-use regex::Regex;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -105,7 +104,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         if plan.mode == Mode::Ordinary {
             endpoint::render(&contract, domain, &plan.action, None, &mut rule)?;
             registration.push_str(&format!(
-                "\n// {domain} 的 POST 共用 {op}。命令字段和结果字段按契约同名绑定，网络层无需逐项登记。\n"
+                "\n// {domain} 的普通写入共用 {op}，契约生成命令和响应，字段转换写在 body.fields[].command。\n"
             ));
         } else {
             let (net, policy) = register_binding(&mut registration, domain, plan.group, op)?;
@@ -166,24 +165,20 @@ fn register_binding(
     group: Option<&str>,
     operation: &str,
 ) -> Result<(String, String)> {
-    let (parent, shard) = match group {
-        Some("side_story") => ("bindings/side_story", "player_ops/side_story"),
-        Some(_) => ("bindings", "player_ops/activity"),
-        None => ("bindings", "player_ops"),
+    let shard = match group {
+        Some("side_story") => "player_ops/side_story",
+        Some(_) => "player_ops/activity",
+        None => "player_ops",
     };
-    let net = format!("crates/dtnext-net/src/{parent}/{domain}.rs");
-    let policy = if group.is_some() && Path::new(&net).is_file() {
-        let source = fs::read_to_string(&net)?;
-        Regex::new(r"PlayerUpdate::new\(\s*([A-Z][A-Z_0-9]*),")?
-            .captures(&source)
-            .map(|m| m[1].to_string())
-    } else {
-        registration.push_str(&format!(
-            "\n// {domain} 已有手写处理器。用 cargo xtask locate 定位现有入口，按原有模块合并 binding.rs。\n"
-        ));
-        None
-    }
-    .unwrap_or_else(|| format!("{}_UPDATE", operation.strip_prefix("OP_").unwrap_or(operation)));
+    let net = [
+        "bindings", "server", "server/handlers", "server/activities",
+        "server/game_modes", "server/multiplayer",
+    ]
+    .iter()
+    .map(|dir| format!("crates/dtnext-net/src/{dir}/{domain}.rs"))
+    .find(|path| Path::new(path).is_file())
+    .unwrap_or_else(|| format!("用 cargo xtask locate 定位 {domain} 的现有处理模块"));
+    let policy = format!("{}_UPDATE", operation.strip_prefix("OP_").unwrap_or(operation));
     let policy_file = format!("crates/dtnext-shard/src/{shard}.rs");
     if !fs::read_to_string(&policy_file)?.contains(&format!("const {policy}:")) {
         registration.push_str(&format!(

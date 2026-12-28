@@ -33,6 +33,7 @@
       ]
     },
     "handler": "act12d6::create_game",
+    "update": { "context": "battle" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -75,6 +76,7 @@
       ]
     },
     "handler": "act12d6::finish_game",
+    "update": { "receipt": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -360,6 +362,7 @@
       "fields": [
         {
           "name": "fragment_index",
+          "command": { "via": "or-default" },
           "wire": [
             "fragmentIndex"
           ],
@@ -1040,6 +1043,7 @@
       "fields": [
         {
           "name": "index",
+          "command": { "via": "or-default" },
           "wire": [
             "index"
           ],
@@ -1124,6 +1128,7 @@
         },
         {
           "name": "leave",
+          "command": { "via": "or-default" },
           "wire": [
             "leave"
           ],
@@ -1167,6 +1172,7 @@
       "fields": [
         {
           "name": "freeze_indexes",
+          "command": { "via": "or-default" },
           "wire": [
             "freezeIndexes"
           ],
@@ -1357,6 +1363,7 @@
         },
         {
           "name": "leave",
+          "command": { "via": "or-default" },
           "wire": [
             "leave"
           ],
@@ -1657,6 +1664,7 @@
       "fields": [
         {
           "name": "route",
+          "command": { "via": "into" },
           "wire": [
             "route"
           ],
@@ -1744,6 +1752,7 @@
       "fields": [
         {
           "name": "route",
+          "command": { "via": "into" },
           "wire": [
             "route"
           ],
@@ -2397,6 +2406,7 @@
         },
         {
           "name": "leave",
+          "command": { "via": "or-default" },
           "wire": [
             "leave"
           ],
@@ -2755,6 +2765,7 @@
       "fields": [
         {
           "name": "buy",
+          "command": { "via": "or-default" },
           "wire": [
             "buy"
           ],
@@ -2764,6 +2775,7 @@
         },
         {
           "name": "recycle",
+          "command": { "via": "or-default" },
           "wire": [
             "recycle"
           ],
@@ -2773,6 +2785,7 @@
         },
         {
           "name": "leave",
+          "command": { "via": "non-zero" },
           "wire": [
             "leave"
           ],
@@ -3039,6 +3052,7 @@
         },
         {
           "name": "node_index",
+          "command": { "via": "or-default" },
           "wire": [
             "nodeIndex"
           ],
@@ -3153,6 +3167,7 @@
       ]
     },
     "handler": "act12d6::battle_end",
+    "update": { "receipt": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3244,6 +3259,7 @@
       ]
     },
     "handler": "act12d6::battle_start",
+    "update": { "context": "battle", "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3517,6 +3533,7 @@
       ]
     },
     "handler": "act12d6::move_to",
+    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [

@@ -229,6 +229,7 @@ pub(in crate::economy) fn buy_gp_good(
                     dtnext_rules_core::item::consumable::grant(
                         next,
                         voucher,
+                        "VOUCHER_CGACHA",
                         1,
                         expiry,
                         dtnext_rules_core::item::consumable::GrantSource::Shop,
@@ -666,7 +667,7 @@ pub(crate) mod shop_items {
             for planned in plan {
                 let reward = planned.reward;
                 if let Some(expiry) = planned.expiry {
-                    consumable::grant(next, &reward.id, reward.count, expiry, GrantSource::Shop)?;
+                    consumable::grant(next, &reward.id, &reward.item_type, reward.count, expiry, GrantSource::Shop)?;
                     merge_item(
                         &mut items,
                         GrantedItem {

@@ -1,4 +1,5 @@
 use super::OPEN_SERVER_TABLE;
+use crate::reward_claim::slots::{collect_levels, SlotRule, SlotSelection};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reset::{game_day_key, game_day_start_from_key, weekday_from_game_day};
 use dtnext_rules_core::activity::stage_cleared;
@@ -701,15 +702,25 @@ pub(crate) fn grant(
     Ok(result)
 }
 
+const CHECK_IN_RULE: SlotRule = SlotRule {
+    table: "CheckInData",
+    list: "CheckInItemList",
+    order: "Order",
+    points_required: None,
+    read_flag: super::slot_value,
+    missing_row: "新人签到奖励配置缺失",
+    missing_reward: "新人签到奖励配置缺失",
+};
+
 pub fn check_in_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     index: i64,
 ) -> RuleResult<GrantOutcome> {
-    let Ok(index) = usize::try_from(index) else {
+    if index < 0 {
         return Ok(GrantOutcome::default());
-    };
+    }
     let data = some_or!(
         available_data(state, package, now),
         return Ok(GrantOutcome::default())
@@ -723,28 +734,14 @@ pub fn check_in_reward(
         check_in.field_array("history").cloned(),
         return Ok(GrantOutcome::default())
     );
-    if history.get(index).map(super::slot_value) != Some(1) {
+    let rows = check_in.field_str("groupId").and_then(|id| CHECK_IN_RULE.rows(data, id));
+    let Some(rewards) = CHECK_IN_RULE.collect(
+        package, rows, &mut history, SlotSelection::One(Some(index)), 0,
+    )? else {
         return Ok(GrantOutcome::default());
-    }
-    let rewards = check_in
-        .field_str("groupId")
-        .and_then(|id| lookup(data, "CheckInData", id))
-        .and_then(|group| group.list("CheckInItemList"))
-        .and_then(|items| {
-            let order = i64::try_from(index).ok()?.checked_add(1)?;
-            items
-                .records()
-                .find(|item| item.i64("Order") == Some(order))
-        })
-        .and_then(|item| item.list("RewardList"))
-        .or_internal("新人签到奖励配置缺失")?;
-    let result = grant(
-        &mut prepared,
-        package,
-        now,
-        RewardBundle::from_list(package, rewards)?,
-    )?;
-    history[index] = Value::from(0);
+    };
+    let result = grant(&mut prepared, package, now, rewards)?;
+    prepared.record_rule("领取新人签到奖励");
     prepared.set_value(CHECK_IN_HISTORY, Value::Array(history))?;
     *state = prepared;
     Ok(result)
@@ -774,30 +771,21 @@ pub fn milestone_reward(
     };
     let point = milestone.field_i64("point").unwrap_or(0);
     let mut got = milestone.field_array("got").cloned().unwrap_or_default();
-    let mut rewards = Vec::new();
-    for &level in levels {
-        if got.iter().any(|entry| entry.as_i64() == Some(level)) {
-            continue;
-        }
-        let Some(item) = items.records().find(|item| {
+    let rewards = collect_levels(levels.iter().copied(), &mut got, |level| {
+        let item = items.records().find(|item| {
             item.i64("Level") == Some(level)
-                && item
-                    .i64("PointCnt")
-                    .is_some_and(|required| point >= required)
-        }) else {
-            continue;
-        };
-        let reward = item
-            .table("Reward")
-            .or_internal("见习任务里程碑奖励配置缺失")?;
-        rewards.push(RewardBundle::from_record(package, reward)?);
-        got.push(Value::from(level));
-    }
+                && item.i64("PointCnt").is_some_and(|required| point >= required)
+        });
+        let Some(item) = item else { return Ok(None) };
+        let reward = item.table("Reward").or_internal("见习任务里程碑奖励配置缺失")?;
+        Ok(Some([RewardBundle::from_record(package, reward)?]))
+    })?;
     if rewards.is_empty() {
         return Ok(GrantOutcome::default());
     }
     let result = grant(&mut prepared, package, now, rewards)?;
     prepared.set_value(MILESTONE_CLAIMED, Value::Array(got))?;
+    prepared.record_rule("见习任务积分达到领取档位");
     *state = prepared;
     Ok(result)
 }

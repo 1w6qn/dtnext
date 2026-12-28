@@ -314,6 +314,7 @@
         },
         {
           "name": "battle_data",
+          "command": { "name": "stats" },
           "wire": [
             "battleData"
           ],
@@ -322,6 +323,7 @@
         },
         {
           "name": "halfidle_data",
+          "command": { "name": "settlement" },
           "wire": [
             "halfidleData"
           ],
@@ -442,6 +444,7 @@
         },
         {
           "name": "stage_id",
+          "command": { "name": "stage" },
           "wire": [
             "stageId"
           ],
@@ -513,6 +516,7 @@
         },
         {
           "name": "char_id",
+          "command": { "name": "character" },
           "wire": [
             "charId"
           ],
@@ -521,6 +525,7 @@
         },
         {
           "name": "dest_evolve_phase",
+          "command": { "name": "target" },
           "wire": [
             "destEvolvePhase"
           ],
@@ -638,6 +643,7 @@
         },
         {
           "name": "pool_id",
+          "command": { "name": "pool" },
           "wire": [
             "poolId"
           ],
@@ -646,6 +652,7 @@
         },
         {
           "name": "char_id",
+          "command": { "name": "character" },
           "wire": [
             "charId"
           ],
@@ -696,6 +703,7 @@
         },
         {
           "name": "pool_id",
+          "command": { "name": "pool" },
           "wire": [
             "poolId"
           ],
@@ -972,6 +980,7 @@
         },
         {
           "name": "char_id",
+          "command": { "name": "character" },
           "wire": [
             "charId"
           ],
@@ -980,6 +989,7 @@
         },
         {
           "name": "dest_lvl",
+          "command": { "name": "target" },
           "wire": [
             "destLvl"
           ],
@@ -1035,6 +1045,7 @@
         },
         {
           "name": "char_id",
+          "command": { "name": "character" },
           "wire": [
             "charId"
           ],
@@ -1043,6 +1054,7 @@
         },
         {
           "name": "dest_lvl",
+          "command": { "name": "target" },
           "wire": [
             "destLvl"
           ],
@@ -4676,6 +4688,7 @@
         },
         {
           "name": "use_special",
+          "command": { "via": "or-default" },
           "wire": [
             "useSpecial"
           ],
@@ -4910,6 +4923,7 @@
         },
         {
           "name": "use_special",
+          "command": { "via": "or-default" },
           "wire": [
             "useSpecial"
           ],
@@ -4918,6 +4932,7 @@
         },
         {
           "name": "use_practice_ticket",
+          "command": { "via": "or-default", "name": "practice" },
           "wire": [
             "usePracticeTicket"
           ],
@@ -4926,6 +4941,7 @@
         },
         {
           "name": "is_replay",
+          "command": { "via": "or-default", "name": "replay" },
           "wire": [
             "isReplay"
           ],
@@ -5004,6 +5020,7 @@
         },
         {
           "name": "mid",
+          "command": { "name": "milestone_id", "via": "into" },
           "wire": [
             "mid"
           ],
@@ -5777,6 +5794,7 @@
       ]
     },
     "handler": "act3d0::gacha",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -6284,6 +6302,7 @@
         },
         {
           "name": "keys",
+          "command": { "via": "or-default" },
           "wire": [
             "keys"
           ],
@@ -8446,6 +8465,7 @@
       ]
     },
     "handler": "arkodc::ark_odc_battle_finish",
+    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "encoder": "ark_odc_battle_finish",
@@ -8575,6 +8595,7 @@
       ]
     },
     "handler": "arkodc::ark_odc_battle_start",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "encoder": "ark_odc_battle_start",
@@ -8715,6 +8736,7 @@
       ]
     },
     "handler": "arkodc::ark_odc_save_position",
+    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9472,6 +9494,7 @@
       "fields": []
     },
     "handler": "fifth_anniv::explore_pass",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9544,6 +9567,7 @@
       ]
     },
     "handler": "fifth_anniv::explore_event",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9609,6 +9633,7 @@
       ]
     },
     "handler": "fifth_anniv::explore_init",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [

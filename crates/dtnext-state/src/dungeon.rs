@@ -94,6 +94,7 @@ impl PlayerState {
         self.get_i64(&["dungeon", "stages", stage, field.wire()])
     }
 
+    #[track_caller]
     pub fn set_dungeon_stage(
         &mut self,
         stage: &str,
@@ -107,6 +108,7 @@ impl PlayerState {
     }
 
     /// 解锁任务只能下发 stageId 叶子，避免覆盖已有进度。
+    #[track_caller]
     pub fn set_dungeon_stage_id(&mut self, stage: &str) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", stage, "stageId"],
@@ -151,6 +153,7 @@ impl PlayerState {
         Ok(entry)
     }
 
+    #[track_caller]
     pub fn put_dungeon_stage_entry(&mut self, entry: DungeonStageEntry<'_>) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", entry.stage],

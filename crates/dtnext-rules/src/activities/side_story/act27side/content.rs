@@ -5,7 +5,7 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::List;
-use crate::activities::shared::milestone::Milestone;
+use crate::reward_claim::Milestone;
 use super::market::{Good, Offer};
 use super::{ORIGINAL, RERUN, TYPE};
 

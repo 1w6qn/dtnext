@@ -28,6 +28,7 @@ fn credit_compensation(
         return Ok(());
     }
     Resource::of(item_type, id, None).credit(state, count)?;
+    state.record_grant(id, item_type, count);
     merge_item(
         items,
         GrantedItem {
@@ -185,6 +186,7 @@ pub(crate) fn seed_starting_roster(
     Ok(())
 }
 
+#[track_caller]
 pub fn grant_char(
     state: &mut PlayerState,
     package: &Package,
@@ -195,6 +197,7 @@ pub fn grant_char(
     grant_char_by_pool(state, package, now, char_id, from == "CLASSIC")
 }
 
+#[track_caller]
 pub(crate) fn grant_char_by_pool(
     state: &mut PlayerState,
     package: &Package,
@@ -307,6 +310,8 @@ pub(crate) fn grant_char_by_pool(
     if is_new {
         crate::mission_progress::on_gain_team_char(state, package, char_id)?;
     }
+    state.record_rule(if is_new { "首次获得干员并建立档案" } else { "重复获得干员，按来源结算补偿" });
+    state.record_grant(char_id, "CHAR", 1);
 
     Ok(CharGetOutcome {
         char_inst_id,

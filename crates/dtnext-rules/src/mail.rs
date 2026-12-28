@@ -509,6 +509,7 @@ pub fn grant_claim_rewards(
             consumable::grant(
                 state,
                 &reward.id,
+                &reward.ty,
                 reward.count,
                 expiry,
                 GrantSource::Activity,
@@ -529,6 +530,7 @@ pub fn grant_claim_rewards(
                 .and_then(|value| value.checked_mul(reward.count))
                 .or_internal("历史理智数量无效")?;
             dtnext_rules_core::item::grant_ap(state, Some(package), now, ap)?;
+            state.record_grant(&reward.id, &reward.ty, reward.count);
             let item = GrantedItem {
                 id: reward.id.clone(),
                 count: reward.count,

@@ -24,6 +24,9 @@ pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Re
 }
 
 macro_rules! control_requests {
+    (@now) => { 0 };
+    (@now now = $value:ident, $($rest:tt)*) => { Option::<i64>::from($value).unwrap_or_default() };
+    (@now $field:ident = $value:ident, $($rest:tt)*) => { control_requests!(@now $($rest)*) };
     (@field $ty:ty) => { $ty };
     (@field $ty:ty => $owned:ty) => { $owned };
     (@pass $arg:ident) => { $arg };
@@ -69,7 +72,13 @@ macro_rules! control_requests {
                 }
                 match req {
                     $(ControlRequest::$variant { $($field,)* reply } => {
-                        let _ = reply.send(self.$handler($($arg),*));
+                        let origin = crate::execution::RequestOrigin {
+                            source: crate::execution::Source::Control,
+                            command: stringify!($variant),
+                            now: control_requests!(@now $($field = $field,)*),
+                        };
+                        let result = self.in_request(origin, |worker| worker.$handler($($arg),*));
+                        let _ = reply.send(result);
                     })+
                 }
             }

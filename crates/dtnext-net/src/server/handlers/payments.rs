@@ -1,16 +1,15 @@
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::{encode::PayCreateVersion, request};
-use dtnext_shard::player_ops::pay::{
-    PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList, PayPollUnconfirmedOrders,
-};
+use dtnext_shard::player_ops::pay::{self, PayCreateOrder};
 
 crate::bindings::forward_commands! {
-    payments {
-        get_unconfirmed(_) => PayGetUnconfirmedOrderIdList {};
-        poll_unconfirmed_orders(_) => PayPollUnconfirmedOrders {};
-        confirm_order(req) => PayConfirmOrder { order_id: req.order_id };
-    };
+    payments;
+    [pay] {
+        get_unconfirmed as PayGetUnconfirmedOrderIdList,
+        poll_unconfirmed_orders as PayPollUnconfirmedOrders,
+        confirm_order as PayConfirmOrder,
+    }
 }
 
 pub(crate) async fn create_order(

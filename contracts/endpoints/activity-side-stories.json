@@ -942,6 +942,7 @@
       ]
     },
     "handler": "act13side::daily_mission_random",
+    "update": { "adapter": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1151,6 +1152,7 @@
       ]
     },
     "handler": "act24side::alchemy",
+    "update": { "context": "training" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1903,6 +1905,7 @@
       ]
     },
     "handler": "act35side::buy_card",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1938,6 +1941,7 @@
       ]
     },
     "handler": "act35side::buy_slot",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1981,6 +1985,7 @@
       ]
     },
     "handler": "act35side::create",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2016,6 +2021,7 @@
       ]
     },
     "handler": "act35side::next_round",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2059,6 +2065,7 @@
       ]
     },
     "handler": "act35side::process",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2107,6 +2114,7 @@
       ]
     },
     "handler": "act35side::refresh_shop",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2142,6 +2150,7 @@
       ]
     },
     "handler": "act35side::settle",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2221,6 +2230,7 @@
       ]
     },
     "handler": "act35side::to_buy",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2256,6 +2266,7 @@
       ]
     },
     "handler": "act35side::to_process",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2583,6 +2594,7 @@
       ]
     },
     "handler": "act42side::get_daily_trusted_item",
+    "update": { "force_activity": { "kind": "TYPE_ACT42SIDE", "field": "trustedItem" } },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2626,6 +2638,7 @@
       ]
     },
     "handler": "act44side::next_state",
+    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2669,6 +2682,7 @@
       ]
     },
     "handler": "act44side::select_choice",
+    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2704,6 +2718,7 @@
       ]
     },
     "handler": "act44side::start_game",
+    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2739,6 +2754,7 @@
       ]
     },
     "handler": "act44side::use_insight",
+    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2848,6 +2864,7 @@
       ]
     },
     "handler": "act46side::end_round",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2906,6 +2923,7 @@
       ]
     },
     "handler": "act46side::mining",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2964,6 +2982,7 @@
       ]
     },
     "handler": "act46side::move_to",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "encoder": "act46side_move",
@@ -3088,6 +3107,7 @@
       ]
     },
     "handler": "act46side::start_game",
+    "update": { "context": "uid" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3123,6 +3143,7 @@
       ]
     },
     "handler": "act54side::get_final_reward",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3175,6 +3196,7 @@
       ]
     },
     "handler": "act54side::reading",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3310,6 +3332,7 @@
       ]
     },
     "handler": "act20side::competition_finish",
+    "update": { "receipt": true },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3467,6 +3490,7 @@
       ]
     },
     "handler": "act20side::competition_start",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3662,6 +3686,7 @@
       ]
     },
     "handler": "act20side::claim_packs",
+    "update": { "context": "seed" },
     "auth": true,
     "response_layout": {
       "fields": [

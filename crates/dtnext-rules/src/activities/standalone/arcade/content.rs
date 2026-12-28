@@ -1,5 +1,5 @@
 use crate::activities::shared::content::Schedule;
-use crate::activities::shared::milestone::Milestone;
+use crate::reward_claim::Milestone;
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 use crate::activities::shared::tables::dictionary;

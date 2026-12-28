@@ -24,16 +24,11 @@ pub(crate) struct PlayerContext<'a> {
     pub uid: &'a str,
     pub now: i64,
     pub status: u16,
-    pub endpoint: &'static str,
 }
 
 macro_rules! player_commands {
     ($($name:ident($($args:tt)*) $(prepare $pre:tt)? $(=> $command:expr)?;)+) => {
         $($crate::bindings::player_commands!(@handler $name($($args)*) $(prepare $pre)? $(=> $command)?);)+
-    };
-    (@handler $name:ident($input:ty => $($op:ident)::+ { $($field:ident),+ })) => {
-        $crate::bindings::player_commands!(@handler $name(req: $input) =>
-            $($op)::+ { $($field: req.$field),+ });
     };
     (@handler $name:ident($arg:tt: $input:ty) $(prepare { $($pre:tt)* })? => $command:expr) => {
         pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
@@ -54,19 +49,46 @@ macro_rules! player_commands {
 }
 pub(crate) use player_commands;
 
-macro_rules! scoped_commands {
-    // The request type comes from the wire contract; this table only adapts it to an operation.
-    (contract $domain:ident => $family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
-        $($name:ident => $command:expr;)+
-    }) => {
-        $crate::bindings::forward_commands! {
-            $domain {
-                $($name($req) => $family { $key: $value, $op: $command };)+
-            };
+// 只在命令构造时投影。请求解码、原请求投递和手写适配仍能读取全部协议字段。
+macro_rules! mapped_command {
+    ($req:ident, $($command:ident)::+, { $($field:ident $(: $via:ident($from:ident $(, $alt:ident)?))?),* }
+        $(, $extra:ident: $value:expr)*
+    ) => {
+        $($command)::+ {
+            $($extra: $value,)*
+            $($field: $crate::bindings::mapped_command!($req, $field $(: $via($from $(, $alt)?))?),)*
+        }
+    };
+    ($req:ident, $field:ident) => { $req.$field };
+    ($req:ident, $field:ident: Direct($from:ident $(, $alt:ident)?)) => { $req.$from $(.or($req.$alt))? };
+    ($req:ident, $field:ident: OrDefault($from:ident $(, $alt:ident)?)) => {
+        $req.$from $(.or($req.$alt))? .unwrap_or_default()
+    };
+    ($req:ident, $field:ident: Into($from:ident)) => { $req.$from.into() };
+    ($req:ident, $field:ident: NonZero($from:ident)) => {
+        Option::<i64>::from($req.$from).unwrap_or_default() != 0
+    };
+    ($req:ident, $field:ident: NonNull($from:ident)) => {
+        (!$req.$from.is_null()).then_some($req.$from)
+    };
+    ($req:ident, $field:ident: Decode($from:ident)) => {
+        $crate::bindings::mapped_command!(@try serde_json::from_value($req.$from))
+    };
+    ($req:ident, $field:ident: DecodeOrDefault($from:ident)) => {
+        $crate::bindings::mapped_command!(@try serde_json::from_value::<Option<_>>($req.$from))
+            .unwrap_or_default()
+    };
+    ($req:ident, $field:ident: TryInto($from:ident)) => {
+        $crate::bindings::mapped_command!(@try $req.$from.try_into())
+    };
+    (@try $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(_) => return $crate::server::bad_request(),
         }
     };
 }
-pub(crate) use scoped_commands;
+pub(crate) use mapped_command;
 
 // 先匹配参数转换和异名命令，再按域默认投递请求本身或同名命令。
 macro_rules! forward_commands {
@@ -105,20 +127,51 @@ macro_rules! forward_commands {
     };
     (@select $name:ident (ignored) [$($scope:ident)::+] $variant:ident) => {
         $crate::bindings::player_commands! {
-            $name(_: ()) => $($scope)::+::$variant;
+            $name(_: ()) => $($scope)::+::$variant {};
         }
     };
-    (@select $name:ident ($input:ident { $($field:ident),* })
+    (@select $name:ident ($input:ident { activity_id $(, $($fields:tt)*)? })
+        [$wrapper:ident { activity_id, $slot:ident: $family:ident $(, $extra:ident = $value:expr)* }]
+        $variant:ident
+    ) => {
+        $crate::bindings::player_commands! {
+            $name(req: dtnext_contract::request::$input) => $wrapper {
+                activity_id: req.activity_id,
+                $slot: $crate::bindings::mapped_command!(
+                    req, $family::$variant, { $($($fields)*)? } $(, $extra: $value)*
+                ),
+            };
+        }
+    };
+    (@select $name:ident ($input:ident $fields:tt)
         [$wrapper:ident { $slot:ident: $family:ident }] $variant:ident
     ) => {
         $crate::bindings::player_commands! {
             $name(_req: dtnext_contract::request::$input) =>
-                $wrapper { $slot: $family::$variant { $($field: _req.$field,)* } };
+                $wrapper { $slot: $crate::bindings::mapped_command!(_req, $family::$variant, $fields) };
         }
     };
-    (@select $name:ident ($input:ident { $($field:ident),* }) [$($scope:ident)::+] $variant:ident) => {
+    (@select $name:ident ($input:ident $fields:tt)
+        [$wrapper:ident { $slot:ident($family:ident) }] $variant:ident
+    ) => {
         $crate::bindings::player_commands! {
-            $name(_req: dtnext_contract::request::$input) => $($scope)::+::$variant { $($field: _req.$field,)* };
+            $name(_req: dtnext_contract::request::$input) =>
+                $wrapper::$slot($crate::bindings::mapped_command!(_req, $family::$variant, $fields));
+        }
+    };
+    (@select $name:ident ($input:ident $fields:tt)
+        [$wrapper:ident { $slot:ident = $family:ident $(, $extra:ident = $value:expr)* }] $variant:ident
+    ) => {
+        $crate::bindings::player_commands! {
+            $name(_req: dtnext_contract::request::$input) =>
+                $crate::bindings::mapped_command!(_req, $wrapper, $fields,
+                    $slot: $family::$variant $(, $extra: $value)*);
+        }
+    };
+    (@select $name:ident ($input:ident $fields:tt) [$($scope:ident)::+] $variant:ident) => {
+        $crate::bindings::player_commands! {
+            $name(_req: dtnext_contract::request::$input) =>
+                $crate::bindings::mapped_command!(_req, $($scope)::+::$variant, $fields);
         }
     };
 }
@@ -174,9 +227,7 @@ impl PlayerContext<'_> {
         self,
         operation: impl PlayerOperation<Output = ShardReply>,
     ) -> Option<dtnext_shard::ShardResult> {
-        self.state.router.handle_for(self.uid)
-            .execute_endpoint(self.uid, self.now, self.endpoint, operation)
-            .await.ok()
+        crate::server::send_to_shard(self.state, self.uid, self.now, operation).await
     }
 
     pub(crate) async fn execute(

@@ -135,24 +135,19 @@ impl PlayerBackups<'_> {
         }
         self.prepend(&rescue_id, "恢复前自动备份", &live, true);
         let snapshot_key = self.snapshot_key(&rescue_id);
-        worker
-            .store
-            .as_mut()
-            .ok_or(BackupError::Storage)?
-            .restore_operator_backup(
-                uid,
-                &mut candidate,
-                &[
+        let name = dtnext_rules::social_profile::nickname(&mut candidate);
+        let candidate = crate::commit::Committed::replace(
+            worker.store.as_mut().ok_or(BackupError::Storage)?,
+            uid,
+            crate::commit::PlayerWrite::joint(self.now, crate::persist::OP_RESTORE_BACKUP)
+                .with_rows([
                     (self.index_key, encode(&self.entries)?),
                     (snapshot_key, live),
-                ],
-            )
-            .map_err(storage)?;
-        worker.social_directory.observe_name(
-            worker.shard_id,
-            uid,
-            dtnext_rules::social_profile::nickname(&mut candidate),
-        );
+                ], "恢复备份需要分片持久化"),
+            candidate,
+            true,
+        ).map_err(storage)?;
+        worker.social_directory.observe_name(worker.shard_id, uid, name);
         player.publish_state(candidate);
         player.clear_derived_caches();
         tracing::info!(

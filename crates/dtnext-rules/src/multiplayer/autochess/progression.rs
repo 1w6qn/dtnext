@@ -4,7 +4,7 @@ use dtnext_rules_core::mission::{
 };
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_items;
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::Selection;
 
 pub fn mission_path(id: &str) -> [&str; 4] {
     dtnext_rules_core::mission::state_path(ACTIVITY_MISSION_TYPE, id)
@@ -123,13 +123,9 @@ pub fn claim_missions<'a>(
     mut grant: impl FnMut(&mut PlayerState, &mut MissionOutcome, &[RewardBundle]) -> RuleResult,
 ) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
+    let selection = Selection::missions(activity, claim);
     for (id, target, rewards) in missions {
-        let selected = match claim {
-            ActivityClaim::Single(wanted) => id == wanted,
-            ActivityClaim::List(ids) => ids.iter().any(|wanted| id == wanted),
-            ActivityClaim::Group(group) => group == activity,
-        };
-        if !selected {
+        if !selection.includes(id) {
             continue;
         }
         let path = mission_path(id);
@@ -142,6 +138,7 @@ pub fn claim_missions<'a>(
         grant(state, &mut out, rewards)?;
         node["state"] = json!(MISSION_STATE_CLAIMED);
         state.set_value(&path, node)?;
+        state.record_rule("领取达标的卫戍协议任务奖励");
         out.changed = true;
     }
     Ok(out)
@@ -173,29 +170,4 @@ pub fn advance_daily(
     mission["state"] = json!(i64::from(claimed));
     state.set_value(path, mission)?;
     Ok((process - previous, if claimed { reward } else { 0 }))
-}
-
-#[derive(Default)]
-pub struct MilestoneClaim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-    pub medals: Vec<String>,
-}
-
-impl MilestoneClaim {
-    pub(in crate::multiplayer) fn grant(
-        mut self,
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        activity: &str,
-        path: &[&str],
-        got: Vec<Value>,
-        rewards: &[RewardBundle],
-    ) -> RuleResult<Self> {
-        self.items = grant_rewards_with_chars(state, package, now, rewards)?.reward_items;
-        state.set_value(path, Value::Array(got))?;
-        self.medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, activity)?;
-        Ok(self)
-    }
 }

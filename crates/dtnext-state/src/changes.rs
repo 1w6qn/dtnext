@@ -10,11 +10,13 @@ use serde_json::Value;
 pub struct ChangedPartitions {
     entries: Vec<ChangedPartition>,
     depth: usize,
+    evidence: Option<Arc<crate::ExecutionEvidence>>,
 }
 
 pub struct ChangedPartition {
     key: Arc<PartitionKey>,
     previous: Option<Arc<Obj>>,
+    last_write: Option<&'static std::panic::Location<'static>>,
     tree: Arc<Obj>,
 }
 
@@ -68,19 +70,29 @@ impl PlayerState {
                 continue;
             }
             let key = Arc::clone(&part.key);
+            let last_write = part.last_write;
             let tree = part.tree_ref()?;
             let previous = old.map(|old| old.tree_ref()).transpose()?;
             if previous.is_some_and(|old| old.same_ordered_values(tree)) {
                 continue;
             }
             Self::validate_partition_with(&key.name, || Cow::Owned(tree.to_value()))?;
-            entries.push(ChangedPartition { key, previous: previous.cloned(), tree: Arc::clone(tree) });
+            entries.push(ChangedPartition {
+                key,
+                previous: previous.cloned(),
+                tree: Arc::clone(tree),
+                last_write,
+            });
         }
-        Ok(ChangedPartitions { entries, depth })
+        Ok(ChangedPartitions { entries, depth, evidence: self.evidence.clone() })
     }
 }
 
 impl ChangedPartitions {
+    pub fn evidence(&self) -> Option<&crate::ExecutionEvidence> {
+        self.evidence.as_deref()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &ChangedPartition> {
         self.entries.iter()
     }
@@ -109,6 +121,10 @@ impl ChangedPartitions {
 impl ChangedPartition {
     pub fn key(&self) -> &str {
         &self.key.name
+    }
+
+    pub fn last_write(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.last_write
     }
 
     /// 对象按键比较，数组作为单个值。返回 false 时调用方应舍弃整个分区的差异。

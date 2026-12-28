@@ -106,9 +106,12 @@ mod render {
         for &index in &contracts.declarations.request_rows {
             let row = &contracts.rows[index];
             let body = row.body.as_ref().expect("validated request body");
+            let inputs: Vec<_> = body.fields.iter()
+                .filter_map(|f| f.command.argument(&f.name))
+                .collect();
             fields.insert(
                 row.request.as_deref().expect("validated request type"),
-                body.fields.as_slice(),
+                inputs.join(", "),
             );
         }
         let mut domains = PostDomains::new();
@@ -135,13 +138,7 @@ mod render {
             .unwrap();
             for &(handler, input) in group {
                 let parser = match input {
-                    PostInput::Request(name) => {
-                        let names: Vec<_> = fields[name.as_str()]
-                            .iter()
-                            .map(|field| field.name.as_str())
-                            .collect();
-                        format!("{name} {{{}}}", names.join(", "))
-                    }
+                    PostInput::Request(name) => format!("{name} {{{}}}", fields[name.as_str()]),
                     PostInput::Fallible(name) => format!("fallible {name}"),
                     PostInput::Raw => "raw".to_owned(),
                     PostInput::Ignored => "ignored".to_owned(),
@@ -162,7 +159,7 @@ mod render {
     fn render_delta_handlers(
         contracts: &Contracts,
         domains: &PostDomains<'_>,
-        fields: &BTreeMap<&str, &[FieldRow]>,
+        fields: &BTreeMap<&str, String>,
         out: &mut String,
     ) {
         use std::collections::{btree_map::Entry, BTreeSet};
@@ -217,21 +214,28 @@ mod render {
                     writeln!(arm, "            $emit!({}, manual);", handler.action).unwrap();
                     continue;
                 };
-                let inputs: Vec<_> = fields[request.as_str()]
-                    .iter()
-                    .filter_map(command_argument)
-                    .collect();
                 let args: Vec<_> = layout
                     .iter()
                     .map(response_parameter)
                     .map(|(name, kind, _)| format!("{name}: {kind:?}"))
                     .collect();
+                let update = &handler.update;
+                let constructor = update.context.constructor();
+                let command = if update.adapter { "adapter" } else { "mapped" };
+                let receipt = if update.receipt { "?" } else { "" };
+                let mut policy = format!("{constructor} {command} ({receipt})");
+                if let Some(force) = &update.force_activity {
+                    write!(policy, " force {:?} {}", force.kind, force.unchanged_only).unwrap();
+                    if let Some(field) = &force.field {
+                        write!(policy, " {field:?}").unwrap();
+                    }
+                }
                 writeln!(
                     arm,
-                    "            $emit!({}, {}, {request}, {{{}}}, {function}, {{{}}});",
+                    "            $emit!({}, {}, {request}, {{{}}}, {function}, {{{}}}, [{policy}]);",
                     handler.action,
                     handler.variant,
-                    inputs.join(", "),
+                    fields[request.as_str()],
                     args.join(", ")
                 )
                 .unwrap();
@@ -239,16 +243,6 @@ mod render {
             writeln!(out, "        ({domain}, $emit:ident) => {{\n{arm}        }};").unwrap();
         }
         out.push_str("    }\n\n");
-    }
-
-    fn command_argument(field: &FieldRow) -> Option<String> {
-        let source = &field.name;
-        let target = field.command.name.as_ref().unwrap_or(source);
-        match field.command.via {
-            CommandRead::Skip => None,
-            CommandRead::Direct if target == source => Some(source.clone()),
-            via => Some(format!("{target}: {via:?}({source})")),
-        }
     }
 
     fn response_parameter(field: &ResponseFieldRow) -> (&str, RespKind, &str) {

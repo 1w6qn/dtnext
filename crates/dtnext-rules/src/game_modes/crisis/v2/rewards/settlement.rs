@@ -108,7 +108,7 @@ fn grant_item(
 ) -> RuleResult<GrantedItem> {
     if is_consumable_type(&reward.item_type) {
         let expiry = consumable_expiry(package, &reward)?;
-        consumable::grant(draft, &reward.id, reward.count, expiry, GrantSource::Crisis)?;
+        consumable::grant(draft, &reward.id, &reward.item_type, reward.count, expiry, GrantSource::Crisis)?;
     } else {
         let granted = grant_rewards(draft, package, now, std::slice::from_ref(&reward))?;
         if !matches!(granted.as_slice(), [item] if item.id == reward.id

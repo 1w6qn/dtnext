@@ -318,6 +318,7 @@
           },
           {
             "name": "item_id",
+            "command": { "via": "or-default" },
             "wire": [
               "itemId"
             ],
@@ -442,6 +443,7 @@
           },
           {
             "name": "index_list",
+            "command": { "via": "or-default" },
             "wire": [
               "indexList"
             ],
@@ -490,6 +492,7 @@
         "fields": [
           {
             "name": "id",
+            "command": { "name": "mission_id" },
             "wire": [
               "id"
             ],
@@ -675,6 +678,7 @@
         "fields": [
           {
             "name": "id",
+            "command": { "name": "clue_id" },
             "wire": [
               "id"
             ],
@@ -713,6 +717,7 @@
         "fields": [
           {
             "name": "id",
+            "command": { "name": "clue_id" },
             "wire": [
               "id"
             ],
@@ -759,6 +764,7 @@
           },
           {
             "name": "battle_data",
+            "command": { "via": "non-null" },
             "wire": [
               "battleData"
             ],
@@ -1529,6 +1535,7 @@
         "fields": [
           {
             "name": "stage_id",
+            "command": { "name": "stage_ids" },
             "wire": [
               "stageId"
             ],
@@ -1905,6 +1912,7 @@
         "fields": [
           {
             "name": "data",
+            "command": { "via": "or-default" },
             "wire": [
               "data"
             ],
@@ -2378,6 +2386,7 @@
         "fields": [
           {
             "name": "keys",
+            "command": { "via": "skip" },
             "wire": [
               "keys"
             ],
@@ -2527,6 +2536,7 @@
         "fields": [
           {
             "name": "battle_log",
+            "command": { "via": "skip" },
             "wire": [
               "battleLog"
             ],
@@ -2536,6 +2546,7 @@
           },
           {
             "name": "data",
+            "command": { "via": "or-default", "name": "encrypted" },
             "wire": [
               "data"
             ],
@@ -3136,6 +3147,7 @@
           },
           {
             "name": "battle_data",
+            "command": { "via": "skip" },
             "wire": [
               "battleData"
             ],
@@ -3145,6 +3157,7 @@
           },
           {
             "name": "battle_log",
+            "command": { "via": "skip" },
             "wire": [
               "battleLog"
             ],
@@ -3600,6 +3613,7 @@
           },
           {
             "name": "is_hard",
+            "command": { "via": "or-default" },
             "wire": [
               "isHard"
             ],
@@ -3791,6 +3805,7 @@
         "fields": [
           {
             "name": "group_id",
+            "command": { "via": "or-default" },
             "wire": [
               "groupId"
             ],
@@ -3800,6 +3815,7 @@
           },
           {
             "name": "char_id",
+            "command": { "via": "or-default" },
             "wire": [
               "charId"
             ],
@@ -3809,6 +3825,7 @@
           },
           {
             "name": "give_up",
+            "command": { "via": "or-default" },
             "wire": [
               "giveUp"
             ],
@@ -3838,6 +3855,7 @@
         "fields": [
           {
             "name": "mission_ids",
+            "command": { "via": "decode-or-default" },
             "wire": [
               "missionIds"
             ],
@@ -3952,6 +3970,7 @@
           },
           {
             "name": "inst_ids",
+            "command": { "via": "decode-or-default" },
             "wire": [
               "instIds"
             ],

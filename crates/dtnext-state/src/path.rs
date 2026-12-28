@@ -174,17 +174,20 @@ impl PlayerState {
         Some(rows.shared_entries().map(|(key, value)| (key, ObjectRow(value))))
     }
 
+    #[track_caller]
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.remove_value_inner(path, false)
     }
 
     /// 删除一条状态路径并把删除投影到下一次 delta 的 `deleted` 段。
+    #[track_caller]
     pub fn remove_value_with_delta(&mut self, path: &[&str]) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.remove_value_inner(path, true)
     }
 
+    #[track_caller]
     pub(crate) fn remove_value_inner(&mut self, path: &[&str], record_delta: bool) -> Result<bool> {
         let Some((head, rest)) = path.split_first() else {
             return Err(anyhow!("empty state path"));
@@ -297,6 +300,7 @@ impl PlayerState {
     }
 
     /// 保留显式 null，例如尚未选择的活动选项。
+    #[track_caller]
     pub fn set_if_missing(&mut self, path: &[&str], default: impl FnOnce() -> Value) -> Result<()> {
         if !self.contains(path) {
             self.set_value(path, default())?;
@@ -305,6 +309,7 @@ impl PlayerState {
     }
 
     /// 只在缺失或显式 null 时补值，避免为已有对象构造完整 JSON。
+    #[track_caller]
     pub fn set_if_missing_or_null(
         &mut self,
         path: &[&str],
@@ -320,6 +325,7 @@ impl PlayerState {
         Ok(())
     }
 
+    #[track_caller]
     pub fn set_value(&mut self, path: &[&str], value: impl std::borrow::Borrow<Value>) -> Result<bool> {
         ensure_unowned_write(path)?;
         let value = value.borrow();
@@ -330,6 +336,7 @@ impl PlayerState {
     }
 
     /// 只改子字段，客户端仍按父对象整体接收增量。整分区投递时同步记录替换对象中消失的键。
+    #[track_caller]
     pub fn set_value_with_delta_root(
         &mut self,
         delta_root: &[&str],
@@ -342,15 +349,18 @@ impl PlayerState {
         self.set_leaf_with_delta_root(&path, Val::from_json(value.borrow())?, delta_root)
     }
 
+    #[track_caller]
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_f64(value)?)
     }
 
+    #[track_caller]
     pub(crate) fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
         self.set_leaf_with_delta_root(path, next, path)
     }
 
+    #[track_caller]
     fn set_leaf_with_delta_root(&mut self, path: &[&str], next: Val, delta_root: &[&str]) -> Result<bool> {
         let (head, rest) = path
             .split_first()
@@ -384,6 +394,7 @@ impl PlayerState {
         Ok(true)
     }
 
+    #[track_caller]
     pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>, mode: Replacement) -> Result<bool> {
         let previous_len = self.parts.len();
         let idx = self.ensure_partition(key)?;
@@ -408,6 +419,7 @@ impl PlayerState {
         Ok(true)
     }
 
+    #[track_caller]
     pub fn set_i64(&mut self, path: &[&str], value: i64) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.set_leaf(path, Val::Int(value))

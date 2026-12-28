@@ -40,6 +40,7 @@ pub mod system_push;
 pub mod push_refresh;
 
 mod activities;
+mod reward_claim;
 pub use progression::mission::collection;
 pub use progression::story_collection::legacy as story_collection_legacy;
 pub use activities::{attendance::*, events::*, shared::template_trap, side_story::*, standalone::*};
@@ -274,7 +275,7 @@ pub use gacha::{
     choose_pool_up, pool_detail, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards};
-pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock};
+pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock, status_currency};
 pub use item::{grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order,

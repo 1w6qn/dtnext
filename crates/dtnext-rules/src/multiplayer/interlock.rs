@@ -10,7 +10,7 @@ use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use self::content::{available_stage, unlocked, Activity, Kind};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{Batch, DuplicateIds, Selection};
 use dtnext_rules_core::squad;
 
 pub const ID: &str = "act1lock";
@@ -192,32 +192,28 @@ pub fn claim(
         .get(CLAIMED)
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
-    let mut rewards = Vec::new();
+    let selection = Selection::one_or_all(milestone_id);
     let mut milestones = activity.milestones()
         .map(|row| Ok((row.require_i64("OrderId")?, row)))
         .collect::<RuleResult<Vec<_>>>()?;
     milestones.sort_by_key(|(order, _)| *order);
-    for (_, row) in milestones {
-        let id = row.require_str("MileStoneId")?;
-        if milestone_id.is_some_and(|requested| requested != id)
-            || claimed.iter().any(|value| value.as_str() == Some(id))
-            || balance < row.require_i64("TokenNum")?
-        {
-            continue;
+    let rows = milestones.into_iter().map(|(_, row)| Ok((row.require_str("MileStoneId")?, row)));
+    let batch = Batch::collect(rows, &claimed, DuplicateIds::Skip, |id, row| {
+        if !selection.includes(id) || balance < row.require_i64("TokenNum")? {
+            return Ok(None);
         }
-        let bundle = row
-            .table("Item")
+        let bundle = row.table("Item")
             .map(|item| RewardBundle::from_record(package, item)).transpose()?
             .filter(|item| !item.id.is_empty() && item.count > 0)
             .or_bad_request("联锁竞赛里程碑缺少奖励配置")?;
-        rewards.push(bundle);
-        claimed.push(json!(id));
-    }
-    if rewards.is_empty() {
+        Ok(Some([bundle]))
+    })?;
+    if batch.ids.is_empty() {
         return Ok(GrantOutcome::default());
     }
-    let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
-    RuleError::reject_if(granted.reward_items.len() != rewards.len(), "联锁竞赛里程碑奖励不可用")?;
+    let granted = batch.issue(state, package, now)?;
+    RuleError::reject_if(granted.reward_items.len() != batch.rewards.len(), "联锁竞赛里程碑奖励不可用")?;
+    claimed.extend(batch.ids.into_iter().map(Value::String));
     state.set_value(CLAIMED, Value::Array(claimed))?;
     Ok(granted)
 }

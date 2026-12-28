@@ -58,7 +58,7 @@ impl ShardWorker {
         self.store
             .as_mut()
             .expect("persistent store")
-            .install_snapshot(uid, snapshot, true)?;
+            .install_snapshot(uid, crate::commit::PlayerWrite::joint(now, crate::persist::OP_SAVE_IMPORT), snapshot, true)?;
         self.insert_resident(uid, candidate);
         Ok(true)
     }
@@ -161,15 +161,15 @@ impl ShardWorker {
             }
             state.prepare_replacement_delta(&player.player)?;
         }
-        self.store
-            .as_mut()
-            .expect("persistent store")
-            .install_snapshot(uid, EncodedSnapshot::from_player(&state)?, existed)?;
-        self.social_directory.observe_name(
-            self.shard_id,
+        let name = dtnext_rules::social_profile::nickname(&mut state);
+        let state = crate::commit::Committed::replace(
+            self.store.as_mut().expect("persistent store"),
             uid,
-            dtnext_rules::social_profile::nickname(&mut state),
-        );
+            crate::commit::PlayerWrite::joint(0, crate::persist::OP_SAVE_IMPORT),
+            state,
+            existed,
+        )?;
+        self.social_directory.observe_name(self.shard_id, uid, name);
         if let Some(player) = self.players.get_mut(uid) {
             player.publish_state(state);
             player.clear_derived_caches();

@@ -21,9 +21,7 @@ use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleare
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{matching_replication_items, replication_entries};
-use dtnext_rules_core::tables::{
-    ACTIVITY_TABLE, DISPLAY_META_TABLE,
-};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -812,40 +810,20 @@ pub(crate) fn grant_template_rewards(
         if reward.item_type == "CHAR" {
             let package = package.or_internal("模板商店干员奖励需要内容包")?;
             RuleError::internal_if(
-                reward.count > 8
+                reward.count > super::grant::MAX_CHAR_GRANTS_PER_BUNDLE
                     || package
                         .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
                         .is_none(),
                 "模板商店干员奖励无效",
             )?;
-            for _ in 0..reward.count {
-                let received =
-                    crate::char_grant::grant_char(state, package, now, &reward.id, "NORMAL")?;
-                let item_get: Vec<_> = received.items.iter().map(template_item).collect();
-                items.push(json!({
-                    "id":reward.id,"type":reward.item_type,"count":1,
-                    "charGet":{
-                        "charInstId":received.char_inst_id,"charId":received.char_id,
-                        "isNew":received.is_new,"itemGet":item_get,"potent":received.potent,
-                    },
-                }));
-            }
+            let granted = super::grant::grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
+            items.extend(granted.reward_items);
         } else if reward.item_type == "NAME_CARD_SKIN" {
-            let valid = package
-                .and_then(|pkg| pkg.root(DISPLAY_META_TABLE))
-                .and_then(|root| root.table("NameCardV2Data"))
-                .and_then(|data| data.dict_record("SkinData", &reward.id))
-                .is_some();
+            let valid = package.and_then(|pkg| {
+                dtnext_rules_core::gallery::item_definition(pkg, &reward.item_type, &reward.id)
+            }).is_some();
             RuleError::internal_if(reward.count != 1 || !valid, "模板商店名片皮肤定义无效")?;
-            // 原生拥有判定使用 unlock；progress 是可空的解锁任务进度，保留已有记录。
-            let path = ["nameCardStyle", "skin", "state", &reward.id, "progress"];
-            state.set_value(
-                &["nameCardStyle", "skin", "state", &reward.id, "unlock"],
-                json!(true),
-            )?;
-            if !state.contains(&path) {
-                state.set_value(&path, Value::Null)?;
-            }
+            super::grant::unlock_name_card_skin(state, &reward.id)?;
             items.push(json!({"id":reward.id,"type":reward.item_type,"count":1}));
         } else {
             let granted = super::shop_items::grant_rewards(

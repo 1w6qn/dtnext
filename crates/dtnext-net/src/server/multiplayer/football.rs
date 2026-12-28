@@ -18,9 +18,6 @@ crate::bindings::forward_commands! {
                 assist_friend,
             },
         };
-        battle_finish(req) => Football {
-            activity_id: req.activity_id,
-            command: FootballCommand::Finish { data: req.data, battle_data: req.battle_data },
-        };
     };
+    [Football { activity_id, command: FootballCommand }] { battle_finish as Finish, }
 }

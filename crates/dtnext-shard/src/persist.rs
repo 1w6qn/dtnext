@@ -1,5 +1,5 @@
 //! 操作号仅标识提交来源，WAL 统一记录实际分区变更。
-//! 已退役的 3、88、126、134..=145、170、178、280、388 保留，不再分配。
+//! 已退役的 3、88、126、134..=145、170、178、280、388、391 保留，不再分配。
 
 use dtnext_state::{ChangedPartitions, PlayerState};
 
@@ -119,7 +119,15 @@ pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
 pub const OP_OPERATOR_EARNED_PROGRESS: u16 = 387;
 pub const OP_OPERATOR_EDIT_SAVE: u16 = 390;
-pub const OP_PLAYER_AUX: u16 = 391;
+pub const OP_MAIL_DELIVERY: u16 = 394;
+pub const OP_MAIL_CLAIM: u16 = 395;
+pub const OP_PAY_ORDER: u16 = 396;
+pub const OP_PAY_DELIVERY: u16 = 397;
+pub const OP_OPERATOR_GOLD: u16 = 398;
+pub const OP_OPERATOR_BACKUP: u16 = 399;
+pub const OP_PAY_RECEIPT: u16 = 400;
+pub const OP_MAIL_REMOVE: u16 = 401;
+pub const OP_RESTORE_BACKUP: u16 = 402;
 pub const OP_ARKHUB_EXCHANGE_APPLY: u16 = 392;
 
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;

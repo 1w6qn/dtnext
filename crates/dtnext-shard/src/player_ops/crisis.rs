@@ -266,8 +266,9 @@ impl ShardWorker {
         ) -> ShardResult,
     ) -> ShardResult {
         let tables = self.crisis_tables();
-        self.commit_staged_request(
+        self.commit_with_receipt(
             uid,
+            crate::commit::PlayerWrite::ordinary(now, op),
             |player, package| action(player, package, &tables),
             |worker, staged, mut reply| {
                 let previous = &worker
@@ -278,7 +279,6 @@ impl ShardWorker {
                 let messages =
                     dtnext_rules::push_refresh::crisis_notices(previous, staged, &tables)?;
                 reply.attach_pushes(messages, true)?;
-                worker.append_player_result(uid, now, op, staged)?;
                 Ok(reply)
             },
         )

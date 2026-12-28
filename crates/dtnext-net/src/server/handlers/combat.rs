@@ -103,17 +103,6 @@ async fn finish_quest(
 
 crate::bindings::forward_commands! {
     combat => [player_ops::battle] {
-        quest_battle_continue(req) => player_ops::battle::QuestBattleContinue {
-            data: req.data,
-            battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-        };
-        char_build_addon_battle_start(req) => player_ops::battle::CharBuildAddonBattleStart {
-            char_id: req.char_id,
-            stage_id: req.stage_id,
-            squad: req.squad,
-        };
-        char_build_addon_battle_finish(req) =>
-            player_ops::battle::CharBuildAddonBattleFinish { data: req.data };
         campaign_v2_battle_start(req, start_battle_with_assist(assist)) =>
             player_ops::campaign::CampaignV2BattleStart {
                 start_ts: req.start_ts,
@@ -133,11 +122,7 @@ crate::bindings::forward_commands! {
                 req.battle_data.get("isCheat").and_then(serde_json::Value::as_str).map(str::to_string)
             });
         } => player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat };
-        battle_sweep(req) => player_ops::campaign::CampaignBattleSweep {
-            stage_id: req.stage_id,
-            item_id: req.item_id.unwrap_or_default(),
-            inst_id: req.inst_id,
-        };
     };
     manual { quest_battle_start, quest_battle_finish, act25side_battle_start, act25side_battle_finish, }
+    [player_ops::campaign] { battle_sweep as CampaignBattleSweep, }
 }

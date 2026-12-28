@@ -10,24 +10,18 @@ mod worker {
             now: i64,
             stage_id: &str,
         ) -> ShardResult {
+            let mut write = crate::commit::PlayerWrite::ordinary(now, OP_FINISH_STORY_STAGE);
             self.commit_staged_request(
                 uid,
                 |player, package| player.finish_story_stage_response(now, stage_id, package),
                 |worker, staged, (mut reply, counter)| {
                     worker.attach_reward_notices(uid, staged, now, &mut reply)?;
                     if let Some(counter) = counter {
-                        worker.commit_checkin_counter(
-                            uid,
-                            staged,
-                            dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
-                            counter,
-                            1,
-                            crate::commit::PlayerWrite::joint(now, crate::persist::OP_PLAYER_AUX),
+                        write = write.with_counter(
+                            worker, dtnext_rules::activity_checkin::all_player::ACTIVITY_ID, counter, 1,
                         )?;
-                    } else {
-                        worker.append_player_result(uid, now, OP_FINISH_STORY_STAGE, staged)?;
                     }
-                    Ok(reply)
+                    Ok((reply, write))
                 },
             )
         }

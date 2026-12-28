@@ -43,7 +43,6 @@ impl PostContext<'_> {
             uid: &self.uid,
             now: self.now,
             status: self.endpoint.status,
-            endpoint: self.endpoint.path,
         }
     }
 
@@ -190,7 +189,8 @@ pub(super) async fn handle(
                 state,
                 now: clock.server_time_seconds(),
             };
-            handlers::dispatch_get(route, ctx, req.uri().query().unwrap_or_default()).await
+            let dispatch = handlers::dispatch_get(route, ctx, req.uri().query().unwrap_or_default());
+            dtnext_shard::with_endpoint(endpoint.path, dispatch).await
         }
         Some((endpoint, Route::Post(route))) => {
             dispatch_post(
@@ -275,7 +275,7 @@ async fn dispatch_post(
         scheme: parts.uri.scheme_str().unwrap_or("http"),
         authority: OnceLock::new(),
     };
-    handlers::dispatch(route, ctx, body).await
+    dtnext_shard::with_endpoint(endpoint.path, handlers::dispatch(route, ctx, body)).await
 }
 
 fn close(mut response: PlayerResponse) -> PlayerResponse {

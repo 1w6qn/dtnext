@@ -1,3 +1,4 @@
+use super::Reward;
 use dtnext_rules::battle::{
     continuous::AutoDeploy, CAMPAIGN_DIAMOND_ID, CAMPAIGN_DIAMOND_TYPE, GOLD_ID, GOLD_TYPE,
 };
@@ -19,19 +20,13 @@ pub(super) enum Phase {
 pub(crate) struct Battle {
     pub(super) phase: Phase,
     pub(super) stage_id: Option<String>,
-    rules: Vec<String>,
+    #[serde(default, skip_serializing)]
+    pub(super) rules: Vec<String>,
     facts: Value,
+    #[serde(default, skip_serializing)]
     pub(super) rewards: Vec<Reward>,
+    #[serde(default, skip_serializing)]
     pub(super) truncated: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct Reward {
-    source: String,
-    pub(super) id: String,
-    count: i64,
-    #[serde(rename = "type")]
-    kind: String,
 }
 
 impl Battle {
@@ -182,7 +177,9 @@ impl Battle {
     }
 
     fn add(&mut self, source: &str, id: &str, count: i64, kind: &str) {
-        if self.rewards.len() == 256 || id.len() + kind.len() > 256 {
+        if self.rewards.len() == dtnext_state::ExecutionEvidence::MAX_GRANTS
+            || id.len() + kind.len() > 256
+        {
             self.truncated = true;
             self.facts["奖励明细已截断"] = json!(true);
             return;

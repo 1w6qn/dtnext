@@ -157,6 +157,48 @@ struct HandlerDecl {
     domain: String,
     action: String,
     input: HandlerInput,
+    update: UpdateBinding,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateBinding {
+    pub context: UpdateContext,
+    pub adapter: bool,
+    pub receipt: bool,
+    pub force_activity: Option<ForcedActivity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForcedActivity {
+    pub kind: String,
+    pub field: Option<String>,
+    #[serde(default)]
+    pub unchanged_only: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateContext {
+    #[default]
+    Plain,
+    Uid,
+    Seed,
+    Battle,
+    Training,
+}
+
+impl UpdateContext {
+    pub fn constructor(self) -> &'static str {
+        match self {
+            Self::Plain => "new",
+            Self::Uid => "with_uid",
+            Self::Seed => "seeded",
+            Self::Battle => "battle",
+            Self::Training => "training",
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -419,18 +461,38 @@ enum FieldRead {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CommandField {
-    name: Option<String>,
+pub struct CommandField {
+    pub name: Option<String>,
+    pub or: Option<String>,
     #[serde(default)]
-    via: CommandRead,
+    pub via: CommandRead,
+}
+
+impl CommandField {
+    pub fn argument(&self, source: &str) -> Option<String> {
+        let target = self.name.as_deref().unwrap_or(source);
+        match self.via {
+            CommandRead::Skip => None,
+            CommandRead::Direct if target == source && self.or.is_none() => Some(source.to_owned()),
+            via => {
+                let alt = self.or.as_ref().map(|name| format!(", {name}")).unwrap_or_default();
+                Some(format!("{target}: {via:?}({source}{alt})"))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum CommandRead {
+pub enum CommandRead {
     #[default]
     Direct,
     Decode,
+    DecodeOrDefault,
+    OrDefault,
+    NonNull,
+    NonZero,
+    Into,
     TryInto,
     Skip,
 }
@@ -645,6 +707,8 @@ struct EndpointDef {
     response_layout: Option<ResponseDef>,
     #[serde(default)]
     handler: Option<String>,
+    #[serde(default)]
+    update: UpdateBinding,
     /// 缺省使用端点声明的请求类型。
     input: Option<String>,
     /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。

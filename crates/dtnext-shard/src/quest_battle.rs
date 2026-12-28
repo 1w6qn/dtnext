@@ -4,7 +4,6 @@ use crate::commit::PlayerWrite;
 use crate::timeline::Battle as BattleTrace;
 use dtnext_rules::battle::continuous;
 use dtnext_rules::StandardBattleFinishOutcome;
-use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 use std::ops::ControlFlow;
 
@@ -46,37 +45,11 @@ struct Finished<'a> {
     messages: Vec<Value>,
 }
 
-struct Ready {
-    write: PlayerWrite,
-    counter: Option<&'static str>,
-}
+struct Ready(PlayerWrite);
 
 impl QuestBattle<'_, Ready> {
     fn commit(self, worker: &mut ShardWorker) -> ShardResult<()> {
-        let Self {
-            uid,
-            mut candidate,
-            phase: Ready { write, counter },
-            ..
-        } = self;
-        if let Some(counter) = counter {
-            worker.commit_checkin_counter(
-                uid,
-                &mut candidate,
-                dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
-                counter,
-                1,
-                write,
-            )?;
-        } else {
-            write.append(worker, uid, &mut candidate)?;
-        }
-        worker
-            .players
-            .get_mut(uid)
-            .expect("prepared battle player")
-            .publish_state(candidate);
-        Ok(())
+        worker.commit_state(self.uid, self.phase.0, self.candidate)
     }
 }
 
@@ -267,24 +240,21 @@ impl QuestBattle<'_, Finished<'_>> {
             entry.remember_receipt(&mut prepared, &reply, &key)?;
         }
         if activities.checkin_counter.is_some() || outcome.applied {
-            let counter = activities.checkin_counter;
-            let write = if counter.is_some() {
-                PlayerWrite::joint(now, persist::OP_PLAYER_AUX)
-            } else {
-                let op = activities.operation(
-                    package,
-                    now,
-                    &outcome,
-                    was_continuous || multiple,
-                    entry.act24_id.is_some(),
-                    worker.store.is_some(),
-                );
-                PlayerWrite::new(now, op, AppendDurability::Flush)
-            };
-            let phase = Ready {
-                write: write.with_battle(trace),
-                counter,
-            };
+            let op = activities.operation(
+                package,
+                now,
+                &outcome,
+                was_continuous || multiple,
+                entry.act24_id.is_some(),
+                worker.store.is_some(),
+            );
+            let mut write = PlayerWrite::ordinary(now, op).with_battle(trace);
+            if let Some(counter) = activities.checkin_counter {
+                write = write.with_counter(
+                    worker, dtnext_rules::activity_checkin::all_player::ACTIVITY_ID, counter, 1,
+                )?;
+            }
+            let phase = Ready(write);
             QuestBattle {
                 uid,
                 now,

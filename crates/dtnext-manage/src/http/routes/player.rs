@@ -7,6 +7,36 @@ use dtnext_ops::backup::BackupOperation;
 use hyper::StatusCode;
 use serde_json::json;
 
+fn timeline_path(raw: &str) -> Result<Vec<String>, ApiError> {
+    let invalid =
+        || ApiError::invalid_param("path 必须是包含分区名的绝对 JSON Pointer，如 /status/gold");
+    let path = raw.strip_prefix('/').ok_or_else(invalid)?;
+    if path.is_empty() || path.starts_with('/') {
+        return Err(invalid());
+    }
+    path.split('/')
+        .map(|segment| {
+            let mut decoded = String::with_capacity(segment.len());
+            let mut chars = segment.chars();
+            while let Some(ch) = chars.next() {
+                decoded.push(match ch {
+                    '~' => match chars.next() {
+                        Some('0') => '~',
+                        Some('1') => '/',
+                        _ => {
+                            return Err(ApiError::invalid_param(
+                                "JSON Pointer 中 ~ 只能用作 ~0 或 ~1 转义",
+                            ))
+                        }
+                    },
+                    _ => ch,
+                });
+            }
+            Ok(decoded)
+        })
+        .collect()
+}
+
 impl<B: Backend> AdminRequest<'_, B> {
     pub(super) async fn player(
         &self,
@@ -133,22 +163,40 @@ impl<B: Backend> AdminRequest<'_, B> {
         let q = &self.query;
         let seq = |name| q.parse::<u64>(name, "历史序号必须是非负整数");
         let text = |name| q.nonblank(name).map(str::to_owned);
+        let path = q.get("path").map(timeline_path).transpose()?;
+        let item_id = text("itemId");
+        let operation = text("operation");
+        let source = match q.get("source") {
+            Some(s @ ("endpoint" | "command" | "control" | "period" | "system")) => {
+                Some(s.to_owned())
+            }
+            Some(_) => {
+                return Err(ApiError::invalid_param(
+                    "source 必须为 endpoint、command、control、period 或 system",
+                ))
+            }
+            None => None,
+        };
+        let list_only = item_id.is_some() || operation.is_some() || source.is_some();
         let query = match (
             seq("seq")?, seq("from")?, seq("to")?, seq("at")?,
-            text("partition"), text("itemId"), text("operation"),
+            text("partition"), path,
         ) {
-            (Some(seq), None, None, None, None, None, None) => TimelineQuery::Event(seq),
-            (None, Some(from), Some(to), None, None, None, None) if from <= to => {
-                TimelineQuery::Diff { from, to }
+            (Some(seq), None, None, None, None, None) if !list_only => TimelineQuery::Event(seq),
+            (None, Some(from), Some(to), None, None, path) if !list_only && from <= to => {
+                TimelineQuery::Diff { from, to, path }
             }
-            (None, None, None, Some(seq), Some(partition), None, None) => {
-                TimelineQuery::At { seq, partition }
+            (None, None, None, Some(seq), Some(partition), None) if !list_only => {
+                TimelineQuery::At { seq, path: vec![partition] }
             }
-            (None, None, None, None, None, item_id, operation) => {
-                TimelineQuery::List { item_id, operation }
+            (None, None, None, Some(seq), None, Some(path)) if !list_only => {
+                TimelineQuery::At { seq, path }
+            }
+            (None, None, None, None, None, path) => {
+                TimelineQuery::List { item_id, operation, path, source }
             }
             _ => return Err(ApiError::invalid_param(
-                "请选择一项查询：事件序号、起止序号（from ≤ to）、历史序号与分区，或列表筛选",
+                "请单独查询事件序号、起止序号（from ≤ to）、历史序号与分区或路径，或组合列表筛选条件",
             )),
         };
         let result = backend_call(self.state.ctx.backend.timeline(uid, query))

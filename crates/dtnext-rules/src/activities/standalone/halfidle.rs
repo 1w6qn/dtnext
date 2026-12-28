@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{Batch, DuplicateIds, Selection};
 use roster::{Recruit, Troop};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -171,10 +171,7 @@ pub enum Action {
     },
 }
 
-pub struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::reward_claim::Claim;
 
 fn entered(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
@@ -479,34 +476,27 @@ pub fn claim(
         .filter(|content| content.rewarding(now) && entered(state)).or_bad_request("建设促进计划未开放")?;
     let mut progress = load(state)?;
     initialize(state, package, &content, &mut progress)?;
-    let mut milestones = Vec::new();
-    let mut rewards = Vec::new();
-    for row in rows(content.detail.list("MilestoneList")) {
-        let id = row.require_str("MilestoneId")?;
-        if milestone.is_some_and(|target| target != id)
-            || progress.milestone.got.iter().any(|got| got == id)
-            || row.require_i64("AvailTime")? > now
+    let selection = Selection::one_or_all(milestone);
+    let entries = rows(content.detail.list("MilestoneList"))
+        .map(|row| Ok((row.require_str("MilestoneId")?, row)));
+    let batch = Batch::collect(entries, &progress.milestone.got, DuplicateIds::Skip, |id, row| {
+        if !selection.includes(id) || row.require_i64("AvailTime")? > now
             || row.require_i64("TokenNum")? > progress.milestone.point
         {
-            continue;
+            return Ok(None);
         }
-        let bundle = row
-            .table("Reward")
+        let bundle = row.table("Reward")
             .map(|reward| RewardBundle::from_record(package, reward)).transpose()?
             .filter(|reward| !reward.id.is_empty() && reward.count > 0)
             .or_internal("建设促进计划奖励配置无效")?;
-        progress.milestone.got.push(id.to_owned());
-        milestones.push(id.to_owned());
-        rewards.push(bundle);
-    }
-    RuleError::reject_if(milestone.is_some() && rewards.is_empty(), "建设促进计划奖励无法领取")?;
+        Ok(Some([bundle]))
+    })?;
+    RuleError::reject_if(milestone.is_some() && batch.ids.is_empty(), "建设促进计划奖励无法领取")?;
+    progress.milestone.got.extend(batch.ids.iter().cloned());
     save(state, &progress)?;
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let claim = batch.grant(state, package, now)?;
     missions::sync(state, package, now)?;
-    Ok(Claim {
-        milestones,
-        items,
-    })
+    Ok(claim)
 }
 
 pub(crate) mod mission_rules {

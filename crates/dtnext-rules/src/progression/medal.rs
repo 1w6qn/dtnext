@@ -101,7 +101,7 @@ fn grant_permanent_voucher(
         return Err(RuleError::internal("勋章选择券缺少已核验的永久期限定义"));
     }
     consumable::grant(
-        state, item, reward.count, -1, GrantSource::Medal,
+        state, item, &reward.item_type, reward.count, -1, GrantSource::Medal,
     )
 }
 

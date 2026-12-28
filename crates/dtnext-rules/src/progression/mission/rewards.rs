@@ -69,7 +69,7 @@ pub(super) fn grant_rewards(
             } else {
                 (consumable_expiry(pkg, now, reward, source_type)?, GrantSource::Mission)
             };
-            consumable::grant(state, &reward.id, reward.count, expiry, source)?;
+            consumable::grant(state, &reward.id, &reward.item_type, reward.count, expiry, source)?;
             record_item(&mut out.items, &mut out.reward_items, reward);
         } else {
             let granted = crate::grant::grant_rewards_with_chars(

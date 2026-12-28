@@ -54,9 +54,9 @@ impl ShardWorker {
                 entry.auto_deploy.is_some(),
                 act24,
             );
-            let write = PlayerWrite::new(now, operation, AppendDurability::Flush)
+            let write = PlayerWrite::ordinary(now, operation)
                 .with_battle(BattleTrace::start(&outcome, entry.auto_deploy));
-            let phase = Ready { write, counter: None };
+            let phase = Ready(write);
             QuestBattle { uid, now, candidate: prepared, phase }.commit(self)?;
             reply
         } else {

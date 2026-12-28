@@ -127,21 +127,9 @@ impl ShardWorker {
             id,
             result: decision.result,
         };
-        self.store
-            .as_mut()
-            .expect("exchange requires a store")
-            .commit_player_aux_for(
-                uid,
-                crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB_EXCHANGE_APPLY),
-                &mut self.players.get_mut(uid).expect("prepared player").player,
-                &mut state,
-                &[(format!("arkhub:exchange:{uid}"), encode(&receipt)?)],
-            )
-            .map_err(anyhow_to_shard)?;
-        self.players
-            .get_mut(uid)
-            .expect("prepared exchange player")
-            .publish_state(state);
+        let write = crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB_EXCHANGE_APPLY)
+            .with_rows([(format!("arkhub:exchange:{uid}"), encode(&receipt)?)], "奇象交换需要持久化");
+        self.commit_state(uid, write, state)?;
         journal.applied(&receipt.id, uid)?;
         Ok(Some(receipt))
     }

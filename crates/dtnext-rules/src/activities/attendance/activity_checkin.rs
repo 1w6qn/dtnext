@@ -20,10 +20,12 @@ use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_ENUM};
 use dtnext_rules_core::reward::RewardDecodeError;
 use crate::activities::shared::tables::{detail_entries, first_detail as detail};
 use crate::april_fool;
+use crate::reward_claim::slots::{ClaimFlag, HISTORY};
 use crate::reset::{game_day_key, latest_game_day_start};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
 const MAX_CHECKIN_INDEX: i64 = 366;
+const SWITCH: ClaimFlag = ClaimFlag { ready: 1, claimed: 2 };
 
 /// 各平台播放量达标后，由运营记录的奖励解锁时刻。
 pub type SwitchReleases = BTreeMap<String, BTreeMap<String, i64>>;
@@ -244,6 +246,11 @@ struct PreparedCheckin<'a, C> {
 }
 
 impl<C> PreparedCheckin<'_, C> {
+    fn take_day(&mut self, index: usize, closed: &str) -> RuleResult<bool> {
+        let slot = self.activity.get_mut("history").and_then(|history| history.get_mut(index));
+        HISTORY.take(slot, closed)
+    }
+
     fn save(self, state: &mut PlayerState) -> RuleResult {
         write_activity(state, self.family, self.id, self.activity)
     }
@@ -367,21 +374,13 @@ fn checkin_claim(
     let (_, end) = checkin_window(package, id, now)?;
     let mut checkin = static_history(state, package, now, family, id, end)?;
     let config = checkin.config;
-    let activity = &mut checkin.activity;
-    match activity["history"]
-        .get(index as usize)
-        .and_then(Value::as_i64)
-    {
-        Some(0) => {
-            checkin.save(state)?;
-            return Ok(response_checkin(&[]));
-        }
-        Some(1) => {}
-        _ => return Err(RuleError::bad_request("该签到档位尚未开放")),
+    if !checkin.take_day(index as usize, "该签到档位尚未开放")? {
+        checkin.save(state)?;
+        return Ok(response_checkin(&[]));
     }
     let daily = dict_int_entry(config, "CheckInList", index)
         .and_then(|row| row.table("Value")).or_bad_request("签到档位不存在")?;
-    let dynamic = dynamic_option(config, activity, index, option)?;
+    let dynamic = dynamic_option(config, &mut checkin.activity, index, option)?;
     let rewards = if daily.bool("IsDynItem") == Some(true) {
         let (dynamic, option) = dynamic.or_bad_request("该签到档位需要选择动态选项")?;
         let rows = dynamic.records("DynItemDict")
@@ -393,10 +392,7 @@ fn checkin_claim(
         rewards_from_record(package, daily, "ItemList")?
     };
     let items = event.grant_login(state, &rewards, Some(config))?;
-    activity
-        .get_mut("history")
-        .and_then(Value::as_array_mut)
-        .expect("history was refreshed")[index as usize] = Value::from(0);
+    state.record_rule("领取已开放的活动签到档位");
     checkin.save(state)?;
     Ok(Map::from_iter([
         ("items".into(), items),
@@ -474,14 +470,13 @@ fn switch_claim(
         .and_then(|row| row.list("Value")).or_bad_request("开关签到奖励不存在")?;
     let path = ["activity", "SWITCH_ONLY", id, "rewards", reward_id];
     refresh_switch(state, config, id, now, releases)?;
-    match state.get_i64(&path) {
-        Some(2) => return Ok(response_field("items", &[])),
-        Some(1) => {}
-        _ => return Err(RuleError::bad_request("开关签到奖励尚未开放")),
+    if !SWITCH.check(state.get_i64(&path), "开关签到奖励尚未开放")? {
+        return Ok(response_field("items", &[]));
     }
     let rewards = reward_list(package, list)?;
     let items = event.grant(state, &rewards, Some(&flat_expiries(config)))?;
-    state.set_i64(&path, 2)?;
+    state.set_i64(&path, SWITCH.claimed)?;
+    state.record_rule("领取已解锁的开关签到奖励");
     Ok(response_field("items", &items))
 }
 

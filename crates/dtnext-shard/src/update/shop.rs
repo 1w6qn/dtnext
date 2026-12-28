@@ -69,7 +69,7 @@ impl ShardWorker {
         let gacha = self.resources.gacha.clone();
         let voucher = self.resources.voucher.clone();
         let gacha_skin_seed = matches!(command, ShopPurchase::GachaSkin { .. }).then(rand::random);
-        self.commit_update(uid, now, operation, project, None, |player, package| {
+        self.commit_update(uid, now, operation, "purchase_shop_good", project, None, |player, package| {
             let inputs = ShopInputs {
                 package,
                 shop: &shop,
@@ -97,7 +97,7 @@ impl ShardWorker {
             tracing::warn!(phase = "release_identity", "template shop purchase rejected");
         })?;
         let tables = self.resources.template_shop.clone();
-        self.commit_update(uid, now, operation, project, None, |player, package| {
+        self.commit_update(uid, now, operation, "purchase_template_shop_good", project, None, |player, package| {
             Ok(dtnext_rules::purchase_template_shop_good(player, package, &tables, now, &command)?)
         })
     }

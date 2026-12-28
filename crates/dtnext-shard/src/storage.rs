@@ -1,5 +1,6 @@
 mod auxiliary;
 mod checkpoint;
+mod submission;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -7,8 +8,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use dtnext_ops::read_timing::Phase;
-use dtnext_state::{ChangedPartitions, PlayerState};
-use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
+use dtnext_state::PlayerState;
+use dtnext_store::wal::{self, PendingRecord, WalWriter};
 use dtnext_store::PlayerStore as PlayerDb;
 
 use self::auxiliary::AuxProjection;
@@ -36,7 +37,7 @@ pub(super) struct ShardStore {
     pending: BTreeMap<String, PendingPlayer>,
     wal: WalWriter,
     encoder: partition_wal::Encoder,
-    pub(super) request: Option<(&'static str, i64)>,
+    pub(super) request: Option<crate::execution::RequestOrigin>,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
@@ -158,97 +159,15 @@ impl ShardStore {
         Phase::observe(database, || self.db.has_player(uid))
     }
 
-    /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
-    pub(super) fn append_partitions(
-        &mut self,
-        uid: &str,
-        write: PlayerWrite,
-        partitions: ChangedPartitions,
-    ) -> Result<()> {
-        self.append_applied(
-            uid,
-            write,
-            PendingState::Partitions { partitions },
-            AuxRows::new(),
-        )?;
-        Ok(())
-    }
-
-    fn append_applied(
-        &mut self,
-        uid: &str,
-        mut write: PlayerWrite,
-        state: PendingState,
-        mut aux: AuxRows,
-    ) -> Result<PendingRecord> {
-        anyhow::ensure!(
-            self.wal_usable(),
-            "WAL append disabled after an earlier failure; recovery required"
-        );
-        let op = write.operation;
-        if op != persist::OP_ARKHUB_EXCHANGE_APPLY && !matches!(&state, PendingState::Auxiliary) {
-            if let Some(journal) = self
-                .exchange_guard
-                .as_ref()
-                .filter(|j| j.guards_player(uid))
-            {
-                let (full, changes) = state.guarded_values()?;
-                journal.admit_player_write(uid, &changes, full)?;
-            }
-        }
-        self.prepare_history(uid, &mut write, &state, &mut aux)?;
-        let kind = state.frame_kind(!aux.is_empty())?;
-        let full = matches!(state, PendingState::Snapshot { .. });
-        let frame = self
-            .encoder
-            .encode_frame(wal::frame_prefix_len(uid)?, op, state, &aux)?;
-        let record = self.wal.append_frame(write.now, uid, kind, frame, write.durability)?;
-        self.aux.publish(self.wal.seq(), aux);
-        if kind != OP_AUX_ONLY {
-            if let Some(player) = self.pending.get_mut(uid) {
-                player.full |= full;
-            } else {
-                self.pending.insert(
-                    uid.to_owned(),
-                    PendingPlayer {
-                        full,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-        Ok(record)
-    }
-
     pub(super) fn install_snapshot(
         &mut self,
         uid: &str,
+        write: PlayerWrite,
         snapshot: EncodedSnapshot,
         resident: bool,
     ) -> Result<()> {
-        self.append_snapshot(
-            uid,
-            persist::OP_SAVE_IMPORT,
-            snapshot,
-            resident,
-            AppendDurability::Sync,
-        )
-    }
-
-    fn append_snapshot(
-        &mut self,
-        uid: &str,
-        op: u16,
-        snapshot: EncodedSnapshot,
-        resident: bool,
-        durability: AppendDurability,
-    ) -> Result<()> {
-        let record = self.append_applied(
-            uid,
-            PlayerWrite::new(0, op, durability),
-            PendingState::Snapshot { snapshot },
-            AuxRows::new(),
-        )?;
+        let record = self.submit(uid, write, PendingState::Snapshot { snapshot })?
+            .expect("snapshot always writes a frame");
         if !resident {
             self.pending
                 .get_mut(uid)
@@ -303,12 +222,11 @@ impl ShardStore {
                 let snapshot = self.initial_snapshot(seed, package, uid)?;
                 let state = snapshot.player()?;
                 // 保留首帧直到物化完成，后续步骤失败时仍可从 WAL 恢复。
-                self.append_snapshot(
+                self.install_snapshot(
                     uid,
-                    persist::OP_GACHA_FRESH_ORIGIN,
+                    PlayerWrite::ordinary(0, persist::OP_GACHA_FRESH_ORIGIN),
                     snapshot,
                     false,
-                    AppendDurability::Flush,
                 )?;
                 state
             }

@@ -6,35 +6,40 @@ pub(super) mod activity {
     use dtnext_rules_core::mission::collection;
     use crate::activities::shared::sidestory::SideStory;
 
-    /// 批量入口需要返回积分结算后的实际明细，空明细也表示活动已处理。
-    pub(in super::super) fn try_grant_batch(
+    // 自走棋测试期只有批量发放会走活动积分账本。
+    pub(in super::super) enum Receipt {
+        Single,
+        Batch,
+    }
+
+    #[track_caller]
+    pub(in super::super) fn try_grant_points(
         state: &mut PlayerState,
         package: Option<&Package>,
         now: i64,
         reward: &RewardBundle,
+        receipt: Receipt,
     ) -> RuleResult<Option<Vec<GrantedItem>>> {
         let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0)
         else {
             return Ok(None);
         };
-        if let Some(items) =
-            crate::autochess_verify1::progression::grant_points(state, package, now, reward)?
-        {
-            return Ok(Some(items));
+        let mut granted = match receipt {
+            Receipt::Batch => crate::autochess_verify1::progression::grant_points(state, package, now, reward)?,
+            Receipt::Single => None,
+        };
+        if granted.is_none() {
+            granted = crate::multiplay_verify2::grant_points(state, package, now, reward)?;
         }
-        grant_multiplay_points(state, package, now, reward)
-    }
-
-    fn grant_multiplay_points(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        reward: &RewardBundle,
-    ) -> RuleResult<Option<Vec<GrantedItem>>> {
-        if let Some(items) = crate::multiplay_verify2::grant_points(state, package, now, reward)? {
-            return Ok(Some(items));
+        if granted.is_none() {
+            granted = crate::multiplay_v3::grant_points(state, package, now, reward)?;
         }
-        crate::multiplay_v3::grant_points(state, package, now, reward)
+        // 自动里程碑已经通过通用发放入口记账，积分以封顶后的实际数量为准。
+        if let Some(item) = granted.as_ref().and_then(|items| items.iter().find(|i| i.id == reward.id)) {
+            state.record_rule("活动积分入账");
+            state.record_grant(&item.id, &item.ty, item.count);
+        }
+        Ok(granted)
     }
 
     /// 活动明确拒绝发放时返回 Some(false)，不能继续写入背包。
@@ -61,11 +66,6 @@ pub(super) mod activity {
         }
         if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
             if let Some(pkg) = package {
-                if ty == "ACTIVITY_ITEM" {
-                    if let Some(granted) = grant_multiplay_points(state, pkg, now, reward)? {
-                        return Ok(Some(!granted.is_empty()));
-                    }
-                }
                 if let Some(granted) = collection::grant_points(state, pkg, now, reward)? {
                     return Ok(Some(granted));
                 }
@@ -172,6 +172,7 @@ pub(crate) mod gallery {
         Ok(())
     }
 
+    #[track_caller]
     pub(crate) fn grant_bundles(
         state: &mut PlayerState,
         package: &Package,
@@ -187,6 +188,7 @@ pub(crate) mod gallery {
             match reward.item_type.as_str() {
                 "MAGAZINE_LEAF" | "STICKER" => {
                     grant_gallery_item(state, Some(package), now, &reward)?;
+                    state.record_grant(&reward.id, &reward.item_type, reward.count);
                 }
                 _ => {
                     RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;

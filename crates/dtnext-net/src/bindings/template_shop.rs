@@ -11,12 +11,12 @@ crate::bindings::forward_commands! {
 }
 
 macro_rules! bind_purchase {
-    (buy_good, $command:ident, $request:ident, { $($field:ident),* }, $encoder:ident,
-     {item_list: Json, delta: Delta}) => {
+    (buy_good, $command:ident, $request:ident, $fields:tt, $encoder:ident,
+     {item_list: Json, delta: Delta}, [new mapped ()]) => {
         crate::bindings::player_commands! {
             buy_good(req: request::$request) => PlayerUpdate::template_shop(|outcome, delta| {
                 Ok(response::$encoder(&serde_json::to_vec(&outcome.items)?, delta))
-            }).bind(TemplateShopPurchase { $($field: req.$field,)* });
+            }).bind(crate::bindings::mapped_command!(req, TemplateShopPurchase, $fields));
         }
     };
     (get_good_list, $($args:tt)*) => {};

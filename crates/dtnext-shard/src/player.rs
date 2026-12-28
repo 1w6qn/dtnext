@@ -109,7 +109,8 @@ impl PlayerWorker {
         candidate
     }
 
-    pub(super) fn publish_request(&mut self, candidate: Self) {
+    pub(super) fn publish_request(&mut self, candidate: crate::commit::Committed<Self>) {
+        let candidate = candidate.into_inner();
         self.player = candidate.player;
         self.sent_server_notice = candidate.sent_server_notice;
         self.account_squads = candidate.account_squads;
@@ -118,8 +119,8 @@ impl PlayerWorker {
         self.building_cache = candidate.building_cache.filter(|cache| cache.version == self.player.version());
     }
 
-    pub(super) fn publish_state(&mut self, prepared: PlayerState) {
-        self.player = prepared;
+    pub(super) fn publish_state(&mut self, prepared: crate::commit::Committed<PlayerState>) {
+        self.player = prepared.into_inner();
         self.cache = self.cache.take().filter(|cache| cache.matches_user(&self.player));
         self.building_cache = None;
     }

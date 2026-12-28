@@ -4,6 +4,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_items, GrantOutcome};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars, reward_item_without_char};
 use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::reward_claim::slots::HISTORY;
 
 pub mod v3;
 
@@ -237,12 +238,13 @@ fn claim_reward(
 ) -> RuleResult<Option<GrantedItem>> {
     update_daily(state, package, now, |s| claim.target(s), |prepared, map, (key, days, index, row)| {
         let history = history_mut(object_mut(map, key), "history");
-        let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == 1), return Ok(None));
+        let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == HISTORY.ready), return Ok(None));
         let item = reward_item(row).or_internal("开服签到奖励配置无效")?;
         let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
         let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
         RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
-        *slot = Value::from(0);
+        *slot = Value::from(HISTORY.claimed);
+        prepared.record_rule("领取已开放的开服签到档位");
         update_availability(map, key, days, true);
         Ok(Some(item))
     }).map(Option::flatten)

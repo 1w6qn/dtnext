@@ -177,7 +177,22 @@ pub fn debit_permanent(state: &mut PlayerState, item: &str, amount: i64) -> Rule
     Ok(())
 }
 
+#[track_caller]
 pub fn grant(
+    state: &mut PlayerState,
+    item: &str,
+    kind: &str,
+    amount: i64,
+    expiry: i64,
+    source: GrantSource,
+) -> RuleResult {
+    credit_instance(state, item, amount, expiry, source)?;
+    state.record_grant(item, kind, amount);
+    Ok(())
+}
+
+#[track_caller]
+fn credit_instance(
     state: &mut PlayerState,
     item: &str,
     amount: i64,

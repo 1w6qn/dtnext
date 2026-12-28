@@ -35,11 +35,12 @@ pub(super) fn video_claim(
         .and_then(Value::as_array_mut)
         .and_then(|history| history.get_mut(index as usize)).or_bad_request("该视频签到档位尚未开放")?;
     let mut items = Vec::new();
-    if mark.as_i64() != Some(0) {
+    if mark.as_i64() != Some(HISTORY.claimed) {
         let row = required_field(required_field(config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(event.package, required_field(row, "itemList")?)?;
         items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
-        *mark = Value::from(0);
+        *mark = Value::from(HISTORY.claimed);
+        state.record_rule("领取已开放的视频签到档位");
     }
     checkin.save(state)?;
     let mut fields = response_field("items", &items);
@@ -85,45 +86,33 @@ pub(super) fn bless_claim(
     let index = checkin_index(index)? as usize;
     let flag = is_festival.filter(|flag| matches!(flag, 0 | 1)).or_bad_request("isFestival 必须为 0 或 1")?;
     let mut checkin = bless(state, event)?;
+    if flag == 0 && !checkin.take_day(index, "该新春签到档位尚未开放")? {
+        checkin.save(state)?;
+        return Ok(response_field("items", &[]));
+    }
     let config = &checkin.config;
-    let activity = &mut checkin.activity;
     let reward_row = if flag == 0 {
-        let marker = activity
-            .get_mut("history")
-            .and_then(Value::as_array_mut)
-            .and_then(|history| history.get_mut(index)).or_bad_request("该新春签到档位尚未开放")?;
-        match marker.as_i64() {
-            Some(0) => {
-                checkin.save(state)?;
-                return Ok(response_field("items", &[]));
-            }
-            Some(1) => *marker = Value::from(0),
-            _ => return Err(RuleError::bad_request("该新春签到档位尚未开放")),
-        }
         required_field(required_field(config, "checkInInfos")?, &index.to_string())?
     } else {
         let row = festival_list(config)?.get(index).or_bad_request("新春祝辞档位不存在")?;
-        let slot = &mut activity
+        let slot = &mut checkin.activity
             .get_mut("festivalHistory")
             .and_then(Value::as_array_mut).or_internal("新春祝辞历史无效")?[index];
-        match slot["state"].as_i64() {
-            Some(0) => {
-                checkin.save(state)?;
-                return Ok(response_field("items", &[]));
-            }
-            Some(1) => {}
-            _ => return Err(RuleError::bad_request("该新春祝辞尚未开放")),
+        if !HISTORY.check(slot["state"].as_i64(), "该新春祝辞尚未开放")? {
+            checkin.save(state)?;
+            return Ok(response_field("items", &[]));
         }
         let chars = required_field(row, "charList")?
             .as_array().filter(|chars| !chars.is_empty()).or_internal("新春祝辞缺少干员候选")?;
         let roll = crate::random::splitmix64(activity_seed(state, id, index as u64));
         let character = chars[(roll % chars.len() as u64) as usize]
             .as_str().or_internal("新春祝辞干员候选无效")?;
-        *slot = serde_json::json!({"state": 0, "charId": character});
+        *slot = serde_json::json!({"state": HISTORY.claimed, "charId": character});
         row
     };
     let rewards = json_rewards(package, required_field(reward_row, "itemList")?)?;
     let items = event.grant(state, &rewards, config.get("apSupplyOutOfDateDict"))?;
+    state.record_rule("领取已开放的新春签到或祝辞奖励");
     checkin.save(state)?;
     Ok(response_field("items", &items))
 }

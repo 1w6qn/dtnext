@@ -10,7 +10,7 @@ use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::activities::shared::milestone;
+use crate::reward_claim::{self, DuplicateIds, Medals, Request};
 use crate::PlayerEdit;
 
 pub use event::stage_belongs;
@@ -61,7 +61,7 @@ pub struct Settlement {
     pub rewards: Vec<Value>,
 }
 
-pub use crate::activities::shared::milestone::Claim;
+pub use crate::reward_claim::Claim;
 
 pub fn is_activity(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
@@ -438,27 +438,18 @@ pub fn claim(
     RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
     let points = points(state, id);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let claimed = milestone::claimed(state, &path)
+    let claimed = reward_claim::claimed(state, &path)
         .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?;
-    let milestones = content::milestones(package, id)?;
-    RuleError::reject_if(!milestone::request_reachable(&milestones, milestone_id, points), "营业奖励档位不存在或消费券不足")?;
-    milestone::grant_reached(
-        state,
-        package,
-        now,
-        &path,
-        claimed,
-        milestones,
-        |key| milestone_id.is_none_or(|id| id == key),
-        points,
-        |state, _, reward| {
+    Request::one_or_all(milestone_id, points, now)
+        .milestones(content::milestones(package, id)?, "营业奖励档位不存在或消费券不足")?
+        .prepare(&claimed, DuplicateIds::Keep, |_, reward| {
             if id == RERUN && reward.item_type == "FURN" {
                 event::convert_furniture(state, package, &reward)
             } else {
                 Ok(vec![reward])
             }
-        },
-    )
+        })?
+        .grant_recorded(state, package, now, &path, claimed, Medals::None)
 }
 
 pub(crate) fn medal_progress(

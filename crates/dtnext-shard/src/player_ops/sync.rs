@@ -7,7 +7,7 @@ mod worker {
                 return Ok(());
             };
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let Some(mut prepared) = dtnext_rules::retro_refresh::prepare_refresh(
+            let Some(prepared) = dtnext_rules::retro_refresh::prepare_refresh(
                 &mut player.player,
                 &package,
                 now,
@@ -16,10 +16,7 @@ mod worker {
             else {
                 return Ok(());
             };
-            self.append_player_result(uid, now, persist::OP_RETRO_REFRESH, &mut prepared)?;
-            let player = self.players.get_mut(uid).expect("player was prepared");
-            player.publish_state(prepared);
-            Ok(())
+            self.commit_state(uid, crate::commit::PlayerWrite::ordinary(now, persist::OP_RETRO_REFRESH), prepared)
         }
 
         pub(crate) fn refresh_backflow(

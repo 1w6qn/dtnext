@@ -8,7 +8,8 @@ use dtnext_rules_core::mission::{
 use serde::Deserialize;
 use super::{AutoChessData, season::state_path};
 use super::progression::{self, append_reward, claim_missions, season_missions, MissionFacts};
-pub use super::progression::MilestoneClaim as LegacyMilestoneClaim;
+pub use crate::reward_claim::Claim as LegacyMilestoneClaim;
+use crate::reward_claim::{DuplicateIds, Medals, Request, Requirement};
 use crate::grant::grant_rewards_with_chars;
 
 const SHARED: &str = "autochessSeason";
@@ -449,40 +450,26 @@ pub fn claim_milestones(
     let rows = season["milestoneList"].as_array().or_internal("卫戍协议缺少历史功勋奖励")?;
     let point = state.get_i64_or_zero(&state_path(activity, &["milestone", "point"]));
     let got_path = state_path(activity, &["milestone", "got"]);
-    let mut got = state
-        .get(&got_path)
-        .and_then(|got| got.as_array().cloned())
-        .unwrap_or_default();
-    let mut outcome = LegacyMilestoneClaim::default();
-    let mut rewards = Vec::new();
-    let mut matched = milestone_id.is_none();
+    let got = state.get(&got_path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    let request = Request::one_or_all(milestone_id, point, now);
+    let mut reached = Vec::new();
     for row in rows {
         let id = row["milestoneId"].as_str().or_internal("卫戍协议缺少历史功勋奖励档位编号")?;
-        if milestone_id.is_some_and(|wanted| id != wanted)
-            || row["availableTime"]
-                .as_i64()
-                .is_none_or(|start| now < start)
-            || row["tokenNum"].as_i64().is_none_or(|target| point < target)
-        {
+        let (Some(since), Some(points)) = (row["availableTime"].as_i64(), row["tokenNum"].as_i64()) else {
             continue;
+        };
+        if request.accepts(id, Requirement::Timed { points, since }) {
+            reached.push((id, &row["rewardItem"]));
         }
-        matched = true;
-        if got.iter().any(|claimed| claimed == id) {
-            continue;
-        }
-        let reward =
-            RewardBundle::deserialize(&row["rewardItem"]).map_err(|err| {
+    }
+    let batch = request.selection.reached(reached, "卫戍协议功勋奖励档位未开放或认证不足")?
+        .prepare(&got, DuplicateIds::Skip, |id, item| {
+            let reward = RewardBundle::deserialize(item).map_err(|err| {
                 RuleError::internal(format!("无效的卫戍协议历史功勋奖励 {id}: {err}"))
             })?;
-        rewards.push(reward);
-        got.push(json!(id));
-        outcome.milestones.push(id.to_owned());
-    }
-    RuleError::reject_if(!matched, "卫戍协议功勋奖励档位未开放或认证不足")?;
-    if outcome.milestones.is_empty() {
-        return Ok(outcome);
-    }
-    state.try_update(|next| outcome.grant(next, package, now, activity, &got_path, got, &rewards))
+            Ok([reward])
+        })?;
+    state.try_update(|next| batch.grant_recorded(next, package, now, &got_path, got, Medals::Return(activity)))
 }
 
 pub(crate) fn confirm_missions(

@@ -9,19 +9,6 @@ use crate::server::PostContext;
 
 crate::bindings::forward_commands! {
     shop {
-        low_good_list(_) => ShopList { kind: ShopListKind::Low };
-        high_good_list(_) => ShopList { kind: ShopListKind::High };
-        classic_good_list(_) => ShopList { kind: ShopListKind::Classic };
-        extra_good_list(_) => ShopList { kind: ShopListKind::Extra };
-        lmtgs_good_list(_) => ShopList { kind: ShopListKind::Lmtgs };
-        epgs_good_list(_) => ShopList { kind: ShopListKind::Epgs };
-        rep_good_list(_) => ShopList { kind: ShopListKind::Rep };
-        cash_good_list(_) => ShopList { kind: ShopListKind::Cash };
-        gp_good_list(_) => ShopList { kind: ShopListKind::Gp };
-        furni_good_list(_) => ShopList { kind: ShopListKind::Furni };
-        social_good_list(_) => ShopList { kind: ShopListKind::Social };
-        skin_good_list(_) => ShopList { kind: ShopListKind::Skin };
-        voucher_skin_good_list(_) => ShopList { kind: ShopListKind::VoucherSkin };
         decompose_potential_item(req) => ShopDecomposePotential {
             classic: false, char_inst_ids: req.char_inst_id_list,
         };
@@ -29,6 +16,13 @@ crate::bindings::forward_commands! {
             classic: true, char_inst_ids: req.char_inst_id_list,
         };
     };
+    [ShopList { kind = ShopListKind }] {
+        low_good_list as Low, high_good_list as High, classic_good_list as Classic,
+        extra_good_list as Extra, lmtgs_good_list as Lmtgs, epgs_good_list as Epgs,
+        rep_good_list as Rep, cash_good_list as Cash, gp_good_list as Gp,
+        furni_good_list as Furni, social_good_list as Social, skin_good_list as Skin,
+        voucher_skin_good_list as VoucherSkin,
+    }
     [player_ops::shop] {
         good_purchase_state as ShopPurchaseState,
         cash_purchase_result as ShopCashPurchaseResult,
@@ -65,12 +59,6 @@ fn with_result(
     Ok(body(0, &items, delta))
 }
 
-macro_rules! purchase {
-    ($variant:ident $(($kind:ident))?, $req:ident, { $($field:ident),* }) => {
-        ShopPurchase::$variant { $(kind: ShopListKind::$kind,)? $($field: $req.$field,)* }
-    };
-}
-
 macro_rules! encode_purchase {
     ($body:path, $out:ident, $delta:ident, {result: I64, items: Json, delta: Delta}) => {
         with_result($out, $delta, $body)
@@ -89,15 +77,17 @@ macro_rules! encode_purchase {
 macro_rules! bind_purchases {
     ($($action:ident => $variant:ident $(($kind:ident))?, $op:ident;)+) => {
         macro_rules! bind {
-            $(($action, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt) => {
+            $(($action, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, [new mapped ()]) => {
                 crate::bindings::player_commands! {
                     $action(req: request::$request) => PlayerUpdate::shop(shard::$op, |_out, delta| {
                         encode_purchase!(response::$encoder, _out, delta, $output)
-                    }).bind(purchase!($variant $(($kind))?, req, $input));
+                    }).bind(crate::bindings::mapped_command!(
+                        req, ShopPurchase::$variant, $input $(, kind: ShopListKind::$kind)?
+                    ));
                 }
             };)+
             ($other:ident, manual) => {};
-            ($other:ident, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt) => {};
+            ($other:ident, $cmd:ident, $request:ident, $input:tt, $encoder:ident, $output:tt, $policy:tt) => {};
         }
         dtnext_contract::for_each_delta_handler!(shop, bind);
     };

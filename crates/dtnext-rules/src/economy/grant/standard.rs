@@ -24,6 +24,21 @@ pub(super) fn uni_collection_contents(
     Some(out)
 }
 
+#[track_caller]
+pub(crate) fn unlock_name_card_skin(state: &mut PlayerState, id: &str) -> RuleResult {
+    let unlocked = state.set_value(&["nameCardStyle", "skin", "state", id, "unlock"], json!(true))?;
+    // progress 是可空的解锁任务进度，已存在时保留原记录。
+    let progress = ["nameCardStyle", "skin", "state", id, "progress"];
+    if !state.contains(&progress) {
+        state.set_value(&progress, Value::Null)?;
+    }
+    if unlocked {
+        state.record_grant(id, "NAME_CARD_SKIN", 1);
+    }
+    Ok(())
+}
+
+#[track_caller]
 pub(super) fn grant_item(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -32,6 +47,7 @@ pub(super) fn grant_item(
 ) -> RuleResult<bool> {
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
+    let version = state.version();
     match ty {
         "EMOTICON_SET" => {
             let path = ["emoticon", "unlockTheme"];
@@ -44,7 +60,6 @@ pub(super) fn grant_item(
             }
             themes.push(serde_json::json!(id));
             state.set_value(&path, serde_json::Value::Array(themes))?;
-            Ok(true)
         }
         "FURN" => {
             let count_path = ["building", "furniture", id, "count"];
@@ -55,12 +70,10 @@ pub(super) fn grant_item(
                 state.set_i64(&in_use_path, 0)?;
             }
             state.set_i64(&["building", "solution", "furnitureTs", id], now)?;
-            Ok(true)
         }
         "CHAR_SKIN" => {
             state.set_i64(&["skin", "characterSkins", id], 1)?;
             state.set_i64(&["skin", "skinTs", id], now)?;
-            Ok(true)
         }
         "NAME_CARD_SKIN" => {
             let package = package.or_internal("名片皮肤奖励需要内容包")?;
@@ -69,22 +82,14 @@ pub(super) fn grant_item(
                     || dtnext_rules_core::gallery::item_definition(package, ty, id).is_none(),
                 "名片皮肤奖励定义无效",
             )?;
-            state.set_value(
-                &["nameCardStyle", "skin", "state", id, "unlock"],
-                json!(true),
-            )?;
-            let progress = ["nameCardStyle", "skin", "state", id, "progress"];
-            if !state.contains(&progress) {
-                state.set_value(&progress, Value::Null)?;
-            }
-            Ok(true)
+            unlock_name_card_skin(state, id)?;
+            return Ok(true);
         }
         "HOME_BACKGROUND" => {
             state.set_value(
                 &["background", "bgs", id],
                 serde_json::json!({ "unlock": now }),
             )?;
-            Ok(true)
         }
         "HOME_THEME" => {
             if !state.contains(&["homeTheme", "themes", id]) {
@@ -93,11 +98,14 @@ pub(super) fn grant_item(
                     serde_json::json!({"unlock": now}),
                 )?;
             }
-            Ok(true)
         }
         _ => {
             dtnext_rules_core::item::grant(state, package, now, id, ty, reward.count)?;
-            Ok(true)
+            return Ok(true);
         }
     }
+    if state.version() != version {
+        state.record_grant(id, ty, reward.count);
+    }
+    Ok(true)
 }

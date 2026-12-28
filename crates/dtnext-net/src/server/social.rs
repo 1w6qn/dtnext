@@ -456,12 +456,9 @@ crate::bindings::forward_commands! {
                 return bad_request();
             };
         } => player_ops::social::SetCardShowMedal { boards };
-        business_card_edit_name_card(req) => player_ops::profile::EditNameCard {
-            flag: req.flag.unwrap_or(0),
-            content: req.content,
-        };
     };
     [player_ops::social] { receive_social_point, }
+    [player_ops::profile] { business_card_edit_name_card as EditNameCard, }
 }
 
 pub(crate) async fn quest_get_assist_list(

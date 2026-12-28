@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{self, resolve_stage_at};
 use crate::activities::shared::battle::{BattleSlot, Report};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{DuplicateIds, Medals, Selection};
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -59,10 +59,7 @@ pub struct Finish {
     pub medals: Vec<String>,
 }
 
-pub struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::reward_claim::Claim;
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     crate::activities::shared::tables::verified_basic(package, id, TYPE).is_some()
@@ -421,40 +418,24 @@ pub fn claim(
         .find(|a| a.id == id && a.schedule.rewarding(now))
         .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
+    let selection = Selection::one_or_all(milestone_id);
     let mut available = Vec::new();
     for row in activity.detail.records("MilestoneList") {
         let key = row.require_str("MilestoneId")?;
-        if milestone_id.is_none_or(|id| id == key)
+        if selection.includes(key)
             && (1..=point).contains(&row.require_i64("TokenNum")?)
             && now >= row.require_i64("AvailTime")?
         {
             available.push((row.require_i64("OrderId")?, key, row.table("Reward")));
         }
     }
-    RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "逐影之礼奖励尚未达成")?;
-    available.sort_by_key(|(order, id, _)| (*order, *id));
+    let reached = selection.ordered(available, "逐影之礼奖励尚未达成")?;
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let mut got: Vec<Value> = state
-        .get(&path)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
-    let mut milestones = Vec::new();
-    let mut bundles = Vec::new();
-    for (_, key, reward) in available {
-        if got.iter().any(|value| value.as_str() == Some(key)) {
-            continue;
-        }
+    let got = state.get(&path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+    reached.prepare(&got, DuplicateIds::Skip, |_, reward| {
         let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
         let bundle = RewardBundle::from_record(package, reward)?;
         RuleError::internal_if(bundle.id.is_empty() || bundle.count <= 0, "逐影之礼奖励配置无效")?;
-        bundles.push(bundle);
-        got.push(json!(key));
-        milestones.push(key.to_owned());
-    }
-    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
-    if !milestones.is_empty() {
-        state.set_value(&path, Value::Array(got))?;
-        crate::system_push::settle_activity_medals(state, package, now, id)?;
-    }
-    Ok(Claim { milestones, items })
+        Ok([bundle])
+    })?.grant_recorded(state, package, now, &path, got, Medals::Push(id))
 }

@@ -77,6 +77,7 @@ impl PlayerState {
             client_stamp: self.client_stamp.clone(),
             cached_user_bytes: None,
             deleted: self.deleted.clone(),
+            evidence: self.evidence.clone(),
         }
     }
 

@@ -8,7 +8,7 @@ use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::Deserialize;
 use crate::ext::{ext_get, ext_set};
-use crate::grant::grant_rewards_with_chars;
+use crate::reward_claim::{DuplicateIds, Request, Requirement};
 
 const FAMILY: &str = "TEAM_QUEST";
 pub const MAIN_ENTRY: &str = "main_03-08";
@@ -88,10 +88,7 @@ struct ShareRow {
     share_data_order: usize,
 }
 
-pub struct Claim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::reward_claim::Claim;
 
 fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let info = package.record(TABLE, "BasicInfo", id)?;
@@ -350,32 +347,17 @@ pub fn claim(
     let mut value = state.get(&path).unwrap_or(Value::Null);
     let milestone = object(&mut value)?;
     let points = milestone.field_i64("point").unwrap_or(0);
-    if let Some(id) = milestone_id {
-        RuleError::reject_if(
-            !content.milestones.iter().any(|row| row.id == id && points >= row.need_point_cnt),
-            "共竞目标里程碑不存在或积分不足",
-        )?;
-    }
+    let rows = content.milestones.iter()
+        .map(|row| (row.id.as_str(), Requirement::Points(row.need_point_cnt), &row.reward_item));
+    let reached = Request::one_or_all(milestone_id, points, now)
+        .select(rows, "共竞目标里程碑不存在或积分不足")?;
     let got = milestone.entry("got").or_insert(json!([]));
     let got = got.as_array_mut().or_internal("共竞目标里程碑领取记录无效")?;
-    let mut milestones = Vec::new();
-    let mut rewards = Vec::new();
-    for row in &content.milestones {
-        if row.need_point_cnt <= points
-            && milestone_id.is_none_or(|id| row.id == id)
-            && !got.iter().any(|value| value.as_str() == Some(&row.id))
-        {
-            got.push(json!(row.id));
-            rewards.push(row.reward_item.clone());
-            milestones.push(row.id.clone());
-        }
-    }
-    let items = if rewards.is_empty() {
-        Vec::new()
-    } else {
-        let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let claim = reached.prepare(got, DuplicateIds::Skip, |_, item| Ok([item.clone()]))?
+        .grant(state, package, now)?;
+    if !claim.milestones.is_empty() {
+        got.extend(claim.milestones.iter().cloned().map(Value::String));
         state.set_value(&path, value)?;
-        items
-    };
-    Ok(Claim { milestones, items })
+    }
+    Ok(claim)
 }

@@ -63,35 +63,14 @@ impl ShardHandle {
         now: i64,
         command: C,
     ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
-        self.enqueue_at(uid, now, None, command).await
-    }
-
-    async fn enqueue_at<C: PlayerOperation>(
-        &self,
-        uid: &str,
-        now: i64,
-        endpoint: Option<&'static str>,
-        command: C,
-    ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
         let permit = self
             .sender()?
             .reserve()
             .await
             .map_err(|_| ShardDispatchError::Closed)?;
         Ok(Self::dispatch(permit, |reply| {
-            command.into_task(uid.to_owned(), now, endpoint, reply)
+            command.into_task(uid.to_owned(), now, reply)
         }))
-    }
-
-    pub async fn execute_endpoint<C: PlayerOperation>(
-        &self,
-        uid: &str,
-        now: i64,
-        endpoint: &'static str,
-        command: C,
-    ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
-        let response = self.enqueue_at(uid, now, Some(endpoint), command).await?;
-        response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
 
     pub async fn execute<C: PlayerOperation>(
@@ -111,7 +90,7 @@ impl ShardHandle {
         now: i64,
         command: C,
     ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
-        self.try_dispatch(|reply| command.into_task(uid.to_owned(), now, None, reply))
+        self.try_dispatch(|reply| command.into_task(uid.to_owned(), now, reply))
             .await
     }
 

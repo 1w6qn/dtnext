@@ -3,13 +3,15 @@ mod battle;
 mod query;
 
 use crate::commit::PlayerWrite;
+use crate::execution::Source;
 use crate::partition_wal::{AuxRows, PendingState};
 use crate::{persist, ShardStore};
 use anyhow::{ensure, Context, Result};
-use dtnext_state::{ChangedPartitions, EXT_PARTITION};
+use dtnext_state::{ChangedPartitions, ExecutionEvidence, EXT_PARTITION};
 use dtnext_store::wal::AppendDurability;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::panic::Location;
 
 pub(super) use battle::Battle;
 
@@ -25,6 +27,12 @@ struct Summary {
     operation: String,
     op: u16,
     endpoint: Option<String>,
+    #[serde(default)]
+    source: String,
+    command: Option<String>,
+    origin: Option<String>,
+    #[serde(default)]
+    auxiliary: usize,
     durability: String,
     partitions: Vec<String>,
     omitted: Vec<String>,
@@ -57,15 +65,81 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::E
     Value::deserialize(d).map(Some)
 }
 
+fn location(site: &Location<'_>) -> String {
+    let file = site.file().replace('\\', "/");
+    let relative = file.rsplit_once("crates/").map_or_else(
+        || file.rsplit('/').next().unwrap_or(&file),
+        |(_, relative)| relative,
+    );
+    format!("{relative}:{}", site.line())
+}
+
+#[derive(Serialize, Deserialize)]
+struct Reward {
+    source: String,
+    id: String,
+    count: i64,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     event: Summary,
     changes: Vec<Change>,
+    #[serde(default)]
+    writers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    rules: Vec<String>,
+    #[serde(default)]
+    rewards: Vec<Reward>,
     battle: Option<Box<Battle>>,
 }
 
 impl Record {
+    fn include_evidence(&mut self, evidence: &ExecutionEvidence) {
+        self.event.rewards_truncated |= evidence.truncated;
+        for &rule in &evidence.rules {
+            if !self.rules.iter().any(|name| name == rule) {
+                self.rules.push(rule.to_owned());
+            }
+        }
+        // 同一批发放可能同时有战斗分类和底层物品明细，分类已覆盖的数量只展示一次。
+        let mut categorized = std::collections::BTreeMap::new();
+        for reward in &self.rewards {
+            let entry = categorized
+                .entry((reward.id.clone(), reward.kind.clone()))
+                .or_insert(0i64);
+            *entry = entry.saturating_add(reward.count.max(0));
+        }
+        for grant in &evidence.grants {
+            let key = (grant.id.clone(), grant.kind.clone());
+            let mut count = grant.count;
+            if let Some(remaining) = categorized.get_mut(&key) {
+                let overlap = count.max(0).min(*remaining);
+                count -= overlap;
+                *remaining -= overlap;
+            }
+            if count == 0 {
+                continue;
+            }
+            if self.rewards.len() == ExecutionEvidence::MAX_GRANTS {
+                self.event.rewards_truncated = true;
+                break;
+            }
+            self.rewards.push(Reward {
+                source: location(grant.site),
+                id: key.0,
+                kind: key.1,
+                count,
+            });
+        }
+    }
+
     fn capture(&mut self, partitions: &ChangedPartitions) {
+        if let Some(evidence) = partitions.evidence() {
+            self.include_evidence(evidence);
+        }
         let mut parts: Vec<_> = partitions
             .iter()
             .filter(|p| p.key() != EXT_PARTITION)
@@ -81,6 +155,9 @@ impl Record {
         let mut scratch = Vec::new();
         for part in parts {
             self.event.partitions.push(part.key().to_owned());
+            if let Some(site) = part.last_write() {
+                self.writers.insert(part.key().to_owned(), location(site));
+            }
             let start = self.changes.len();
             let mut remaining = budget;
             let complete = part.visit_changes(|path, before, after| {
@@ -151,22 +228,27 @@ impl ShardStore {
         state: &PendingState,
         rows: &mut AuxRows,
     ) -> Result<()> {
-        if matches!(state, PendingState::Auxiliary) {
+        if matches!(state, PendingState::Auxiliary) && !self.has_player(uid)? {
             return Ok(());
         }
         let mut window = self.history_window(uid)?;
-        let endpoint = self.request.map(|(path, _)| path.to_owned());
-        let ts = if write.now == 0 {
-            self.request.map_or(0, |(_, now)| now)
-        } else {
-            write.now
+        let (source, endpoint) = match self.request.map(|request| request.source) {
+            Some(Source::Endpoint(path)) => ("endpoint", Some(path.to_owned())),
+            Some(Source::Command) => ("command", None),
+            Some(Source::Control) => ("control", None),
+            Some(Source::Period) => ("period", None),
+            None => ("system", None),
         };
         let event = Summary {
             seq: self.next_seq().to_string(),
-            ts,
+            ts: write.now,
             op: write.operation,
             operation: persist::operation_name(write.operation),
             endpoint,
+            source: source.to_owned(),
+            command: self.request.map(|request| request.command.to_owned()),
+            origin: Some(location(write.origin)),
+            auxiliary: rows.len(),
             durability: match write.durability {
                 AppendDurability::Flush => "Flush",
                 AppendDurability::Sync => "Sync",
@@ -180,10 +262,23 @@ impl ShardStore {
             phase: write.battle.as_ref().map(|b| b.phase),
             rewards_truncated: write.battle.as_ref().is_some_and(|b| b.truncated),
         };
+        let mut battle = write.battle.take();
+        let (rules, rewards) = battle
+            .as_mut()
+            .map(|trace| {
+                (
+                    std::mem::take(&mut trace.rules),
+                    std::mem::take(&mut trace.rewards),
+                )
+            })
+            .unwrap_or_default();
         let mut record = Record {
             event,
             changes: Vec::new(),
-            battle: write.battle.take(),
+            writers: Default::default(),
+            rules,
+            rewards,
+            battle,
         };
         match state {
             PendingState::Partitions { partitions } => record.capture(partitions),
@@ -199,9 +294,15 @@ impl ShardStore {
                     .map(str::to_owned)
                     .collect();
             }
-            PendingState::Auxiliary => unreachable!(),
+            PendingState::Auxiliary => {}
         }
-        let body = serde_json::to_vec(&record)?;
+        let mut body = serde_json::to_vec(&record)?;
+        while body.len() > RESPONSE_BUDGET && !record.rewards.is_empty() {
+            record.event.rewards_truncated = true;
+            record.rewards.truncate(record.rewards.len() / 2);
+            body.clear();
+            serde_json::to_writer(&mut body, &record)?;
+        }
         rows.insert(slot_key(uid, window.next), Some(body));
         rows.insert(
             format!("timeline:head:{uid}"),

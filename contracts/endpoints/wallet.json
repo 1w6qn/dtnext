@@ -84,6 +84,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "skip" },
             "wire": [
               "instId"
             ],
@@ -183,6 +184,7 @@
           },
           {
             "name": "target_rank",
+            "command": { "via": "skip" },
             "wire": [
               "targetRank"
             ],
@@ -771,6 +773,7 @@
           },
           {
             "name": "gacha_obj_group_type",
+            "command": { "name": "group_type" },
             "wire": [
               "gachaObjGroupType"
             ],
@@ -1041,6 +1044,7 @@
           },
           {
             "name": "enter_ts",
+            "command": { "via": "skip" },
             "wire": [
               "enterTs"
             ],
@@ -2653,6 +2657,7 @@
         "fields": [
           {
             "name": "char_id_list",
+            "command": { "via": "skip" },
             "wire": [
               "charIdList"
             ],

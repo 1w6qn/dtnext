@@ -4,9 +4,11 @@
 mod delta;
 mod dungeon;
 mod economy;
+mod evidence;
 
 pub use dungeon::{DungeonStageEntry, DungeonStageField};
 pub use economy::WalletCurrency;
+pub use evidence::{ExecutionEvidence, Grant};
 mod path;
 pub use path::{ObjectRow, ObjectSnapshot};
 mod changes;
@@ -141,6 +143,7 @@ struct Partition {
     modified: PendingModification,
     /// 自上次落库以来被修改（与 delta 脏位分离：delta 每次响应后清空）。
     persist_dirty: bool,
+    last_write: Option<&'static std::panic::Location<'static>>,
 }
 
 impl Partition {
@@ -152,6 +155,7 @@ impl Partition {
             tree: None,
             modified: PendingModification::Clean,
             persist_dirty: false,
+            last_write: None,
         }
     }
 
@@ -226,6 +230,7 @@ pub struct PlayerState {
     client_stamp: Option<ClientStamp>,
     cached_user_bytes: Option<Vec<u8>>,
     deleted: Vec<DeletedValue>,
+    evidence: Option<Arc<ExecutionEvidence>>,
 }
 
 #[derive(Clone)]
@@ -324,6 +329,7 @@ impl PlayerState {
             client_stamp: None,
             cached_user_bytes: None,
             deleted: Vec::new(),
+            evidence: None,
         })
     }
 
@@ -341,6 +347,7 @@ impl PlayerState {
             client_stamp: None,
             cached_user_bytes: None,
             deleted: Vec::new(),
+            evidence: None,
         })
     }
 
@@ -385,6 +392,7 @@ impl PlayerState {
     }
 
     /// 规则给出各行的新计时和可选心情值；所有行准备成功后才更新槽树。
+    #[track_caller]
     pub fn update_building_char_ap(
         &mut self,
         mut project: impl FnMut(ObjectRow<'_>) -> Result<Option<(f64, Option<f64>)>>,
@@ -432,6 +440,7 @@ impl PlayerState {
     }
 
     /// 干员实例和同组干员的信赖值须同步结算。
+    #[track_caller]
     pub fn add_favor_point(&mut self, inst: &str, char_id: &str, gain: f64) -> Result<f64> {
         let &idx = self.index.get("troop").ok_or_else(|| anyhow!("missing troop partition"))?;
         let part = &mut self.parts[idx];
@@ -480,6 +489,7 @@ impl PlayerState {
     }
 
     /// 每次实际写入只记一次版本，只有公开分区参与客户端投递。
+    #[track_caller]
     fn record_write(&mut self, idx: usize) -> Option<&mut PendingModification> {
         self.version += 1;
         let part = &mut self.parts[idx];
@@ -487,6 +497,7 @@ impl PlayerState {
         if part.key.name == EXT_PARTITION {
             return None;
         }
+        part.last_write = Some(std::panic::Location::caller());
         self.client_stamp = None;
         self.cached_user_bytes = None;
         Some(&mut part.modified)

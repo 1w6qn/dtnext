@@ -285,8 +285,7 @@ impl ShardWorker {
         if !take_delta && player.player.get_i64(path).unwrap_or(0) == flag {
             return Ok(ShardReply::plain(Bytes::new()));
         }
-        self.prepare_social_period(uid, now)?;
-        self.prepare_mission_period(uid, now)?;
+        crate::execution::Periods::Ordinary.prepare(self, uid, now)?;
         // 关系库收到成功回执后可删除待投记录。持久化分片在此同步落盘。
         self.commit_user_partitions(uid, now, OP_SET_PUSH_FLAG, dtnext_store::wal::AppendDurability::Sync, |candidate, _| {
             candidate.player.set_i64(path, flag).map_err(anyhow_to_shard)?;

@@ -1,6 +1,6 @@
 use super::{Draft, Plan};
 use anyhow::{Context, Result, bail, ensure};
-use contract_gen::{Contracts, Route};
+use contract_gen::{CommandField, CommandRead, Contracts, Route, UpdateBinding, UpdateContext};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -109,9 +109,16 @@ pub(super) fn contract(
     Ok(row)
 }
 
-fn field_type(field: &Value) -> Result<String> {
+fn field_type(field: &Value, via: CommandRead) -> Result<String> {
+    if via == CommandRead::NonZero {
+        return Ok("bool".into());
+    }
+    if via == CommandRead::NonNull {
+        return Ok("Option<serde_json::Value>".into());
+    }
     let ty = match field["ty"].as_str().context("缺少请求字段类型")? {
         "string" | "string-or-integer" | "string-or-number" => "String",
+        "string-or-null" if via == CommandRead::OrDefault => "String",
         "string-or-null" => return Ok("Option<String>".into()),
         "i64" => "i64",
         "bool" => "bool",
@@ -122,7 +129,7 @@ fn field_type(field: &Value) -> Result<String> {
         "json" => return Ok("serde_json::Value".into()),
         other => bail!("不支持的请求字段类型 {other}"),
     };
-    Ok(if field["required"] == true {
+    Ok(if field["required"] == true || via == CommandRead::OrDefault {
         ty.to_owned()
     } else {
         format!("Option<{ty}>")
@@ -137,59 +144,66 @@ pub(super) fn render(
     rule: &mut String,
 ) -> Result<String> {
     let command = pascal(action);
-    let request = row["request"].as_str().context("缺少请求类型")?;
     let mut fields = String::new();
-    let mut values = String::new();
     for field in row["body"]["fields"].as_array().context("缺少请求字段")? {
-        let name = field["name"].as_str().context("缺少请求字段名")?;
-        let ty = field_type(field)?;
+        let projection: CommandField = field
+            .get("command")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        if projection.via == CommandRead::Skip {
+            continue;
+        }
+        let source = field["name"].as_str().context("缺少请求字段名")?;
+        let name = projection.name.as_deref().unwrap_or(source);
+        let ty = field_type(field, projection.via)?;
         fields.push_str(&format!("    pub {name}: {ty},\n"));
-        values.push_str(&format!("            {name}: req.{name},\n"));
     }
-    let input = if values.is_empty() { "_" } else { "req" };
-    let layout = &row["response_layout"];
-    let encoder = layout["encoder"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{domain}_{action}"));
+    let update: UpdateBinding = row
+        .get("update")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    if update.adapter {
+        println!("{domain}::{action} 通过专用适配器拆解请求，命令骨架按原请求字段列出，合入前请按适配器核对。");
+    }
+    let context = match update.context {
+        UpdateContext::Plain => "",
+        UpdateContext::Uid => "\n    _uid: &str,",
+        UpdateContext::Seed => "\n    _seed: u64,",
+        UpdateContext::Battle | UpdateContext::Training => "\n    _battle_id: String,",
+    };
     let mut output = String::new();
-    let mut args = vec![];
-    for field in layout["fields"].as_array().context("缺少响应字段")? {
+    let mut activity_id = update.force_activity.is_some();
+    for field in row["response_layout"]["fields"].as_array().context("缺少响应字段")? {
         let name = field["name"].as_str().context("缺少响应字段名")?;
-        let kind = field["kind"].as_str().context("缺少响应字段类型")?;
-        let (ty, arg) = match kind {
-            "delta" => {
-                args.push("delta".to_owned());
-                continue;
+        let ty = match field["kind"].as_str().context("缺少响应字段类型")? {
+            "delta" => continue,
+            kind @ ("i64" | "bool") => kind,
+            "json" if activity_id && name == "activity_id" => {
+                activity_id = false;
+                "String"
             }
-            "i64" | "bool" => (kind, format!("outcome.{name}")),
-            "json" => (
-                "serde_json::Value",
-                format!("&serde_json::to_vec(&outcome.{name})?"),
-            ),
-            "optional-json" => (
-                "Option<serde_json::Value>",
-                format!("outcome.{name}.as_ref().map(serde_json::to_vec).transpose()?.as_deref()"),
-            ),
+            "json" => "serde_json::Value",
+            "optional-json" => "Option<serde_json::Value>",
             other => bail!("不支持的响应字段类型 {other}"),
         };
         output.push_str(&format!("    pub {name}: {ty},\n"));
-        args.push(arg);
     }
-    let result = if output.is_empty() { "_" } else { "outcome" };
-    let outcome = if output.is_empty() {
+    if activity_id {
+        output.push_str("    pub activity_id: String,\n");
+    }
+    rule.push_str(&format!("\npub struct {command} {{\n{fields}}}\n"));
+    let mut outcome = if output.is_empty() {
         "()".to_owned()
     } else {
+        rule.push_str(&format!("\npub struct {command}Outcome {{\n{output}}}\n"));
         format!("{command}Outcome")
     };
-    rule.push_str(&format!(
-        r#"
-pub struct {command} {{
-{fields}}}
-"#
-    ));
-    if !output.is_empty() {
-        rule.push_str(&format!("\npub struct {outcome} {{\n{output}}}\n"));
+    if update.receipt {
+        outcome = format!("serde_json::Result<{outcome}>");
     }
     rule.push_str(&format!(
         r#"
@@ -197,41 +211,14 @@ pub fn {action}(
     _player: crate::PlayerEdit<'_>,
     _package: &Package,
     _now: i64,
-    _command: {command},
+    _command: {command},{context}
 ) -> RuleResult<{outcome}> {{
     Err(RuleError::internal("TODO 实现 {domain}::{action} 的规则、状态变更与结果"))
 }}
 "#
     ));
-    let Some(policy) = policy else {
-        return Ok(String::new());
-    };
-    let outcome = if output.is_empty() {
-        outcome
-    } else {
-        format!("{domain}::{outcome}")
-    };
-    let args = args.join(",\n        ");
-    Ok(format!(
-        r#"use crate::bindings::PlayerResponse;
-use crate::server::PostContext;
-use dtnext_contract::{{request, response}};
-use dtnext_rules::{domain};
-use dtnext_shard::PlayerUpdate;
-use {policy};
-
-crate::bindings::player_commands! {{
-    {action}({input}: request::{request}) =>
-        PlayerUpdate::new({policy_name}, {domain}::{action}, encode_{action}).bind({domain}::{command} {{
-{values}        }});
-}}
-
-fn encode_{action}({result}: {outcome}, delta: &[u8]) -> serde_json::Result<Vec<u8>> {{
-    Ok(response::{encoder}_body(
-        {args},
-    ))
-}}
-"#,
-        policy_name = policy.rsplit("::").next().unwrap()
-    ))
+    Ok(match policy {
+        Some(policy) => format!("crate::bindings::bind_update! {{ {domain}::{action}, {policy} }}\n"),
+        None => String::new(),
+    })
 }

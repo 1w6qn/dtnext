@@ -32,18 +32,13 @@ struct Cli {
 enum Group {
     /// Show the running service and resource/rule identities.
     Overview,
-    /// 只读查询玩家提交记录、净变化和历史分区。
+    /// 只读查询玩家提交记录、净变化和历史字段或分区。
     Player {
         #[command(subcommand)]
         action: timeline::Player,
     },
-    /// 解释最近一次匹配的提交，例如 battleStart 或 battleFinish。
-    Explain {
-        operation: String,
-        /// 本地仅有一位玩家时可省略。
-        #[arg(long)]
-        uid: Option<String>,
-    },
+    /// 解释满足全部条件的最近一次提交，省略筛选条件时查看最新提交。
+    Explain(timeline::Explain),
     /// Manage cooperative Stronghold rooms.
     Stronghold {
         #[command(subcommand)]
@@ -147,12 +142,7 @@ async fn main() -> Result<()> {
     let (method, path, body) = match cli.group {
         Group::Overview => ("GET", "/admin/v1/overview".to_owned(), None),
         Group::Player { ref action } => return action.run(&cli).await,
-        Group::Explain {
-            ref operation,
-            ref uid,
-        } => {
-            return timeline::explain(&cli, operation, uid.as_deref()).await;
-        }
+        Group::Explain(ref query) => return query.run(&cli).await,
         Group::Stronghold { action } => action.request()?,
     };
     let response =

@@ -58,6 +58,7 @@
         "fields": [
           {
             "name": "flag",
+            "command": { "via": "or-default" },
             "wire": [
               "flag"
             ],
@@ -637,6 +638,7 @@
         "fields": [
           {
             "name": "id",
+            "command": { "name": "char_id" },
             "ty": "string",
             "required": true,
             "source": "client",
@@ -952,6 +954,7 @@
         "fields": [
           {
             "name": "mission_ids",
+            "command": { "via": "or-default" },
             "wire": [
               "missionIds"
             ],
@@ -995,6 +998,7 @@
         "fields": [
           {
             "name": "mission_ids",
+            "command": { "via": "or-default" },
             "wire": [
               "missionIds"
             ],
@@ -1004,6 +1008,7 @@
           },
           {
             "name": "mission_group_ids",
+            "command": { "via": "or-default" },
             "wire": [
               "missionGroupIds"
             ],
@@ -1134,6 +1139,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "into" },
             "wire": [
               "instId"
             ],
@@ -1237,6 +1243,7 @@
           },
           {
             "name": "inst_id",
+            "command": { "via": "into" },
             "wire": [
               "instId"
             ],
@@ -1460,6 +1467,7 @@
         ]
       },
       "handler": "act20side::retro_competition_finish",
+      "update": { "receipt": true },
       "auth": true,
       "response_layout": {
         "fields": [
@@ -1617,6 +1625,7 @@
         ]
       },
       "handler": "act20side::retro_competition_start",
+      "update": { "context": "seed" },
       "auth": true,
       "response_layout": {
         "fields": [
@@ -1882,6 +1891,7 @@
           },
           {
             "name": "reward_id_list",
+            "command": { "name": "reward_ids" },
             "wire": [
               "rewardIdList"
             ],

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use crate::activities::shared::milestone::Milestone;
+use crate::reward_claim::Milestone;
 use crate::activities::shared::window::ActivityWindow;
 use dtnext_rules_core::activity::act44side::{details, schedule};
 

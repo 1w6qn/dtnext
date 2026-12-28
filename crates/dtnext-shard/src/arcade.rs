@@ -149,26 +149,26 @@ impl ShardWorker {
             if act35side::is_activity(package, activity_id) {
                 return self.commit_package_request(uid, now, persist::OP_ACT35SIDE, MISSING_CONTENT, |player, package| {
                     let claim = act35side::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestone_list, &claim.items, &[])
+                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
                 });
             }
             if act44side::is_activity(package, activity_id) {
                 return self.commit_package_request(uid, now, persist::OP_ACT44SIDE, MISSING_CONTENT, |player, package| {
                     let claim = act44side::claim(&mut player.player, package, now, activity_id, milestone)?;
-                    player.milestone_body(claim_all, &claim.milestone_list, &claim.items, &[])
+                    player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
                 });
             }
         }
         if act27side::is_activity(activity_id) {
             return self.commit_package_request(uid, now, persist::OP_ACT27SIDE, MISSING_CONTENT, |player, package| {
                 let claim = act27side::claim(&mut player.player, package, now, activity_id, milestone_id.as_deref())?;
-                player.milestone_body(claim_all, &claim.milestone_list, &claim.items, &[])
+                player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
             });
         }
         self.commit_package_request(uid, now, persist::OP_ARCADE, MISSING_CONTENT, |player, package| {
             let milestones = milestone_id.as_ref().map(std::slice::from_ref);
             let claim = arcade::claim(&mut player.player, package, now, activity_id, milestones)?;
-            player.milestone_body(claim_all, &claim.milestone_list, &claim.items, &[])
+            player.milestone_body(claim_all, &claim.milestones, &claim.items, &[])
         })
     }
 }

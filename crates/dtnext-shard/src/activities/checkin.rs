@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard};
 use dtnext_rules::activity_checkin::{float_parade, CheckinAction};
 
 use crate::{
-    anyhow_to_shard, persist, Package, PlayerState, PlayerWorker, ShardError, ShardResult,
+    persist, Package, PlayerState, PlayerWorker, ShardError, ShardResult,
     ShardStore, ShardWorker, OP_ACTIVITY_CHECKIN,
 };
 
@@ -71,30 +71,23 @@ impl ShardWorker {
             2 => ("salty", "saltyVote"),
             _ => return self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, action),
         };
+        let read = |state: &mut PlayerState| {
+            state.get_i64_or_zero(&["activity", "CHECKIN_VS", activity_id, field])
+        };
+        let mut write = crate::commit::PlayerWrite::ordinary(now, OP_ACTIVITY_CHECKIN);
         self.commit_staged_request(
             uid,
-            Self::with_request_notices(action),
-            |worker, staged, (mut reply, events)| {
+            Self::with_request_notices(|player, package| {
+                let before = read(&mut player.player);
+                Ok((action(player, package)?, before))
+            }),
+            |worker, staged, ((mut reply, before), events)| {
                 reply.attach_push_batches(events, worker.reward_notices(uid, staged, now)?, true)?;
-                let current = &mut worker
-                    .players
-                    .get_mut(uid)
-                    .expect("prepared vote player")
-                    .player;
-                let read = |state: &mut PlayerState| {
-                    state
-                        .get(&["activity", "CHECKIN_VS", activity_id])
-                        .and_then(|v| v.get(field).and_then(serde_json::Value::as_i64))
-                        .unwrap_or(0)
-                };
-                let increment = read(staged).saturating_sub(read(current));
+                let increment = read(staged).saturating_sub(before);
                 if increment > 0 {
-                    let write = crate::commit::PlayerWrite::joint(now, persist::OP_PLAYER_AUX);
-                    worker.commit_checkin_counter(uid, staged, activity_id, counter, increment, write)?;
-                } else {
-                    worker.append_player_result(uid, now, OP_ACTIVITY_CHECKIN, staged)?;
+                    write = write.with_counter(worker, activity_id, counter, increment)?;
                 }
-                Ok(reply)
+                Ok((reply, write))
             },
         )
     }
@@ -163,38 +156,27 @@ impl ShardWorker {
         self.resources.checkin_totals.totals(activity_id)
     }
 
-    pub(crate) fn commit_checkin_counter(
-        &mut self,
-        uid: &str,
-        state: &mut PlayerState,
-        activity_id: &str,
-        counter_id: &str,
-        increment: i64,
-        write: crate::commit::PlayerWrite,
-    ) -> Result<(), ShardError> {
-        let totals = &self.resources.checkin_totals;
-        let mut counters = totals.lock()[self.shard_id]
+}
+
+pub(crate) struct PreparedCounter(CheckinCounters);
+
+impl PreparedCounter {
+    pub(crate) fn prepare(
+        worker: &ShardWorker, activity: &str, id: &str, increment: i64,
+    ) -> ShardResult<Self> {
+        let mut counters = worker.resources.checkin_totals.lock()[worker.shard_id]
             .clone()
             .ok_or_else(|| ShardError::unavailable("本分片的签到活动统计不可用"))?;
-        let counter = counters
-            .entry(activity_id.to_owned())
-            .or_default()
-            .entry(counter_id.to_owned())
-            .or_default();
-        *counter = counter.saturating_add(increment);
-        if let Some(store) = self.store.as_mut() {
-            let bytes = serde_json::to_vec(&counters)?;
-            store
-                .commit_player_aux_for(
-                    uid,
-                    write,
-                    &mut self.players.get_mut(uid).expect("prepared player").player,
-                    state,
-                    &[(COUNTERS_KEY.to_owned(), bytes)],
-                )
-                .map_err(anyhow_to_shard)?;
-        }
-        totals.lock()[self.shard_id] = Some(counters);
-        Ok(())
+        let count = counters.entry(activity.to_owned()).or_default().entry(id.to_owned()).or_default();
+        *count = count.saturating_add(increment);
+        Ok(Self(counters))
+    }
+
+    pub(crate) fn row(&self) -> ShardResult<(String, Vec<u8>)> {
+        Ok((COUNTERS_KEY.to_owned(), serde_json::to_vec(&self.0)?))
+    }
+
+    pub(crate) fn publish(self, worker: &ShardWorker) {
+        worker.resources.checkin_totals.lock()[worker.shard_id] = Some(self.0);
     }
 }
