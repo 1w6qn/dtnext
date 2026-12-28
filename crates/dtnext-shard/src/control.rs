@@ -84,6 +84,8 @@ ops::player_edits! {
         => control_list_players(&prefix, limit);
     PlayerMeta { uid: String } -> ControlResult<Option<PlayerMeta>>
         => control_player_meta(&uid);
+    Timeline { uid: String, query: ops::control::TimelineQuery }
+        -> ControlResult<ops::control::TimelineResult> => control_timeline(&uid, query);
     ReadPartition {
         uid: String, key: String,
         /// Only supplied for business-time player projections by the authenticated read handler.

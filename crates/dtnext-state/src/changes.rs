@@ -4,11 +4,18 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use crate::{Obj, PartitionKey, PlayerState};
+use crate::{Obj, PartitionKey, PlayerState, Val};
+use serde_json::Value;
 
 pub struct ChangedPartitions {
-    entries: Vec<(Arc<PartitionKey>, Arc<Obj>)>,
+    entries: Vec<ChangedPartition>,
     depth: usize,
+}
+
+pub struct ChangedPartition {
+    key: Arc<PartitionKey>,
+    previous: Option<Arc<Obj>>,
+    tree: Arc<Obj>,
 }
 
 /// 大小子树分别按写入顺序淘汰，避免小对象挤出重编码成本高的大对象。
@@ -62,19 +69,22 @@ impl PlayerState {
             }
             let key = Arc::clone(&part.key);
             let tree = part.tree_ref()?;
-            if let Some(old) = old {
-                if old.tree_ref()?.same_ordered_values(tree) {
-                    continue;
-                }
+            let previous = old.map(|old| old.tree_ref()).transpose()?;
+            if previous.is_some_and(|old| old.same_ordered_values(tree)) {
+                continue;
             }
             Self::validate_partition_with(&key.name, || Cow::Owned(tree.to_value()))?;
-            entries.push((key, Arc::clone(tree)));
+            entries.push(ChangedPartition { key, previous: previous.cloned(), tree: Arc::clone(tree) });
         }
         Ok(ChangedPartitions { entries, depth })
     }
 }
 
 impl ChangedPartitions {
+    pub fn iter(&self) -> impl Iterator<Item = &ChangedPartition> {
+        self.entries.iter()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -82,7 +92,7 @@ impl ChangedPartitions {
     /// 追加完整分区表。编码失败时调用方丢弃尚未提交的收据。
     pub fn append_json(&self, out: &mut Vec<u8>, cache: &mut PartitionEncodeCache) -> Result<()> {
         out.push(b'{');
-        for (i, (key, tree)) in self.entries.iter().enumerate() {
+        for (i, ChangedPartition { key, tree, .. }) in self.entries.iter().enumerate() {
             if i != 0 {
                 out.push(b',');
             }
@@ -94,4 +104,58 @@ impl ChangedPartitions {
         out.push(b'}');
         Ok(())
     }
+}
+
+impl ChangedPartition {
+    pub fn key(&self) -> &str {
+        &self.key.name
+    }
+
+    /// 对象按键比较，数组作为单个值。返回 false 时调用方应舍弃整个分区的差异。
+    pub fn visit_changes(
+        &self,
+        mut visit: impl FnMut(&[&str], Option<Value>, Option<Value>) -> bool,
+    ) -> bool {
+        let mut path = vec![self.key()];
+        match &self.previous {
+            Some(before) => visit_object(before, &self.tree, &mut path, &mut visit),
+            None => visit(&path, None, Some(self.tree.to_value())),
+        }
+    }
+}
+
+fn visit_object<'a>(
+    before: &'a Obj,
+    after: &'a Obj,
+    path: &mut Vec<&'a str>,
+    visit: &mut impl FnMut(&[&str], Option<Value>, Option<Value>) -> bool,
+) -> bool {
+    for (key, new) in after.entries() {
+        let old = before.get(key);
+        path.push(key);
+        let keep = match (old, new) {
+            (Some(Val::Obj(a)), Val::Obj(b)) => {
+                Arc::ptr_eq(a, b) || visit_object(a, b, path, visit)
+            }
+            (Some(Val::Int(a)), Val::Int(b)) if a == b => true,
+            (Some(Val::Float(a)), Val::Float(b)) if a.to_bits() == b.to_bits() => true,
+            (Some(Val::Raw(a)), Val::Raw(b)) if Arc::ptr_eq(a, b) || a == b => true,
+            _ => visit(path, old.map(Val::to_value), Some(new.to_value())),
+        };
+        path.pop();
+        if !keep {
+            return false;
+        }
+    }
+    for (key, old) in before.entries() {
+        if after.get(key).is_none() {
+            path.push(key);
+            let keep = visit(path, Some(old.to_value()), None);
+            path.pop();
+            if !keep {
+                return false;
+            }
+        }
+    }
+    true
 }

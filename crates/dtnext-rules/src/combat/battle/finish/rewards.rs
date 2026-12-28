@@ -9,12 +9,12 @@ use super::cost::Cost;
 use super::{campaign, drop_patterns, Settlement, COMPLETE_STATE};
 use crate::grant::grant_rewards;
 
-impl Settlement<'_> {
+impl Settlement<'_, Cost> {
     pub(super) fn calculate_base_gains(
         &mut self,
         state: &mut PlayerState,
-        cost: &Cost,
     ) -> RuleResult {
+        let cost = &self.phase;
         let (stage, package, now) = (self.stage, self.package, self.now);
         let outcome = &mut self.outcome;
         let complete_state = outcome.complete_state;
@@ -85,7 +85,8 @@ impl Settlement<'_> {
         grant_player_exp(state, package, now, outcome.exp_gain)
     }
 
-    pub(super) fn favor_gain(&self, cost: &Cost, ap_spent: i64) -> i64 {
+    pub(super) fn favor_gain(&self, ap_spent: i64) -> i64 {
+        let cost = &self.phase;
         if cost.net_ap_favor {
             return ap_spent;
         }

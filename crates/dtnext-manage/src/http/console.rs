@@ -42,6 +42,7 @@ pub(super) fn console<B: Backend>(ctx: &ManageContext<B>, method: &Method, path:
                 "bridge",
                 "players",
                 "player-panel",
+                "player-timeline",
                 "player-backup",
                 "player-mail",
                 "capture",

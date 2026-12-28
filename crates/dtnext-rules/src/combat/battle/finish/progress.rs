@@ -5,13 +5,13 @@ use super::super::stage_progress;
 use super::{activity, six_star_selected_tags, Settlement, COMPLETE_STATE};
 use crate::mission::{self, BattleMissionCtx, CollectionBattle};
 
-impl Settlement<'_> {
+impl Settlement<'_, super::cost::Cost> {
     pub(super) fn record_progress(
         &mut self,
         state: &mut PlayerState,
         activity: &mut activity::Battle<'_>,
-        runs: i64,
     ) -> RuleResult<bool> {
+        let runs = self.phase.runs;
         let (package, stage, now) = (self.package, self.stage, self.now);
         let passed = self.passed();
         let outcome = &mut self.outcome;
@@ -22,6 +22,9 @@ impl Settlement<'_> {
             let state_before = entry.get(DungeonStageField::State);
             let first_clear = state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE;
             outcome.first_clear = first_clear;
+            if first_clear {
+                outcome.evidence.hit("首次达成完整通关评级");
+            }
             let state_after = if state_before != COMPLETE_STATE {
                 complete_state
             } else {
@@ -41,6 +44,7 @@ impl Settlement<'_> {
         };
         let first_pass = state_before < 2 && passed && !campaign_entry && !is_replay;
         if first_pass {
+            outcome.evidence.hit("首次非代理通过关卡");
             crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
         }
         activity.record_progress(state, outcome, state_before)?;
@@ -85,7 +89,8 @@ impl Settlement<'_> {
         }
     }
 
-    pub(super) fn record_ap_spent(&self, state: &mut PlayerState, ap_spent: i64) -> RuleResult {
+    pub(super) fn record_ap_spent(&mut self, state: &mut PlayerState, ap_spent: i64) -> RuleResult {
+        self.outcome.evidence.ap_spent = Some(ap_spent);
         let (package, now) = (self.package, self.now);
         crate::mission_progress::on_cost_ap(state, package, ap_spent)?;
         crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_spent)?;

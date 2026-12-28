@@ -5,19 +5,32 @@ use dtnext_store::wal::AppendDurability;
 // 前台结算和后台投递共享回执。后到的一方可能只读缓存并移除待投递结果。
 pub(super) const MULTIPLAYER_RECEIPT: AppendDurability = AppendDurability::Sync;
 
+#[derive(Clone, Copy)]
+pub(super) enum ReplyNotices {
+    None,
+    Rewards,
+    EventsAndRewards,
+}
+
 pub(super) struct PlayerWrite {
-    now: i64,
-    operation: u16,
-    durability: AppendDurability,
+    pub(super) now: i64,
+    pub(super) operation: u16,
+    pub(super) durability: AppendDurability,
+    pub(super) battle: Option<Box<crate::timeline::Battle>>,
     required: Option<&'static str>,
 }
 
 impl PlayerWrite {
+    pub(super) fn joint(now: i64, operation: u16) -> Self {
+        Self::new(now, operation, AppendDurability::Sync)
+    }
+
     pub(super) fn new(now: i64, operation: u16, durability: AppendDurability) -> Self {
         Self {
             now,
             operation,
             durability,
+            battle: None,
             required: None,
         }
     }
@@ -27,7 +40,12 @@ impl PlayerWrite {
         self
     }
 
-    fn append(
+    pub(super) fn with_battle(mut self, battle: Box<crate::timeline::Battle>) -> Self {
+        self.battle = Some(battle);
+        self
+    }
+
+    pub(super) fn append(
         self,
         worker: &mut ShardWorker,
         uid: &str,
@@ -51,7 +69,7 @@ impl PlayerWrite {
             .as_mut()
             .ok_or_else(|| ShardError::unavailable(self.required.unwrap_or("玩家持久化不可用")))?;
         store
-            .append_with_durability(self.now, uid, self.operation, partitions, self.durability)
+            .append_partitions(uid, self, partitions)
             .map_err(anyhow_to_shard)
     }
 }
@@ -195,10 +213,8 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        let write = PlayerWrite::new(now, operation, AppendDurability::Flush);
-        self.commit_with_receipt(uid, write, action, |worker, staged, mut reply| {
-            worker.attach_reward_notices(uid, staged, now, &mut reply)?;
-            Ok(reply)
+        self.commit_reply(uid, now, operation, ReplyNotices::Rewards, |player, package| {
+            Ok((action(player, package)?, None))
         })
     }
 
@@ -231,28 +247,44 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        let write = PlayerWrite::new(now, operation, AppendDurability::Flush);
-        self.commit_with_receipt(
+        self.commit_reply(uid, now, operation, ReplyNotices::EventsAndRewards, |player, package| {
+            Ok((action(player, package)?, None))
+        })
+    }
+
+    pub(super) fn commit_reply(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        notices: ReplyNotices,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>)
+            -> ShardResult<(ShardReply, Option<Box<crate::timeline::Battle>>)>,
+    ) -> ShardResult {
+        self.commit_staged_request(
             uid,
-            write,
-            Self::with_request_notices(action),
-            |worker, staged, (mut reply, events)| {
-                reply.attach_push_batches(
-                    events,
-                    worker.reward_notices(uid, staged, now)?,
-                    true,
-                )?;
+            |player, package| match notices {
+                ReplyNotices::EventsAndRewards => Self::with_request_notices(action)(player, package),
+                _ => Ok((action(player, package)?, Vec::new())),
+            },
+            |worker, staged, ((mut reply, battle), events)| {
+                if !matches!(notices, ReplyNotices::None) {
+                    reply.attach_push_batches(events, worker.reward_notices(uid, staged, now)?, true)?;
+                }
+                let mut write = PlayerWrite::new(now, operation, AppendDurability::Flush);
+                write.battle = battle;
+                write.append(worker, uid, staged)?;
                 Ok(reply)
             },
         )
     }
 
-    pub(super) fn with_request_notices(
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    pub(super) fn with_request_notices<T>(
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
     ) -> impl FnOnce(
         &mut PlayerWorker,
         Option<&Package>,
-    ) -> ShardResult<(ShardReply, Vec<serde_json::Value>)> {
+    ) -> ShardResult<(T, Vec<serde_json::Value>)> {
         move |player, package| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
             let reply = action(player, package)?;

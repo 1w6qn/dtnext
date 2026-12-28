@@ -28,12 +28,12 @@ impl Cost {
     }
 }
 
-impl Settlement<'_> {
+impl<'a> Settlement<'a, super::Pending> {
     pub(super) fn consume_pending(
-        &mut self,
+        mut self,
         state: &mut PlayerState,
         activities: &activity::Activities<'_>,
-    ) -> RuleResult<Cost> {
+    ) -> RuleResult<Settlement<'a, Cost>> {
         let (pending, report) = (self.pending, self.report);
         let (is_practice, campaign_entry) = (self.outcome.is_practice, self.outcome.campaign);
         let ap_charged = pending["apCharged"]
@@ -102,7 +102,14 @@ impl Settlement<'_> {
         outcome.is_replay = is_replay;
         outcome.auto_replay_cancelled = auto_replay_cancelled;
 
-        Ok(Cost {
+        outcome.evidence.runs = runs;
+        outcome.evidence.hit("战报与未结算的开战凭证匹配");
+        if continuous {
+            outcome.evidence.hit("连续代理按场结算");
+        } else if multiple.is_some() {
+            outcome.evidence.hit("代理指挥+按实际场次结算");
+        }
+        let phase = Cost {
             charged: ap_charged,
             runs,
             total: total_won_ap,
@@ -110,6 +117,14 @@ impl Settlement<'_> {
             multiple,
             full_failure_refund,
             net_ap_favor,
+        };
+        let Self {
+            package, pending, stage, report, stats, battle_data, started_at, now,
+            campaign_gain, outcome, phase: super::Pending,
+        } = self;
+        Ok(Settlement {
+            package, pending, stage, report, stats, battle_data, started_at, now,
+            campaign_gain, outcome, phase,
         })
     }
 
@@ -169,20 +184,24 @@ impl Settlement<'_> {
                     .and_then(|data| data.get("stats"))
                     .is_some_and(|stats| continuous::flag(stats, "autoReplayCancelled")))
     }
+}
 
+impl Settlement<'_, Cost> {
     pub(super) fn on_failure(
         &mut self,
         state: &mut PlayerState,
         activity: &activity::Battle<'_>,
-        cost: &Cost,
     ) -> RuleResult {
+        let cost = &self.phase;
         let stage = self.stage;
         let outcome = &mut self.outcome;
         let ap_charged = cost.charged;
         let single = cost.single();
         let mut refund = activity.failure_refund(cost.full_failure_refund, ap_charged, !single);
+        outcome.evidence.hit("未通关，按失败规则结算返还");
         outcome.record_incomplete_stage(state, &stage.stage_id, single)?;
         if outcome.no_cost_cnt.is_some() {
+            outcome.evidence.hit("本次不消耗理智");
             refund = stage.ap_cost;
         }
         if outcome.state_after == FAIL_STATE {

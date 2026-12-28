@@ -64,6 +64,7 @@ pub trait PlayerOperation: sealed::Sealed + Send + 'static {
         self,
         uid: String,
         now: i64,
+        endpoint: Option<&'static str>,
         reply: oneshot::Sender<ShardResult<Self::Output>>,
     ) -> PlayerTask;
 }
@@ -79,10 +80,20 @@ where
         self,
         uid: String,
         now: i64,
+        endpoint: Option<&'static str>,
         reply: oneshot::Sender<ShardResult<T>>,
     ) -> PlayerTask {
         PlayerTask::new(move |worker| match C::PERIODS.prepare(worker, &uid, now) {
-            Ok(()) => self.deliver(worker, &uid, now, reply),
+            Ok(()) => {
+                // 周期结算独立提交，只有本次业务操作携带触发它的契约路径。
+                if let Some(store) = &mut worker.store {
+                    store.request = endpoint.map(|path| (path, now));
+                }
+                self.deliver(worker, &uid, now, reply);
+                if let Some(store) = &mut worker.store {
+                    store.request = None;
+                }
+            }
             Err(error) => {
                 let _ = reply.send(Err(error));
             }

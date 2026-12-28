@@ -20,6 +20,7 @@ impl<B: Backend> AdminRequest<'_, B> {
         let now = || ctx.clock.server_time_seconds();
         let rid = self.rid;
         match (resource, key) {
+            ("timeline", None) => self.timeline(uid).await,
             ("friends", None) => {
                 self.authorize_read()?;
                 self.require_local("ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可查看好友")?;
@@ -124,6 +125,37 @@ impl<B: Backend> AdminRequest<'_, B> {
         } else {
             Ok((self.authorize_write()?, Some(body)))
         }
+    }
+
+    async fn timeline(&self, uid: &str) -> Reply {
+        use dtnext_ops::control::TimelineQuery;
+        self.authorize_read()?;
+        let q = &self.query;
+        let seq = |name| q.parse::<u64>(name, "历史序号必须是非负整数");
+        let text = |name| q.nonblank(name).map(str::to_owned);
+        let query = match (
+            seq("seq")?, seq("from")?, seq("to")?, seq("at")?,
+            text("partition"), text("itemId"), text("operation"),
+        ) {
+            (Some(seq), None, None, None, None, None, None) => TimelineQuery::Event(seq),
+            (None, Some(from), Some(to), None, None, None, None) if from <= to => {
+                TimelineQuery::Diff { from, to }
+            }
+            (None, None, None, Some(seq), Some(partition), None, None) => {
+                TimelineQuery::At { seq, partition }
+            }
+            (None, None, None, None, None, item_id, operation) => {
+                TimelineQuery::List { item_id, operation }
+            }
+            _ => return Err(ApiError::invalid_param(
+                "请选择一项查询：事件序号、起止序号（from ≤ to）、历史序号与分区，或列表筛选",
+            )),
+        };
+        let result = backend_call(self.state.ctx.backend.timeline(uid, query))
+            .await?
+            .map_err(ApiError::invalid_param)?
+            .ok_or_else(|| ApiError::not_found("玩家不存在"))?;
+        self.ok(result)
     }
 
     async fn replay(&self, uid: &str, key: &str) -> Reply {

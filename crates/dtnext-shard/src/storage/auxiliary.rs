@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 use dtnext_state::PlayerState;
-use dtnext_store::wal::{self, AppendDurability, PendingRecord};
+use dtnext_store::wal::{self, PendingRecord};
 use dtnext_store::PlayerStore as PlayerDb;
 
 use super::ShardStore;
+use crate::commit::PlayerWrite;
 use crate::partition_wal::{
     self, AuxRows, EncodedSnapshot, PendingState, AUX_NEXT, OP_APPLIED_AUX, OP_AUX_ONLY,
 };
@@ -18,6 +19,13 @@ pub(super) struct AuxProjection {
 }
 
 impl AuxProjection {
+    pub(super) fn publish(&mut self, next: u64, rows: AuxRows) {
+        if !rows.is_empty() {
+            self.next = next;
+            self.rows.extend(rows);
+        }
+    }
+
     pub(super) fn recover(
         pending: &HashMap<String, Vec<PendingRecord>>,
         base: u64,
@@ -78,13 +86,13 @@ impl ShardStore {
         candidate: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        self.commit_player_aux_for(uid, persist::OP_PLAYER_AUX, current, candidate, rows)
+        self.commit_player_aux_for(uid, PlayerWrite::joint(0, persist::OP_PLAYER_AUX), current, candidate, rows)
     }
 
     pub(crate) fn commit_player_aux_for(
         &mut self,
         uid: &str,
-        operation: u16,
+        write: PlayerWrite,
         current: &mut PlayerState,
         candidate: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
@@ -99,7 +107,7 @@ impl ShardStore {
         } else {
             PendingState::Partitions { partitions }
         };
-        self.commit_joint(uid, operation, state, rows)
+        self.commit_joint(uid, write, state, rows)
     }
 
     pub(crate) fn restore_operator_backup(
@@ -112,7 +120,7 @@ impl ShardStore {
         let rows = self.changed_aux(rows, &[])?;
         self.commit_joint(
             uid,
-            persist::OP_SAVE_IMPORT,
+            PlayerWrite::joint(0, persist::OP_SAVE_IMPORT),
             PendingState::Snapshot { snapshot },
             rows,
         )
@@ -130,7 +138,7 @@ impl ShardStore {
         }
         self.commit_joint(
             uid,
-            persist::OP_PLAYER_AUX,
+            PlayerWrite::joint(0, persist::OP_PLAYER_AUX),
             PendingState::Auxiliary,
             changed,
         )
@@ -168,14 +176,13 @@ impl ShardStore {
     fn commit_joint(
         &mut self,
         uid: &str,
-        operation: u16,
+        write: PlayerWrite,
         state: PendingState,
         rows: AuxRows,
     ) -> Result<()> {
-        self.append_applied(0, uid, operation, state, AppendDurability::Sync, &rows)?;
-        if !rows.is_empty() {
-            self.aux.next = self.wal.seq();
-            self.aux.rows.extend(rows);
+        let flush = !rows.is_empty();
+        self.append_applied(uid, write, state, rows)?;
+        if flush {
             if let Err(error) = self.aux.flush(&self.db) {
                 tracing::warn!(shard = self.shard_id, %error, "deferred committed WAL auxiliary projection");
             }

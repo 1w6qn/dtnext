@@ -33,6 +33,12 @@ fn help() {
   coupling [--commits N] [--path 路径]     统计经常共同变更的文件
   hotspots [--commits N] [--path 路径]     按包汇总变更频率、依赖方与跨包共改
   以上查询支持 --json、--limit N 和 --help，不构建服务端。
+  player timeline <uid> [--item ID]       查看玩家最近的提交，按物品追溯变更
+  player event <uid> <seq>                查看单次提交的变更和战斗结算依据
+  player diff <uid> --from N --to M       查看序号区间 (N, M] 的净变化
+  player partition <uid> <key> --at N     查看序号 N 提交后的分区
+  explain <操作> [--uid UID]              解释最近一次匹配的提交，例如 battleFinish
+  以上玩家查询连接本地管理面，支持 --addr、--token-file、--json 和 --help。
   scaffold <endpoint|activity> <目标>      预览接入骨架，--out 新目录 分文件输出
   check [--plan] [--offline] [--dependents] [目标 ...]  按改动或指定目标检查，可追加一层直接依赖方
   build [工具... | --server-only] [--release]  构建主工作区，另支持 --production
@@ -101,7 +107,7 @@ fn dispatch() -> Result<()> {
     if Workspace::discover(&env::current_dir()?).local {
         fs::create_dir_all("tmp/temp")?;
     }
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
     let Some((task, rest)) = args.split_first() else {
         help();
         return Ok(());
@@ -114,6 +120,10 @@ fn dispatch() -> Result<()> {
         "build" => build::run(rest),
         "context" | "locate" | "examples" | "impact" | "state" | "coupling" | "hotspots" => {
             navigation::run(&args)
+        }
+        "player" | "explain" => {
+            args.insert(0, "admin".into());
+            build::run_tool(&args)
         }
         "scaffold" => scaffold::run(rest),
         "check" => check::run(rest),

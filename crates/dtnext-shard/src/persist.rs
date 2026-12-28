@@ -1,5 +1,5 @@
 //! 操作号仅标识提交来源，WAL 统一记录实际分区变更。
-//! 已退役的 3、88、126、134..=145、170、178、280、377、378、388 保留，不再分配。
+//! 已退役的 3、88、126、134..=145、170、178、280、388 保留，不再分配。
 
 use dtnext_state::{ChangedPartitions, PlayerState};
 
@@ -56,6 +56,8 @@ macro_rules! define_updates {
     ($($domain:ident: $op:ident = $number:tt, $missing:literal $(except [$($skip:ident),*])?;)+) => {
         $(pub const $op: u16 = $number;)+
 
+        const ORDINARY_NAMES: &[(u16, &str)] = &[$(($op, stringify!($op))),+];
+
         pub mod update_policies {
             use crate::UpdatePolicy;
             $(pub const $op: UpdatePolicy = UpdatePolicy::ordinary(super::$op, $missing);)+
@@ -65,6 +67,21 @@ macro_rules! define_updates {
 
 ordinary_update_domains!(define_updates);
 
+macro_rules! operations {
+    ($(pub const $op:ident: u16 = $number:literal;)+) => {
+        $(pub const $op: u16 = $number;)+
+        const OPERATION_NAMES: &[(u16, &str)] = &[$(($op, stringify!($op))),+];
+    };
+}
+
+// 历史上有共用编号的入口，单看操作号不能消除歧义。
+pub(super) fn operation_name(code: u16) -> String {
+    OPERATION_NAMES.iter().chain(ORDINARY_NAMES)
+        .filter_map(|&(number, name)| (number == code).then_some(name))
+        .collect::<Vec<_>>().join(" / ")
+}
+
+operations! {
 pub const OP_SYNC_DATA: u16 = 1;
 pub const OP_USE_ITEM: u16 = 2;
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
@@ -442,3 +459,4 @@ pub const OP_CRISIS_GET_GOOD_LIST: u16 = 378;
 pub const OP_LOCAL_BULLETIN: u16 = 379;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 pub const OP_RLV2_USE_TOTEM: u16 = 361;
+}

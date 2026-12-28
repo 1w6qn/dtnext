@@ -29,6 +29,15 @@ pub struct PlayerMeta {
     pub partitions: Vec<String>,
 }
 
+pub enum TimelineQuery {
+    List { item_id: Option<String>, operation: Option<String> },
+    Event(u64),
+    Diff { from: u64, to: u64 },
+    At { seq: u64, partition: String },
+}
+
+pub type TimelineResult = Result<Option<serde_json::Value>, String>;
+
 pub struct PartitionRead {
     pub bytes: Option<Vec<u8>>,
     pub timing: Option<PartitionTiming>,

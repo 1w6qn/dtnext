@@ -125,7 +125,7 @@ impl PostContext<'_> {
         command: impl dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
     ) -> PlayerResponse {
         let now = self.now;
-        let out = send_to_shard(self.state, &self.uid, now, command).await;
+        let out = self.player().dispatch(command).await;
         if matches!(&out, Some(Ok(_))) && social::social_drain(self.state, &self.uid, now).await.is_err() {
             tracing::warn!(uid = %self.uid, mode, "battle assist credit delivery deferred");
         }

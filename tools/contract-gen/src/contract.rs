@@ -400,6 +400,8 @@ struct FieldDef {
     required: bool,
     #[serde(default)]
     read: FieldRead,
+    #[serde(default)]
+    command: CommandField,
     /// client（默认，必须是客户端类字段）| compat（客户端类没有该字段，为兼容其它客户端保留）。
     #[serde(default)]
     source: Option<String>,
@@ -413,6 +415,24 @@ enum FieldRead {
     #[default]
     Validate,
     Project,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandField {
+    name: Option<String>,
+    #[serde(default)]
+    via: CommandRead,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CommandRead {
+    #[default]
+    Direct,
+    Decode,
+    TryInto,
+    Skip,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -595,6 +615,7 @@ struct FieldRow {
     ty: FieldTy,
     required: bool,
     read: FieldRead,
+    command: CommandField,
     client: bool,
     check: Option<CheckDef>,
 }

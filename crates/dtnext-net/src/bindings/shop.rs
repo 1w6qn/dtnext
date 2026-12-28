@@ -66,8 +66,6 @@ fn with_result(
 }
 
 macro_rules! purchase {
-    (Gp, $req:ident, {good_id, enter_ts}) => { ShopPurchase::Gp { good_id: $req.good_id } };
-    (Skin, $req:ident, {good_id, is_special, enter_ts}) => { ShopPurchase::Skin { good_id: $req.good_id } };
     ($variant:ident $(($kind:ident))?, $req:ident, { $($field:ident),* }) => {
         ShopPurchase::$variant { $(kind: ShopListKind::$kind,)? $($field: $req.$field,)* }
     };

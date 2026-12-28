@@ -78,12 +78,10 @@ pub mod drops {
                 }
                 let points = settlement.trial_points();
                 if points > 0 {
-                    crate::multiplayer::interlock::grant_points(
-                        state,
-                        Some(package),
-                        now,
-                        &RewardBundle::new(crate::multiplayer::interlock::POINT, points, "ACTIVITY_ITEM"),
-                    )?;
+                    let reward = RewardBundle::new(crate::multiplayer::interlock::POINT, points, "ACTIVITY_ITEM");
+                    if crate::multiplayer::interlock::grant_points(state, Some(package), now, &reward)? {
+                        outcome.evidence.trial_points = Some(reward);
+                    }
                 }
             }
             rewards.main_buff = if outcome.campaign {
@@ -199,10 +197,14 @@ pub mod drops {
             } else {
                 let groups = if victory_state == COMPLETE_STATE { &stage.complete_drops } else { &stage.pass_drops };
                 if let Some(native) = drop_patterns::native_roll(groups, &stage.stage_id, battle_id)? {
+                    outcome.evidence.hit("采用关卡原生掉落组");
                     native
                 } else if victory_state == COMPLETE_STATE {
-                    drop_patterns::roll(drop_patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage)
-                        .unwrap_or_default()
+                    let rolled = drop_patterns::roll(drop_patterns, package, stage, battle_id, started_at, &mut outcome.drop_coverage);
+                    if rolled.is_some() {
+                        outcome.evidence.hit("采用关卡掉落样本");
+                    }
+                    rolled.unwrap_or_default()
                 } else {
                     if !stage.drop_entries.is_empty() {
                         outcome.drop_coverage.get_or_insert_with(Default::default).unavailable += 1;

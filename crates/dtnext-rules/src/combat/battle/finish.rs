@@ -91,6 +91,7 @@ pub(super) fn battle_finish_checked(
         activities.configure_trial(&mut stage, complete_state, &report)?;
     }
     Settlement {
+        phase: Pending,
         package,
         pending: &pending,
         stage: &stage,
@@ -108,7 +109,8 @@ pub(super) fn battle_finish_checked(
             ..Default::default()
         },
     }
-    .apply(state, activities, stage_id, &battle_id, drop_patterns)
+    .consume_pending(state, &activities)?
+    .settle(state, activities, stage_id, &battle_id, drop_patterns)
 }
 
 fn check_origin(
@@ -181,7 +183,10 @@ fn resolve_campaign(
     Ok(Some((kind, gain)))
 }
 
-struct Settlement<'a> {
+struct Pending;
+
+struct Settlement<'a, Phase> {
+    phase: Phase,
     package: &'a Package,
     pending: &'a Value,
     stage: &'a StandardBattleStage,
@@ -194,8 +199,8 @@ struct Settlement<'a> {
     outcome: Outcome,
 }
 
-impl<'a> Settlement<'a> {
-    fn apply(
+impl<'a> Settlement<'a, cost::Cost> {
+    fn settle(
         mut self,
         state: &mut PlayerState,
         activities: activity::Activities<'a>,
@@ -203,8 +208,8 @@ impl<'a> Settlement<'a> {
         battle_id: &'a str,
         drop_patterns: Option<&drop_patterns::DropPatterns>,
     ) -> RuleResult<Outcome> {
-        let cost = self.consume_pending(state, &activities)?;
         if self.outcome.is_practice {
+            self.outcome.evidence.hit("演习只处理未通关记录和适用任务");
             self.outcome
                 .record_incomplete_stage(state, &self.stage.stage_id, false)?;
             // 演习也计入 CompleteStage 和 CompleteStageAnyType。
@@ -227,28 +232,28 @@ impl<'a> Settlement<'a> {
         );
         activity.record_encounters(state, &mut self.outcome)?;
         if self.outcome.complete_state == FAIL_STATE && !self.outcome.campaign {
-            self.on_failure(state, &activity, &cost)?;
+            self.on_failure(state, &activity)?;
             return Ok(self.outcome);
         }
 
-        let mut rewards = activity.prepare_rewards(cost.charged);
-        self.calculate_base_gains(state, &cost)?;
+        let mut rewards = activity.prepare_rewards(self.phase.charged);
+        self.calculate_base_gains(state)?;
         activity.before_progress(state, &mut self.outcome, &mut rewards)?;
-        let first_pass = self.record_progress(state, &mut activity, cost.runs)?;
+        let first_pass = self.record_progress(state, &mut activity)?;
         self.grant_base_gains(state)?;
         activity.grant_rewards(
             state,
             &mut self.outcome,
             &mut rewards,
-            cost.total,
-            cost.runs,
+            self.phase.total,
+            self.phase.runs,
             first_pass,
             drop_patterns,
         )?;
         if self.outcome.complete_state == COMPLETE_STATE
             && !self.outcome.campaign
             && !self.outcome.is_replay
-            && cost.single()
+            && self.phase.single()
             && !continuous::flag(self.report, "giveUp")
             && !continuous::flag(self.report, "interrupt")
         {
@@ -264,8 +269,8 @@ impl<'a> Settlement<'a> {
         }
 
         // 此时剿灭和联锁竞赛的退款已确定，代理指挥+只计实际结算场次。
-        let ap_spent = cost.total.saturating_sub(self.outcome.ap_fail_return);
-        self.outcome.favor_gain = self.favor_gain(&cost, ap_spent);
+        let ap_spent = self.phase.total.saturating_sub(self.outcome.ap_fail_return);
+        self.outcome.favor_gain = self.favor_gain(ap_spent);
         activity.apply_favor(state, &mut self.outcome, &rewards)?;
         self.grant_campaign(state)?;
         if self.passed() {
@@ -278,15 +283,17 @@ impl<'a> Settlement<'a> {
         if self.passed() {
             self.record_missions(state, &mission_ctx, ap_spent, first_pass)?;
         }
-        activity.after_grant(state, &mut self.outcome, &mission_ctx, cost.runs)?;
+        activity.after_grant(state, &mut self.outcome, &mission_ctx, self.phase.runs)?;
         if self.passed() {
             self.record_equipment_progress(state)?;
         }
         activity.finish(state, pending_stage_id, &self.outcome)?;
-        self.outcome.ap_fail_return += cost.unused_ap();
+        self.outcome.ap_fail_return += self.phase.unused_ap();
         Ok(self.outcome)
     }
+}
 
+impl<Phase> Settlement<'_, Phase> {
     fn passed(&self) -> bool {
         self.outcome.complete_state >= 2
     }

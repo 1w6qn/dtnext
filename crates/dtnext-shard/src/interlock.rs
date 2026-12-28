@@ -2,6 +2,8 @@ use crate::player_ops::interlock::InterlockCommand;
 use dtnext_rules::{interlock, StandardBattleFinishOutcome};
 use serde_json::to_vec;
 use crate::activities::push;
+use crate::commit::ReplyNotices;
+use crate::timeline::Battle as BattleTrace;
 
 use super::{persist, random_battle_id, response};
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
@@ -14,10 +16,16 @@ impl ShardWorker {
         activity_id: &str,
         command: InterlockCommand,
     ) -> ShardResult {
-        let starting = matches!(command, InterlockCommand::Start { .. });
+        let notices = if matches!(command, InterlockCommand::Start { .. }) {
+            // 替换连续代理凭证时转入队列的通知属于旧战斗，由账号同步取回。
+            ReplyNotices::Rewards
+        } else {
+            ReplyNotices::EventsAndRewards
+        };
         let apply = |player: &mut PlayerWorker, package: Option<&dtnext_data::Package>| {
             let package = package.ok_or_else(|| ShardError::unavailable("联锁竞赛内容包不可用"))?;
             let state = &mut player.player;
+            let mut trace = None;
             let bytes = match command {
                 InterlockCommand::Claim { milestone_id } => {
                     let result = interlock::claim(
@@ -76,6 +84,7 @@ impl ShardWorker {
                             final_trial,
                         },
                     )?;
+                    trace = (outcome.result == 0).then(|| BattleTrace::start(&outcome, None));
                     let battle_id = to_vec(&outcome.battle_id)?;
                     let encode = if final_trial {
                         response::interlock_final_battle_start_body
@@ -107,17 +116,13 @@ impl ShardWorker {
                         battle_data.as_ref(),
                         final_trial,
                     )?;
+                    trace = result.applied.then(|| BattleTrace::finish(&result));
                     finish_reply(player, result, final_trial)?
                 }
             };
-            Ok(ShardReply::plain(bytes))
+            Ok((ShardReply::plain(bytes), trace))
         };
-        if starting {
-            // 替换连续代理凭证时转入队列的通知属于旧战斗，由账号同步取回。
-            self.commit_reward_request(uid, now, persist::OP_INTERLOCK, apply)
-        } else {
-            self.commit_event_request(uid, now, persist::OP_INTERLOCK, apply)
-        }
+        self.commit_reply(uid, now, persist::OP_INTERLOCK, notices, apply)
     }
 }
 

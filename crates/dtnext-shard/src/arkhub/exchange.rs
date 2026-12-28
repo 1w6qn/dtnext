@@ -132,7 +132,7 @@ impl ShardWorker {
             .expect("exchange requires a store")
             .commit_player_aux_for(
                 uid,
-                crate::persist::OP_ARKHUB_EXCHANGE_APPLY,
+                crate::commit::PlayerWrite::joint(0, crate::persist::OP_ARKHUB_EXCHANGE_APPLY),
                 &mut self.players.get_mut(uid).expect("prepared player").player,
                 &mut state,
                 &[(format!("arkhub:exchange:{uid}"), encode(&receipt)?)],

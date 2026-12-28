@@ -1141,6 +1141,7 @@
         },
         {
           "name": "items",
+          "command": { "via": "decode" },
           "wire": [
             "items"
           ],
@@ -2297,6 +2298,7 @@
         },
         {
           "name": "solution_list",
+          "command": { "via": "decode", "name": "solution" },
           "wire": [
             "solutionList"
           ],
@@ -2398,6 +2400,7 @@
         },
         {
           "name": "solution_list",
+          "command": { "via": "decode", "name": "solution" },
           "wire": [
             "solutionList"
           ],
@@ -2893,6 +2896,7 @@
         },
         {
           "name": "index",
+          "command": { "via": "try-into" },
           "wire": [
             "index"
           ],
@@ -2950,6 +2954,7 @@
         },
         {
           "name": "index",
+          "command": { "via": "try-into" },
           "wire": [
             "index"
           ],
@@ -3734,6 +3739,7 @@
         },
         {
           "name": "group_id",
+          "command": { "via": "skip" },
           "wire": [
             "groupId"
           ],
@@ -3774,6 +3780,7 @@
       "fields": [
         {
           "name": "group_id",
+          "command": { "via": "skip" },
           "wire": [
             "groupId"
           ],
@@ -3782,6 +3789,7 @@
         },
         {
           "name": "slots",
+          "command": { "via": "decode" },
           "wire": [
             "slots"
           ],

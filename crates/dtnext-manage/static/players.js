@@ -2,6 +2,7 @@ import { get, handle, latestRead, post, runButton, session } from "./api.js";
 import { createBackupPanel } from "./player-backup.js";
 import { createMailPanel } from "./player-mail.js";
 import { playerPath } from "./player-panel.js";
+import { createTimelinePanel, renderPartition } from "./player-timeline.js";
 import {
   $, actionCell, cell, confirmAction, formatBytes, numberFormat, onRow, onSubmit,
   renderRows, selectRow, setText, tableRow, toast,
@@ -22,7 +23,8 @@ export function createPlayerPage() {
   const detail = latestRead();
   const partition = latestRead();
   const grantConfig = latestRead();
-  const panels = [createBackupPanel(view), createMailPanel(view)];
+  const timeline = createTimelinePanel(view);
+  const panels = [timeline, createBackupPanel(view), createMailPanel(view)];
   let grantTimer;
 
   function canWrite(selection) {
@@ -71,7 +73,7 @@ export function createPlayerPage() {
     $("saveImportForm").hidden = !view.writable;
     $("saveImportReadonly").hidden = readonly !== true;
     syncBuilding();
-    for (const panel of panels) panel.syncControls();
+    for (const panel of panels) panel.syncControls?.();
     checkLuaGrant();
   }
 
@@ -118,6 +120,7 @@ export function createPlayerPage() {
     view.selection = {uid: null};
     view.detail = null;
     $("detailPanel").hidden = true;
+    setText("partitionView", "");
     for (const panel of panels) panel.close();
     clearLuaGrant();
     if (focus) (previous || $("qInput")).focus();
@@ -210,7 +213,8 @@ export function createPlayerPage() {
     setText("partitionView", "正在读取分区…");
     const path = playerPath(uid, "/partitions/" + encodeURIComponent(key));
     return partition.run(() => get(path), (data) => {
-      setText("partitionView", data.json == null ? (data.textPreview || "（空内容）") : JSON.stringify(data.json, null, 2));
+      if (data.json == null) setText("partitionView", data.textPreview || "（空内容）");
+      else renderPartition($("partitionView"), key, data.json);
       setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
     }, message => setText("partitionView", message), () => { view.pendingPartition = null; });
   }
@@ -255,6 +259,7 @@ export function createPlayerPage() {
         throw new Error("未收到有效的快进回执");
       }
       setText("buildingFastForwardStatus", "已快进 " + numberFormat.format(deltaTime) + " 秒，重新进入基建可刷新。");
+      timeline.load();
       const building = $("partitionList").querySelector('button[data-key="building"]');
       if (building?.getAttribute("aria-pressed") === "true") void loadPartition(building);
     } catch (error) {

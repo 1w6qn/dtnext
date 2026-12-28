@@ -89,7 +89,8 @@ impl ShardWorker {
                 };
                 let increment = read(staged).saturating_sub(read(current));
                 if increment > 0 {
-                    worker.commit_checkin_counter(uid, staged, activity_id, counter, increment)?;
+                    let write = crate::commit::PlayerWrite::joint(now, persist::OP_PLAYER_AUX);
+                    worker.commit_checkin_counter(uid, staged, activity_id, counter, increment, write)?;
                 } else {
                     worker.append_player_result(uid, now, OP_ACTIVITY_CHECKIN, staged)?;
                 }
@@ -169,6 +170,7 @@ impl ShardWorker {
         activity_id: &str,
         counter_id: &str,
         increment: i64,
+        write: crate::commit::PlayerWrite,
     ) -> Result<(), ShardError> {
         let totals = &self.resources.checkin_totals;
         let mut counters = totals.lock()[self.shard_id]
@@ -183,8 +185,9 @@ impl ShardWorker {
         if let Some(store) = self.store.as_mut() {
             let bytes = serde_json::to_vec(&counters)?;
             store
-                .commit_player_aux(
+                .commit_player_aux_for(
                     uid,
+                    write,
                     &mut self.players.get_mut(uid).expect("prepared player").player,
                     state,
                     &[(COUNTERS_KEY.to_owned(), bytes)],

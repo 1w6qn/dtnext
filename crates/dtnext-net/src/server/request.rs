@@ -43,6 +43,7 @@ impl PostContext<'_> {
             uid: &self.uid,
             now: self.now,
             status: self.endpoint.status,
+            endpoint: self.endpoint.path,
         }
     }
 

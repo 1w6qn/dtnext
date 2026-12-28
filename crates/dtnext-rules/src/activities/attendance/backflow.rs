@@ -123,9 +123,9 @@ fn initialize(
     let end = start + duration * DAY;
     let resource_days = cfg.require_i64("AllOpenDays")?.clamp(0, 90);
     let campaign_days = cfg.require_i64("CampAllOpenDays")?.clamp(0, 90);
-    let price_slots = lookup(data, "PriceDataMap", cfg.require_str("PriceGroupId")?)
-        .and_then(|entry| entry.list("Content"))
-        .or_internal("缺少回归馈赠配置")?
+    let price_slots = MILESTONE
+        .rows(data, cfg.require_str(MILESTONE.group_id)?)
+        .or_internal(MILESTONE.missing_row)?
         .len();
     let login_pack = if let Some(id) = cfg.nonempty_str("CheckinGpId") {
         let row = lookup(data, "CheckinGpData", id).or_internal("缺少回归累计登录礼包配置")?;
@@ -153,7 +153,7 @@ fn initialize(
         json!({
             "open":true, "version":1, "currentV2":{
                 "start":start, "finishTs":end, "lastOnlineTs":last, "groupId":id, "reward":false,
-                "checkIn":{"groupId":cfg.require_str("CheckinGroupId")?,"history":[]},
+                "checkIn":{"groupId":cfg.require_str(CHECK_IN.group_id)?,"history":[]},
                 "fullOpen":{"last":resource_days,"remain":resource_days,"today":false},
                 "campaignFullOpen":{"remain":campaign_days,"today":false},
                 "gacha":{"poolId":pool,"endTs":pool_end},
@@ -230,6 +230,102 @@ pub fn refresh_online(state: &mut PlayerState, pkg: &Package, now: i64, login: b
     Ok(())
 }
 
+struct TierRule {
+    slots: [&'static str; 2],
+    group_id: &'static str,
+    table: &'static str,
+    list: &'static str,
+    order: &'static str,
+    points_required: Option<&'static str>,
+    missing_row: &'static str,
+    missing_reward: &'static str,
+}
+
+const CHECK_IN: TierRule = TierRule {
+    slots: ["checkIn", "history"],
+    group_id: "CheckinGroupId",
+    table: "CheckinDataMap",
+    list: "CheckinItemList",
+    order: "Order",
+    points_required: None,
+    missing_row: "缺少回归签到奖励",
+    missing_reward: "缺少回归签到奖励",
+};
+
+const MILESTONE: TierRule = TierRule {
+    slots: ["mission", "stageAwardSt"],
+    group_id: "PriceGroupId",
+    table: "PriceDataMap",
+    list: "Content",
+    order: "SortId",
+    points_required: Some("PointRequire"),
+    missing_row: "缺少回归馈赠配置",
+    missing_reward: "缺少回归馈赠奖励",
+};
+
+enum TierSelection {
+    One(Option<i64>),
+    All,
+}
+
+impl TierRule {
+    fn rows<'a>(&self, data: Record<'a>, id: &str) -> Option<dtnext_data::List<'a>> {
+        lookup(data, self.table, id)?.list(self.list)
+    }
+
+    fn collect(
+        &self,
+        pkg: &Package,
+        data: Record<'_>,
+        cfg: Record<'_>,
+        cur: &mut Value,
+        selection: TierSelection,
+    ) -> RuleResult<Vec<RewardBundle>> {
+        let [parent, field] = self.slots;
+        let threshold = self.points_required.map(|key| (key, value_i64(&cur["mission"]["point"])));
+        let slots = some_or!(cur[parent][field].as_array_mut(), return Ok(Vec::new()));
+        let indices = match selection {
+            TierSelection::All => 0..slots.len(),
+            TierSelection::One(index) => index
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < slots.len())
+                .map_or(0..0, |i| i..i + 1),
+        };
+        let rows = cfg.str(self.group_id).and_then(|id| self.rows(data, id));
+        let mut rewards = Vec::new();
+        for index in indices {
+            let slot = &mut slots[index];
+            if value_i64(slot) != 1 {
+                continue;
+            }
+            let row = rows.and_then(|rows| rows.find_by_i64(self.order, index as i64 + 1))
+                .or_internal(self.missing_row)?;
+            if let Some((required, points)) = threshold {
+                if points < row.require_i64(required)? {
+                    continue;
+                }
+            }
+            let items = row.list("RewardList").or_internal(self.missing_reward)?;
+            rewards.extend(RewardBundle::from_list(pkg, items)?);
+            *slot = json!(0);
+        }
+        Ok(rewards)
+    }
+}
+
+enum MissionSelection<'a> {
+    One(Option<&'a str>),
+    Group(&'a str),
+    All,
+}
+
+enum RewardClaim<'a> {
+    Welcome,
+    Tiers(&'static TierRule, TierSelection),
+    Missions(MissionSelection<'a>),
+    LoginPack,
+}
+
 pub fn claim(
     state: &mut PlayerState,
     pkg: &Package,
@@ -238,10 +334,15 @@ pub fn claim(
     id: Option<&str>,
     index: Option<i64>,
 ) -> RuleResult<GrantOutcome> {
-    if !matches!(kind, "once" | "checkIn" | "mission" | "milestone" | "loginPack") {
-        return Ok(GrantOutcome::default());
-    }
-    claim_inner(state, pkg, now, kind, id, index)
+    let claim = match kind {
+        "once" => RewardClaim::Welcome,
+        "checkIn" => RewardClaim::Tiers(&CHECK_IN, TierSelection::One(index)),
+        "mission" => RewardClaim::Missions(MissionSelection::One(id)),
+        "milestone" => RewardClaim::Tiers(&MILESTONE, TierSelection::One(index)),
+        "loginPack" => RewardClaim::LoginPack,
+        _ => return Ok(GrantOutcome::default()),
+    };
+    claim_inner(state, pkg, now, claim)
 }
 
 #[derive(Debug)]
@@ -259,116 +360,82 @@ pub fn claim_native(
     now: i64,
     action: &NativeRewardClaim,
 ) -> RuleResult<GrantOutcome> {
-    let (kind, id, index) = match action {
-        NativeRewardClaim::Welcome => ("once", None, None),
-        NativeRewardClaim::SignIn(index) => ("checkIn", None, Some(*index)),
-        NativeRewardClaim::MissionGroup(id) => ("missionGroup", Some(id.as_str()), None),
-        NativeRewardClaim::AllMissions => ("allMissions", None, None),
-        NativeRewardClaim::Points => ("allMilestones", None, None),
+    let claim = match action {
+        NativeRewardClaim::Welcome => RewardClaim::Welcome,
+        NativeRewardClaim::SignIn(index) => RewardClaim::Tiers(&CHECK_IN, TierSelection::One(Some(*index))),
+        NativeRewardClaim::MissionGroup(id) => RewardClaim::Missions(MissionSelection::Group(id)),
+        NativeRewardClaim::AllMissions => RewardClaim::Missions(MissionSelection::All),
+        NativeRewardClaim::Points => RewardClaim::Tiers(&MILESTONE, TierSelection::All),
     };
-    claim_inner(state, pkg, now, kind, id, index)
+    claim_inner(state, pkg, now, claim)
 }
 
 fn claim_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    kind: &str,
-    id: Option<&str>,
-    index: Option<i64>,
+    claim: RewardClaim<'_>,
 ) -> RuleResult<GrantOutcome> {
     let data = some_or!(table(pkg), return Ok(GrantOutcome::default()));
     // 领奖可能先于跨日同步到达。即使没有可领奖励，回执也应带回新签到和重置后的日任务。
     refresh(state, pkg, now)?;
     let mut cur = some_or!(owned_current(state), return Ok(GrantOutcome::default()));
-    if now < value_i64(&cur["start"]) || (finish(&cur, now) && kind != "loginPack") {
+    let open = match claim {
+        RewardClaim::LoginPack => {
+            let pack = &cur["cumulativeLoginPack"];
+            is_true(&pack["hasBought"]) && now < value_i64(&pack["checkinFinTs"])
+        }
+        _ => !finish(&cur, now),
+    };
+    if now < value_i64(&cur["start"]) || !open {
         return Ok(GrantOutcome::default());
     }
     let cfg = some_or!(cur["groupId"].as_str().and_then(|id| group(data, id)), return Ok(GrantOutcome::default()));
-    let index = index.and_then(|i| usize::try_from(i).ok());
-    let mut selected = Vec::new();
-    match kind {
-        "once" if !is_true(&cur["reward"]) => {
+    let selected = match claim {
+        RewardClaim::Welcome => {
+            if is_true(&cur["reward"]) {
+                return Ok(GrantOutcome::default());
+            }
             let items = cfg
                 .str("OnceGroupId")
                 .and_then(|id| lookup(data, "OnceDataMap", id))
                 .and_then(|row| row.list("RewardList")).or_internal("缺少回归欢迎奖励")?;
-            selected.extend(RewardBundle::from_list(pkg, items)?);
+            let rewards = RewardBundle::from_list(pkg, items)?;
             cur["reward"] = json!(true);
+            rewards
         }
-        "checkIn" => {
-            let index = some_or!(index, return Ok(GrantOutcome::default()));
-            let Some(slot) = cur["checkIn"]["history"]
-                .get_mut(index)
-                .filter(|slot| value_i64(slot) == 1)
-            else {
-                return Ok(GrantOutcome::default());
-            };
-            let items = cfg
-                .str("CheckinGroupId")
-                .and_then(|id| lookup(data, "CheckinDataMap", id))
-                .and_then(|row| row.list("CheckinItemList"))
-                .and_then(|rows| {
-                    rows.records().find(|item| item.i64("Order") == Some(index as i64 + 1))
-                })
-                .and_then(|row| row.list("RewardList")).or_internal("缺少回归签到奖励")?;
-            selected.extend(RewardBundle::from_list(pkg, items)?);
-            *slot = json!(0);
-        }
-        "mission" | "missionGroup" | "allMissions" => {
+        RewardClaim::Tiers(rule, selection) => rule.collect(pkg, data, cfg, &mut cur, selection)?,
+        RewardClaim::Missions(selection) => {
+            let mut rewards = Vec::new();
             for bucket in ["daily", "long"] {
                 if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now)) {
                     continue;
                 }
                 let groups = some_or!(cur["mission"][bucket].as_object_mut(), continue);
                 for (group, rows) in groups {
-                    if kind == "missionGroup" && id != Some(group.as_str()) {
+                    if matches!(selection, MissionSelection::Group(id) if id != group.as_str()) {
                         continue;
                     }
                     let Some(rows) = rows.as_array_mut() else { continue; };
                     for slot in rows.iter_mut().filter(|row| row["status"].as_i64() == Some(MISSION_CLAIMABLE)) {
                         let Some(mission_id) = slot["missionId"].as_str() else { continue; };
-                        if kind == "mission" && id != Some(mission_id) {
+                        if matches!(selection, MissionSelection::One(id) if id != Some(mission_id)) {
                             continue;
                         }
                         let items = lookup(data, "MissionDataMap", group)
                             .and_then(|row| row.list("MissionList"))
-                            .and_then(|rows| rows.records().find(|row|
-                                row.str("MissionId") == Some(mission_id)))
+                            .and_then(|rows| rows.find_by_str("MissionId", mission_id))
                             .and_then(|row| row.list("RewardList")).or_internal("缺少回归任务奖励")?;
-                        selected.extend(RewardBundle::from_list(pkg, items)?);
+                        rewards.extend(RewardBundle::from_list(pkg, items)?);
                         slot["status"] = json!(MISSION_CLAIMED);
-                        if kind == "mission" { break; }
+                        if matches!(selection, MissionSelection::One(_)) { break; }
                     }
                 }
             }
+            rewards
         }
-        "milestone" | "allMilestones" => {
-            let points = value_i64(&cur["mission"]["point"]);
-            let slots = some_or!(cur["mission"]["stageAwardSt"].as_array_mut(), return Ok(GrantOutcome::default()));
-            for (slot_index, slot) in slots.iter_mut().enumerate() {
-                if value_i64(slot) != 1 || (kind == "milestone" && index != Some(slot_index)) {
-                    continue;
-                }
-                let row = cfg
-                    .str("PriceGroupId")
-                    .and_then(|id| lookup(data, "PriceDataMap", id))
-                    .and_then(|row| row.list("Content"))
-                    .and_then(|rows| rows.records().find(|row|
-                        row.i64("SortId") == Some(slot_index as i64 + 1))).or_internal("缺少回归馈赠配置")?;
-                if points < row.require_i64("PointRequire")? {
-                    continue;
-                }
-                let items = row.list("RewardList").or_internal("缺少回归馈赠奖励")?;
-                selected.extend(RewardBundle::from_list(pkg, items)?);
-                *slot = json!(0);
-            }
-        }
-        "loginPack" => {
+        RewardClaim::LoginPack => {
             let pack = &mut cur["cumulativeLoginPack"];
-            if !is_true(&pack["hasBought"]) || now >= value_i64(&pack["checkinFinTs"]) {
-                return Ok(GrantOutcome::default());
-            }
             let rows = pack["groupId"]
                 .as_str()
                 .and_then(|id| lookup(data, "CheckinGpData", id))
@@ -377,15 +444,16 @@ fn claim_inner(
             let received = value_i64(&pack["recvStage"]).clamp(0, cap.max(0));
             let target = value_i64(&pack["loginRecord"]).clamp(0, cap.max(0));
             let defs = rows.list("RewardDict").or_internal("缺少回归累计登录奖励")?;
+            let mut rewards = Vec::new();
             for day in (received + 1)..=target {
                 let items = defs.find_by_i64("Key", day)
                     .and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
-                selected.extend(RewardBundle::from_list(pkg, items)?);
+                rewards.extend(RewardBundle::from_list(pkg, items)?);
             }
             pack["recvStage"] = json!(target);
+            rewards
         }
-        _ => {}
-    }
+    };
     if selected.is_empty() {
         return Ok(GrantOutcome::default());
     }
@@ -415,7 +483,7 @@ pub(crate) fn mark_pack_purchased(
             let mut current = owned_current(state).expect("active offer implies current period");
             current["cumulativeLoginPack"]["hasBought"] = json!(true);
             state.set_value(CURRENT, current)?;
-            claim(state, pkg, now, "loginPack", None, None).map(Some)
+            claim_inner(state, pkg, now, RewardClaim::LoginPack).map(Some)
         }
     }
 }

@@ -129,6 +129,15 @@ impl Backend for RouterBackend {
             .await
     }
 
+    async fn timeline(
+        &self,
+        uid: &str,
+        query: dtnext_ops::control::TimelineQuery,
+    ) -> BackendResult<dtnext_ops::control::TimelineResult> {
+        self.query_player(uid, |uid, reply| ControlRequest::Timeline { uid, query, reply })
+            .await
+    }
+
     async fn read_partition(
         &self,
         uid: &str,

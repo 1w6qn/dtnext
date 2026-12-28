@@ -3,7 +3,7 @@ use hyper::Response;
 
 use dtnext_shard::{PlayerOperation, ShardReply};
 
-use crate::server::{send_to_shard, shard_reply};
+use crate::server::shard_reply;
 use crate::state::ServerState;
 
 pub(crate) mod april_fool;
@@ -24,6 +24,7 @@ pub(crate) struct PlayerContext<'a> {
     pub uid: &'a str,
     pub now: i64,
     pub status: u16,
+    pub endpoint: &'static str,
 }
 
 macro_rules! player_commands {
@@ -169,11 +170,20 @@ macro_rules! json_commands {
 pub(crate) use json_commands;
 
 impl PlayerContext<'_> {
+    pub(crate) async fn dispatch(
+        self,
+        operation: impl PlayerOperation<Output = ShardReply>,
+    ) -> Option<dtnext_shard::ShardResult> {
+        self.state.router.handle_for(self.uid)
+            .execute_endpoint(self.uid, self.now, self.endpoint, operation)
+            .await.ok()
+    }
+
     pub(crate) async fn execute(
         self,
         operation: impl PlayerOperation<Output = ShardReply>,
     ) -> PlayerResponse {
-        let result = send_to_shard(self.state, self.uid, self.now, operation).await;
-        shard_reply(result, self.status)
+        let status = self.status;
+        shard_reply(self.dispatch(operation).await, status)
     }
 }

@@ -1,15 +1,6 @@
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
-use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act24Side, Act24SideCommand};
-
-pub(crate) fn alchemy(req: request::Act24SideAlchemyRequest) -> Option<dtnext_rules::act24side::Alchemy> {
-    Some(dtnext_rules::act24side::Alchemy {
-        activity_id: req.activity_id,
-        gacha_box: req.gacha_box,
-        items: serde_json::from_value(req.items).ok()?,
-    })
-}
 
 crate::bindings::forward_commands! {
     act24side {

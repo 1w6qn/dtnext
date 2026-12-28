@@ -145,6 +145,10 @@ impl SeedTemplate {
 }
 
 impl EncodedSnapshot {
+    pub(super) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().map(|(key, _)| key.as_ref())
+    }
+
     pub(super) fn new(snapshot: Value) -> Result<Self> {
         let Value::Object(object) = snapshot else {
             anyhow::bail!("applied WAL snapshot must be an object");

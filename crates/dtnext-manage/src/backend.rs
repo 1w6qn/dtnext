@@ -54,6 +54,11 @@ pub trait Backend: Send + Sync {
     async fn shard_stat(&self, id: usize) -> BackendResult<Option<ShardStat>>;
     async fn list_players(&self, prefix: &str, limit: usize) -> BackendResult<PlayerList>;
     async fn player_meta(&self, uid: &str) -> BackendResult<Option<PlayerMeta>>;
+    async fn timeline(
+        &self,
+        uid: &str,
+        query: dtnext_ops::control::TimelineQuery,
+    ) -> BackendResult<dtnext_ops::control::TimelineResult>;
     async fn read_partition(
         &self,
         uid: &str,

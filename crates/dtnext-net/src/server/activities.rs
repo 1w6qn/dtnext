@@ -5,7 +5,6 @@ pub(super) mod missions;
 pub(crate) mod act13side;
 pub(crate) mod act20side;
 pub(crate) mod act24side;
-pub(crate) mod act46side;
 pub(super) mod arcade;
 pub(super) mod halfidle;
 pub(super) mod act_dp;

@@ -13,6 +13,7 @@ use dtnext_store::PlayerStore as PlayerDb;
 
 use self::auxiliary::AuxProjection;
 use self::checkpoint::SnapshotCycle;
+use crate::commit::PlayerWrite;
 use crate::partition_wal::{
     self, AuxRows, EncodedSnapshot, PendingState, SeedTemplate, AUX_NEXT, OP_AUX_ONLY,
 };
@@ -35,6 +36,7 @@ pub(super) struct ShardStore {
     pending: BTreeMap<String, PendingPlayer>,
     wal: WalWriter,
     encoder: partition_wal::Encoder,
+    pub(super) request: Option<(&'static str, i64)>,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
@@ -118,6 +120,7 @@ impl PreparedStore {
             pending,
             wal: recovery.wal,
             encoder: partition_wal::Encoder::default(),
+            request: None,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
             snapshot_failed_at: None,
@@ -156,38 +159,33 @@ impl ShardStore {
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
-    pub(super) fn append_with_durability(
+    pub(super) fn append_partitions(
         &mut self,
-        ts: i64,
         uid: &str,
-        op: u16,
+        write: PlayerWrite,
         partitions: ChangedPartitions,
-        durability: AppendDurability,
     ) -> Result<()> {
         self.append_applied(
-            ts,
             uid,
-            op,
+            write,
             PendingState::Partitions { partitions },
-            durability,
-            &AuxRows::new(),
+            AuxRows::new(),
         )?;
         Ok(())
     }
 
     fn append_applied(
         &mut self,
-        ts: i64,
         uid: &str,
-        op: u16,
+        mut write: PlayerWrite,
         state: PendingState,
-        durability: AppendDurability,
-        aux: &AuxRows,
+        mut aux: AuxRows,
     ) -> Result<PendingRecord> {
         anyhow::ensure!(
             self.wal_usable(),
             "WAL append disabled after an earlier failure; recovery required"
         );
+        let op = write.operation;
         if op != persist::OP_ARKHUB_EXCHANGE_APPLY && !matches!(&state, PendingState::Auxiliary) {
             if let Some(journal) = self
                 .exchange_guard
@@ -198,12 +196,14 @@ impl ShardStore {
                 journal.admit_player_write(uid, &changes, full)?;
             }
         }
+        self.prepare_history(uid, &mut write, &state, &mut aux)?;
         let kind = state.frame_kind(!aux.is_empty())?;
         let full = matches!(state, PendingState::Snapshot { .. });
         let frame = self
             .encoder
-            .encode_frame(wal::frame_prefix_len(uid)?, op, state, aux)?;
-        let record = self.wal.append_frame(ts, uid, kind, frame, durability)?;
+            .encode_frame(wal::frame_prefix_len(uid)?, op, state, &aux)?;
+        let record = self.wal.append_frame(write.now, uid, kind, frame, write.durability)?;
+        self.aux.publish(self.wal.seq(), aux);
         if kind != OP_AUX_ONLY {
             if let Some(player) = self.pending.get_mut(uid) {
                 player.full |= full;
@@ -244,12 +244,10 @@ impl ShardStore {
         durability: AppendDurability,
     ) -> Result<()> {
         let record = self.append_applied(
-            0,
             uid,
-            op,
+            PlayerWrite::new(0, op, durability),
             PendingState::Snapshot { snapshot },
-            durability,
-            &AuxRows::new(),
+            AuxRows::new(),
         )?;
         if !resident {
             self.pending

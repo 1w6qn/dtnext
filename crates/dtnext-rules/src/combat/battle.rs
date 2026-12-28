@@ -96,8 +96,26 @@ impl StandardBattleStartOutcome {
     }
 }
 
+/// 仅随本次候选态交给分片，不进入客户端响应或连续代理的累计奖励。
+#[derive(Debug, Clone, Default)]
+pub struct BattleEvidence {
+    pub rules: Vec<&'static str>,
+    pub runs: i64,
+    pub ap_spent: Option<i64>,
+    pub trial_points: Option<crate::RewardBundle>,
+}
+
+impl BattleEvidence {
+    fn hit(&mut self, rule: &'static str) {
+        if !self.rules.contains(&rule) {
+            self.rules.push(rule);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct StandardBattleFinishOutcome {
+    pub evidence: BattleEvidence,
     pub act24side: crate::act24side::BattleRewards,
     pub interlock: crate::multiplayer::interlock::TrialDrops,
     pub act36side_entered: bool,

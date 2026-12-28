@@ -1,5 +1,6 @@
 [
   {"id":"server","package":"dtnext-bin","windows":"target/debug/dtnext.exe","unix":"bin/dtnext","desktop":true,"desktopBuild":"tools","service":true},
+  {"id":"admin","package":"dtnext-manage","windows":"target/debug/dtnext-admin.exe","unix":"bin/dtnext-admin"},
   {"id":"data-package","package":"data-package","windows":"target/debug/data-package.exe","unix":"bin/data-package","desktop":true,"desktopBuild":"tools","service":true},
   {"id":"base-plan","package":"dtnext-base-plan","windows":"target/debug/dtnext-base-plan.exe","unix":"bin/dtnext-base-plan","desktop":true,"desktopBuild":"tools","service":true},
   {"id":"battle-plan","package":"dtnext-planner","windows":"target/debug/dtnext-planner.exe","unix":"bin/dtnext-planner","desktop":true,"desktopBuild":"tools"},

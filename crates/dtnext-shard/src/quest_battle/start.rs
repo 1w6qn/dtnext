@@ -54,9 +54,10 @@ impl ShardWorker {
                 entry.auto_deploy.is_some(),
                 act24,
             );
-            self.append_player_result(uid, now, operation, &mut prepared)?;
-            let player = self.players.get_mut(uid).expect("prepared battle player");
-            player.publish_state(prepared);
+            let write = PlayerWrite::new(now, operation, AppendDurability::Flush)
+                .with_battle(BattleTrace::start(&outcome, entry.auto_deploy));
+            let phase = Ready { write, counter: None };
+            QuestBattle { uid, now, candidate: prepared, phase }.commit(self)?;
             reply
         } else {
             Self::start_reply(

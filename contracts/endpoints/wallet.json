@@ -1848,6 +1848,7 @@
           },
           {
             "name": "enter_ts",
+            "command": { "via": "skip" },
             "wire": [
               "enterTs"
             ],
@@ -2213,6 +2214,7 @@
           },
           {
             "name": "is_special",
+            "command": { "via": "skip" },
             "wire": [
               "isSpecial"
             ],
@@ -2222,6 +2224,7 @@
           },
           {
             "name": "enter_ts",
+            "command": { "via": "skip" },
             "wire": [
               "enterTs"
             ],

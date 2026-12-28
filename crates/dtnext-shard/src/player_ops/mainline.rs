@@ -22,6 +22,7 @@ mod worker {
                             dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
                             counter,
                             1,
+                            crate::commit::PlayerWrite::joint(now, crate::persist::OP_PLAYER_AUX),
                         )?;
                     } else {
                         worker.append_player_result(uid, now, OP_FINISH_STORY_STAGE, staged)?;

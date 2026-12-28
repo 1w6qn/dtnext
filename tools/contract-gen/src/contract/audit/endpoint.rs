@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use anyhow::{bail, Context, Result};
 
 use super::{
-    handler_variant, is_rust_ident, BodyRow, CheckDef, EndpointDef, Envelope, FieldDef, FieldRead,
-    FieldRow, FieldTy, GenBodyMode, HandlerDecl, HandlerInput, Method, PostInput, RespKind,
-    ResponseFieldRow, Row,
+    handler_variant, is_rust_ident, BodyRow, CheckDef, CommandRead, EndpointDef, Envelope, FieldDef,
+    FieldRead, FieldRow, FieldTy, GenBodyMode, HandlerDecl, HandlerInput, Method, PostInput,
+    RespKind, ResponseFieldRow, Row,
 };
 
 pub(super) fn route_method(endpoint: &EndpointDef) -> Result<Method> {
@@ -170,6 +170,7 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
     let mode = GenBodyMode::parse(&body.mode)?;
     let mut fields = Vec::with_capacity(body.fields.len());
     let mut names = BTreeSet::new();
+    let mut command_names = BTreeSet::new();
     let mut wires = BTreeSet::new();
     for field in &body.fields {
         let name = field.name.as_str();
@@ -178,6 +179,17 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
         }
         if !names.insert(name) {
             bail!("duplicate body field in {path}: {name}");
+        }
+        let command = &field.command;
+        if command.via == CommandRead::Skip {
+            if command.name.is_some() {
+                bail!("skipped command field {name} in {path} cannot be renamed");
+            }
+        } else {
+            let target = command.name.as_deref().unwrap_or(name);
+            if !is_rust_ident(target) || !command_names.insert(target) {
+                bail!("invalid or duplicate command field in {path}: {target}");
+            }
         }
         if field.wire.is_empty() {
             bail!("body field {name} in {path} needs at least one wire name");
@@ -198,6 +210,9 @@ fn request_body(endpoint: &EndpointDef) -> Result<Option<BodyRow>> {
 fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
     let name = &field.name;
     let ty = FieldTy::parse(&field.ty)?;
+    if field.command.via == CommandRead::Decode && ty != FieldTy::Json {
+        bail!("decoding {name} in {path} requires a JSON field");
+    }
     if field.required && ty == FieldTy::StrOrNumber {
         bail!("required string-or-number field is not supported: {name}");
     }
@@ -217,6 +232,7 @@ fn request_field(field: &FieldDef, path: &str) -> Result<FieldRow> {
         ty,
         required: field.required,
         read: field.read,
+        command: field.command.clone(),
         client: client_field(field.source.as_deref(), "body", name, path)?,
         check: field.check.clone(),
     })
