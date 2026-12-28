@@ -19,7 +19,7 @@ pub(in crate::rlv2) fn generate_rogue_1_zone(
     let &(columns, tail) = usize::try_from(zone - 1).ok()
         .and_then(|ix| cols.rogue_1_floor_columns.get(ix))
         .ok_or_else(|| RuleError::bad_request(format!("古堡没有第 {zone} 层布局")))?;
-    let seed = fnv1a(seed, &format!("map|zone|rogue_1|{zone}"));
+    let seed = map_seed(seed, &format!("map|zone|rogue_1|{zone}"));
     let default = FloorConfig::default();
     let rules = config
         .and_then(|config| config.floor(zone))

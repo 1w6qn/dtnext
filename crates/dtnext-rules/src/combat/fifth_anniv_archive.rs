@@ -1,8 +1,7 @@
 use dtnext_data::List;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as rank;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
 use crate::fifth_anniv::{check_open, Rewards};
@@ -24,7 +23,7 @@ fn topic(package: &Package) -> Option<Record<'_>> {
 
 fn released(package: &Package, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, year5::ID)
+        .activity_info(year5::ID)
         .and_then(|activity| activity.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start)
 }
@@ -168,7 +167,7 @@ pub fn archive_claim(
             Some(UNLOCKED) if entered => {
                 let character = clip_character(node)?;
                 let token = package
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, character)
+                    .character(character)
                     .and_then(|character| character.str("PotentialItemId"))
                     .filter(|token| {
                         dtnext_rules_core::item::item_type_name(package, token).as_deref()

@@ -1,4 +1,4 @@
-use crate::backend::ControlError;
+use super::{AdminRequest, Backend};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
@@ -13,32 +13,11 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-
                    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 pub(super) fn only_get(method: &Method) -> Result<(), ApiError> {
-    if method == Method::GET || method == Method::HEAD {
-        Ok(())
-    } else {
-        Err(ApiError::method_not_allowed())
-    }
+    crate::auth::is_read(method).then_some(()).ok_or_else(ApiError::method_not_allowed)
 }
 
 pub(super) fn only_post(method: &Method) -> Result<(), ApiError> {
-    if method == Method::POST {
-        Ok(())
-    } else {
-        Err(ApiError::method_not_allowed())
-    }
-}
-
-fn check_declared_len(headers: &HeaderMap, max: usize) -> Result<(), ApiError> {
-    if let Some(len) = headers
-        .get(hyper::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
-        if len > max as u64 {
-            return Err(ApiError::too_large(format!("请求体超过上限 {} 字节", max)));
-        }
-    }
-    Ok(())
+    (method == Method::POST).then_some(()).ok_or_else(ApiError::method_not_allowed)
 }
 
 pub(super) async fn read_body(
@@ -46,7 +25,15 @@ pub(super) async fn read_body(
     body: Incoming,
     max: usize,
 ) -> Result<Bytes, ApiError> {
-    check_declared_len(headers, max)?;
+    let too_large = || ApiError::too_large(format!("请求体超过上限 {max} 字节"));
+    if headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|len| len > max as u64)
+    {
+        return Err(too_large());
+    }
     let read = Limited::new(body, max).collect();
     let result = tokio::time::timeout(std::time::Duration::from_secs(30), read)
         .await
@@ -59,13 +46,9 @@ pub(super) async fn read_body(
         })?;
     let collected = result.map_err(|err| {
         if err.is::<LengthLimitError>() {
-            ApiError::too_large(format!("请求体超过上限 {} 字节", max))
+            too_large()
         } else {
-            ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "ADMIN_INVALID_PARAM",
-                format!("读取请求体失败: {err}"),
-            )
+            ApiError::invalid_param(format!("读取请求体失败: {err}"))
         }
     })?;
     Ok(collected.to_bytes())
@@ -94,21 +77,23 @@ struct Success<'a, T> {
     data: T,
 }
 
-pub(super) fn json_ok(rid: &str, data: impl Serialize) -> Reply {
-    let bytes = serde_json::to_vec(&Success {
-        ok: true,
-        request_id: rid,
-        data,
-    })
-    .map_err(|err| {
-        tracing::error!(request_id = rid, %err, "admin response encoding failed");
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "ADMIN_RESPONSE_ENCODING",
-            "管理响应编码失败",
-        )
-    })?;
-    Ok(json_response(StatusCode::OK, bytes))
+impl<B: Backend> AdminRequest<'_, B> {
+    pub(super) fn ok(&self, data: impl Serialize) -> Reply {
+        let bytes = serde_json::to_vec(&Success {
+            ok: true,
+            request_id: self.rid,
+            data,
+        })
+        .map_err(|err| {
+            tracing::error!(request_id = self.rid, %err, "admin response encoding failed");
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ADMIN_RESPONSE_ENCODING",
+                "管理响应编码失败",
+            )
+        })?;
+        Ok(json_response(StatusCode::OK, bytes))
+    }
 }
 
 pub(super) fn with_security(
@@ -177,22 +162,6 @@ impl ApiError {
         )
     }
 
-    pub(super) fn delivery(error: ControlError) -> Self {
-        match error {
-            ControlError::Unavailable => Self::shard_unavailable(),
-            ControlError::NotAdmitted => Self::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "ADMIN_WRITE_NOT_SENT",
-                "写入未提交，控制通道暂不可用。",
-            ),
-            ControlError::OutcomeUnknown => Self::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "ADMIN_WRITE_OUTCOME_UNKNOWN",
-                "未收到最终写入回执，结果未知；请刷新核对，不要重复提交。",
-            ),
-        }
-    }
-
     pub(super) fn shard_unavailable() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -201,7 +170,7 @@ impl ApiError {
         )
     }
 
-    pub(super) fn method_not_allowed() -> Self {
+    fn method_not_allowed() -> Self {
         Self::new(
             StatusCode::METHOD_NOT_ALLOWED,
             "ADMIN_METHOD_NOT_ALLOWED",

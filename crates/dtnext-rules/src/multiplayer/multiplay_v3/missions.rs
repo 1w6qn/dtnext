@@ -8,7 +8,6 @@ use dtnext_rules_core::mission::{
     activity_missions, conditions_met, group_unlocked, param_at, saved_value, set_node, state_of, GroupDef,
     MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use super::{content, stage_value, EXT, FAMILY};
 
 const METRICS: &str = "missionBattle";
@@ -266,7 +265,7 @@ pub(crate) fn medal_progress(
     params: &[String],
 ) -> Option<(i64, i64)> {
     let id = params.first()?.as_str();
-    let activity = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+    let activity = pkg.activity_info(id)?;
     let start = activity.i64("StartTime")?;
     let end = activity.i64("RewardEndTime")?;
     if !(start..=end).contains(&now) || !state.contains(&["activity", FAMILY, id]) {

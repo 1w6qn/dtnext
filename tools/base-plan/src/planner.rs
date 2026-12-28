@@ -40,11 +40,7 @@ struct Incumbent {
 impl Incumbent {
     fn consider(&mut self, model: &Model<'_>, child: Node) {
         self.leaves += 1;
-        if model
-            .targets(&child)
-            .iter()
-            .all(|(_, goal, got)| got >= goal)
-        {
+        if model.meets_targets(&child) {
             self.feasible += 1;
             if self
                 .best
@@ -1476,7 +1472,7 @@ pub(crate) fn solve(
     );
     let mut state = snapshot.fork();
     ensure!(
-        state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
+        state.contains(&["building"]) && state.uid().is_some(),
         "snapshot needs building state and status.uid"
     );
     let clock = rules::accrue::building_clock(&mut state);

@@ -39,7 +39,7 @@ wire_requests! {
         639 => Like(String),
         641 => Continue,
         ;
-        Heartbeat(Vec<u8>),
+        Heartbeat(Frame),
         Join { uid: String, target: String, token: String, battle: bool },
         Verify2Chat(u8, String),
         Confirm(Vec<Choice>, bool),
@@ -103,7 +103,9 @@ impl Message {
         let mut input = Reader::new(&frame.body);
         let string = |input: &mut Reader<'_>| input.read_string2().map(str::to_owned);
         let message = match frame.message_id {
-            1 if frame.body.len() == 12 => return Ok(Self::Heartbeat(frame.body)),
+            codec::message_id::HEARTBEAT_UP => {
+                return Ok(codec::heartbeat_reply(frame).map_or(Self::Unknown, Self::Heartbeat));
+            }
             101 | 601 => Self::Join {
                 uid: string(&mut input)?,
                 target: string(&mut input)?,

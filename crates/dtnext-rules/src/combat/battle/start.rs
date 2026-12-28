@@ -7,7 +7,6 @@ use super::stage::{owns_paradox_char, power_score_not_enough};
 mod activity {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::retro;
-    use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
     use dtnext_state::{DungeonStageEntry, DungeonStageField};
     use dtnext_rules_core::squad::squad_char_stats;
     use dtnext_rules_core::stage::resolve_stage;
@@ -31,7 +30,7 @@ mod activity {
         is_retro: bool,
     ) -> Option<Record<'a>> {
         if is_retro && crate::act9d0::uses_shared_stages(package, stage) {
-            package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)
+            package.retro_stage(stage)
         } else {
             stage_record_at(package, stage, now)
         }
@@ -78,7 +77,7 @@ mod activity {
                     .then(|| crate::act9d0::retro_id(package, requested, now))
                     .flatten()
                     .filter(|id| retro::block_open(state, id))
-                    .and_then(|_| package.record(RETRO_TABLE, RETRO_STAGE_LIST, requested))
+                    .and_then(|_| package.retro_stage(requested))
                     .and_then(|row| stage_from_record(package, requested, &row, now))
                     .map(|stage| (stage, None))
             } else if crate::act17side::is_stage(requested) {
@@ -439,7 +438,7 @@ pub fn campaign_battle_start(
     battle_id: &str,
 ) -> RuleResult<StandardBattleStartOutcome> {
     let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
-    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
+    let Some(record) = package.stage(stage_id) else {
         return Ok(StandardBattleStartOutcome::rejected());
     };
     // 退役后的剿灭战模拟仍是正式作战，不能把训练开放表当作演习资格。

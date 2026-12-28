@@ -1,12 +1,14 @@
 use dtnext_contract::request;
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
-use dtnext_shard::player_ops::autochess::AutoChess;
+use dtnext_rules::social::Friend;
+use dtnext_shard::player_ops::autochess::{AutoChess, AutoChessVerify1};
 use serde_json::{json, Value};
 
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use crate::server::{
-    assist::select_strangers, bad_request, send_to_shard, service_unavailable, shard_reply,
+    assist::{select_strangers, set_relationship},
+    bad_request, send_to_shard, service_unavailable, shard_reply,
 };
 use crate::state::ServerState;
 
@@ -68,25 +70,19 @@ pub(crate) async fn set_chess_pool_assist(
     {
         return bad_request();
     }
-    let alias = state.social.read(|social| {
-        social
-            .friends(uid)
-            .iter()
-            .find(|friend| friend.uid == *lender)
-            .map_or_else(String::new, |friend| friend.alias.clone())
-    });
+    let alias = friend_alias(state, uid, lender).unwrap_or_default();
     let mut args = json!({
         "actId": request.act_id,
         "assistChessId": request.assist_chess_id,
         "assistUid": lender,
         "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
     });
-    let lookup = if system {
-        assist_candidate(state, uid, now, &args, true).await
+    let (source, target) = if system {
+        (AssistSource::System, uid)
     } else {
-        assist_candidate(state, lender, now, &args, false).await
+        (AssistSource::Player, lender.as_str())
     };
-    let mut candidate = match lookup {
+    let mut candidate = match source.candidate(state, target, now, &args).await {
         Ok(candidate) if candidate["slot"].is_object() => candidate,
         Ok(_) => return bad_request(),
         Err(response) => return response,
@@ -104,11 +100,11 @@ async fn execute(
 ) -> PlayerResponse {
     match action {
         "syncInfo" | "queryMatch" => {
-            args["serverAddress"] = json!(ctx.state.autochess_address(ctx.host()))
+            args["serverAddress"] = json!(ctx.state.autochess.hostname(ctx.host()))
         }
         // 组队和重连须下发本实例地址，不能沿用房主或重启前的地址。
         "createTeam" | "joinTeam" | "startMatch" | "getSceneInfo" => {
-            let Some(address) = ctx.state.autochess_address(ctx.host()) else {
+            let Some(address) = ctx.state.autochess.hostname(ctx.host()) else {
                 return service_unavailable();
             };
             args["serverAddress"] = json!(address);
@@ -126,28 +122,43 @@ async fn execute(
     shard_reply(out, 200)
 }
 
-async fn assist_candidate(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    args: &Value,
-    system: bool,
-) -> Result<Value, PlayerResponse> {
-    let result = send_to_shard(
-        state,
-        uid,
-        now,
-        AutoChess {
-            action: if system {
-                "systemAssistCandidate"
-            } else {
-                "assistCandidate"
-            },
-            args: args.clone(),
-        },
-    )
-    .await;
-    super::decode_reply(result, None)
+pub(super) fn friend_alias(state: &ServerState, uid: &str, lender: &str) -> Option<String> {
+    state.social.read(|social| social.friend(uid, lender).map(|friend| friend.alias.clone()))
+}
+
+pub(super) fn assist_friends(state: &ServerState, uid: &str) -> Vec<Friend> {
+    state.social.read(|social| {
+        social.friends(uid).iter().filter(|friend| friend.uid != uid).cloned().collect()
+    })
+}
+
+pub(super) enum AssistSource {
+    Player,
+    System,
+    Verify1,
+}
+
+impl AssistSource {
+    pub(super) async fn candidate(
+        self,
+        state: &ServerState,
+        uid: &str,
+        now: i64,
+        args: &Value,
+    ) -> Result<Value, PlayerResponse> {
+        let args = args.clone();
+        let result = match self {
+            Self::Verify1 => {
+                let command = AutoChessVerify1 { action: "assistCandidate", args };
+                send_to_shard(state, uid, now, command).await
+            }
+            Self::Player | Self::System => {
+                let action = if matches!(self, Self::System) { "systemAssistCandidate" } else { "assistCandidate" };
+                send_to_shard(state, uid, now, AutoChess { action, args }).await
+            }
+        };
+        super::decode_reply(result, None)
+    }
 }
 
 async fn assist_list(
@@ -156,40 +167,31 @@ async fn assist_list(
     now: i64,
     query: &Value,
 ) -> Result<Vec<Value>, PlayerResponse> {
-    let friends = state.social.read(|social| {
-        social
-            .friends(uid)
-            .iter()
-            .filter(|friend| friend.uid != uid)
-            .map(|friend| (friend.uid.clone(), friend.alias.clone(), friend.star))
-            .collect::<Vec<_>>()
-    });
+    let friends = assist_friends(state, uid);
     let registered = state
         .router
         .registered_social_ids()
         .ok_or_else(service_unavailable)?;
     let excluded = friends
         .iter()
-        .map(|(id, _, _)| id.as_str())
+        .map(|friend| friend.uid.as_str())
         .chain(std::iter::once(uid));
     let public = select_strangers(&registered, excluded, 0, 20);
     let candidates = friends
         .iter()
-        .map(|(id, alias, star)| (id, true, alias.as_str(), *star))
+        .map(|friend| (&friend.uid, true, friend.alias.as_str(), friend.star))
         .chain(public.map(|uid| (uid, false, "", false)));
     let mut entries = Vec::new();
     for (lender, friend, alias, star) in candidates {
-        let mut candidate = assist_candidate(state, lender, now, query, false).await?;
+        let mut candidate = AssistSource::Player.candidate(state, lender, now, query).await?;
         if let Some(entry) = candidate.get_mut("entry") {
-            entry["aliasName"] = json!(alias);
-            entry["isFriend"] = json!(friend);
-            entry["canRequestFriend"] = json!(!friend);
+            set_relationship(entry, alias, friend, !friend);
             entry["isStarFriend"] = json!(star);
             entries.push(entry.take());
         }
     }
     if entries.is_empty() {
-        let mut candidate = assist_candidate(state, uid, now, query, true).await?;
+        let mut candidate = AssistSource::System.candidate(state, uid, now, query).await?;
         if let Some(entry) = candidate.get_mut("entry") {
             entries.push(entry.take());
         }

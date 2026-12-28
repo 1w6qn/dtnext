@@ -1,5 +1,4 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
-use crate::rlv2::content::RogueTables;
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
 use super::super::common;

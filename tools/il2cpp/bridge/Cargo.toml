@@ -18,16 +18,16 @@ path = "src/main.rs"
 
 [dependencies]
 dtnext-log = { workspace = true, features = ["runtime"] }
-dtnext-json = { workspace = true }
-anyhow = { workspace = true }
-base64 = { workspace = true }
-clap = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-dtnext-ops = { path = "../../../crates/dtnext-ops" }
-dtnext-plugins = { path = "../../../crates/dtnext-plugins" }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+dtnext-json.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+dtnext-ops.workspace = true
+dtnext-plugins.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }

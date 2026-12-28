@@ -9,7 +9,7 @@ use crate::rlv2::{
         relics, reward_pools,
         scrap::{add_value, broke, first_instance, inventory, inventory_mut, remove, THEME},
     },
-    RelicBuff, RogueTables,
+    RelicBuff,
 };
 
 #[derive(Default)]

@@ -78,17 +78,11 @@ use dtnext_rules_core::prelude::*;
 
 pub use content::Content;
 
-use super::sandbox::{flag, list, number, opens_new_topics, root_defaults, PARTITION};
+use super::progress::array_mut;
+use super::sandbox::{flag, list, number, opens_new_topics, required_text, root_defaults, PARTITION};
 
 const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 const TEMPLATE: &str = "SANDBOX_V2";
-
-fn array_mut(value: &mut Value) -> &mut Vec<Value> {
-    if !value.is_array() {
-        *value = json!([]);
-    }
-    value.as_array_mut().expect("array was initialized")
-}
 
 super::sandbox::actions! {
     |ctx, req, action|
@@ -125,13 +119,13 @@ super::sandbox::actions! {
         battle::challenge(ctx, action, req),
     SwitchMode => world::switch_mode(ctx, req),
     RacingBattleStart if racing::require_unlocked =>
-        racing::start(ctx, racing::string(req, "nodeId")?, racing::string(req, "instId")?),
+        racing::start(ctx, required_text(req, "nodeId")?, required_text(req, "instId")?),
     RacingBattleFinish if racing::require_unlocked => racing::finish(ctx, req),
-    RacingRegister if racing::require_unlocked => racing::register(ctx, racing::string(req, "instId")?),
+    RacingRegister if racing::require_unlocked => racing::register(ctx, required_text(req, "instId")?),
     RacingRelease if racing::require_unlocked => racing::release(ctx, req),
-    RacingLearnTalent if racing::require_unlocked => racing::learn(ctx, racing::string(req, "instId")?),
+    RacingLearnTalent if racing::require_unlocked => racing::learn(ctx, required_text(req, "instId")?),
     RacingSaveMark if racing::require_unlocked =>
-        racing::mark(ctx, racing::string(req, "instId")?, req["mark"].as_bool().context("缺少喜爱标记")?),
+        racing::mark(ctx, required_text(req, "instId")?, req["mark"].as_bool().context("缺少喜爱标记")?),
 }
 
 pub(super) type Context<'a> = super::sandbox::Context<'a, Expedition>;

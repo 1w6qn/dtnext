@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use dtnext_rules_core::character::{char_row, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::char_row;
 use dtnext_rules_core::prelude::*;
 
 use super::ShopVersion;
@@ -38,7 +38,7 @@ impl Contract {
                 .into_iter()
                 .filter_map(|(cert, character)| {
                     let token = package
-                        .record(CHARACTER_TABLE, CHARS_CONTAINER, character)?
+                        .character(character)?
                         .nonempty_str("PotentialItemId")?;
                     Some(Self {
                         cert,

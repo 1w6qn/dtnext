@@ -1,6 +1,6 @@
 use super::access::Caller;
 use super::protocol::{only_get, ApiError, Reply};
-use super::{backend_call, AdminRequest};
+use super::{backend_call, backend_item, AdminRequest};
 use crate::{Backend, CatalogEntry, PlayerListEntry};
 use dtnext_ops::read_timing::{self, PartitionTiming};
 use hyper::header::HeaderMap;
@@ -103,10 +103,7 @@ impl<B: Backend> AdminRequest<'_, B> {
         let id = id
             .parse()
             .map_err(|_| ApiError::invalid_param("分片 id 必须是数字"))?;
-        let stat = backend_call(self.state.ctx.backend.shard_stat(id))
-            .await?
-            .ok_or_else(|| ApiError::not_found("分片不存在"))?;
-        self.ok(stat)
+        self.ok(backend_item(self.state.ctx.backend.shard_stat(id), "分片不存在").await?)
     }
 
     pub(super) async fn players(&self) -> Reply {
@@ -127,10 +124,7 @@ impl<B: Backend> AdminRequest<'_, B> {
 
     pub(super) async fn player_detail(&self, uid: &str) -> Reply {
         self.authorize_read()?;
-        let meta = backend_call(self.state.ctx.backend.player_meta(uid))
-            .await?
-            .ok_or_else(|| ApiError::not_found("玩家不存在"))?;
-        self.ok(meta)
+        self.ok(backend_item(self.state.ctx.backend.player_meta(uid), "玩家不存在").await?)
     }
 
     pub(super) fn catalog(&self, module: &str) -> Reply {

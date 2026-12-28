@@ -19,7 +19,7 @@ fn state_counts(section: &Value) -> BTreeMap<String, usize> {
 }
 
 fn mission_detail(package: &Package, id: &str, row: &Value) -> Value {
-    let def = package.record("mission_table", "Missions", id);
+    let def = package.mission(id);
     let template = def.as_ref().and_then(|def| def.str("Template"));
     let params = def.as_ref().and_then(|def| def.list("Param")).map(|list| {
         (0..list.len())

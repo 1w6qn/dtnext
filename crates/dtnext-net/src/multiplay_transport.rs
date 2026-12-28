@@ -1,52 +1,19 @@
 use std::borrow::Borrow;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::net::{tcp::OwnedWriteHalf, TcpListener, TcpStream};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::net::{tcp::OwnedWriteHalf, TcpStream};
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time;
 
 use crate::autochess::codec::Writer;
 use crate::frame::{Frame, RoomReader};
 
-pub(super) const MAX_CLIENTS: usize = 512;
 const MAX_FRAME: usize = 256 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub(super) async fn listen<F>(
-    listener: TcpListener,
-    protocol: &'static str,
-    mut connection: impl FnMut(TcpStream, SocketAddr) -> F,
-    background: impl Future<Output = io::Result<()>>,
-) -> io::Result<()>
-where
-    F: Future<Output = io::Result<()>> + Send + 'static,
-{
-    let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
-    let mut tasks = JoinSet::new();
-    tokio::pin!(background);
-    loop {
-        tokio::select! {
-            accepted = crate::accept(&listener) => {
-                let (socket, peer) = accepted?;
-                let Ok(permit) = Arc::clone(&clients).try_acquire_owned() else { continue };
-                let session = connection(socket, peer);
-                tasks.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = session.await {
-                        tracing::debug!(%peer, %error, "{protocol} connection closed");
-                    }
-                });
-            }
-            result = &mut background => return result,
-            _ = tasks.join_next(), if !tasks.is_empty() => {}
-        }
-    }
-}
 
 pub(super) async fn run_ticks(mut tick: impl FnMut(&mut JoinSet<()>)) -> io::Result<()> {
     let mut commits = JoinSet::new();

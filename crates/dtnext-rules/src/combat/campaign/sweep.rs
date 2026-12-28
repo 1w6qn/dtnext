@@ -122,7 +122,7 @@ fn sweep_plan(
         return Err("缺少本关有效歼灭记录，请先完成实际委托");
     }
     let card = selection.resolve(state, package, now)?;
-    let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id).ok_or("内容包缺少此委托")?;
+    let record = package.stage(stage_id).ok_or("内容包缺少此委托")?;
     let ap_cost = record.i64("ApCost").filter(|&n| n >= 0).ok_or("剿灭理智消耗无效")?;
     if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
         return Err("理智不足，需先达到本关开战消耗");

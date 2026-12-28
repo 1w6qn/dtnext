@@ -1,38 +1,33 @@
 """Reuse successful local client checks within the same execution context."""
 
 import hashlib
-import json
 import subprocess
 import time
-import uuid
 from collections import Counter
 from pathlib import Path
 
-
-def _fingerprint(value):
-    # 导航场景的键顺序决定前景优先级。
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+from client_common import ROOT, json_digest, read_json, write_json
 
 
 def workspace_revision():
-    root = Path(__file__).resolve().parents[1]
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
     status = subprocess.check_output([
         "git", "--no-optional-locks", "status", "--porcelain=v1", "--no-renames", "-z", "-uall",
         "--", ".cargo", "Cargo.toml", "Cargo.lock", "crates", "contracts", "scripts/*.py",
         "tools", "data", ":(exclude)data/prts",
-    ], cwd=root)
+    ], cwd=ROOT)
     changes = {}
     for name in sorted({row[3:] for row in status.decode().split("\0") if row}):
-        path = root / name
+        path = ROOT / name
         changes[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-    return f"{head}+{_fingerprint(changes)}" if changes else head
+    return f"{head}+{json_digest(changes, sort_keys=False)}" if changes else head
 
 
 class History:
     def __init__(self, directory, ttl_seconds, identity):
         self.ttl_ms = ttl_seconds * 1000
-        self.context = _fingerprint(identity)
+        # 导航场景的键顺序决定前景优先级。
+        self.context = json_digest(identity, sort_keys=False)
         self.path = Path(directory) / f"{self.context}.json"
         self.cases = identity["cases"]
 
@@ -42,7 +37,7 @@ class History:
     def lookup(self):
         hits = []
         try:
-            record = json.loads(self.path.read_bytes())
+            record = read_json(self.path)
             saved = record["savedAtMs"]
             if (record["fingerprint"] != self.context or record["pass"] is not True
                     or type(saved) is not int or not 0 <= time.time_ns() // 1000000 - saved < self.ttl_ms):
@@ -84,10 +79,4 @@ class History:
         ] for result in results}
         record = {"fingerprint": self.context, "pass": True, "savedAtMs": time.time_ns() // 1000000,
                   "cases": cases}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(f".{uuid.uuid4().hex}.tmp")
-        try:
-            temp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-            temp.replace(self.path)
-        finally:
-            temp.unlink(missing_ok=True)
+        write_json(self.path, record, indent=None, atomic=True)

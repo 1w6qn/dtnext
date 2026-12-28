@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::special_operator::{
     confirmed, detail, front_satisfied, mastery_levels, reaches, NODE_TYPE, TABLE,
 };
@@ -176,7 +175,7 @@ fn sync_automatic_equips(
 }
 
 fn phase_limit(pkg: &Package, char_id: &str, phase: i64) -> Option<i64> {
-    let row = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let row = pkg.character(char_id)?;
     row.list("Phases")?
         .table(usize::try_from(phase).ok()?)?
         .i64("MaxLevel")

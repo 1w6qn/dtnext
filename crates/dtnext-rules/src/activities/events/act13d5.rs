@@ -3,9 +3,6 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::act9d0::{detail, refresh_news, TYPE};
@@ -50,7 +47,7 @@ fn refresh_state(
 ) -> RuleResult {
     let coin_path = ["activity", TYPE, id, "coin"];
     let shop_id = package
-        .record(TABLE, "BasicInfo", id)
+        .activity_info(id)
         .and_then(|row| row.str("TemplateShopId"));
     let coin = shop_id
         .and_then(|shop| state.get_i64(&["tshop", shop, "coin"]))
@@ -109,10 +106,10 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     if !stage.starts_with("act13d5_") {
         return None;
     }
-    let stage = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?;
+    let stage = package.stage(stage)?;
     if let Some(id) = edition_at(package, now, false) {
         let zone = stage.str("ZoneId")?.rsplit_once('_')?.1;
-        let zone = package.record("zone_table", "ZoneValidInfo", &format!("{id}_{zone}"))?;
+        let zone = package.zone_valid_info(&format!("{id}_{zone}"))?;
         return Some((zone.i64("StartTs")?..=zone.i64("EndTs")?).contains(&now));
     }
     Some(retro_stage(package, stage.str("StageId")?, now))
@@ -121,7 +118,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage.starts_with("act13d5_")
         && edition_at(package, now, false).is_none()
-        && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
+        && package.retro_stage(stage).is_some()
         && sidestory::archive_open(package, RETRO, now)
 }
 
@@ -166,31 +163,19 @@ pub(crate) fn rerun_rewards(
     rewards
 }
 
-fn is_securities(id: &str) -> bool {
-    matches!(id, TOKEN | RERUN_TOKEN)
+crate::activities::shared::currency::edition_shops! {
+    grant_securities;
+    [(ORIGINAL, ORIGINAL_SHOP, TOKEN), (RERUN, RERUN_SHOP, RERUN_TOKEN)]
+    => |state, id, shop, _item, gain| ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).credit_mirrors(state, gain)
 }
 
-pub(crate) fn grant_securities(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let (id, shop) = match reward.id.as_str() {
-        TOKEN => (ORIGINAL, ORIGINAL_SHOP),
-        RERUN_TOKEN => (RERUN, RERUN_SHOP),
-        _ => return Ok(false),
-    };
-    ShopCoin::new(shop, ["activity", TYPE, id, "coin"])
-        .credit_mirrors(state, reward.count)?;
-    Ok(true)
-}
-
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at: now, stage, rank: victory, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
-    if !stage.stage_id.starts_with("act13d5_") { return }
-    sidestory::battle::clear_currency(first, normal, is_securities);
-    let id = some_or!(edition_at(package, now, false), return);
-    let token = some_or!(detail(package, id).and_then(|row| row.str("TokenItemId")), return);
-
-    crate::act9d0::append_coin_drops(first, normal, package, id, &stage.stage_id, victory, token, "ACTIVITY_ITEM");
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let Some((id, _)) = drops.edition_currency(
+        &round.stage.stage_id, "act13d5_", CURRENCIES, || edition_at(round.package, round.started_at, false),
+    ) else { return };
+    if let Some(token) = crate::act9d0::token(round.package, id) {
+        drops.append_coin_drops(round, id, token, "ACTIVITY_ITEM");
+    }
 }
 
 pub(crate) fn battle_favor<'a>(

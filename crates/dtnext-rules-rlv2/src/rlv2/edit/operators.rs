@@ -1,8 +1,6 @@
 use super::*;
 use crate::rlv2::{common, mercenary, recruit, rogue_4_mechanics, starting_character};
-use dtnext_rules_core::character::{
-    self, ProfileRef, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
+use dtnext_rules_core::character::{self, ProfileRef, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER};
 use std::collections::BTreeSet;
 
 fn recruitable(id: &str, row: &Record<'_>) -> bool {
@@ -27,13 +25,13 @@ pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> V
             let Some(profile) = ProfileRow::active(op) else { continue };
             let id = profile.base_id.as_ref();
             let Some(row) = rows.get_mut(id) else { continue };
-            if let Some(definition) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id) {
+            if let Some(definition) = pkg.character(id) {
                 row["skillCap"] = json!(skill_cap(&definition,
                     op.get_i64("evolvePhase").unwrap_or(0), op.get_i64("level").unwrap_or(0)));
             }
             for skill in profile.skills().into_iter().flatten() {
                 let Some(key) = skill["skillId"].as_str() else { continue };
-                if let Some(name) = pkg.record("skill_table", "Skills", key)
+                if let Some(name) = pkg.skill(key)
                     .and_then(|s| s.list("Levels")?.table(0)?.nonempty_str("Name"))
                 {
                     row["skills"][key] = json!(name);
@@ -46,7 +44,7 @@ pub(super) fn catalog(state: &mut PlayerState, pkg: &Package, _theme: &str) -> V
 
 fn add(state: &mut PlayerState, pkg: &Package, current: &Value, action: &Value) -> RuleResult {
     let id = action["charId"].as_str().or_bad_request("请选择干员")?;
-    let row = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+    let row = pkg.character(id)
         .filter(|row| recruitable(id, row)).or_bad_request("找不到可招募的干员")?;
     RuleError::reject_if(mercenary::in_troop(current, id, false), "该干员已在本局队伍中")?;
     let chars = current["troop"]["chars"].as_object().or_bad_request("本局尚无队伍")?;
@@ -163,7 +161,7 @@ fn skill(pkg: &Package, row: &Record<'_>, op: &mut Value, action: &Value, target
     let mastery = action["op"] == "mastery";
     if mastery {
         let definition = if profile.base_id == profile.id() { *row } else {
-            pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, profile.id()).or_bad_request("缺少升变资料")?
+            pkg.character_patch(profile.id()).or_bad_request("缺少升变资料")?
         };
         let max = definition.records("Skills").find(|s| s.str("SkillId") == selected["skillId"].as_str())
             .and_then(|s| s.list("SpecializeLevelUpData")).map_or(0, |list| list.len() as i64);
@@ -198,7 +196,7 @@ pub(super) fn apply(state: &mut PlayerState, pkg: &Package, now: i64, action: &V
         if operation == "remove" {
             remove(state, pkg, now, &current, inst)?;
         } else {
-            let row = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, op["charId"].str_or_empty())
+            let row = pkg.character(op["charId"].str_or_empty())
                 .or_bad_request("缺少该干员的内容包资料")?;
             let target = action["value"].as_i64().or_bad_request("缺少目标数值")?;
             match operation {

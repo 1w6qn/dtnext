@@ -5,7 +5,6 @@ use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
 use dtnext_rules_core::report::{
@@ -21,7 +20,7 @@ pub const MAIN_ENTRY: &str = "main_03-08";
 
 fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
     super::battle_activities(package, "TypeAct42D0Data", move |id| {
-        let basic = package.record(TABLE, "BasicInfo", id)?;
+        let basic = package.activity_info(id)?;
         let schedule = Schedule::read(basic)?;
         let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
         (kind == TYPE).then_some(schedule)
@@ -51,7 +50,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
     let (activity_id, _) = some_or!(stage_id.split_once('_'), return false);
     activity_id.starts_with("act")
         && package
-            .record(TABLE, "BasicInfo", activity_id)
+            .activity_info(activity_id)
             .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
             == Some(TYPE)
 }

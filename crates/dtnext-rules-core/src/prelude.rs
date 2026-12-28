@@ -1,5 +1,6 @@
 pub use crate::{reward::{GrantedItem, RewardBundle}, RuleError, RuleOptionExt, RuleResult};
 pub use dtnext_data::{Package, Record};
+pub use dtnext_json::integer as json_integer;
 pub use dtnext_state::PlayerState;
 pub use serde_json::{json, Map, Value};
 

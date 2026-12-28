@@ -1,9 +1,7 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{Draw, DrawPool};
-use crate::{
-    gacha_type, PoolInfo, TicketSource, DIAMOND_SHARD_ID, ITEMS_CONTAINER, ITEM_TABLE, ITEM_TYPE_ENUM,
-};
+use crate::{gacha_type, PoolInfo, TicketSource, DIAMOND_SHARD_ID, ITEM_TYPE_ENUM};
 
 pub(super) struct Cost<'a> {
     pub(super) id: &'a str,
@@ -24,7 +22,7 @@ impl<'a> Cost<'a> {
 
     fn item(package: &'a Package, id: &'a str, count: i64) -> RuleResult<Self> {
         let ty = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, id)
+            .item(id)
             .and_then(|record| record.enum_name("ItemType", ITEM_TYPE_ENUM))
             .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
         Ok(Self {

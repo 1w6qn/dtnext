@@ -4,7 +4,8 @@ mod rift;
 mod settlement;
 pub(super) use {challenge::apply as challenge, rift::apply as rift};
 
-use crate::game_modes::sandbox::ConfigValue;
+use crate::game_modes::progress::append_once;
+use crate::game_modes::sandbox::{required_text as field, ConfigValue};
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, ensure};
 use dtnext_rules_core::prelude::*;
@@ -46,20 +47,6 @@ fn object_mut(value: &mut Value) -> &mut serde_json::Map<String, Value> {
         *value = json!({});
     }
     value.as_object_mut().expect("object was initialized")
-}
-
-fn append_once(array: &mut Value, value: Value) {
-    let array = array_mut(array);
-    if !array.contains(&value) {
-        array.push(value);
-    }
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
-    value[key]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .with_context(|| format!("缺少 {key}"))
 }
 
 pub(super) fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {

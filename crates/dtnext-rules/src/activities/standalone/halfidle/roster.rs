@@ -2,13 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, character_rarity};
+use dtnext_rules_core::character::{char_rarity, character_rarity, AMIYA};
 use serde::{Deserialize, Deserializer, Serialize};
 use super::{entries, rows, strings, Content, Progress, Upgrade};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::random::next_u64;
 
-const AMIYA: &str = "char_002_amiya";
 const PITY: &[&str] = &["halfidle", "normalPity"];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -81,14 +80,6 @@ where
     }
 }
 
-fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-}
-
-fn rarity(package: &Package, id: &str) -> Option<i64> {
-    character_rarity(&character(package, id)?)
-}
-
 type OwnedInstances = BTreeMap<String, Arc<str>>;
 
 pub(super) fn owned(player: &mut PlayerState) -> OwnedInstances {
@@ -101,7 +92,7 @@ pub(super) fn owned(player: &mut PlayerState) -> OwnedInstances {
 }
 
 fn initial_operator(package: &Package, id: &str) -> bool {
-    id == AMIYA || rarity(package, id).is_some_and(|rank| rank <= 2)
+    id == AMIYA || char_rarity(package, id).is_some_and(|rank| rank <= 2)
 }
 
 fn recorded(recruit: &Recruit, id: &str) -> bool {
@@ -153,7 +144,7 @@ fn add_operator(
         operator.is_assist |= is_assist;
         return Ok(());
     }
-    let rarity = rarity(package, id)
+    let rarity = char_rarity(package, id)
         .ok_or_else(|| RuleError::internal(format!("次生预案缺少干员配置 {id}")))?;
     // 活动干员使用独立实例编号，包括尚未持有的已任命干员。
     let inst_id = chars
@@ -277,7 +268,7 @@ fn normal_candidates<'a>(
         if reserved.contains(id) || !eligible_char(row, owned, id) {
             continue;
         }
-        if let Some(rank @ 2..=5) = rarity(package, id) {
+        if let Some(rank @ 2..=5) = char_rarity(package, id) {
             candidates[(rank - 2) as usize].push(id);
         }
     }
@@ -435,7 +426,7 @@ pub(super) fn recruit_direct(
         .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Direct))
         .or_bad_request("次生预案特约任命池不存在")?;
     if !strings(pool.list("CharData")).any(|id| id == char_id)
-        || rarity(package, char_id) != Some(5)
+        || char_rarity(package, char_id) != Some(5)
         || !content.detail.dict_record("GachaCharData", char_id)
             .is_some_and(|row| eligible_char(row, &owned(player), char_id))
         || appointed(&progress.troop, &progress.recruit, char_id)
@@ -487,7 +478,7 @@ pub(super) fn battle_level_cap(
     content: &Content<'_>,
     operator: &Operator,
 ) -> Option<i64> {
-    let rank = rarity(package, &operator.char_id)?;
+    let rank = char_rarity(package, &operator.char_id)?;
     Some(rank_cap(content, rank, operator.evolve_phase)?.level)
 }
 
@@ -697,7 +688,7 @@ pub(super) fn upgrade(
             operator.char_id == char_id && can_deploy(&owned, progress, operator)
         }).map(|(key, operator)| (key.clone(), operator.clone())).or_bad_request("干员尚未加入战备")?;
     let character =
-        character(package, char_id).or_internal("次生预案缺少干员配置")?;
+        package.character(char_id).or_internal("次生预案缺少干员配置")?;
     let rank = character_rarity(&character).or_internal("次生预案缺少干员稀有度配置")?;
     let cap = rank_cap(content, rank, operator.evolve_phase).or_internal("次生预案缺少干员培训上限配置")?;
     let profile = owned.get(char_id).and_then(|inst| player.get(&["troop", "chars", inst]));
@@ -771,7 +762,7 @@ fn remove_assist(
     if !owned && !mobile {
         operator.level = 1;
         operator.evolve_phase = 0;
-        operator.skill_lvl = i64::from(rarity(package, char_id).is_some_and(|rarity| rarity >= 2));
+        operator.skill_lvl = i64::from(char_rarity(package, char_id).is_some_and(|rarity| rarity >= 2));
         operator.default_skill_id.clear();
         operator.default_equip_id.clear();
     }

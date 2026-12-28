@@ -187,7 +187,7 @@ fn rerun_reward(
         return None;
     }
     let entries = package
-        .record("replicate_table", "Replications", RERUN)?
+        .replication(RERUN)?
         .list("ReplicateList")?;
     entries.records()
         .find_map(|row| {

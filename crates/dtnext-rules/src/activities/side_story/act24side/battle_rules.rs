@@ -228,7 +228,7 @@ pub mod battle {
 pub mod drops {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::stage::COMPLETE_STATE;
-    use crate::activities::shared::sidestory::battle::{configured_item, first_item, fixed_item};
+    use crate::activities::shared::sidestory::battle::FixedDrops;
     use super::super::content;
 
     pub(in super::super) fn plan(
@@ -240,26 +240,20 @@ pub mod drops {
         let mut first_rewards = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let display = info.list("DisplayDetailRewards").or_internal("炼金奖励表缺少展示条目")?;
+        let drops = FixedDrops { pkg: package, edition, stage, rank, info: Some(info) };
         for i in 0..display.len() {
             let row = display.table(i).or_internal("炼金奖励条目无效")?;
             let id = row.nonempty_str("Id").or_internal("炼金奖励缺少物品标识")?;
             let ty = row.enum_name("Type", dtnext_rules_core::reward::ITEM_TYPE_ENUM);
             let kind = row.enum_name("DropType", dtnext_data::enums::STAGE_DROP_TYPE);
-            let (target, item) = match kind {
-                Some("COMPLETE" | "ONCE") if first && rank == COMPLETE_STATE => (
-                    &mut first_rewards,
-                    first_item(package, info, id)
-                        .or_else(|| configured_item(package, edition, stage, rank, true, id)),
-                ),
+            let (target, once) = match kind {
+                Some("COMPLETE" | "ONCE") if first && rank == COMPLETE_STATE => (&mut first_rewards, true),
                 Some("COMPLETE" | "ONCE") => continue,
-                Some("NORMAL") => (
-                    &mut regular,
-                    fixed_item(package, info, rank, id)
-                        .or_else(|| configured_item(package, edition, stage, rank, false, id)),
-                ),
+                Some("NORMAL") => (&mut regular, false),
                 _ => return Err(RuleError::internal(format!("炼金奖励类别未经原包确认：{stage}/{id}"))),
             };
             if !seen.insert((kind, id)) { continue; }
+            let item = drops.item(once, id, None);
             if kind == Some("NORMAL") && item.is_none() && ty == Some("ACTIVITY_ITEM") {
                 // 通关评级共用展示表，逐局样本只覆盖三星。二星只发原包或目录明定的奖励。
                 if rank == COMPLETE_STATE { sampled.push(id); }

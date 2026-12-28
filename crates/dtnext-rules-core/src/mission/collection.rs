@@ -147,10 +147,7 @@ impl Edition {
 
 pub fn editions(pkg: &Package) -> Arc<Vec<Edition>> {
     pkg.cached_projection(|| {
-        let rows = pkg.root(ACTIVITY_TABLE)
-            .and_then(|root| root.table("Activity"))
-            .and_then(|activity| activity.list("DefaultCollectionData"));
-        let mut editions: Vec<_> = dtnext_data::record::key_values(rows)
+        let mut editions: Vec<_> = crate::activity::tables::detail_entries(pkg, "DefaultCollectionData")
             .filter_map(|(id, detail)| Edition::load(pkg, id, detail))
             .collect();
         editions.sort_by(|left, right| left.id.cmp(&right.id));
@@ -224,7 +221,7 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
             continue;
         }
         let Some(phases) = pkg
-            .record(CHARACTER_TABLE, CHARACTER_CONTAINER, &id)
+            .character(&id)
             .and_then(|row| row.list("Phases"))
         else {
             return false;
@@ -414,7 +411,7 @@ pub fn record_operator(
     let path = ["troop", "chars", &char_inst_id.to_string()];
     let operator = some_or!(state.object_row(&path), return Ok(()));
     let char_id = some_or!(operator.get_str("charId"), return Ok(())).into_owned();
-    let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, &char_id)
+    let Some(rarity) = pkg.character(&char_id)
         .and_then(|row| row.i64("Rarity"))
     else {
         return Ok(());

@@ -33,37 +33,27 @@ impl ShardWorker {
             let number = |key: &str| required_i64(&body, "次生预案", key);
             let bytes = match action {
                 Action::Start { .. } => {
-                    response::halfidle_battle_start_body(0, &field("battleId")?, delta)
+                    response::halfidle_battle_start_body(&field("battleId")?, delta)
                 }
                 Action::Finish { .. } => response::halfidle_battle_finish_body(
-                    0,
-                    b"0",
-                    b"0",
                     &field("firstRewards")?,
                     &field("unlockStages")?,
-                    b"[]",
-                    b"[]",
-                    false,
-                    b"{}",
                     &field("charLvUp")?,
                     number("bossState")?,
                     number("progress")?,
                     number("milestoneAdd")?,
                     &field("items")?,
-                    None,
                     delta,
                 ),
                 Action::RefreshProduct => response::halfidle_refresh_product_body(delta),
                 Action::Harvest => response::halfidle_harvest_body(
                     number("milestoneAdd")?,
                     &field("items")?,
-                    None,
                     delta,
                 ),
                 Action::UnlockTech(_) => response::halfidle_unlock_tech_body(
                     &field("items")?,
                     &field("traps")?,
-                    None,
                     delta,
                 ),
                 Action::RecruitNormal { .. } => response::halfidle_recruit_normal_body(
@@ -92,12 +82,11 @@ impl ShardWorker {
                             &character,
                             number("currentEvolvePhase")?,
                             &field("item")?,
-                            None,
                             delta,
                         ),
                     }
                 }
-                Action::ReplaceRate { .. } => response::halfidle_replace_rate_body(None, delta),
+                Action::ReplaceRate { .. } => response::halfidle_replace_rate_body(delta),
                 Action::SetAssist { .. } => response::halfidle_set_assist_char_body(delta),
             };
             Ok(bytes)

@@ -1,6 +1,5 @@
 pub(super) use dtnext_data::record::{rows, key_values as entries};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::stages::unlocked_stage;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -17,25 +16,19 @@ pub(super) struct Cup<'a> {
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
-        .record(TABLE, "BasicInfo", id)
+        .activity_info(id)
         .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
         == Some(TYPE)
 }
 
 pub(super) fn cups(package: &Package) -> impl Iterator<Item = Cup<'_>> {
-    let detail = package
-        .root(TABLE)
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("ActFootballData"));
-    entries(detail).filter_map(|(id, detail)| {
-        let basic = package.record(TABLE, "BasicInfo", id)?;
+    dtnext_rules_core::activity::tables::detail_entries(package, "ActFootballData").filter_map(|(id, detail)| {
+        let basic = package.activity_info(id)?;
         if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(TYPE) {
             return None;
         }
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
-        (start > 0 && start <= end && end <= reward_end).then_some(Cup {
+        let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
+        Some(Cup {
             id,
             detail,
             start,
@@ -88,7 +81,7 @@ pub(super) fn stage_open(
     now: i64,
 ) -> bool {
     package
-        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id)
+        .stage_valid_info(stage_id)
         .is_none_or(|window| {
             window.i64("StartTs").zip(window.i64("EndTs"))
                 .is_some_and(|(start, end)| now >= start && (end <= 0 || now <= end))

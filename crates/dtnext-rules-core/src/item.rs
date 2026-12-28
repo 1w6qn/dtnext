@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use crate::reward::GrantedItem;
 pub use crate::reward::ITEM_TYPE_ENUM;
-use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
+use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
 use dtnext_state::WalletCurrency;
 
 mod ap;
@@ -100,7 +100,7 @@ fn insufficient(name: &str) -> RuleError {
 
 pub fn item_meta(pkg: &Package, item_id: &str) -> RuleResult<(String, String)> {
     let rec = pkg
-        .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
+        .item(item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
     let name = rec.str("Name").unwrap_or(item_id).to_string();
     let ty = rec
@@ -256,7 +256,7 @@ pub fn debit_gold(state: &mut PlayerState, package: &Package, now: i64, amount: 
 }
 
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
-    let rec = pkg.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
+    let rec = pkg.item(item_id)?;
     rec.enum_name("ItemType", ITEM_TYPE_ENUM).map(str::to_owned)
 }
 
@@ -327,12 +327,24 @@ fn is_inventory_type(item_type: &str) -> bool {
     )
 }
 
+fn is_pack_reward_type(ty: &str) -> bool {
+    status_currency(ty).is_some()
+        || is_inventory_type(ty)
+        || is_consumable_type(ty)
+        || ty == "PLAYER_AVATAR"
+}
+
+pub fn is_direct_reward_type(ty: &str) -> bool {
+    is_pack_reward_type(ty)
+        || matches!(ty, "AP_GAMEPLAY" | "FURN" | "CHAR_SKIN" | "HOME_BACKGROUND")
+}
+
 pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<GrantedItem>> {
     let invalid =
         || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
     RuleError::reject_if(uses <= 0, "数量必须为正整数")?;
     let list = pkg
-        .record(ITEM_TABLE, "ItemPackInfos", item_id)
+        .item_pack(item_id)
         .and_then(|pack| pack.list("Content"))
         .filter(|list| !list.is_empty())
         .ok_or_else(invalid)?;
@@ -340,11 +352,7 @@ pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<G
     for i in 0..list.len() {
         let bundle = list.table(i).ok_or_else(invalid)?;
         let ty = bundle.enum_name("Type", ITEM_TYPE_ENUM).ok_or_else(invalid)?;
-        if status_field(ty).is_none()
-            && !is_inventory_type(ty)
-            && !is_consumable_type(ty)
-            && ty != "PLAYER_AVATAR"
-        {
+        if !is_pack_reward_type(ty) {
             return Err(RuleError::bad_request(format!(
                 "该礼包包含尚不支持的奖励类型：{ty}"
             )));

@@ -26,7 +26,6 @@ pub(super) const SCENE_END_QUIT: u8 = 7;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ScenePhase {
-    None = 0,
     #[default]
     Loading = 1,
     SpecialPreparation = 2,
@@ -35,13 +34,8 @@ pub enum ScenePhase {
     HelpBattle = 5,
     BossBattle = 6,
     Settle = 7,
-    End = 8,
     Pause = 9,
     BattleWaiting = 100,
-    BossPreparationWaiting = 101,
-    PreparationRestart = 102,
-    SpecialPreparationRestart = 103,
-    BossBattleRestart = 104,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

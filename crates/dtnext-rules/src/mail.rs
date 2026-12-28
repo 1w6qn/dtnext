@@ -2,7 +2,6 @@
 
 use crate::gacha::TicketSource;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::ITEM_TABLE;
 use serde::{Deserialize, Serialize};
 
 mod archive;
@@ -388,7 +387,7 @@ pub fn reward_kind(package: &dtnext_data::Package, id: &str) -> Option<String> {
     dtnext_rules_core::item::item_type_name(package, id)
         .or_else(|| {
             package
-                .record("character_table", "Characters", id)
+                .character(id)
                 .map(|_| "CHAR".to_owned())
         })
         .or_else(|| {
@@ -455,7 +454,7 @@ pub fn attachment_expiry(
             "邮件附件与内容包不一致",
         )?;
         let permanent_ap = kind == "AP_SUPPLY"
-            && !package.record(ITEM_TABLE, "ApSupplies", id)
+            && !package.ap_supply(id)
                 .or_internal("邮件理智道具缺少原生有效期配置")?
                 .require_bool("HasTs")?;
         if permanent_ap {

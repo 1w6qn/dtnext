@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE, UNIEQUIP_TABLE};
+use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE};
 use crate::story_review;
 
 const TRIGGER_ENUM: &str = "enum__Torappu_StoryData_Trigger_TriggerType";
@@ -37,7 +37,7 @@ impl Capabilities {
                 let Some(equipment) = operator.member("equip") else { continue };
                 for (id, owned) in equipment.entries() {
                     let (Some(level), Some(row)) = (owned.get_i64("level"),
-                        package.record(UNIEQUIP_TABLE, "EquipDict", id)) else { continue; };
+                        package.equipment(id)) else { continue; };
                     if level < 1 || owned.get_i64("hide") != Some(0) || owned.get_i64("locked") != Some(0)
                         || row.bool("IsSpecialEquip") == Some(true)
                         || row.enum_name("Type", "enum__Torappu_UniEquipType")
@@ -163,7 +163,7 @@ impl Capabilities {
 fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     let released = |value: Option<i64>| value.is_some_and(|start| start > 0 && start <= now);
-    let rogue_unlocked = package.root(RLV2_TABLE)
+    let rogue_unlocked = package.rogue_root()
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"))
         .is_some_and(|stage| stage_cleared(state, stage));
     if rogue_unlocked {
@@ -171,8 +171,8 @@ fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) 
             let Some(number) = topic.strip_prefix("rogue_").filter(|n| {
                 !n.is_empty() && !n.starts_with('0') && n.bytes().all(|byte| byte.is_ascii_digit())
             }) else { continue; };
-            if !released(package.record(RLV2_TABLE, "Topics", &topic).and_then(|row| row.i64("StartTime")))
-                || package.record(RLV2_TABLE, "Details", &topic).is_none()
+            if !released(package.rogue_topic(&topic).and_then(|row| row.i64("StartTime")))
+                || package.rogue_detail(&topic).is_none()
             {
                 continue;
             }

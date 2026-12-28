@@ -8,7 +8,7 @@ use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::history::{FEATURED, INTRODUCTIONS, NATIVE_WINDOWS};
-use super::{char_rarity, dynamic_value, PoolInfo, FIVE_STAR, GACHA_TABLE, SPECIFIED_SIX};
+use super::{char_rarity, dynamic_value, PoolInfo, FIVE_STAR, SPECIFIED_SIX};
 
 const FIRST_LIMITED_POOL: &str = "NORM_6_0_4";
 const STANDARD_REMOVALS: [i64; 4] = [1680120000, 1712779200, 1743019200, 1774468800];
@@ -235,7 +235,7 @@ impl HistoricalRules {
         if !Self::compatible(pool) {
             return None;
         }
-        let native = package.record(GACHA_TABLE, "GachaPoolClient", &pool.pool_id)?;
+        let native = package.gacha_pool(&pool.pool_id)?;
         if native.str("GachaPoolId") != Some(pool.pool_id.as_str()) {
             return None;
         }
@@ -282,7 +282,7 @@ pub(super) fn contract_members(pool: &PoolInfo) -> Option<Vec<(String, i64)>> {
 }
 
 pub fn historical_regular_union(pkg: &Package, through: &str) -> Option<[Vec<String>; 3]> {
-    let native = pkg.record(GACHA_TABLE, "GachaPoolClient", through)?;
+    let native = pkg.gacha_pool(through)?;
     let (w, featured, _) = FEATURED.iter().find(|((id, ..), ..)| *id == through)?;
     if native.str("GachaPoolId") != Some(w.0)
         || native.i64("OpenTime") != Some(w.1)

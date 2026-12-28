@@ -51,7 +51,7 @@ fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Va
         {
             return None;
         }
-        let enemy = pkg.record("enemy_handbook_table", "EnemyData", key["enemyId"].as_str()?)?;
+        let enemy = pkg.enemy_data(key["enemyId"].as_str()?)?;
         let level = enemy.enum_name("EnemyLevel", "enum__Torappu_EnemyLevelType")?;
         (level == "BOSS").then(|| battle_stat_count(&entry["Value"]))
     }).fold(0, i64::saturating_add)

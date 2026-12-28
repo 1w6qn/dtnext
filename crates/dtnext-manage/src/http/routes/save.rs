@@ -16,16 +16,15 @@ impl<B: Backend> AdminRequest<'_, B> {
     }
 
     pub(super) async fn edit_save(&self, uid: &str, key: &str, incoming: Incoming) -> Reply {
-        let edit = if self.is_read() {
-            self.authorize_read()?;
-            None
-        } else {
-            self.authorize_write()?;
+        let (_, incoming) = self.authorize_read_or_write(incoming)?;
+        let edit = if let Some(incoming) = incoming {
             let body = read_body(self.headers, incoming, SAVE_BODY_LIMIT).await?;
             Some(parse_input(
                 &body,
                 "存档编辑需要分区内容、原版本和提交标记",
             )?)
+        } else {
+            None
         };
         let ctx = &self.state.ctx;
         let reply = ctx

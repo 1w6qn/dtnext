@@ -50,7 +50,7 @@ impl AutoChessData {
                 seasons,
                 Some(package),
                 |id| {
-                    let row = package.record(TABLE, "BasicInfo", id)?;
+                    let row = package.activity_info(id)?;
                     Some((
                         row.i64("StartTime")?,
                         row.i64("EndTime")?,

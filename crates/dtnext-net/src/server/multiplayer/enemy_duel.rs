@@ -41,7 +41,7 @@ enum Entry {
 
 async fn enter(ctx: PostContext<'_>, activity: &str, mode_id: &str, entry: Entry) -> PlayerResponse {
     let duel = &ctx.state.enemy_duel;
-    let Some(address) = duel.address(ctx.host()) else {
+    let Some(address) = duel.endpoint.address(ctx.host()) else {
         return service_unavailable();
     };
     let Admission { mode, player_brief } = match admission(&ctx, activity, mode_id).await {

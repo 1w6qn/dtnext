@@ -4,7 +4,6 @@ use crate::rlv2::{
     content,
     economy::{NativeResource, RunRewards},
     common::RunState,
-    content::RogueTables,
     development::effects::{self as native_growth, Effect as Growth},
     recruit,
     rogue_4_mechanics::{self as mechanics, THEME},

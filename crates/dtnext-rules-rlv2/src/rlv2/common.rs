@@ -1,4 +1,3 @@
-use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 
 pub(super) trait RunState {
@@ -385,18 +384,7 @@ pub(super) fn reserve_opening_events(state: &mut PlayerState, count: i64) -> Rul
 }
 
 pub(super) fn seed(root: i64, theme: &str, key: &str) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    for bytes in [
-        root.to_le_bytes().as_slice(),
-        theme.as_bytes(),
-        key.as_bytes(),
-    ] {
-        for byte in bytes {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-        }
-    }
-    hash
+    crate::random::fnv1a(&[&root.to_le_bytes(), theme.as_bytes(), key.as_bytes()])
 }
 
 pub(crate) fn mode_id(mode: &str) -> i64 {

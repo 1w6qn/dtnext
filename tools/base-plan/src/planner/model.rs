@@ -46,7 +46,7 @@ impl<'a> Model<'a> {
             .values()
             .filter_map(|f| {
                 let value = package
-                    .record("item_table", "ExpItems", &f.item_id)?
+                    .exp_item(&f.item_id)?
                     .i64("GainExp")?;
                 (value > 0).then(|| (f.item_id.clone(), value))
             })

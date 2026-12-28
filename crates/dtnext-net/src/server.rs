@@ -59,7 +59,7 @@ pub async fn serve(
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let (stream, peer) = tokio::select! {
-            accepted = crate::accept(&listener) => accepted?,
+            accepted = crate::listeners::accept(&listener) => accepted?,
             _ = connections.join_next(), if !connections.is_empty() => continue,
         };
         let io = TokioIo::new(stream);

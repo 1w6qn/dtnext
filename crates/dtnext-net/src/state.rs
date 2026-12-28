@@ -45,7 +45,7 @@ pub struct ServerState {
     pub(crate) arkhub: crate::arkhub::Gateway,
     arkhub_pixel_review_token: Option<[u8; 32]>,
     pub(crate) arkhub_pixel_public_origin: Option<url::Url>,
-    autochess: Option<(u16, Option<String>)>,
+    pub(crate) autochess: crate::listeners::Endpoint,
     // Only non-sensitive version fields from successful logins; never a
     // credential, device identifier or raw login request.
     observed_builds: Mutex<std::collections::BTreeMap<String, (Instant, ReleaseHint)>>,
@@ -83,7 +83,7 @@ impl ServerState {
             arkhub: crate::arkhub::Gateway::default(),
             arkhub_pixel_review_token: None,
             arkhub_pixel_public_origin: None,
-            autochess: None,
+            autochess: Default::default(),
             observed_builds: Default::default(),
             enemy_duel: crate::enemy_duel::Gateway::default(),
             multiplay: crate::multiplay::Gateway::default(),
@@ -180,11 +180,6 @@ impl ServerState {
         self.survey_urls.get(id).map(url::Url::as_str)
     }
 
-    pub fn with_arkhub(mut self, port: u16, host: Option<String>) -> Self {
-        self.arkhub = crate::arkhub::Gateway::new(port, host);
-        self
-    }
-
     pub fn with_arkhub_pixel_review(mut self, env: Option<&str>, origin: Option<&str>) -> dtnext_config::Result<Self> {
         use sha2::{Digest, Sha256};
         if let Some(env) = env {
@@ -220,21 +215,6 @@ impl ServerState {
         })
     }
 
-    pub fn with_autochess(mut self, port: Option<u16>, host: Option<String>) -> Self {
-        self.autochess = port.map(|port| (port, host));
-        self
-    }
-
-    pub fn with_enemy_duel(mut self, port: Option<u16>, host: Option<String>) -> Self {
-        self.enemy_duel = crate::enemy_duel::Gateway::new(port, host);
-        self
-    }
-
-    pub fn with_multiplay(mut self, port: Option<u16>, host: Option<String>) -> Self {
-        self.multiplay = crate::multiplay::Gateway::new(port, host);
-        self
-    }
-
     pub fn with_multiplay_outbox(mut self, path: Option<&std::path::Path>) -> anyhow::Result<Self> {
         self.multiplay = self.multiplay.with_outbox(path)?;
         Ok(self)
@@ -245,17 +225,6 @@ impl ServerState {
             .map(crate::multiplay::client_logs::Sink::open).transpose()?;
         self.multiplay_policy = policy;
         Ok(self)
-    }
-
-    pub fn with_multiplay_v3(mut self, port: Option<u16>, host: Option<String>) -> Self {
-        self.multiplay_v3 = crate::multiplay_v3::Gateway::new(port, host);
-        self
-    }
-
-    pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
-        let (port, host) = self.autochess.as_ref()?;
-        let host = host.as_deref().unwrap_or(request_host);
-        crate::gateway_address::hostname(host, *port)
     }
 
     pub(crate) fn autochess_uid_is_valid(&self, uid: &str) -> bool {
@@ -294,17 +263,12 @@ impl ServerState {
                         "majorVersion": self.major_version
                     }).to_string().into_bytes();
                 }
-                return dtnext_contract::results::body_bytes(
-                    dtnext_contract::results::LOGIN_INVALID_TOKEN,
-                ).to_vec();
+                return dtnext_contract::results::LOGIN_INVALID_TOKEN.to_vec();
             }
             AuthMode::Single => self.uid.as_str(),
             AuthMode::Dev => {
                 if !valid_dev_uid(token) {
-                    return dtnext_contract::results::body_bytes(
-                        dtnext_contract::results::LOGIN_INVALID_TOKEN,
-                    )
-                    .to_vec();
+                    return dtnext_contract::results::LOGIN_INVALID_TOKEN.to_vec();
                 }
                 token
             }
@@ -338,22 +302,6 @@ impl ServerState {
         }
     }
 
-    /// SDK 会话端点（/user/auth 等）用的 uid 解析：single 固定账号、dev 按 token 即 uid
-    /// （token 非法时退回固定账号，这些端点在客户端登录链早期、不能把流程卡住）。
-    pub fn sdk_uid(&self, token: &str) -> String {
-        match self.auth_mode {
-            AuthMode::Managed => self.accounts.as_ref().and_then(|a| a.game_uid(token)).unwrap_or_default(),
-            AuthMode::Single => self.uid.clone(),
-            AuthMode::Dev => {
-                let token = token.trim();
-                if valid_dev_uid(token) {
-                    token.to_string()
-                } else {
-                    self.uid.clone()
-                }
-            }
-        }
-    }
 }
 
 pub(crate) fn valid_dev_uid(uid: &str) -> bool {

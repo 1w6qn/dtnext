@@ -16,7 +16,8 @@ use dtnext_rules::multiplay::{Action, ID};
 use dtnext_shard::player_ops::multiplay::Multiplay;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
+use crate::listeners::GameListener;
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time;
 
@@ -94,23 +95,16 @@ impl Lobby {
 }
 
 // Each live client reserves one slot for disconnect, plus space for normal requests.
-const LOBBY_CAPACITY: usize = 2 * transport::MAX_CLIENTS;
+const LOBBY_CAPACITY: usize = 2 * crate::listeners::MAX_CLIENTS;
 type Job = Box<dyn FnOnce(&mut Lobby) + Send>;
 
 #[derive(Default)]
 pub struct Gateway {
-    address: Option<(u16, Option<String>)>,
+    pub(crate) endpoint: crate::listeners::Endpoint,
     worker: OnceLock<io::Result<mpsc::Sender<Job>>>,
 }
 
 impl Gateway {
-    pub fn new(port: Option<u16>, host: Option<String>) -> Self {
-        Self {
-            address: port.map(|port| (port, host)),
-            ..Self::default()
-        }
-    }
-
     /// Configure only during server construction, before admitting connections.
     /// This opens an isolated versioned settlement journal, not a player save.
     pub fn with_outbox(mut self, path: Option<&Path>) -> anyhow::Result<Self> {
@@ -123,18 +117,14 @@ impl Gateway {
             ..Lobby::default()
         };
         checkpoint::restore(&mut lobby)?;
-        if self.address.is_some() {
+        if self.endpoint.enabled() {
             lobby.domain.rebind_addresses(|old| {
                 let (host, _) = old.rsplit_once(':')?;
-                self.address(host)
+                self.endpoint.address(host)
             })?;
         }
         self.worker = OnceLock::from(Ok(lobby.start()?));
         Ok(self)
-    }
-
-    pub(crate) fn address(&self, request_host: &str) -> Option<String> {
-        crate::gateway_address::resolve(self.address.as_ref()?, request_host)
     }
 
     fn worker(&self) -> io::Result<&mpsc::Sender<Job>> {
@@ -169,7 +159,7 @@ impl Gateway {
 
     pub(crate) async fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
         use RoomCommand::*;
-        if self.address.is_none()
+        if !self.endpoint.enabled()
             && matches!(
                 request,
                 Create { .. } | Join { .. } | Queue { .. } | Query { leave: false, .. }
@@ -397,11 +387,8 @@ impl Lobby {
     }
 }
 
-pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
-    transport::listen(
-        listener,
-        "Multiplay",
+pub(super) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
+    listener.run(
         |socket, _| {
             let state = Arc::clone(&state);
             async move { connection(socket, &state.multiplay, clock).await }
@@ -500,8 +487,8 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
             let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             let (uid, target, token, battle) = match message {
-                Message::Heartbeat(body) => {
-                    send.try_send(wire::heartbeat(body).into())
+                Message::Heartbeat(reply) => {
+                    send.try_send(reply.into())
                         .map_err(|_| wire::invalid())?;
                     continue;
                 }

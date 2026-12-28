@@ -26,13 +26,13 @@ pub(super) fn build(endpoint: &EndpointDef, method: Method) -> Result<Row> {
     let path = &endpoint.path;
     let envelope = Envelope::parse(&endpoint.envelope)?;
     let body = request_body(endpoint)?;
-    let response_layout = response_layout(endpoint, envelope)?;
+    let response_fields = response_fields(endpoint, envelope)?;
     let handler = handler(endpoint, method)?;
     if endpoint.update != Default::default()
         && (envelope != Envelope::Delta
             || !endpoint.auth
             || endpoint.status != 200
-            || response_layout.is_none()
+            || response_fields.is_none()
             || !matches!(handler.as_ref().map(|h| &h.input), Some(HandlerInput::Post(PostInput::Request(_)))))
     {
         bail!("update requires an authenticated, typed POST delta binding at {path}");
@@ -57,11 +57,11 @@ pub(super) fn build(endpoint: &EndpointDef, method: Method) -> Result<Row> {
     if !implemented && status != 200 {
         bail!("planned endpoint {path} must not declare a non-200 success status ({status})");
     }
-    let service = &endpoint.service;
+    let service = endpoint.service.as_deref().unwrap_or(path);
     Ok(Row {
         file: endpoint.file.clone(),
         service: if service.starts_with('/') {
-            service.clone()
+            service.to_owned()
         } else {
             format!("/{service}")
         },
@@ -70,16 +70,10 @@ pub(super) fn build(endpoint: &EndpointDef, method: Method) -> Result<Row> {
         request: endpoint.request.clone(),
         response: endpoint.response.clone(),
         envelope,
-        priority: endpoint.priority,
         status,
         implemented,
-        source: endpoint.source.clone(),
         body,
-        response_layout,
-        encoder: endpoint
-            .response_layout
-            .as_ref()
-            .and_then(|layout| layout.encoder.clone()),
+        response_fields,
         handler,
         auth: endpoint.auth,
         client_surface,
@@ -320,25 +314,25 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
     Ok(())
 }
 
-fn response_layout(
+fn response_fields(
     endpoint: &EndpointDef,
     envelope: Envelope,
 ) -> Result<Option<Vec<ResponseFieldRow>>> {
-    let Some(layout) = &endpoint.response_layout else {
+    let Some(layout) = &endpoint.response_fields else {
         return Ok(None);
     };
     let path = &endpoint.path;
     if endpoint.state != "implemented" {
         bail!("planned endpoint {path} must not declare a response layout");
     }
-    if layout.fields.is_empty() {
+    if layout.is_empty() {
         bail!("response layout in {path} has no fields");
     }
-    let mut fields = Vec::with_capacity(layout.fields.len());
+    let mut fields = Vec::with_capacity(layout.len());
     let mut names = BTreeSet::new();
     let mut wires = BTreeSet::new();
     let mut deltas = 0usize;
-    for field in &layout.fields {
+    for field in layout {
         let name = field.name.as_str();
         if name.is_empty()
             || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -366,8 +360,20 @@ fn response_layout(
         if !wires.insert(wire) {
             bail!("duplicate response wire name {wire} in {path}");
         }
+        if let Some(value) = &field.fixed {
+            let valid = match kind {
+                RespKind::I64 => value.is_i64(),
+                RespKind::Bool => value.is_boolean(),
+                RespKind::Json | RespKind::OptionalJson => true,
+                RespKind::Delta => false,
+            };
+            if !valid {
+                bail!("invalid fixed {kind:?} value for {name} in {path}: {value}");
+            }
+        }
         fields.push(ResponseFieldRow {
             name: name.to_owned(),
+            fixed: field.fixed.as_ref().map(ToString::to_string),
             wire: wire.to_owned(),
             kind,
             client,

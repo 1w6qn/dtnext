@@ -1,7 +1,6 @@
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::prelude::*;
 use crate::reset::game_day_key;
-use crate::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_state::WalletCurrency;
 
 const CURRENCY: WalletCurrency = WalletCurrency::PracticeTicket;
@@ -9,7 +8,7 @@ const ITEM_ID: &str = "6001";
 const REFILL_DAY: &[&str] = &["economy", "practiceRefillDay"];
 
 fn refill_target(package: &Package) -> Option<i64> {
-    let item = package.record(ITEM_TABLE, ITEMS_CONTAINER, ITEM_ID)?;
+    let item = package.item(ITEM_ID)?;
     if item.str("ItemId") != Some(ITEM_ID)
         || package.enum_name(super::ITEM_TYPE_ENUM, item.i64("ItemType")?) != Some("TKT_TRY")
     {

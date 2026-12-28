@@ -57,7 +57,7 @@ pub use game_modes::{
     sandbox_v3, tower, training_ground,
 };
 pub use crisis::{
-    CrisisBattleStart, CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
+    CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
 };
 pub use recal_rune::{
     battle_finish as recal_rune_battle_finish,
@@ -76,7 +76,7 @@ pub use tower::{
 pub use training_ground::{
     battle_finish as training_ground_battle_finish,
     battle_start as training_ground_battle_start,
-    TrainingCampStage, TrainingGroundFinish, TrainingGroundStart, TrainingGroundTables,
+    TrainingGroundFinish, TrainingGroundStart, TrainingGroundTables,
 };
 
 mod onboarding_phase;
@@ -119,7 +119,7 @@ pub use char_rotation::{
 pub use checkin::{check_in, long_term_check_in_reward, team_collection_reward, CheckInOutcome};
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
 pub use home::{
-    background_known, char_known, npc_audio_change_lan, set_background, set_home_theme,
+    background_known, npc_audio_change_lan, set_background, set_home_theme,
     set_low_power, theme_known, NpcAudioOutcome,
 };
 pub use settings::{
@@ -153,7 +153,7 @@ pub use accrue::{
 pub use clue::{
     accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,
     get_meetingroom_reward, load_clue_constants, put_clue_to_the_board,
-    put_clue_to_the_board_auto, receive_clue_to_stock, send_clue, send_clue_auto,
+    put_clue_to_the_board_auto, send_clue, send_clue_auto,
     take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants, DailyClueOutcome,
     DeleteClueOutcome, MeetingAccrual, MeetingRewardOutcome, ReceiveClueOutcome,
     SendClueOutcome, CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
@@ -183,7 +183,7 @@ pub use intimacy::{
 };
 pub use labor::{BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{
-    accelerate_solution, accelerate_solution_with, accrue_manufacture, accrue_manufacture_with,
+    accelerate_solution, accrue_manufacture, accrue_manufacture_with,
     change_manufacture_solution, manufact_capacity, settle_manufacture,
     AccelerateSolutionOutcome, ChangeSolutionOutcome, ManufactCost, ManufactFormula,
     ManufactureAccrual, SettleOutcome,

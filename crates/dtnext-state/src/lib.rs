@@ -364,6 +364,10 @@ impl PlayerState {
         self.version
     }
 
+    pub fn uid(&mut self) -> Option<String> {
+        self.get_str(&["status", "uid"])
+    }
+
     pub fn client_stamp(&mut self) -> ClientStamp {
         self.client_stamp.get_or_insert_with(|| ClientStamp(Arc::new(()))).clone()
     }

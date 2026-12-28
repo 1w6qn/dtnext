@@ -30,16 +30,14 @@ fn detail(package: &Package) -> Option<Record<'_>> {
     crate::activities::shared::tables::first_detail(package, "TypeAct9d0Data", ID)
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
-    if !stage_belongs(&stage.stage_id) {
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let stage = &round.stage.stage_id;
+    if !stage_belongs(stage) {
         return;
     }
-    sidestory::battle::clear_currency(first, normal, |item| item == COIN);
-    if stage_open(package, &stage.stage_id, started_at) {
-        crate::act9d0::append_coin_drops(first, normal, package, ID, &stage.stage_id, rank, COIN, "ACTIVITY_ITEM");
+    sidestory::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| item == COIN);
+    if stage_open(round.package, stage, round.started_at) {
+        drops.append_coin_drops(round, ID, COIN, "ACTIVITY_ITEM");
     }
 }
 

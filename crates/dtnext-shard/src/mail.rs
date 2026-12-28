@@ -99,8 +99,7 @@ pub(super) fn system_sender<'a>(
     if let [id] = labels.as_slice() {
         return id;
     }
-    // Native avatar lookup also handles character IDs independently of SenderDict.
-    if dtnext_rules::home::char_known(package, sender) {
+    if package.character(sender).is_some() {
         return sender;
     }
     if fallback_known {
@@ -392,7 +391,7 @@ impl ShardWorker {
             .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
         let surveys = serde_json::to_vec(&surveys)
             .map_err(|err| ShardError::internal(format!("encode survey mail box: {err}")))?;
-        Ok(ShardReply::plain(response::list_mail_box_body(
+        Ok(ShardReply::plain(response::mail_list_mail_box_body(
             &normal,
             &surveys,
             EMPTY_DELTA,
@@ -413,11 +412,7 @@ impl ShardWorker {
         );
         let claim = mail::receive(&mut list, mail_id, request_type, now);
         if claim.claims.is_empty() {
-            return Ok(ShardReply::plain(response::receive_mail_body(
-                0,
-                b"[]",
-                EMPTY_DELTA,
-            )));
+            return Ok(ShardReply::plain(response::mail_receive_mail_body(b"[]", EMPTY_DELTA)));
         }
         self.mail_commit(
             uid,
@@ -452,7 +447,7 @@ impl ShardWorker {
             self.resources.package.as_deref(),
         );
         if claim.claims.is_empty() {
-            return Ok(ShardReply::plain(response::receive_all_mail_body(
+            return Ok(ShardReply::plain(response::mail_receive_all_mail_body(
                 b"[]",
                 EMPTY_DELTA,
             )));
@@ -489,7 +484,7 @@ impl ShardWorker {
                 MailReplyKind::Remove,
             );
         }
-        Ok(ShardReply::plain(response::remove_all_received_mail_body(
+        Ok(ShardReply::plain(response::mail_remove_all_received_mail_body(
             EMPTY_DELTA,
         )))
     }
@@ -576,8 +571,7 @@ impl ShardWorker {
                     .ok_or_else(|| ShardError::unavailable("内容包未加载，无法领取附件"))?,
                 now,
                 &claim.items,
-            )
-            .map_err(ShardError::from)?
+            )?
         };
         if !history.is_empty() {
             prepared
@@ -632,9 +626,9 @@ impl ShardWorker {
         let mut staged = PlayerWorker::new(prepared, package);
         let part = staged.take_delta_part();
         let encoded = match kind {
-            MailReplyKind::Single => response::receive_mail_body(0, &items, part.as_bytes()),
-            MailReplyKind::Batch => response::receive_all_mail_body(&items, part.as_bytes()),
-            MailReplyKind::Remove => response::remove_all_received_mail_body(part.as_bytes()),
+            MailReplyKind::Single => response::mail_receive_mail_body(&items, part.as_bytes()),
+            MailReplyKind::Batch => response::mail_receive_all_mail_body(&items, part.as_bytes()),
+            MailReplyKind::Remove => response::mail_remove_all_received_mail_body(part.as_bytes()),
         };
         let mut messages = notices.take(&mut staged.player)?;
         messages.extend(self.reward_notices(uid, &mut staged.player, now)?);

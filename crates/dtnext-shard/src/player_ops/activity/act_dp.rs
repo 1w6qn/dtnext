@@ -27,16 +27,7 @@ activity_operation! {
                         assist_friend: &assist_friend,
                     },
                 )?;
-                let battle_id = to_vec(&battle_id)?;
-                response::act_dp_battle_start_body(
-                    0,
-                    &battle_id,
-                    0,
-                    false,
-                    false,
-                    false,
-                    player.take_delta_part().as_bytes(),
-                )
+                player.json_delta_body(&battle_id, response::activity_battle_act_dp_battle_start_body)?
             }
             ActDpCommand::Finish {
                 data,
@@ -63,24 +54,9 @@ activity_operation! {
                 let push = push::encode(
                     sticker.into_iter().chain(push::medal_finish(&outcome.medals)),
                 )?;
-                response::act_dp_battle_finish_body(
+                response::activity_battle_act_dp_battle_finish_body(
                     i64::from(!outcome.accepted),
-                    0,
-                    b"0",
-                    b"0",
-                    b"[]",
-                    b"[]",
-                    b"[]",
                     &unlocked,
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    b"[]",
-                    false,
-                    b"{}",
                     outcome.reward_pt,
                     push.as_deref(),
                     player.take_delta_part().as_bytes(),

@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::{
-    random::{RandomSource, SeededRng},
+    random::{fnv1a_from, RandomSource, SeededRng},
     RuleError,
 };
 use serde::{Deserialize, Serialize};
@@ -180,7 +180,7 @@ pub(super) fn execute(
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
     let content = || Content::load(package);
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
+    let uid = state.uid().unwrap_or_default();
     let result = match action {
         "profileDex" => return Ok(profile(&dex)),
         "getCaptureInfo" if args.get("pheromone").is_some() => {
@@ -374,9 +374,7 @@ fn request_rng(args: &Value, now: i64, sequence: u64, uid: &str) -> RuleResult<S
 }
 
 fn player_seed(uid: &str, seed: u64) -> u64 {
-    uid.bytes().fold(seed, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
+    fnv1a_from(seed, &[uid.as_bytes()])
 }
 
 fn random_index(rng: &mut SeededRng, len: usize) -> usize {

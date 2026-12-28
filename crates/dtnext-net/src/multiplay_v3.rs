@@ -13,10 +13,10 @@ use dtnext_rules::multiplay_verify2;
 use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
+use crate::listeners::GameListener;
 use tokio::time;
 
-use crate::frame::Frame;
 use crate::multiplay_transport as transport;
 use crate::state::ServerState;
 use room::{Room, Seat};
@@ -60,22 +60,11 @@ struct Outcome {
 
 #[derive(Default)]
 pub struct Gateway {
-    address: Option<(u16, Option<String>)>,
+    pub(crate) endpoint: crate::listeners::Endpoint,
     rooms: Mutex<BTreeMap<String, Room>>,
 }
 
 impl Gateway {
-    pub fn new(port: Option<u16>, host: Option<String>) -> Self {
-        Self {
-            address: port.map(|port| (port, host)),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn address(&self, request_host: &str) -> Option<String> {
-        crate::gateway_address::resolve(self.address.as_ref()?, request_host)
-    }
-
     fn rooms(&self) -> MutexGuard<'_, BTreeMap<String, Room>> {
         self.rooms.lock().unwrap_or_else(|error| error.into_inner())
     }
@@ -373,8 +362,7 @@ fn seat_token(verify2: bool) -> String {
     if verify2 { format!("{VERIFY2_TOKEN_PREFIX}{token}") } else { token }
 }
 
-pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
+pub(super) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let ticks = transport::run_ticks(|commits| {
         let gateway = &state.multiplay_v3;
         gateway.tick(clock.server_time_seconds());
@@ -386,9 +374,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
             });
         }
     });
-    transport::listen(
-        listener,
-        "Multiplay",
+    listener.run(
         |stream, _| {
             let state = Arc::clone(&state);
             async move { connection(stream, &state.multiplay_v3, clock).await }
@@ -462,8 +448,8 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
             let Some(send) = replies.sender() else { return Ok(()) };
             let now = clock.server_time_seconds();
             match message {
-                Message::Heartbeat(body) => send
-                    .try_send(Frame { message_id: 2, body }.into())
+                Message::Heartbeat(reply) => send
+                    .try_send(reply.into())
                     .map_err(|_| wire::invalid())?,
                 Message::Join {
                     uid,

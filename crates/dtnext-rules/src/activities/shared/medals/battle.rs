@@ -87,12 +87,12 @@ fn medal_activity_open(pkg: &Package, activity: dtnext_data::Record<'_>, now: i6
     pkg.keys(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO)
         .unwrap_or_default()
         .iter()
-        .filter_map(|id| pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id))
+        .filter_map(|id| pkg.activity_info(id))
         .any(|other| same_medal_activity(activity, other) && window(other))
 }
 
 fn stage_belongs_to_activity(pkg: &Package, stage_id: &str, activity_id: &str) -> bool {
-    let activity = some_or!(pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), return false);
+    let activity = some_or!(pkg.activity_info(activity_id), return false);
     if let Some(owner) = stage_activity(pkg, stage_id) {
         return same_medal_activity(owner, activity);
     }
@@ -124,7 +124,7 @@ fn activity_cumulative_gate(
     if !stage_belongs_to_activity(pkg, stats.stage_id, activity) {
         return false;
     }
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
+    pkg.activity_info(activity)
         .is_some_and(|record| medal_activity_open(pkg, record, now))
 }
 

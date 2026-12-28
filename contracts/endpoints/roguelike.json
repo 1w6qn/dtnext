@@ -1,360 +1,115 @@
 [
   {
-    "service": "activity/roguelike/createGame",
     "path": "/activity/roguelike/createGame",
     "method": "POST",
     "request": "Act12D6CreateGameRequest",
     "response": "Act12D6CreateGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "mode",
-          "wire": [
-            "mode"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "mode"]},
     "handler": "act12d6::create_game",
-    "update": { "context": "battle" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "battle"},
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "activity/roguelike/finishGame",
     "path": "/activity/roguelike/finishGame",
     "method": "POST",
     "request": "Act12D6FinishGameRequest",
     "response": "Act12D6FinishGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act12d6::finish_game",
-    "update": { "receipt": true },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "buff_token",
-          "wire": "buffToken",
-          "kind": "i64"
-        },
-        {
-          "name": "milestone_token",
-          "wire": "milestoneToken",
-          "kind": "i64"
-        },
-        {
-          "name": "unlock_relic_buff_token",
-          "wire": "unlockRelicBuffToken",
-          "kind": "i64"
-        },
-        {
-          "name": "unlock_relic_milestone_token",
-          "wire": "unlockRelicMilestoneToken",
-          "kind": "i64"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"receipt": true},
+    "response_fields": [
+      {"name": "buff_token", "wire": "buffToken", "kind": "i64"},
+      {"name": "milestone_token", "wire": "milestoneToken", "kind": "i64"},
+      {"name": "unlock_relic_buff_token", "wire": "unlockRelicBuffToken", "kind": "i64"},
+      {"name": "unlock_relic_milestone_token", "wire": "unlockRelicMilestoneToken", "kind": "i64"},
+      "optional_push_message",
+      "delta"
+    ]
   },
   {
-    "service": "activity/roguelike/giveUpGame",
     "path": "/activity/roguelike/giveUpGame",
     "method": "POST",
     "request": "Act12D6GiveUpGameRequest",
     "response": "Act12D6GiveUpGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act12d6::give_up_game",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "activity/roguelike/milestoneReward",
     "path": "/activity/roguelike/milestoneReward",
     "method": "POST",
     "request": "Act12D6MileStoneRewardRequest",
     "response": "Act12D6MileStoneRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "mid",
-          "wire": [
-            "mid"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "mid", "wire": ["mid"], "ty": "string", "required": true}]
     },
     "handler": "act12d6::milestone_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "activity/roguelike/milestoneRewardTryBest",
     "path": "/activity/roguelike/milestoneRewardTryBest",
     "method": "POST",
     "request": "Act12D6MileStoneRewardTryBestRequest",
     "response": "Act12D6MileStoneRewardTryBestResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act12d6::milestone_reward_try_best",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "activity/roguelike/upgradeOutBuff",
     "path": "/activity/roguelike/upgradeOutBuff",
     "method": "POST",
     "request": "Act12D6UpgradeOutBuffRequest",
     "response": "Act12D6UpgradeOutBuffResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "buff_id",
-          "wire": [
-            "buffId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "buff_id"]},
     "handler": "act12d6::upgrade_out_buff",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["json_result", "optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/activeRecruitTicket",
     "path": "/rlv2/activeRecruitTicket",
     "method": "POST",
     "request": "Rlv2ActivateTicketRequest",
     "response": "RoguelikeActivateTicketResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["id"]},
     "handler": "rlv2::active_recruit_ticket",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/alchemy",
     "path": "/rlv2/alchemy",
     "method": "POST",
     "request": "RL04StartAlchemyRequest",
     "response": "RL04StartAlchemyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
@@ -362,322 +117,119 @@
       "fields": [
         {
           "name": "fragment_index",
-          "command": { "via": "or-default" },
-          "wire": [
-            "fragmentIndex"
-          ],
-          "ty": "string-list",
-          "required": false
+          "command": {"via": "or-default"},
+          "wire": ["fragmentIndex"],
+          "ty": "string-list"
         },
-        {
-          "name": "leave",
-          "wire": [
-            "leave"
-          ],
-          "ty": "bool",
-          "required": true
-        }
+        {"name": "leave", "wire": ["leave"], "ty": "bool", "required": true}
       ]
     },
     "handler": "rlv2::alchemy",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/alchemyReward",
     "path": "/rlv2/alchemyReward",
     "method": "POST",
     "request": "RL04ClaimAlchemyRewardRequest",
     "response": "RL04ClaimAlchemyRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["index"]},
     "handler": "rlv2::alchemy_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/bankPut",
     "path": "/rlv2/bankPut",
     "method": "POST",
     "request": null,
     "response": "RoguelikeBankInvestResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "handler": "rlv2::bank_put",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic",
     "input": "ignored"
   },
   {
-    "service": "rlv2/bankWithdraw",
     "path": "/rlv2/bankWithdraw",
     "method": "POST",
     "request": "RoguelikeBankWithdrawRequest",
     "response": "RoguelikeBankWithdrawResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "count",
-          "wire": [
-            "count"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["optional_count"]},
     "handler": "rlv2::bank_withdraw",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/battleFinish",
     "path": "/rlv2/battleFinish",
     "method": "POST",
     "request": "Rlv2FinishBattleRequest",
     "response": "RoguelikeFinishBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "battle_log",
-          "wire": [
-            "battleLog"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "data",
-          "wire": [
-            "data"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "battle_data",
-          "wire": [
-            "battleData"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "rlv2_data",
-          "wire": [
-            "rlv2Data"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        }
-      ]
+      "fields": ["battle_log", "data", "battle_data", {"name": "rlv2_data", "wire": ["rlv2Data"], "ty": "json"}]
     },
     "handler": "rlv2::battle_finish",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/battlePass/buyReward",
     "path": "/rlv2/battlePass/buyReward",
     "method": "POST",
     "request": "RoguelikeTopicBattlePassPurchaseRequest",
     "response": "RoguelikeTopicBattlePassPurchaseResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "reward",
-          "wire": [
-            "reward"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "cost",
-          "wire": [
-            "cost"
-          ],
-          "ty": "i64",
-          "required": true
-        }
+        "theme",
+        {"name": "reward", "wire": ["reward"], "ty": "string", "required": true},
+        {"name": "cost", "wire": ["cost"], "ty": "i64", "required": true}
       ]
     },
     "handler": "rlv2::purchase_levels",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "rlv2/battlePass/getReward",
     "path": "/rlv2/battlePass/getReward",
     "method": "POST",
     "request": "RoguelikeTopicBpGetRewardRequest",
     "response": "RoguelikeTopicBpGetRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "rewards",
-          "wire": [
-            "rewards"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
+      "fields": ["theme", {"name": "rewards", "wire": ["rewards"], "ty": "string-list", "required": true}]
     },
     "handler": "rlv2::claim_samples",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "rlv2/buyGoods",
     "path": "/rlv2/buyGoods",
     "method": "POST",
     "request": "RoguelikeShopBuyGoodsRequest",
     "response": "RoguelikeShopBuyGoodsResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
@@ -686,485 +238,194 @@
       "fields": [
         {
           "name": "select",
-          "command": { "name": "buy" },
-          "wire": [
-            "select"
-          ],
+          "command": {"name": "buy"},
+          "wire": ["select"],
           "ty": "string-list",
-          "required": true,
-          "source": "client"
+          "required": true
         },
-        {
-          "name": "leave",
-          "command": { "via": "non-zero" },
-          "wire": [
-            "leave"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
+        "integer_leave"
       ]
     },
     "handler": "rlv2::buy_goods",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/chooseBattleReward",
     "path": "/rlv2/chooseBattleReward",
     "method": "POST",
     "request": "Rlv2SelectRewardRequest",
     "response": "RoguelikeSelectRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "sub",
-          "wire": [
-            "sub"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": ["index", {"name": "sub", "wire": ["sub"], "ty": "i64", "required": true}]
     },
     "handler": "rlv2::choose_battle_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/chooseInitialExploreTool",
     "path": "/rlv2/chooseInitialExploreTool",
     "method": "POST",
     "request": "RoguelikeSelectInitialExploreToolRequest",
     "response": "RoguelikeSelectInitialExploreToolResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select"]},
     "handler": "rlv2::choose_initial_explore_tool",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["omitted_compat_push_message", "delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/chooseInitialRecruitSet",
     "path": "/rlv2/chooseInitialRecruitSet",
     "method": "POST",
     "request": "RoguelikeSelectInitialRecruitSetRequest",
     "response": "RoguelikeSelectInitialRecruitSetResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select"]},
     "handler": "rlv2::choose_initial_recruit_set",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/chooseInitialRelic",
     "path": "/rlv2/chooseInitialRelic",
     "method": "POST",
     "request": "RoguelikeSelectInitialRelicRequest",
     "response": "RoguelikeSelectInitialRelicResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select"]},
     "handler": "rlv2::choose_initial_relic",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["compat_optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/closeRecruitTicket",
     "path": "/rlv2/closeRecruitTicket",
     "method": "POST",
     "request": "RoguelikeCloseTicketRequest",
     "response": "RoguelikeCloseTicketResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["id"]},
     "handler": "rlv2::close_recruit_ticket",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/confirmPredict",
     "path": "/rlv2/confirmPredict",
     "method": "POST",
     "request": "RoguelikeConfirmPredictRequest",
     "response": "RoguelikeConfirmPredictResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::confirm_predict",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/confirmTraderReturn",
     "path": "/rlv2/confirmTraderReturn",
     "method": "POST",
     "request": null,
     "response": "RoguelikeTraderReturnResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "handler": "rlv2::confirm_trader_return",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic",
     "input": "ignored"
   },
   {
-    "service": "rlv2/confirmZoneReward",
     "path": "/rlv2/confirmZoneReward",
     "method": "POST",
     "request": "RoguelikeZoneRewardRequest",
     "response": "RoguelikeZoneRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "item_type",
-          "wire": [
-            "itemType"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "item_type", "wire": ["itemType"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::confirm_zone_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["omitted_compat_push_message", "delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/copper/change",
     "path": "/rlv2/copper/change",
     "method": "POST",
     "request": "RoguelikeChangeCopperRequest",
     "response": "RoguelikeChangeCopperResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "index",
-          "command": { "via": "or-default" },
-          "wire": [
-            "index"
-          ],
-          "ty": "string",
-          "required": false
-        }
-      ]
+      "fields": [{"name": "index", "command": {"via": "or-default"}, "wire": ["index"], "ty": "string"}]
     },
     "handler": "rlv2::copper_change",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/copper/confirmDraw",
     "path": "/rlv2/copper/confirmDraw",
     "method": "POST",
     "request": "RoguelikeConfirmDrawCopperRequest",
     "response": "RoguelikeConfirmDrawCopperResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::copper_confirm_draw",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/copper/gild",
     "path": "/rlv2/copper/gild",
     "method": "POST",
     "request": "RoguelikeGildRequest",
     "response": "RoguelikeGildResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string",
-          "required": false
-        },
-        {
-          "name": "leave",
-          "command": { "via": "or-default" },
-          "wire": [
-            "leave"
-          ],
-          "ty": "bool",
-          "required": false
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["optional_choice", "default_leave"]},
     "handler": "rlv2::copper_gild",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/copper/redraw",
     "path": "/rlv2/copper/redraw",
     "method": "POST",
     "request": "RoguelikeRedrawCopperRequest",
     "response": "RoguelikeRedrawCopperResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
@@ -1174,2584 +435,903 @@
       "fields": [
         {
           "name": "freeze_indexes",
-          "command": { "via": "or-default" },
-          "wire": [
-            "freezeIndexes"
-          ],
-          "ty": "string-list",
-          "required": false
+          "command": {"via": "or-default"},
+          "wire": ["freezeIndexes"],
+          "ty": "string-list"
         }
       ]
     },
     "handler": "rlv2::copper_redraw",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "copper",
-          "kind": "json"
-        },
-        {
-          "name": "divine_event_id",
-          "wire": "divineEventId",
-          "kind": "json"
-        },
-        {
-          "name": "hit_reason",
-          "wire": "hitReason",
-          "kind": "json"
-        },
-        {
-          "name": "exchange_info",
-          "wire": "exchangeInfo",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "omitted_compat_push_message",
+      {"name": "copper", "kind": "json"},
+      {"name": "divine_event_id", "wire": "divineEventId", "kind": "json"},
+      {"name": "hit_reason", "wire": "hitReason", "kind": "json"},
+      {"name": "exchange_info", "wire": "exchangeInfo", "kind": "json"},
+      "delta"
+    ]
   },
   {
-    "service": "rlv2/createGame",
     "path": "/rlv2/createGame",
     "method": "POST",
     "request": "RoguelikeTopicCreateGameRequest",
     "response": "RoguelikeTopicCreateGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "mode",
-          "wire": [
-            "mode"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "mode_grade",
-          "wire": [
-            "modeGrade"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "predefined_id",
-          "wire": [
-            "predefinedId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        }
+        "theme",
+        "mode",
+        {"name": "mode_grade", "wire": ["modeGrade"], "ty": "i64", "required": true},
+        {"name": "predefined_id", "wire": ["predefinedId"], "ty": "string"},
+        {"name": "activity_id", "wire": ["activityId"], "ty": "string"}
       ]
     },
     "handler": "rlv2::create_game",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["compat_push_message", "delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/diceChoice",
     "path": "/rlv2/diceChoice",
     "method": "POST",
     "request": "RoguelikeDiceChoiceRequest",
     "response": "RoguelikeDiceChoiceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["choice"]},
     "handler": "rlv2::dice_choice",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["compat_optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/expeditionChoice",
     "path": "/rlv2/expeditionChoice",
     "method": "POST",
     "request": "RoguelikeExpeditionRequest",
     "response": "RoguelikeExpeditionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string"
-        },
-        {
-          "name": "leave",
-          "command": { "via": "or-default" },
-          "wire": [
-            "leave"
-          ],
-          "ty": "bool"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["optional_choice", "default_leave"]},
     "handler": "rlv2::expedition_choice",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "result", "kind": "i64", "source": "compat", "fixed": 1},
+      "delta",
+      "compat_optional_push_message"
+    ]
   },
   {
-    "service": "rlv2/finishBattleReward",
     "path": "/rlv2/finishBattleReward",
     "method": "POST",
     "request": "RoguelikeFinishRewardRequest",
     "response": "RoguelikeFinishRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::finish_battle_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/finishEvent",
     "path": "/rlv2/finishEvent",
     "method": "POST",
     "request": "RoguelikeFinishEventRequest",
     "response": "RoguelikeFinishEventResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::finish_event",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/game/confirmExpeditonReturn",
     "path": "/rlv2/game/confirmExpeditonReturn",
     "method": "POST",
     "request": "RoguelikeExpedReturnRequest",
     "response": "RoguelikeExpedReturnResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::confirm_expedition_return",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/gameSettle",
     "path": "/rlv2/gameSettle",
     "method": "POST",
     "request": "RoguelikeTopicGameSettleRequest",
     "response": "RoguelikeTopicGameSettleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::game_settle",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "game",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "outer",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    },
+    "response_fields": [
+      {"name": "game", "kind": "json", "source": "compat"},
+      {"name": "outer", "kind": "json", "source": "compat"},
+      "delta",
+      "compat_optional_push_message"
+    ],
     "surface": "generic"
   },
   {
-    "service": "rlv2/getTicketAssistList",
     "path": "/rlv2/getTicketAssistList",
     "method": "POST",
     "request": "RoguelikeGetTicketAssistListRequest",
     "response": "RoguelikeGetTicketAssistListResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "profession",
-          "wire": [
-            "profession"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["ticket_index", "profession"]},
     "handler": "rlv2::get_ticket_assist_list",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/giveUpGame",
     "path": "/rlv2/giveUpGame",
     "method": "POST",
     "request": "RoguelikeTopicGiveUpGameRequest",
     "response": "RoguelikeTopicGiveUpGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::give_up_game",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": [{"name": "result", "kind": "json", "source": "compat", "fixed": "ok"}, "delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/gridZone/emptyStep",
     "path": "/rlv2/gridZone/emptyStep",
     "method": "POST",
     "request": "RoguelikeEmptyStepRequest",
     "response": "RoguelikeEmptyStepResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::grid_zone_empty_step",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["delta", "compat_optional_push_message"]
   },
   {
-    "service": "rlv2/gridZone/moveAndBattleStart",
     "path": "/rlv2/gridZone/moveAndBattleStart",
     "method": "POST",
     "request": "RoguelikeStepMoveToAndStartBattleRequest",
     "response": "RoguelikeStepMoveToAndStartBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "route",
-          "command": { "via": "into" },
-          "wire": [
-            "route"
-          ],
-          "ty": "string-list",
-          "required": true
-        },
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "squad",
-          "wire": [
-            "squad"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["route", "stage_id", "squad"]},
     "handler": "rlv2::grid_zone_move_and_battle_start",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json"
-        },
-        {
-          "name": "is_ap_protect",
-          "wire": "isApProtect",
-          "kind": "bool"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "notify_power_score_not_enough_if_failed",
-          "wire": "notifyPowerScoreNotEnoughIfFailed",
-          "kind": "bool"
-        },
-        {
-          "name": "in_ap_protect_period",
-          "wire": "inApProtectPeriod",
-          "kind": "bool"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "push_message", "zero_result", "battle_id", "false_ap_protect", "zero_ap_fail_return",
+      "false_notify_power_score_not_enough_if_failed", "false_in_ap_protect_period", "delta"
+    ]
   },
   {
-    "service": "rlv2/gridZone/moveTo",
     "path": "/rlv2/gridZone/moveTo",
     "method": "POST",
     "request": "RoguelikeStepMoveToRequest",
     "response": "RoguelikeStepMoveToResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "route",
-          "command": { "via": "into" },
-          "wire": [
-            "route"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["route"]},
     "handler": "rlv2::grid_zone_move_to",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/gridZone/readStepZero",
     "path": "/rlv2/gridZone/readStepZero",
     "method": "POST",
     "request": "RoguelikeReadStepZeroRequest",
     "response": "RoguelikeReadStepZeroResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
     "surface": "generic",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::grid_zone_read_step_zero",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["delta", "compat_optional_push_message"]
   },
   {
-    "service": "rlv2/leaveShop",
     "path": "/rlv2/leaveShop",
     "method": "POST",
     "request": null,
     "response": "RoguelikeShopLeaveResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "handler": "rlv2::leave_shop",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic",
     "input": "ignored"
   },
   {
-    "service": "rlv2/loseFragment",
     "path": "/rlv2/loseFragment",
     "method": "POST",
     "request": "RL04LoseFragmentRequest",
     "response": "RL04LoseFragmentResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "fragment_index",
-          "wire": [
-            "fragmentIndex"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["fragment_index"]},
     "handler": "rlv2::lose_fragment",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/moveAndBattleStart",
     "path": "/rlv2/moveAndBattleStart",
     "method": "POST",
     "request": "RoguelikeStartBattleRequest",
     "response": "RoguelikeStartBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "to",
-          "wire": [
-            "to"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "squad",
-          "wire": [
-            "squad"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "to", "wire": ["to"], "ty": "json"}, "optional_stage_id", "optional_squad"]
     },
     "handler": "rlv2::move_and_battle_start",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "compat_battle_id", "delta"]
   },
   {
-    "service": "rlv2/moveTo",
     "path": "/rlv2/moveTo",
     "method": "POST",
     "request": "RoguelikeMoveToRequest",
     "response": "RoguelikeMoveToResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "to",
-          "wire": [
-            "to"
-          ],
-          "ty": "json",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "to", "wire": ["to"], "ty": "json", "required": true}]
     },
     "handler": "rlv2::move_to",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/nodeMission/closeTip",
     "path": "/rlv2/nodeMission/closeTip",
     "method": "POST",
     "request": "RoguelikeReadMissionTipRequest",
     "response": "RoguelikeReadMissionTipResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::node_mission_close_tip",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/nodeMission/confirm",
     "path": "/rlv2/nodeMission/confirm",
     "method": "POST",
     "request": "RoguelikeConfirmNodeMissionRequest",
     "response": "RoguelikeConfirmNodeMissionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::node_mission_confirm",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/nodeMission/giveUp",
     "path": "/rlv2/nodeMission/giveUp",
     "method": "POST",
     "request": "RoguelikeGiveUpNodeMissionRequest",
     "response": "RoguelikeGiveUpNodeMissionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::node_mission_give_up",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/normal/refreshMission",
     "path": "/rlv2/normal/refreshMission",
     "method": "POST",
     "request": "RoguelikeTopicRefreshMissionRequest",
     "response": "RoguelikeTopicRefreshMissionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["theme", "index"]},
     "handler": "rlv2::refresh_month_mission",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/normal/unlockBuff",
     "path": "/rlv2/normal/unlockBuff",
     "method": "POST",
     "request": "RoguelikeTopicUnlockBuffRequest",
     "response": "RoguelikeTopicUnlockBuffResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "buff",
-          "wire": [
-            "buff"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["theme", {"name": "buff", "wire": ["buff"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::unlock_buff",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/readEndingChange",
     "path": "/rlv2/readEndingChange",
     "method": "POST",
     "request": "RoguelikeReadEndingChangeRequest",
     "response": "RoguelikeReadEndingChangeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::read_ending_change",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/recruitAssistChar",
     "path": "/rlv2/recruitAssistChar",
     "method": "POST",
     "request": "RoguelikeRecruitAssistCharRequest",
     "response": "RoguelikeRecruitAssistCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "profession",
-          "wire": [
-            "profession"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "assist_uid",
-          "wire": [
-            "assistUid"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "assist_char_id",
-          "wire": [
-            "assistCharId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
+        "ticket_index",
+        "profession",
+        "assist_uid",
+        {"name": "assist_char_id", "wire": ["assistCharId"], "ty": "string", "required": true}
       ]
     },
     "handler": "rlv2::recruit_assist_char",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "chars",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["chars", "delta", "compat_optional_push_message"]
   },
   {
-    "service": "rlv2/recruitChar",
     "path": "/rlv2/recruitChar",
     "method": "POST",
     "request": "Rlv2RecruitCharRequest",
     "response": "RoguelikeRecruitCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "option_id",
-          "wire": [
-            "optionId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["ticket_index", "option_id"]},
     "handler": "rlv2::recruit_char",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "chars",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["chars", "delta", "compat_optional_push_message"]
   },
   {
-    "service": "rlv2/refreshShop",
     "path": "/rlv2/refreshShop",
     "method": "POST",
     "request": null,
     "response": "RoguelikeShopRefreshResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "handler": "rlv2::refresh_shop",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["omitted_compat_push_message", "delta"],
     "surface": "generic",
     "input": "ignored"
   },
   {
-    "service": "rlv2/rerollNode",
     "path": "/rlv2/rerollNode",
     "method": "POST",
     "request": "RoguelikeRollNodeRequest",
     "response": "RoguelikeRollNodeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "node_index",
-          "wire": [
-            "nodeIndex"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "node_index", "wire": ["nodeIndex"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::reroll_node",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/sacrificeChoice",
     "path": "/rlv2/sacrificeChoice",
     "method": "POST",
     "request": "RoguelikeSacrificeRequest",
     "response": "RoguelikeSacrificeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string"
-        },
-        {
-          "name": "leave",
-          "command": { "via": "or-default" },
-          "wire": [
-            "leave"
-          ],
-          "ty": "bool"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["optional_choice", "default_leave"]},
     "handler": "rlv2::sacrifice_choice",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/scrap/changeVehicle",
     "path": "/rlv2/scrap/changeVehicle",
     "method": "POST",
     "request": "RoguelikeChangeVehicleRequest",
     "response": "RoguelikeChangeVehicleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "scrap_inst_id",
-          "wire": [
-            "scrapInstId"
-          ],
-          "ty": "string"
-        },
-        {
-          "name": "to_walk",
-          "wire": [
-            "toWalk"
-          ],
-          "ty": "bool",
-          "required": true
-        }
+        {"name": "scrap_inst_id", "wire": ["scrapInstId"], "ty": "string"},
+        {"name": "to_walk", "wire": ["toWalk"], "ty": "bool", "required": true}
       ]
     },
     "handler": "rlv2::scrap_change_vehicle",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/scrap/identify",
     "path": "/rlv2/scrap/identify",
     "method": "POST",
     "request": "RoguelikeSeedIdentifyRequest",
     "response": "RoguelikeSeedIdentifyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "count",
-          "wire": [
-            "count"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["count"]},
     "handler": "rlv2::scrap_identify",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "scrap",
-          "kind": "json"
-        },
-        {
-          "name": "legacy",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "scrap", "kind": "json"},
+      {"name": "legacy", "kind": "json"},
+      "push_message",
+      "delta"
+    ]
   },
   {
-    "service": "rlv2/scrap/loseScrap",
     "path": "/rlv2/scrap/loseScrap",
     "method": "POST",
     "request": "RoguelikeDiscardScrapRequest",
     "response": "RoguelikeDiscardScrapResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "inst_id",
-          "wire": [
-            "instId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["inst_id"]},
     "handler": "rlv2::scrap_lose_scrap",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "delta"]
   },
   {
-    "service": "rlv2/selectChoice",
     "path": "/rlv2/selectChoice",
     "method": "POST",
     "request": "RoguelikeSelectChoiceRequest",
     "response": "RoguelikeSelectChoiceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["choice"]},
     "handler": "rlv2::select_choice",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["push_message", "items", "delta"]
   },
   {
-    "service": "rlv2/setPinned",
     "path": "/rlv2/setPinned",
     "method": "POST",
     "request": "RoguelikePinTopicRequest",
     "response": "RoguelikePinTopicResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string-or-null",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "id", "wire": ["id"], "ty": "string-or-null", "required": true}]
     },
     "handler": "rlv2::set_pinned",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/setSeed",
     "path": "/rlv2/setSeed",
     "method": "POST",
     "request": "RoguelikeTopicSetSeedRequest",
     "response": "RoguelikeTopicSetSeedResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "theme",
-          "wire": [
-            "theme"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "seed",
-          "wire": [
-            "seed"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": ["theme", "activity_id", {"name": "seed", "wire": ["seed"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::set_seed",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["compat_result", "delta"]
   },
   {
-    "service": "rlv2/setTroopCarry",
     "path": "/rlv2/setTroopCarry",
     "method": "POST",
     "request": "RL04SetFragmentCharRequest",
     "response": "RL04SetFragmentCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "troop_carry",
-          "wire": [
-            "troopCarry"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "troop_carry", "wire": ["troopCarry"], "ty": "string-list", "required": true}]
     },
     "handler": "rlv2::set_troop_carry",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/shopAction",
     "path": "/rlv2/shopAction",
     "method": "POST",
     "request": "RoguelikeShopActionRequest",
     "response": "RoguelikeShopActionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "buy",
-          "command": { "via": "or-default" },
-          "wire": [
-            "buy"
-          ],
-          "ty": "string-list",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "recycle",
-          "command": { "via": "or-default" },
-          "wire": [
-            "recycle"
-          ],
-          "ty": "string-list",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "leave",
-          "command": { "via": "non-zero" },
-          "wire": [
-            "leave"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
+        {"name": "buy", "command": {"via": "or-default"}, "wire": ["buy"], "ty": "string-list"},
+        {"name": "recycle", "command": {"via": "or-default"}, "wire": ["recycle"], "ty": "string-list"},
+        "integer_leave"
       ]
     },
     "handler": "rlv2::shop_action",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["push_message", "delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/shopBattleStart",
     "path": "/rlv2/shopBattleStart",
     "method": "POST",
     "request": "RoguelikeShopBattleRequest",
     "response": "RoguelikeShopBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::shop_battle_start",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["delta"],
     "surface": "generic"
   },
   {
-    "service": "rlv2/specialZone/leave",
     "path": "/rlv2/specialZone/leave",
     "method": "POST",
     "request": "RoguelikeSpecialZoneLeaveRequest",
     "response": "RoguelikeSpecialZoneLeaveResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "rlv2::special_zone_leave",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["omitted_compat_push_message", "delta"]
   },
   {
-    "service": "rlv2/stashRecruitTicket",
     "path": "/rlv2/stashRecruitTicket",
     "method": "POST",
     "request": "RoguelikeStashTicketRequest",
     "response": "RoguelikeStashTicketResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "index", "wire": ["index"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::stash_recruit_ticket",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/upgradeNode",
     "path": "/rlv2/upgradeNode",
     "method": "POST",
     "request": "RoguelikeUpgradeNodeRequest",
     "response": "RoguelikeUpgradeNodeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "node_type",
-          "wire": [
-            "nodeType"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "node_type", "wire": ["nodeType"], "ty": "string", "required": true}]
     },
     "handler": "rlv2::upgrade_node",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/useInspiration",
     "path": "/rlv2/useInspiration",
     "method": "POST",
     "request": "RL04UseInspirationRequest",
     "response": "RL04UseInspirationResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "fragment_index",
-          "wire": [
-            "fragmentIndex"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["fragment_index"]},
     "handler": "rlv2::use_inspiration",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "rlv2/useStashedTicket",
     "path": "/rlv2/useStashedTicket",
     "method": "POST",
     "request": "RoguelikeStashedTicketUseRequest",
     "response": "RoguelikeStashedTicketUseResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["id"]},
     "handler": "rlv2::use_stashed_ticket",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "rlv2/useTotem",
     "path": "/rlv2/useTotem",
     "method": "POST",
     "request": "RL03UseTotemRequest",
     "response": "RL03UseTotemResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "totem_index",
-          "wire": [
-            "totemIndex"
-          ],
-          "ty": "string-list",
-          "required": true
-        },
-        {
-          "name": "node_index",
-          "command": { "via": "or-default" },
-          "wire": [
-            "nodeIndex"
-          ],
-          "ty": "string-list",
-          "required": false
-        }
+        {"name": "totem_index", "wire": ["totemIndex"], "ty": "string-list", "required": true},
+        {"name": "node_index", "command": {"via": "or-default"}, "wire": ["nodeIndex"], "ty": "string-list"}
       ]
     },
     "handler": "rlv2::use_totem",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "node_index",
-          "wire": "nodeIndex",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        }
-      ]
-    },
+    "response_fields": [
+      {"name": "node_index", "wire": "nodeIndex", "kind": "json"},
+      "delta",
+      "optional_push_message"
+    ],
     "surface": "generic"
   },
   {
-    "service": "roguelike/activeTicket",
     "path": "/roguelike/activeTicket",
     "method": "POST",
     "request": "RoguelikeActivateTicketRequest",
     "response": "RoguelikeActivateTicketResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["ticket_index"]},
     "handler": "act12d6::activate_ticket",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/battleEnd",
     "path": "/roguelike/battleEnd",
     "method": "POST",
     "request": "RoguelikeFinishBattleRequest",
     "response": "RoguelikeFinishBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "data",
-          "wire": [
-            "data"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "battle_data",
-          "wire": [
-            "battleData"
-          ],
-          "ty": "json",
-          "required": true
-        },
-        {
-          "name": "battle_log",
-          "wire": [
-            "battleLog"
-          ],
-          "ty": "string",
-          "required": false
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["data", "required_battle_data", "battle_log"]},
     "handler": "act12d6::battle_end",
-    "update": { "receipt": true },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "unusual_rewards",
-          "wire": "unusualRewards",
-          "kind": "json"
-        },
-        {
-          "name": "additional_rewards",
-          "wire": "additionalRewards",
-          "kind": "json"
-        },
-        {
-          "name": "diamond_material_rewards",
-          "wire": "diamondMaterialRewards",
-          "kind": "json"
-        },
-        {
-          "name": "furniture_rewards",
-          "wire": "furnitureRewards",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"receipt": true},
+    "response_fields": [
+      "result", "ap_fail_return", "rewards", "unusual_rewards", "additional_rewards",
+      "diamond_material_rewards", "furniture_rewards", "optional_push_message", "delta"
+    ]
   },
   {
-    "service": "roguelike/battleStart",
     "path": "/roguelike/battleStart",
     "method": "POST",
     "request": "RoguelikeStartBattleRequest",
     "response": "RoguelikeStartBattleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "to",
-          "command": { "via": "try-into" },
-          "wire": [
-            "to"
-          ],
-          "ty": "json",
-          "required": false
-        },
-        {
-          "name": "stage_id",
-          "command": { "via": "required" },
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": false
-        },
-        {
-          "name": "squad",
-          "wire": [
-            "squad"
-          ],
-          "ty": "json",
-          "required": false
-        }
+        {"name": "to", "command": {"via": "try-into"}, "wire": ["to"], "ty": "json"},
+        {"name": "stage_id", "command": {"via": "required"}, "wire": ["stageId"], "ty": "string"},
+        "optional_squad"
       ]
     },
     "handler": "act12d6::battle_start",
-    "update": { "context": "battle" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json"
-        },
-        {
-          "name": "chest_enemy",
-          "wire": "chestEnemy",
-          "kind": "i64"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "battle"},
+    "response_fields": [
+      "result",
+      "battle_id",
+      {"name": "chest_enemy", "wire": "chestEnemy", "kind": "i64"},
+      "optional_push_message",
+      "delta"
+    ]
   },
   {
-    "service": "roguelike/buyGood",
     "path": "/roguelike/buyGood",
     "method": "POST",
     "request": "RoguelikeBuyGoodsRequest",
     "response": "RoguelikeBuyGoodsResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select_list"]},
     "handler": "act12d6::buy_goods",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/chooseInitialRecruit",
     "path": "/roguelike/chooseInitialRecruit",
     "method": "POST",
     "request": "RoguelikeSelectInitialRecruitRequest",
     "response": "RoguelikeSelectInitialRecruitResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select"]},
     "handler": "act12d6::choose_initial_recruit",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/chooseInitialRelic",
     "path": "/roguelike/chooseInitialRelic",
     "method": "POST",
     "request": "RoguelikeSelectInitialRelicRequest",
     "response": "RoguelikeSelectInitialRelicResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["select"]},
     "handler": "act12d6::choose_initial_relic",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/chooseInitialScene",
     "path": "/roguelike/chooseInitialScene",
     "method": "POST",
     "request": "RoguelikeSelectInitialChoiceRequest",
     "response": "RoguelikeSelectInitialChoiceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "choice_id",
-          "wire": [
-            "choiceId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["choice_id"]},
     "handler": "act12d6::choose_initial_scene",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/finishNode",
     "path": "/roguelike/finishNode",
     "method": "POST",
     "request": "RoguelikeFinishNodeRequest",
     "response": "RoguelikeFinishNodeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "act12d6::finish_node",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/moveTo",
     "path": "/roguelike/moveTo",
     "method": "POST",
     "request": "RoguelikeMoveToRequest",
     "response": "RoguelikeMoveToResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "to",
-          "command": { "via": "try-into" },
-          "wire": [
-            "to"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "to", "command": {"via": "try-into"}, "wire": ["to"], "ty": "json", "required": true}]
     },
     "handler": "act12d6::move_to",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/recruitChar",
     "path": "/roguelike/recruitChar",
     "method": "POST",
     "request": "RoguelikeRecruitCharRequest",
     "response": "RoguelikeRecruitCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "inst_id",
-          "wire": [
-            "instId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["ticket_index", "inst_id"]},
     "handler": "act12d6::recruit_char",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "chars",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["chars", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/selectChoice",
     "path": "/roguelike/selectChoice",
     "method": "POST",
     "request": "RoguelikeSelectChoiceRequest",
     "response": "RoguelikeSelectChoiceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "choice",
-          "wire": [
-            "choice"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["choice"]},
     "handler": "act12d6::select_choice",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/selectReward",
     "path": "/roguelike/selectReward",
     "method": "POST",
     "request": "RoguelikeSelectRewardRequest",
     "response": "RoguelikeSelectRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "select",
-          "wire": [
-            "select"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "select", "wire": ["select"], "ty": "json", "required": true}]
     },
     "handler": "act12d6::select_reward",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "optional_push_message", "delta"]
   },
   {
-    "service": "roguelike/upgradeChar",
     "path": "/roguelike/upgradeChar",
     "method": "POST",
     "request": "RoguelikeUpgradeCharRequest",
     "response": "RoguelikeUpgradeCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "ticket_index",
-          "wire": [
-            "ticketIndex"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "inst_id",
-          "wire": [
-            "instId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["ticket_index", "inst_id"]},
     "handler": "act12d6::upgrade_char",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "chars",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "player_data_delta",
-          "wire": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["chars", "optional_push_message", "delta"]
   }
 ]

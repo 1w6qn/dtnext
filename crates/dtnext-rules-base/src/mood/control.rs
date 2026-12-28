@@ -5,7 +5,6 @@ mod room_products;
 
 use std::collections::{BTreeMap, HashMap};
 
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 
 use super::{points_to_scale, room_has_name};
@@ -231,7 +230,7 @@ pub(super) fn char_in_faction(
     kind: FactionKind,
     term: &str,
 ) -> bool {
-    let Some(rec) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+    let Some(rec) = package.character(char_id) else {
         return false;
     };
     match kind {

@@ -50,7 +50,7 @@ social_handlers! {
         if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "clue committed to durable outbox; delivery deferred");
         }
-        Ok(response::send_clue_body(&value.delta))
+        Ok(response::social_send_clue_body(&value.delta))
     }
 
     send_clue_auto(ctx, _) {
@@ -68,13 +68,13 @@ social_handlers! {
         if social_drain(state, &uid, now).await.is_err() {
             tracing::warn!(uid, "automatic clue delivery deferred");
         }
-        Ok(response::send_clue_auto_body(&value.delta))
+        Ok(response::social_send_clue_auto_body(&value.delta))
     }
 
     start_info_share(ctx, _) {
         let PostContext { state, uid, now, .. } = ctx;
         let value = social_command(state, &uid, now, "startShare", Value::Null, true).await?;
-        Ok(response::start_info_share_body(&value.delta))
+        Ok(response::social_start_info_share_body(&value.delta))
     }
 
     get_clue_friend_list(ctx, _) {
@@ -88,7 +88,7 @@ social_handlers! {
             let profile = dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
             result.push(clue_friend_entry(&profile));
         }
-        Ok(response::get_clue_friend_list_body(
+        Ok(response::social_get_clue_friend_list_body(
             Value::Array(result).to_string().as_bytes(),
             EMPTY_DELTA,
         ))
@@ -117,7 +117,7 @@ social_handlers! {
         let args = json!({"share": snapshot.share});
         let value = social_command(state, &uid, now, "shareReward", args, true).await?;
         let claimed = value.data["claimed"].as_bool().ok_or_else(service_unavailable)?;
-        Ok(response::get_info_share_reward_body(
+        Ok(response::social_get_info_share_reward_body(
             if claimed { list.as_bytes() } else { b"[]" },
             &value.delta,
         ))
@@ -127,7 +127,7 @@ social_handlers! {
         let PostContext { state, uid, now, .. } = ctx;
         let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         let num = snapshot.sharing.len() as i64;
-        Ok(response::get_info_share_visitors_num_body(
+        Ok(response::social_get_info_share_visitors_num_body(
             num,
             EMPTY_DELTA,
         ))
@@ -137,7 +137,7 @@ social_handlers! {
         let PostContext { state, uid, now, .. } = ctx;
         let snapshot = building_visitor_snapshot(state, &uid, now).await?;
         let recent = recent_visitors(state, now, &snapshot.recent).await?;
-        Ok(response::get_recent_visitors_body(
+        Ok(response::social_get_recent_visitors_body(
             recent.as_bytes(),
             EMPTY_DELTA,
         ))
@@ -152,13 +152,7 @@ social_handlers! {
                 .social
                 .read(|social| social.has_friend(&uid, &req.friend_id));
         if !credited_friend {
-            return Ok(response::visit_building_body(
-                b"null",
-                b"[]",
-                b"[]",
-                0,
-                EMPTY_DELTA,
-            ));
+            return Ok(response::social_visit_building_body(b"null", b"[]", b"[]", EMPTY_DELTA));
         }
 
         let snapshot = query_shard(
@@ -187,11 +181,10 @@ social_handlers! {
         } else {
             "[]".to_owned()
         };
-        Ok(response::visit_building_body(
+        Ok(response::social_visit_building_body(
             &snapshot.bytes,
             recent.as_bytes(),
             rewards.as_bytes(),
-            0,
             &value.delta,
         ))
     }
@@ -217,7 +210,7 @@ social_handlers! {
             tracing::warn!(uid, "board emoji delivery deferred");
         }
         let next = value.data["nextTs"].as_i64().ok_or_else(service_unavailable)?;
-        Ok(response::send_emoji_body(next, &value.delta))
+        Ok(response::social_send_emoji_body(next, &value.delta))
     }
 }
 
@@ -257,7 +250,7 @@ social_handlers! {
                 .collect::<Vec<_>>();
             serde_json::to_vec(&aliases)
         }).map_err(|_| service_unavailable())?;
-        Ok(response::get_friend_list_body(
+        Ok(response::social_get_friend_list_body(
             &list.profiles,
             &aliases,
             &list.encoded_ids,
@@ -286,7 +279,7 @@ social_handlers! {
         }) else {
             return Err(service_unavailable());
         };
-        Ok(response::get_friend_and_request_send_list_body(
+        Ok(response::social_get_friend_and_request_send_list_body(
             &friends_list,
             Value::from(request_send_id_list).to_string().as_bytes(),
         ))
@@ -294,7 +287,7 @@ social_handlers! {
 
     get_friend_request_list(ctx, req) {
         let list = profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await?;
-        Ok(response::get_friend_request_list_body(
+        Ok(response::social_get_friend_request_list_body(
             &list.profiles,
             &list.encoded_ids,
             EMPTY_DELTA,
@@ -304,7 +297,7 @@ social_handlers! {
     send_friend_request(ctx, req) {
         let edit = FriendEdit::Send(req.friend_id.unwrap_or_default());
         edit_friend(&ctx, edit).await?;
-        Ok(response::send_friend_request_body(0, EMPTY_DELTA))
+        Ok(response::social_send_friend_request_body(EMPTY_DELTA))
     }
 
     process_friend_request(ctx, req) {
@@ -318,13 +311,13 @@ social_handlers! {
         };
         let outcome = edit_friend(&ctx, edit).await?;
         let delta = outcome.delta.as_deref().unwrap_or(EMPTY_DELTA);
-        Ok(response::process_friend_request_body(0, delta))
+        Ok(response::social_process_friend_request_body(delta))
     }
 
     delete_friend(ctx, req) {
         let edit = FriendEdit::Delete(req.friend_id.unwrap_or_default());
         edit_friend(&ctx, edit).await?;
-        Ok(response::delete_friend_body(EMPTY_DELTA))
+        Ok(response::social_delete_friend_body(EMPTY_DELTA))
     }
 
     set_friend_alias(ctx, req) {
@@ -333,14 +326,13 @@ social_handlers! {
             alias: req.alias.unwrap_or_default(),
         };
         edit_friend(&ctx, edit).await?;
-        Ok(response::set_friend_alias_body(b"0", EMPTY_DELTA))
+        Ok(response::social_set_friend_alias_body(EMPTY_DELTA))
     }
 
     set_star_friend_list(ctx, req) {
         let edit = FriendEdit::Stars(req.id_list.unwrap_or_default());
         let outcome = edit_friend(&ctx, edit).await?;
-        Ok(response::set_star_friend_list_body(
-            b"0",
+        Ok(response::social_set_star_friend_list_body(
             Value::from(outcome.stars).to_string().as_bytes(),
             EMPTY_DELTA,
         ))
@@ -354,7 +346,7 @@ social_handlers! {
                 .map(|other| social.friend_status(&ctx.uid, other))
                 .collect::<Vec<_>>()
         });
-        Ok(response::search_player_body(
+        Ok(response::social_search_player_body(
             &list.profiles,
             Value::from(statuses).to_string().as_bytes(),
             &list.encoded_ids,
@@ -437,7 +429,7 @@ social_handlers! {
 
 fn sort_list_body(state: &ServerState, uid: &str, result: &[u8]) -> Vec<u8> {
     let stars = state.social.read(|social| social.stars(uid));
-    response::get_sort_list_info_body(
+    response::social_get_sort_list_info_body(
         result,
         Value::from(stars).to_string().as_bytes(),
         EMPTY_DELTA,
@@ -501,7 +493,7 @@ social_handlers! {
                 .social
                 .read(|social| social.friend_status(uid, &req.uid))
         };
-        Ok(response::get_name_card_with_status_body(
+        Ok(response::social_get_name_card_with_status_body(
             friend_status,
             name_card,
             EMPTY_DELTA,
@@ -515,7 +507,7 @@ social_handlers! {
         let name_card = query_shard(
             ctx.state, &req.uid, ctx.now, player_ops::social::SocialNameCard {},
         ).await?;
-        Ok(response::business_card_get_other_player_name_card_body(
+        Ok(response::social_business_card_get_other_player_name_card_body(
             &name_card.bytes,
             EMPTY_DELTA,
         ))

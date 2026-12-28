@@ -1,5 +1,4 @@
 mod holdings {
-    use crate::rlv2::content::RogueTables;
     use dtnext_rules_core::prelude::*;
 
     #[derive(Default)]
@@ -111,6 +110,10 @@ mod holdings {
         }
         // The text specifies membership, not assignment of opening slots. Preserve existing slot order.
         match (id, holdings.items.len()) {
+            // 原包只注明四件诅咒收藏品，未列出具体编号。
+            ("rogue_4_challenge_03", 0) if theme == "rogue_4" => {
+                holdings.items = [1, 3, 4, 5].map(|n| format!("rogue_4_relic_curse_{n}")).into();
+            }
             ("rogue_2_challenge_09" | "rogue_2_challenge_10", 3) | ("rogue_3_challenge_09", 2) => {
                 holdings.items.reverse()
             }
@@ -124,7 +127,6 @@ mod holdings {
 }
 pub(in crate::rlv2) use holdings::challenge_holdings;
 
-use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
 use super::RunRewards;
@@ -147,6 +149,15 @@ pub(super) fn recruit_groups(init: &Record<'_>, random: bool) -> Vec<String> {
     vec_strings(init, "InitialRecruitGroup").into_iter()
         .filter(|id| random || id != "recruit_group_random")
         .collect()
+}
+
+// MonthSquad 的 Items 是完成奖励，开局藏品按月队编号另列。
+pub(super) fn month_entry<T: Copy>(team: &str, entries: &[T]) -> Option<T> {
+    let index = [
+        "month_team_1", "month_team_2", "month_team_3", "month_team_4",
+        "month_team_5", "month_team_6", "month_team_7", "month_team_8",
+    ].iter().position(|&id| id == team)?;
+    entries.get(index).copied()
 }
 
 pub(super) fn number_steps(events: &mut [Value], step_first: bool) {

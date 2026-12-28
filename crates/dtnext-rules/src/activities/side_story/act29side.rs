@@ -200,13 +200,7 @@ fn refresh_board(
 }
 
 fn daily_selection(state: &mut PlayerState, activity: &Activity, day: i64) -> RuleResult<Vec<String>> {
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    let mut seed = uid
-        .bytes()
-        .chain(activity.id.bytes())
-        .fold(day as u64, |seed, byte| {
-            (seed ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
+    let mut seed = crate::activities::activity_seed_from(state, &activity.id, day as u64);
     let mut pool: Vec<_> = activity
         .daily
         .iter()

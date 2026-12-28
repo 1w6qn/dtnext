@@ -1,6 +1,6 @@
 import { get, latestRead } from "./api.js";
 import { playerPath } from "./player-panel.js";
-import { $, cell, numberFormat, onSubmit, setText, tableRow, toast } from "./ui.js";
+import { $, actionButton, cell, node, numberFormat, onSubmit, setText, tableRow, toast } from "./ui.js";
 
 const dateTime = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "medium"});
 let currencies = new Set();
@@ -9,21 +9,13 @@ function itemKey([partition, key]) {
   if (partition === "inventory" || partition === "consumable" || (partition === "status" && currencies.has(key))) return key;
 }
 
-function node(tag, text = "", className = "") {
-  const el = document.createElement(tag);
-  el.className = className;
-  el.textContent = text;
-  return el;
-}
-
 function pointer(path) {
   return "/" + path.map(key => key.replaceAll("~", "~0").replaceAll("/", "~1")).join("/");
 }
 
 function copyButton(label, read) {
-  const button = node("button", "复制" + label, "row-link timeline-copy");
-  button.type = "button";
-  button.addEventListener("click", async event => {
+  return actionButton("复制" + label, async event => {
+    const button = event.currentTarget;
     event.preventDefault();
     event.stopPropagation();
     const text = read();
@@ -33,13 +25,11 @@ function copyButton(label, read) {
     } catch {
       if (button.isConnected) window.prompt("无法访问剪贴板，请手动复制" + label, text);
     }
-  });
-  return button;
+  }, "row-link timeline-copy");
 }
 
 function traceLink(field, value, label, className = "row-link mono") {
   const button = node("button", label, className);
-  button.type = "button";
   button.dataset.trace = field;
   button.dataset.value = value;
   button.title = "追溯 " + value + " 的历史来源";
@@ -48,8 +38,7 @@ function traceLink(field, value, label, className = "row-link mono") {
 }
 
 function appendPages(parent, entries, render, footer = parent) {
-  const more = node("button", "", "row-link");
-  more.type = "button";
+  const more = actionButton("", appendRows, "row-link");
   let offset = 0;
   function appendRows() {
     const focused = more === document.activeElement;
@@ -63,7 +52,6 @@ function appendPages(parent, entries, render, footer = parent) {
     }
     if (focused) page[0].querySelector("button, summary").focus();
   }
-  more.addEventListener("click", appendRows);
   appendRows();
 }
 
@@ -99,18 +87,16 @@ export function renderPartition(view, path, value) {
     view.replaceChildren(actions, JSON.stringify(value, null, 2));
     return;
   }
-  const toggle = node("button", "查看完整 JSON", "row-link");
-  toggle.type = "button";
   const fields = node("div", "", "timeline-tree");
   const raw = node("div");
   raw.hidden = true;
   showFields(fields, path, value);
-  toggle.addEventListener("click", () => {
+  const toggle = actionButton("查看完整 JSON", () => {
     fields.hidden = !fields.hidden;
     raw.hidden = !fields.hidden;
     if (!raw.hidden && !raw.hasChildNodes()) raw.textContent = JSON.stringify(value, null, 2);
     toggle.textContent = fields.hidden ? "返回字段列表" : "查看完整 JSON";
-  });
+  }, "row-link");
   actions.prepend(toggle);
   view.replaceChildren(actions, fields, raw);
 }
@@ -391,8 +377,7 @@ export function createTimelinePanel(player) {
   }
 
   function entry(event, i) {
-    const button = node("button");
-    button.type = "button";
+    const button = actionButton("", () => select(i));
     button.tabIndex = -1;
     button.setAttribute("aria-controls", "timelineDetail");
     const count = event.changeCount ? event.changeCount + " 处" : event.auxiliary ? "辅助写入" : "0 处";
@@ -400,7 +385,6 @@ export function createTimelinePanel(player) {
     button.append(node("span", "#" + event.seq + " · " + eventTime(event), "muted"),
       node("strong", eventName(event)), node("span", sources.get(event.source) || "来源未记录", "muted"),
       node("span", event.snapshot ? "快照起点" : partial ? count + " · 缺明细" : count, partial ? "badge warn" : "muted"));
-    button.addEventListener("click", () => select(i));
     return button;
   }
 
@@ -422,7 +406,6 @@ export function createTimelinePanel(player) {
     const text = items.length ? items.length + " 条操作" : filtered ? "未找到匹配的操作" : "暂无已提交的操作";
     setText("timelineStatus", (filtered ? "已筛选「" + filtered + "」 · " : "") + text + bounds + " · 最多保留 " + data.capacity + " 条");
     $("timelineWarning").hidden = !data.incomplete;
-    setText("timelineWarning", "部分记录缺少字段变化或奖励明细，追溯结果可能不完整。");
     if (!filtered) {
       const operations = new Set(items.flatMap(event => [event.operation, event.command, event.endpoint]).filter(Boolean));
       $("timelineOperations").replaceChildren(...Array.from(operations, op => new Option(op, op)));

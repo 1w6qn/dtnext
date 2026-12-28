@@ -1,18 +1,11 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{ProfileRef, ProfileRow};
+use dtnext_rules_core::character::{base_char_id, ProfileRef, ProfileRow};
 use dtnext_rules_core::squad;
 use dtnext_state::ObjectRow;
 
 fn text<'a>(value: &'a impl JsonFields, field: &str) -> Option<&'a str> {
     value.field_str(field).filter(|id| !id.is_empty())
-}
-
-fn base_identity(char_id: &str) -> &str {
-    match char_id {
-        "char_1001_amiya2" | "char_1037_amiya3" => "char_002_amiya",
-        _ => char_id,
-    }
 }
 
 fn owned_char(state: &mut PlayerState, inst: i64) -> Option<ObjectRow<'_>> {
@@ -24,7 +17,7 @@ fn owned_char(state: &mut PlayerState, inst: i64) -> Option<ObjectRow<'_>> {
 
 pub(super) fn char_identity(state: &mut PlayerState, inst: i64) -> Option<String> {
     let id = owned_char(state, inst)?.get_str("charId").filter(|id| !id.is_empty())?;
-    Some(base_identity(&id).to_owned())
+    Some(base_char_id(&id).to_owned())
 }
 
 pub(super) fn stationed_slot(state: &mut PlayerState, slot: &Value) -> RuleResult<(String, Value)> {
@@ -38,7 +31,7 @@ pub(super) fn stationed_slot(state: &mut PlayerState, slot: &Value) -> RuleResul
     };
     ProfileRow::for_selection(operator, template.unwrap_or(&char_id)).or_bad_request("驻防干员职业未拥有")?;
     Ok((
-        base_identity(&char_id).to_owned(),
+        base_char_id(&char_id).to_owned(),
         json!({ "charInstId": inst, "currentTmpl": template }),
     ))
 }
@@ -68,7 +61,7 @@ pub(super) fn player_squad(
         let inst = slot.char_inst_id;
         let operator = owned_char(state, inst).or_bad_request("编队包含不属于玩家的干员")?;
         let char_id = operator.get_str("charId").filter(|id| !id.is_empty()).or_bad_request("编队干员无效")?;
-        let identity = base_identity(&char_id);
+        let identity = base_char_id(&char_id);
         RuleError::reject_if(excluded.contains(identity) || !identities.insert(identity.to_owned()), "编队包含重复或已驻防的干员")?;
         let template = slot.current_tmpl.as_deref();
         let profile = ProfileRow::for_selection(operator, template.unwrap_or(&char_id)).or_bad_request("编队干员职业未拥有")?;
@@ -99,11 +92,11 @@ pub(super) fn assist_snapshot(
         return Ok(Value::Null);
     }
     let char_id = text(assist, "charId").or_bad_request("助战干员无效")?;
-    let identity = base_identity(char_id);
+    let identity = base_char_id(char_id);
     if excluded.contains(identity)
         || squad
             .iter()
-            .any(|char| text(char, "charId").map(base_identity) == Some(identity))
+            .any(|char| text(char, "charId").map(base_char_id) == Some(identity))
     {
         return Err(RuleError::bad_request("助战干员与编队或驻防干员重复"));
     }

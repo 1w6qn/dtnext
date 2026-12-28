@@ -43,139 +43,93 @@ impl<'a> Editions<'a> {
             return consumption.get(def)?.evaluate(pkg, state, baselines, now).map(Selection::Computed);
         }
         // 未开放时跳过整枚勋章，首开没有覆盖参数时仍按表内模板回算。
-        let params = match def.activity {
+        let edition = match def.activity {
             Casimir if !self.casimir_open => return None,
             LoneTrail if self.lone_trail.is_none() => return None,
             Firework if !self.firework_open => return None,
             Gunsmith if !self.gunsmith_open => return None,
             Ruin if !self.ruin_open => return None,
             Snow if self.snow.is_none() => return None,
-            Wolumonde if self.wolumonde? == crate::act11d0::ORIGINAL => wolumonde_original_params(def),
-            IdealCity if self.ideal_city? == crate::act20side::ORIGINAL => ideal_city_original_params(pkg, def),
+            Wolumonde => self.wolumonde?,
+            IdealCity => self.ideal_city?,
             Act19side => {
                 let edition = self.act19side?;
                 if !crate::act19side::entered(state) {
                     return None;
                 }
-                if edition == crate::act19side::ORIGINAL { act19side_original_params(pkg, def) } else { None }
+                edition
             }
-            Siracusano if self.siracusano? == crate::act21side::ORIGINAL => siracusano_original_params(pkg, def),
-            Volcano if self.volcano? == crate::act27side::ORIGINAL => volcano_original_params(pkg, def),
-            Tuning if self.tuning? == crate::act29side::ORIGINAL => tuning_original_params(pkg, def),
-            _ => None,
+            Siracusano => self.siracusano?,
+            Volcano => self.volcano?,
+            Tuning => self.tuning?,
+            Dossoles => return dossoles_selection(state, pkg, now, def, claimed),
+            _ => return Some(Selection::Table),
         };
-        let param = params.as_deref().unwrap_or(&def.params);
-        if def.activity == Dossoles {
-            let edition = crate::act12side::medal_edition(pkg, now)?;
-            let medal_id = def.id.as_str();
-            match medal_id {
-                "medal_activity_12side_03" | "medal_activity_12side_04"
-                | "medal_activity_12side_11" | "medal_activity_12side_12" => {
-                    let (progress, target) = crate::act12side::medal_progress(
-                        state, pkg, edition, medal_id, param, claimed,
-                    )?;
-                    return Some(Selection::Computed(Derived::Progress { progress, target }));
-                }
-                "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
-                | "medal_activity_12side_09" | "medal_activity_12side_10"
-                    if crate::act12side::active_id(pkg, now).is_none() => return None,
-                _ => {}
-            }
-        }
-        Some(params.map_or(Selection::Table, Selection::Override))
+        Some(original_params(pkg, edition, def).map_or(Selection::Table, Selection::Override))
     }
 }
 
-fn mission_group(
+fn dossoles_selection(
+    state: &mut PlayerState,
     pkg: &Package,
-    activity: &str,
-    fixed_target: Option<usize>,
-) -> Option<Vec<String>> {
-    let group = activity_group(pkg, activity)?;
-    let target = fixed_target.unwrap_or(group.mission_ids.len());
-    Some(vec![group.mission_ids.join(";"), target.to_string()])
+    now: i64,
+    def: &MedalDef,
+    claimed: &HashSet<String>,
+) -> Option<Selection> {
+    let edition = crate::act12side::medal_edition(pkg, now)?;
+    let medal_id = def.id.as_str();
+    match medal_id {
+        "medal_activity_12side_03" | "medal_activity_12side_04"
+        | "medal_activity_12side_11" | "medal_activity_12side_12" => {
+            let (progress, target) = crate::act12side::medal_progress(
+                state, pkg, edition, medal_id, &def.params, claimed,
+            )?;
+            Some(Selection::Computed(Derived::Progress { progress, target }))
+        }
+        "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
+        | "medal_activity_12side_09" | "medal_activity_12side_10"
+            if crate::act12side::active_id(pkg, now).is_none() => None,
+        _ => Some(Selection::Table),
+    }
 }
 
-fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
-    match def.id.as_str() {
-        "medal_activity_11d0_10" | "medal_activity_11d0_11" => {
+fn original_params(pkg: &Package, edition: &str, def: &MedalDef) -> Option<Vec<String>> {
+    use crate::{act11d0, act19side, act20side, act21side, act27side, act29side};
+    let replace_missions = |from: &str, to: &str| {
+        let mut params = def.params.clone();
+        let missions = params.first_mut()?;
+        *missions = missions.replace(from, to);
+        Some(params)
+    };
+    match (edition, def.id.as_str()) {
+        (act11d0::ORIGINAL, "medal_activity_11d0_10" | "medal_activity_11d0_11") => {
+            replace_missions("5sreActivity_", "11D0Activity_")
+        }
+        (act21side::ORIGINAL, "medal_activity_21side_05") => {
+            replace_missions("21sreActivity_", "21sideActivity_")
+        }
+        (act21side::ORIGINAL, "medal_activity_21side_03") => {
             let mut params = def.params.clone();
-            let missions = params.first_mut()?;
-            *missions = missions.replace("5sreActivity_", "11D0Activity_");
+            *params.get_mut(1)? = edition_params::reward_deadline(pkg, edition)?;
             Some(params)
         }
-        _ => None,
-    }
-}
-
-fn act19side_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    use crate::act19side::ORIGINAL;
-
-    match def.id.as_str() {
-        "medal_activity_19side_03" => {
-            let end = edition_params::reward_deadline(pkg, ORIGINAL)?;
-            Some(vec![def.params.first()?.clone(), end])
+        (act19side::ORIGINAL, "medal_activity_19side_03")
+        | (act20side::ORIGINAL, "medal_activity_20side_02")
+        | (act27side::ORIGINAL, "medal_activity_27side_02")
+        | (act29side::ORIGINAL, "medal_activity_29side_02") => {
+            Some(vec![def.params.first()?.clone(), edition_params::reward_deadline(pkg, edition)?])
         }
-        "medal_activity_19side_05" => mission_group(pkg, ORIGINAL, None),
-        _ => None,
-    }
-}
-
-fn ideal_city_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    let id = crate::act20side::ORIGINAL;
-    match def.id.as_str() {
-        "medal_activity_20side_02" => {
-            let end = edition_params::reward_deadline(pkg, id)?;
-            Some(vec![def.params.first()?.clone(), end])
+        (act19side::ORIGINAL, "medal_activity_19side_05")
+        | (act20side::ORIGINAL, "medal_activity_20side_04")
+        | (act27side::ORIGINAL, "medal_activity_27side_04")
+        | (act29side::ORIGINAL, "medal_activity_29side_05") => {
+            let group = activity_group(pkg, edition)?;
+            let target = if edition == act20side::ORIGINAL { 50 } else { group.mission_ids.len() };
+            Some(vec![group.mission_ids.join(";"), target.to_string()])
         }
-        "medal_activity_20side_04" => mission_group(pkg, id, Some(50)),
-        _ => None,
-    }
-}
-
-fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    use crate::act21side::ORIGINAL;
-
-    match def.id.as_str() {
-        "medal_activity_21side_03" => {
-            let mut params = def.params.clone();
-            *params.get_mut(1)? = edition_params::reward_deadline(pkg, ORIGINAL)?;
-            Some(params)
-        }
-        "medal_activity_21side_05" => {
-            let mut params = def.params.clone();
-            let missions = params.first_mut()?;
-            *missions = missions.replace("21sreActivity_", "21sideActivity_");
-            Some(params)
-        }
-        _ => None,
-    }
-}
-
-fn volcano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    let id = crate::act27side::ORIGINAL;
-    match def.id.as_str() {
-        "medal_activity_27side_02" => {
-            let end = edition_params::reward_deadline(pkg, id)?;
-            Some(vec![def.params.first()?.clone(), end])
-        }
-        "medal_activity_27side_04" => mission_group(pkg, id, None),
-        _ => None,
-    }
-}
-
-fn tuning_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
-    use crate::act29side::ORIGINAL;
-
-    match def.id.as_str() {
-        "medal_activity_29side_02" => {
-            let deadline = edition_params::reward_deadline(pkg, ORIGINAL)?;
-            Some(vec![def.params.first()?.clone(), deadline])
-        }
-        "medal_activity_29side_05" => mission_group(pkg, ORIGINAL, None),
-        "medal_activity_29side_06" => Some(vec![ORIGINAL.into(), "20".into()]),
-        "medal_activity_29side_10" | "medal_activity_29side_105" => {
-            Some(vec![ORIGINAL.into(), def.params.get(1)?.clone()])
+        (act29side::ORIGINAL, "medal_activity_29side_06") => Some(vec![edition.into(), "20".into()]),
+        (act29side::ORIGINAL, "medal_activity_29side_10" | "medal_activity_29side_105") => {
+            Some(vec![edition.into(), def.params.get(1)?.clone()])
         }
         _ => None,
     }

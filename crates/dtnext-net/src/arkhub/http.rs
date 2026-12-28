@@ -43,7 +43,7 @@ async fn hall_request(
     if activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
-    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host()) else {
+    let Some((endpoint, port)) = ctx.state.arkhub.endpoint.parts(ctx.host()) else {
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});

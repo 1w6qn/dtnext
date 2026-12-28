@@ -9,7 +9,7 @@ impl Economy {
             let shop = &season["trapShopChessDatas"][normal_id(season, id)];
             let name = text_opt(row, "charId")
                 .or_else(|| text_opt(shop, "trapId"))
-                .and_then(|trap| package.record("character_table", "Characters", trap))
+                .and_then(|trap| package.character(trap))
                 .and_then(|record| record.str("Name"))
                 .or_else(|| text_opt(row, "name"))
                 .unwrap_or(id);

@@ -5,8 +5,7 @@ mod content;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::activity::stage_state;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::activities::shared::window::ActivityPeriod;
+use crate::activities::shared::window::{validated_play_times, ActivityPeriod};
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{self, ActivityEntry, stage_cleared as passed};
@@ -99,17 +98,14 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     if !stage_belongs(stage)
         || !content::basic_info(package, ID)
-            .and_then(content::window)
+            .and_then(validated_play_times)
             .is_some_and(|(start, end)| (start..=end).contains(&now))
     {
         return false;
     }
-    let valid = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage);
+    let valid = package.stage_valid_info(stage);
     let base_valid = || {
-        package.record(
-            STAGE_TABLE,
-            STAGE_VALID_INFO_CONTAINER,
-            stage.strip_suffix("#f#")?,
+        package.stage_valid_info(stage.strip_suffix("#f#")?,
         )
     };
     valid.or_else(base_valid).is_some_and(|row| sidestory::valid_at(row, now))
@@ -259,7 +255,7 @@ pub(crate) fn valid_trap_squad(
     squad: &[String],
 ) -> bool {
     content::basic_info(package, ID)
-        .and_then(content::window)
+        .and_then(validated_play_times)
         .is_some_and(|(start, end)| (start..=end).contains(&now))
         && entered(state)
         && state.get(&[TRAPS[0], TRAPS[1], TRAPS[2], "squad"]) == Some(json!(squad))

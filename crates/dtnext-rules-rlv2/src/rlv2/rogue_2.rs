@@ -73,7 +73,6 @@ pub(in crate::rlv2) mod battle_start {
 }
 
 pub(in crate::rlv2) mod battle_finish {
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::battle::policy::finish::*;
     use crate::rlv2::{battle::experience, buffs::{EffectQuery, Phase, Stack}, rogue_2::{archive, combat, commission, difficulty, modes, progress, story}};

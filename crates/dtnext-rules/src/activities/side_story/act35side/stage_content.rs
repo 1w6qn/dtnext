@@ -296,8 +296,7 @@ pub mod stages {
     use std::collections::BTreeMap;
 
     use dtnext_data::Package;
-    use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-    use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
+    use dtnext_rules_core::tables::RETRO_TABLE;
     use dtnext_state::PlayerState;
 
     use crate::activities::shared::{
@@ -358,7 +357,7 @@ pub mod stages {
                             if !edition.zones.contains(&id.as_str()) {
                                 return None;
                             }
-                            let window = package.record("zone_table", "ZoneValidInfo", &id)?;
+                            let window = package.zone_valid_info(&id)?;
                             let from = edition.from.max(window.i64("StartTs")?);
                             let through = edition.through.min(window.i64("EndTs")?);
                             (from <= through).then_some(Window { id, from, through })
@@ -380,9 +379,9 @@ pub mod stages {
         source_edition: &str,
         now: i64,
     ) -> Option<&'a str> {
-        let archived_zone = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?.str("ZoneId")?;
+        let archived_zone = package.retro_stage(stage)?.str("ZoneId")?;
         let id = package.str(RETRO_TABLE, "ZoneToRetro", archived_zone)?;
-        let record = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;
+        let record = package.retro_activity(id)?;
         let editions = record.list("LinkedActId")?;
         (record.i64("StartTime").is_some_and(|ts| ts > 0 && ts <= now)
             && (0..editions.len()).any(|i| editions.str(i) == Some(source_edition)))
@@ -396,7 +395,7 @@ pub mod stages {
     }
 
     fn stage_access<'a>(package: &'a Package, stage: &str, now: i64) -> Option<StageAccess<'a>> {
-        let zone = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.str("ZoneId")?;
+        let zone = package.stage(stage)?.str("ZoneId")?;
         let index = package.cached_projection(|| StageWindows::compile(package));
         let source = index.0.get(zone)?;
         if let Some(active) = source.variants.iter()

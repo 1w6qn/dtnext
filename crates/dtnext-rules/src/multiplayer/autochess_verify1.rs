@@ -6,7 +6,6 @@ mod run;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::Deserialize;
 
 pub use progression::claim_milestones;
@@ -85,7 +84,7 @@ struct ShopLevel {
 /// Only accept an exact ID and the required shape from the selected package;
 /// current activities with similar names and standalone extracts are not inputs.
 pub(super) fn native_activity(package: &Package, id: &str, required: &str) -> Option<Value> {
-    let details = package.root(ACTIVITY_TABLE)?.table("Activity")?;
+    let details = package.activity_data()?;
     let mut matches = details.class().fields.iter().filter_map(|field| {
         let row = details.dict_record(&field.name, id)?;
         row.has(required).then_some(row)
@@ -117,7 +116,7 @@ impl Catalog {
     }
 
     fn window(package: &Package) -> Option<(i64, i64, i64)> {
-        let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
+        let row = package.activity_info(ID)?;
         if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?) != Some(FAMILY) {
             return None;
         }

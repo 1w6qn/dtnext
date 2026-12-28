@@ -5,6 +5,26 @@ use std::cmp::Reverse;
 
 const SCALE: i64 = 10_000;
 
+fn factory_is_current(state: &mut PlayerState, id: &str, start: i64) -> bool {
+    state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])
+        .is_some_and(|t| t >= start)
+}
+
+fn factory_progress(state: &mut PlayerState, id: &str, start: i64) -> Option<i64> {
+    if !factory_is_current(state, id, start) { return None; }
+    let progress = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "processPoint"])?;
+    (0.0..=1e9).contains(&progress).then(|| (progress * SCALE as f64).ceil() as i64)
+}
+
+fn retained_factory_rate(state: &mut PlayerState, id: &str) -> Option<i64> {
+    let speed = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
+    speed.is_finite().then(|| ((1.0 + speed.max(0.0)) * SCALE as f64).ceil() as i64)
+}
+
+fn unstaffed_factory(state: &mut PlayerState, team: &[i64]) -> bool {
+    rules::manufacture::staffing_timeline_enabled(state) && team.iter().all(|&id| id <= 0)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Batch {
     points: i64,
@@ -235,16 +255,14 @@ impl Work {
         let survivors = self.ranked_opening_members.iter().copied().filter(|&(_, inst)| available(inst));
         let allowed_best = survivors.take(left).try_fold(self.fresh_crew_peak(chosen)?,
             |sum, (gain, _)| sum.checked_add(gain.max(0)))?;
-        self.opening_crew_peak_inner(state, id, allowed_best, start)
+        self.assignment_peak(state, id, allowed_best, start, None)
     }
 
     fn observed_factory_peak(&self, state: &mut PlayerState, id: &str, start: i64) -> Option<i64> {
-        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
+        if !factory_is_current(state, id, start) { return None; }
         let team = room_ids(state, id);
-        if rules::manufacture::staffing_timeline_enabled(state) && team.iter().all(|&id| id <= 0) { return Some(0); }
-        let retained = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
-        if !retained.is_finite() { return None; }
-        let retained = ((1.0 + retained.max(0.0)) * SCALE as f64).ceil() as i64;
+        if unstaffed_factory(state, &team) { return Some(0); }
+        let retained = retained_factory_rate(state, id)?;
         if retained > self.speed.single_rate { return None; }
         // At this point the old team has already left. Later projection
         // failures can only retain a value from this current team or this
@@ -259,42 +277,31 @@ impl Work {
     pub(super) fn opening_crew_peak(
         &self, state: &mut PlayerState, id: &str, chosen: &[i64], start: i64,
     ) -> Option<i64> {
-        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
-        if rules::manufacture::staffing_timeline_enabled(state) && chosen.iter().all(|&id| id <= 0) {
-            return Some(0);
+        if unstaffed_factory(state, chosen) {
+            return factory_is_current(state, id, start).then_some(0);
         }
-        self.opening_crew_peak_inner(state, id, self.fresh_crew_peak(chosen)?, start)
+        self.assignment_peak(state, id, self.fresh_crew_peak(chosen)?, start, None)
     }
 
     pub(super) fn crew_peak_with_fixed_control(
         &self, state: &mut PlayerState, id: &str, chosen: &[i64], start: i64, bounded_base: i64,
     ) -> Option<i64> {
-        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start { return None; }
-        let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
-        if !old.is_finite() { return None; }
-        // Unlike the fast empty-case bound, this also keeps imported old
-        // rates when an empty assignment might prevent reprojection.
-        let before = room_ids(state, id);
-        let fresh = |crew: &[i64]| self.fresh_crew_peak(crew)?
-            .checked_sub(self.speed.opening_team_base)?.checked_add(bounded_base);
-        let saved = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-        Some(saved.max(fresh(chosen)?).max(fresh(&before)?).min(self.speed.single_rate))
+        // 空班组可能使刷新失败，固定中控时仍须覆盖旧速度。
+        self.assignment_peak(state, id, self.fresh_crew_peak(chosen)?, start, Some(bounded_base))
     }
 
-    fn opening_crew_peak_inner(
-        &self, state: &mut PlayerState, id: &str, chosen_peak: i64, start: i64,
+    fn assignment_peak(
+        &self, state: &mut PlayerState, id: &str, chosen_peak: i64, start: i64, fixed_base: Option<i64>,
     ) -> Option<i64> {
-        if state.get_i64(&["building", "rooms", "MANUFACTURE", id, "lastUpdateTime"])? < start {
-            return None;
-        }
-        let old = state.get_f64(&["building", "rooms", "MANUFACTURE", id, "buff", "speed"])?;
-        if !old.is_finite() { return None; }
-        let initial = room_ids(state, id);
-        // One same-time complete assignment. Other room assignments can
-        // only remove members, so keep either peak and any older projection.
-        let old_ceiling = ((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64;
-        Some(self.fresh_crew_peak(&initial)?.max(chosen_peak)
-            .max(old_ceiling).min(self.speed.single_rate))
+        if !factory_is_current(state, id, start) { return None; }
+        let retained = retained_factory_rate(state, id)?;
+        let initial = self.fresh_crew_peak(&room_ids(state, id))?;
+        // 同时刻其他房间的排班只会减员，固定中控仅影响重算的新旧班组峰值。
+        let projected = |rate: i64| match fixed_base {
+            Some(base) => rate.checked_sub(self.speed.opening_team_base)?.checked_add(base),
+            None => Some(rate),
+        };
+        Some(retained.max(projected(chosen_peak)?).max(projected(initial)?).min(self.speed.single_rate))
     }
 
     /// Necessary rate for each first roster if the target requires almost
@@ -316,10 +323,7 @@ impl Work {
         let mut capacity = Vec::with_capacity(3);
         for station in &self.stations {
             if !station.gold { return None; }
-            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
-            if state.get_i64(&path("lastUpdateTime"))? < first.start { return None; }
-            let progress = state.get_f64(&path("processPoint"))?;
-            if !progress.is_finite() || !(0.0..=1e9).contains(&progress) { return None; }
+            let progress = factory_progress(state, &station.id, first.start)?;
             let current = current_formula(state, &station.id)?;
             let room = model.rooms.iter().find(|r| r.id == station.id)?;
             if !std::iter::once(&current).chain(&room.production.options).chain(&room.production.mandatory)
@@ -330,7 +334,7 @@ impl Work {
                 return None;
             }
             let credit = if model.formulas.get(&current)?.item_id == GOLD_BAR {
-                (progress * SCALE as f64).ceil() as i128
+                i128::from(progress)
             } else { 0 };
             let both = (i128::from(d0.checked_add(d1)?) * second_rate + credit) / unit;
             let either = (i128::from(d0.max(d1)) * second_rate + credit) / unit;
@@ -621,10 +625,7 @@ impl Work {
         let mut first_history = Vec::new();
         let anchored = rules::accrue::building_clock(state) == Some(first.start);
         for station in &self.stations {
-            let path = |field| ["building", "rooms", "MANUFACTURE", &station.id, field];
-            if state.get_i64(&path("lastUpdateTime"))? < first.start { return None; }
-            let progress = state.get_f64(&path("processPoint"))?;
-            if !progress.is_finite() || progress < 0.0 || progress > 1e9 { return None; }
+            let progress = factory_progress(state, &station.id, first.start)?;
             let id = current_formula(state, &station.id)?;
             let item = &model.formulas.get(&id)?.item_id;
             let mut cap = self.speed.single_rate;
@@ -638,16 +639,12 @@ impl Work {
                 cap = self.opening_crew_peak(state, &station.id, selected, first.start).unwrap_or(cap);
             }
             let older = anchored.then(|| {
-                let old_speed = state.get_f64(&["building","rooms","MANUFACTURE",&station.id,"buff","speed"])?;
-                if !old_speed.is_finite() { return None; }
-                let raw = ((1.0 + old_speed.max(0.0)) * SCALE as f64).ceil() as i64;
-                let prior = room_ids(state, &station.id);
-                self.opening_crew_peak_inner(state, &station.id, self.fresh_crew_peak(&prior)?, first.start)
-                    .map(|peak| peak.max(raw))
+                let raw = retained_factory_rate(state, &station.id)?;
+                let prior = self.fresh_crew_peak(&room_ids(state, &station.id))?;
+                Some(raw.max(prior.min(self.speed.single_rate)))
             }).flatten().unwrap_or(self.speed.single_rate);
             first_history.push(older);
-            opening.push(((progress * SCALE as f64).ceil() as i64, item == GOLD_BAR,
-                model.exp_items.contains_key(item), cap));
+            opening.push((progress, item == GOLD_BAR, model.exp_items.contains_key(item), cap));
         }
         let batch = |gold: bool| if gold { self.gold } else { self.experience };
         let width = 1 << self.stations.len();
@@ -871,11 +868,10 @@ impl Work {
         // 配方先于排班，房间顺序须与 Frame::with_order 一致。
         for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
             if !room.production.enabled || room.production.mandatory.is_some() { return None; }
-            let index = self.stations.iter().position(|s| s.id == room.id)?;
+            let index = self.factory_index(&room.id)?;
             let gold = mask & (1 << index) != 0;
-            let path = ["building", "rooms", "MANUFACTURE", &room.id];
-            if staged.get_i64(&[path[0],path[1],path[2],path[3],"state"]) != Some(1)
-                || staged.get_i64(&[path[0],path[1],path[2],path[3],"lastUpdateTime"]).is_none_or(|t| t < start) {
+            if staged.get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "state"]) != Some(1)
+                || !factory_is_current(&mut staged, &room.id, start) {
                 return None;
             }
             let current = current_formula(&mut staged, &room.id)?;
@@ -897,12 +893,10 @@ impl Work {
             let (chosen, gold) = wanted.get(&station.id)?;
             let slot = &station.id;
             if current_formula(&mut staged, slot).as_ref() != Some(chosen)
-                || staged.get_i64(&["building","rooms","MANUFACTURE",slot,"lastUpdateTime"]).is_none_or(|t| t < start) {
+                || !factory_is_current(&mut staged, slot, start) {
                 return None;
             }
-            let speed = staged.get_f64(&["building","rooms","MANUFACTURE",slot,"buff","speed"])?;
-            if !speed.is_finite() { return None; }
-            let raw = ((1.0 + speed.max(0.0)) * SCALE as f64).ceil() as i64;
+            let raw = retained_factory_rate(&mut staged, slot)?;
             let initial = room_ids(state, slot);
             let at_prefix = room_ids(&mut staged, slot);
             if at_prefix != initial { return None; }

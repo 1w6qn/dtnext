@@ -47,7 +47,7 @@ fn append_history(state: &mut PlayerState, entry: Value) -> ShardResult<()> {
 
 fn history_entry(package: &Package, now: i64, pool_id: &str, draws: &[CharGetOutcome]) -> Value {
     let pool_name = package
-        .record("gacha_table", "GachaPoolClient", pool_id)
+        .gacha_pool(pool_id)
         .and_then(|row| row.str("GachaPoolName"))
         .or_else(|| {
             // 新人表的 GachaPoolName 是带样式的保证说明，标题在详情首行。
@@ -59,7 +59,7 @@ fn history_entry(package: &Package, now: i64, pool_id: &str, draws: &[CharGetOut
         })
         .unwrap_or(pool_id);
     let chars: Vec<_> = draws.iter().map(|item| {
-        let definition = package.record("character_table", "Characters", &item.char_id);
+        let definition = package.character(&item.char_id);
         json!({
             "id": item.char_id,
             "name": definition.as_ref().and_then(|row| row.str("Name")).unwrap_or(&item.char_id),
@@ -107,11 +107,11 @@ impl ShardWorker {
                 Draw::Single(_) => {
                     let item = &chars[0];
                     tracing::info!(pool = pool_id, char_id = %item.char_id, "advancedGacha");
-                    response::advanced_gacha_body(0, &to_vec(item)?, delta.as_bytes())
+                    response::gacha_advanced_gacha_body(&to_vec(item)?, delta.as_bytes())
                 }
                 Draw::Ten(_) => {
                     tracing::info!(pool = pool_id, count = chars.len(), "tenAdvancedGacha");
-                    response::ten_advanced_gacha_body(0, &to_vec(&chars)?, delta.as_bytes())
+                    response::gacha_ten_advanced_gacha_body(&to_vec(&chars)?, delta.as_bytes())
                 }
             };
             Ok(ShardReply::plain(body))

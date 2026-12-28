@@ -64,23 +64,4 @@ macro_rules! request {
     (@type project_string_items) => { Option<Vec<Option<String>>> };
 }
 
-macro_rules! response {
-    ($name:ident { $($arg:ident: $kind:ident $(($wire:literal))?),* $(,)? }) => {
-        pub fn $name($($arg: response!(@type $kind)),*) -> Vec<u8> {
-            $crate::encode::body(&[$((
-                response!(@wire $arg $kind $($wire)?),
-                $crate::encode::Part::$kind($arg),
-            )),*])
-        }
-    };
-    (@wire $arg:ident $kind:ident $wire:literal) => { $wire };
-    (@wire $arg:ident Delta) => { "playerDataDelta" };
-    (@wire $arg:ident $kind:ident) => { stringify!($arg) };
-    (@type I64) => { i64 };
-    (@type Bool) => { bool };
-    (@type Json) => { &[u8] };
-    (@type OptionalJson) => { Option<&[u8]> };
-    (@type Delta) => { &[u8] };
-}
-
-pub(crate) use {request, response};
+pub(crate) use request;

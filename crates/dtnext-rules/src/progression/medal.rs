@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 use crate::grant::grant_rewards;
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
@@ -38,7 +38,7 @@ pub fn reward_medal_v2(
     if entry.field_i64("rts").unwrap_or(-1) != -1 || !medal_completed(&entry) {
         return Ok(MedalRewardOutcome::default());
     }
-    let Some(group_row) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id).into_iter()
+    let Some(group_row) = package.medal(medal_id).into_iter()
         .flat_map(|record| record.records("MedalRewardGroup"))
         .find(|row| row.str("GroupId") == Some(group))
     else {
@@ -89,7 +89,7 @@ fn grant_permanent_voucher(
 ) -> RuleResult {
     let item = reward.id.as_str();
     let item_type = package
-        .record(ITEM_TABLE, ITEMS_CONTAINER, item)
+        .item(item)
         .and_then(|row| row.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     let time_limited = package.contains_key(ITEM_TABLE, "ItemTimeLimit", item).or_internal("物品期限索引未加载")?;

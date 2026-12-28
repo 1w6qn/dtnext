@@ -7,7 +7,6 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, report_fields,
 };
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
@@ -127,7 +126,7 @@ pub fn start(
         .filter(|_| entry_open(state) && stage_open(state, package, stage_id, now))
         .or_bad_request("阵地足球关卡未开放")?;
     let predefined = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+        .stage(stage_id)
         .or_internal("阵地足球缺少关卡配置")?
         .require_bool("IsPredefined")?;
     if !predefined {
@@ -211,7 +210,7 @@ pub fn finish(
     let stage = cup.stage(&battle.stage).or_internal("阵地足球对局缺少关卡配置")?;
     let (_, rank, _) = report_fields(&report);
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
-        report[key].as_bool() == Some(true) || integer(&report[key]).is_some_and(|flag| flag != 0)
+        report[key].as_bool() == Some(true) || json_integer(&report[key]).is_some_and(|flag| flag != 0)
     });
     if (!aborted && !(FAIL_STATE..=COMPLETE_STATE).contains(&rank))
         || marked_cheat(battle_data)
@@ -279,7 +278,7 @@ pub fn finish(
     let unlock_stages = unlock_stages(state, package, &cup, now)?;
     let trap_unlocks = training::refresh(state, package, &cup)?;
     let medal_stats = BattleMedalStats {
-        total_heal: integer(&stats["totalHeal"]).unwrap_or(0),
+        total_heal: json_integer(&stats["totalHeal"]).unwrap_or(0),
         ..BattleMedalStats::from_stats(&battle.stage, stage_state, stats)
     };
     let mut medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
@@ -326,7 +325,7 @@ impl Score {
 fn score_from_report(extra: &Value, predefined: bool) -> RuleResult<Score> {
     let read = |key, limit, optional| match extra.get(key) {
         None if optional => Some(0),
-        Some(value) => integer(value).filter(|score| (0..=limit).contains(score)),
+        Some(value) => json_integer(value).filter(|score| (0..=limit).contains(score)),
         None => None,
     };
     let goals = read(
@@ -409,8 +408,4 @@ pub fn claim(
         initialize(state, &cup)?;
     }
     claim.record(state, package, now, &got_path, got, Medals::Return(activity_id))
-}
-
-fn integer(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
 }

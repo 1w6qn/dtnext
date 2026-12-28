@@ -34,7 +34,7 @@ pub struct Package {
     tables: HashMap<String, Table>,
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
-    custom_rlv2_layouts: bool,
+    custom_rlv2_rules: bool,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
     local_inputs: std::sync::OnceLock<Vec<Arc<dyn std::any::Any + Send + Sync>>>,
@@ -153,7 +153,7 @@ impl Package {
                 .compile()
                 .with_context(|| format!("compile schema {}", schema_path.display()))?,
             custom_content: None,
-            custom_rlv2_layouts: false,
+            custom_rlv2_rules: false,
             prefix_stage_ids: RwLock::default(),
             projections: projection::ProjectionCache::default(),
             local_inputs: Default::default(),
@@ -162,16 +162,12 @@ impl Package {
 
     /// Explicit local RLV2 profile; never derived from the client package.
     pub fn with_custom_rlv2_rules(mut self, enabled: bool) -> Self {
-        self.custom_rlv2_layouts = enabled;
+        self.custom_rlv2_rules = enabled;
         self
     }
 
     pub fn allows_custom_rlv2_rules(&self) -> bool {
-        self.custom_rlv2_layouts
-    }
-
-    pub fn allows_custom_rlv2_layouts(&self) -> bool {
-        self.custom_rlv2_layouts
+        self.custom_rlv2_rules
     }
 
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {

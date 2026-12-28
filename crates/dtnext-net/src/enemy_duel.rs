@@ -11,7 +11,8 @@ use dtnext_rules::enemy_duel::Mode;
 use dtnext_shard::player_ops::enemy_duel::EnemyDuelCommand;
 use rand::{rngs::OsRng, Rng, RngCore};
 use serde_json::{json, Value};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
+use crate::listeners::GameListener;
 use tokio::sync::mpsc;
 use tokio::time::{self, Instant};
 
@@ -23,22 +24,11 @@ type Rooms = BTreeMap<String, Arc<Mutex<Room>>>;
 
 #[derive(Default)]
 pub struct Gateway {
-    address: Option<(u16, Option<String>)>,
+    pub(crate) endpoint: crate::listeners::Endpoint,
     rooms: Mutex<Rooms>,
 }
 
 impl Gateway {
-    pub fn new(port: Option<u16>, host: Option<String>) -> Self {
-        Self {
-            address: port.map(|port| (port, host)),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn address(&self, request_host: &str) -> Option<String> {
-        crate::gateway_address::resolve(self.address.as_ref()?, request_host)
-    }
-
     pub(crate) fn create(&self, uid: &str, profile: Value, mode: Mode, address: String) -> Value {
         let mut rooms = lock(&self.rooms);
         if let Some(room) = find_member(&rooms, uid) {
@@ -254,8 +244,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(listen = %listener.local_addr()?, "EnemyDuel TCP listening");
+pub(super) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let ticks = transport::run_ticks(|commits| {
         let limit = transport::available(commits, 64);
         let now = clock.server_time_seconds();
@@ -272,9 +261,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
             });
         }
     });
-    transport::listen(
-        listener,
-        "EnemyDuel",
+    listener.run(
         |stream, _| {
             let state = Arc::clone(&state);
             async move { connection(stream, &state).await }

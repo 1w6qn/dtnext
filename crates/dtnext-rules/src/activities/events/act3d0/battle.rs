@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{NativeDropGroups, StandardBattleStage};
@@ -89,9 +88,9 @@ pub(crate) fn stage_record<'a>(
     match edition {
         BattleEdition::Original if stage_id == RERUN_STORY => None,
         BattleEdition::Original | BattleEdition::Rerun => {
-            package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+            package.stage(stage_id)
         }
-        BattleEdition::Permanent => package.record(RETRO_TABLE, "StageList", stage_id),
+        BattleEdition::Permanent => package.retro_stage(stage_id),
     }
 }
 
@@ -115,7 +114,7 @@ pub(crate) fn available(
             {
                 return false;
             }
-            let timing = package.record(STAGE_TABLE, "StageValidInfo", stage_id);
+            let timing = package.stage_valid_info(stage_id);
             let schedule = timing.and_then(|row| row.i64("StartTs").zip(row.i64("EndTs")));
             if timing.is_some() {
                 return schedule.is_some_and(|(start, end)| (start..=end).contains(&now));

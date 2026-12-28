@@ -21,7 +21,7 @@ macro_rules! finish_body {
             $fields.result, $fields.ap_fail_return, $($ticket,)?
             &$fields.exp_scale, &$fields.gold_scale, &$fields.rewards, &$fields.first_rewards,
             &$fields.unlock_stages, &$fields.unusual_rewards, &$fields.additional_rewards,
-            &$fields.furniture_rewards, b"[]", false, b"[]", $($tail),+
+            &$fields.furniture_rewards, $($tail),+
         )
     };
 }
@@ -65,8 +65,8 @@ impl FinishFields {
         push: Option<&[u8]>,
         delta: &[u8],
     ) -> Vec<u8> {
-        finish_body!(self, campaign_v2_battle_finish_body;
-            b"[]", b"[]", diamonds, fee_before, fee_after, push, delta
+        finish_body!(self, combat_campaign_v2_battle_finish_body;
+            diamonds, fee_before, fee_after, push, delta
         )
     }
 
@@ -75,7 +75,7 @@ impl FinishFields {
         push: Option<&[u8]>,
         delta: &[u8],
     ) -> Vec<u8> {
-        finish_body!(self, char_build_addon_battle_finish_body; push, delta)
+        finish_body!(self, combat_char_build_addon_battle_finish_body; push, delta)
     }
 
     pub(crate) fn quest_body(
@@ -88,9 +88,9 @@ impl FinishFields {
     ) -> Vec<u8> {
         match hunt {
             Some([regular, first, meal]) => finish_body!(
-                self, act24side_battle_finish_body, ticket = ticket; push, regular, first, meal, delta
+                self, activity_battle_act24side_battle_finish_body, ticket = ticket; push, regular, first, meal, delta
             ),
-            None => finish_body!(self, quest_battle_finish_body, ticket = ticket; push, extra, delta),
+            None => finish_body!(self, combat_quest_battle_finish_body, ticket = ticket; push, extra, delta),
         }
     }
 
@@ -103,10 +103,9 @@ impl FinishFields {
         macro_rules! finish {
             ($encoder:ident $(, $drop:expr)*) => {
                 response::$encoder(
-                    self.result, self.ap_fail_return, None, &self.rewards, &self.unusual_rewards,
-                    b"[]", &self.additional_rewards, b"[]", &self.furniture_rewards,
-                    &self.gold_scale, &self.exp_scale, &self.first_rewards, &self.unlock_stages,
-                    b"[]", b"[]", false, None, $($drop,)* push, delta,
+                    self.result, self.ap_fail_return, &self.rewards, &self.unusual_rewards,
+                    &self.additional_rewards, &self.furniture_rewards, &self.gold_scale,
+                    &self.exp_scale, &self.first_rewards, &self.unlock_stages, $($drop,)* push, delta,
                 )
             };
         }

@@ -2,8 +2,8 @@ use crate::game_modes::sandbox::ConfigValue;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context as _, Result};
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::character::{profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_data::Package;
+use dtnext_rules_core::character::{char_rarity, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::squad::{parse_slots, parse_squad_slot, slot_json, SlotOptions, SquadSlot};
 use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
@@ -29,10 +29,6 @@ const RESERVE_OPERATORS: &[&str] = &[
 pub(super) fn require_daily(ctx: &Context<'_>) -> Result<()> {
     ensure!(ctx.save["current"]["state"].as_i64() == Some(NORM_GAP), "当前不可进行跨天招募");
     Ok(())
-}
-
-fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
 }
 
 pub(super) fn owned(player: &mut PlayerState, inst_id: i64) -> Result<Value> {
@@ -195,7 +191,7 @@ pub(super) fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     }
     if has_assist {
         let id = string(assist, "charId")?;
-        ensure!(character(ctx.package, id).is_some(), "助战干员不存在");
+        ensure!(ctx.package.character(id).is_some(), "助战干员不存在");
         ensure!(identities.insert(id.to_owned()), "助战干员与本方干员重复");
         let troop = &ctx.save["current"]["troop"];
         ensure!(
@@ -238,7 +234,7 @@ fn assist_slot(assist: &Value) -> Result<(Value, SquadSlot)> {
 }
 
 fn record_char(package: &Package, id: &str, char_type: i64) -> Result<Value> {
-    let data = character(package, id).context("招募干员不存在")?;
+    let data = package.character(id).context("招募干员不存在")?;
     let phases = data.list("Phases").context("缺少招募干员精英阶段")?;
     let phase = if char_type == TEMP_RECRUIT {
         phases.len().checked_sub(1).context("招募干员精英阶段为空")?
@@ -278,7 +274,7 @@ fn add_band_rookies(ctx: &mut Context<'_>) -> Result<()> {
     let mut candidates: Vec<_> = RESERVE_OPERATORS
         .iter()
         .copied()
-        .filter(|id| character(ctx.package, id).is_some())
+        .filter(|id| ctx.package.character(id).is_some())
         .collect();
     let mut rng = seed(ctx.uid, ctx.topic, number(&ctx.private["run"]), "rookies");
     let mut ids = Vec::new();
@@ -339,7 +335,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         .context("缺少招募干员表")?;
     ids.sort_unstable();
     for id in &ids {
-        let Some(row) = character(ctx.package, id) else {
+        let Some(row) = ctx.package.character(id) else {
             continue;
         };
         if !id.starts_with("char_") || row.bool("IsNotObtainable") == Some(true) {
@@ -426,7 +422,7 @@ pub(super) fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         let char = own_char(ctx, &slot)?;
         let id = string(&char, "charId")?;
         if number(&char["charType"]) != DEFEND {
-            let branch = character(ctx.package, id)
+            let branch = ctx.package.character(id)
                 .and_then(|row| row.str("SubProfessionId"))
                 .context("缺少招募干员分支")?;
             ensure!(
@@ -500,8 +496,7 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
 }
 
 fn defend_grade(ctx: &Context<'_>, id: &str, char: &Value) -> Result<i64> {
-    let rarity = character(ctx.package, id)
-        .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+    let rarity = char_rarity(ctx.package, id)
         .context("驻防干员稀有度无效")? + 1;
     let phase = number(&char["evolvePhase"]);
     let level = number(&char["level"]);
@@ -563,7 +558,7 @@ pub(super) fn validate_expedition(
         );
         ensure!(selected.insert(id.to_owned()), "同一干员不能重复派遣");
         if mask != 0 {
-            let profession = character(ctx.package, id)
+            let profession = ctx.package.character(id)
                 .and_then(|row| row.enum_value("Profession"))
                 .context("缺少派遣干员职业")?;
             ensure!(profession & mask != 0, "干员职业不符合外勤派遣要求");

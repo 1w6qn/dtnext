@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
 #[derive(Clone, Copy)]
 pub enum ActivityPeriod {
@@ -42,13 +41,13 @@ impl ActivityPeriod {
 
     pub fn is_open(self, package: &Package, id: &str, now: i64) -> bool {
         package
-            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+            .activity_info(id)
             .is_some_and(|row| self.contains(row, now))
     }
 
     pub fn is_open_with_positive_start(self, package: &Package, id: &str, now: i64) -> bool {
         package
-            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+            .activity_info(id)
             .is_some_and(|row| self.contains_with_positive_start(row, now))
     }
 }
@@ -84,6 +83,11 @@ impl ActivityWindow {
     pub fn bounds(self) -> (i64, i64, i64) {
         (self.start, self.play_end, self.claim_end)
     }
+}
+
+pub fn validated_play_times(row: Record<'_>) -> Option<(i64, i64)> {
+    let range = ActivityPeriod::Play.positive_range(row)?;
+    (!range.is_empty()).then(|| range.into_inner())
 }
 
 pub fn validated_times(row: Record<'_>) -> Option<(i64, i64, i64)> {
@@ -122,14 +126,14 @@ pub fn in_activity_window(record: Record<'_>, now: i64) -> bool {
 }
 
 pub fn event_open(pkg: &Package, activity: &str, now: i64) -> bool {
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
+    pkg.activity_info(activity)
         .is_some_and(|record| in_activity_window(record, now))
 }
 
 /// 游玩结束后仍可能领奖，缺少奖励截止时间时保持关闭。
 pub fn mission_reward_open(package: &Package, id: &str, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+        .activity_info(id)
         .and_then(|row| ActivityPeriod::Claim.range(row))
         .is_some_and(|range| *range.start() >= 0 && range.contains(&now))
 }

@@ -411,7 +411,7 @@ fn start_response(id: &str) -> Value {
 }
 
 fn player_id(state: &mut PlayerState) -> RuleResult<String> {
-    state.get_str(&["status", "uid"]).or_internal("玩家缺少 UID")
+    state.uid().or_internal("玩家缺少 UID")
 }
 
 fn claim(

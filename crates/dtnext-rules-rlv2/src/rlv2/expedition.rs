@@ -6,7 +6,7 @@ use policy::ExpeditionRules;
 pub(in crate::rlv2) mod policy {
     //! Expedition capabilities, registered once in the runtime topic profiles.
     //! Absence of a capability is explicit: not all themes dispatch or pay at the same event.
-    use crate::rlv2::{content::RogueTables, rogue_2_events, rogue_3_story, rogue_5_mechanics};
+    use crate::rlv2::{rogue_2_events, rogue_3_story, rogue_5_mechanics};
     use dtnext_rules_core::prelude::*;
 
     mod rogue_6;

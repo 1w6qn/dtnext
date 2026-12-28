@@ -1,7 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
 use super::super::*;
 
 pub(super) const BELL: &str = "rogue_4_relic_explore_5";
@@ -43,8 +40,7 @@ fn subprofessions<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, i64)> 
     current["troop"]["chars"].object_values()
         .filter_map(|character| {
             let id = common::member_form_id(character)?;
-            let data = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-                .or_else(|| pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id))?;
+            let data = pkg.character_or_patch(id)?;
             Some((data.str("SubProfessionId")?, data.i64("Rarity")?))
         })
         .collect()

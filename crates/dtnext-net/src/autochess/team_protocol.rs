@@ -149,12 +149,6 @@ wire_records! {
     }
 }
 
-impl BannedUnit<'_> {
-    pub fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        self.put(writer, false)
-    }
-}
-
 wire_requests! {
     pub enum TeamRequest<'a> {
         message_id::LEAVE_UP => Leave,

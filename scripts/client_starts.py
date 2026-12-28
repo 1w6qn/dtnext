@@ -4,6 +4,8 @@ import json
 import uuid
 from pathlib import Path
 
+from client_common import read_json
+
 
 def field(value, path):
     try:
@@ -20,6 +22,10 @@ def start_path(directory, name):
     return directory / f"{name}.start.json"
 
 
+def read_start(directory, name):
+    return read_json(start_path(directory, name))
+
+
 class StartPoints:
     def __init__(self, admin, directory):
         self.admin = admin
@@ -34,13 +40,10 @@ class StartPoints:
         current = self.identity()
         entries = []
         for path in sorted(self.directory.glob("*.start.json")):
-            data = json.loads(path.read_bytes())
+            data = read_json(path)
             entries.append({"name": path.name.removesuffix(".start.json"),
                             "compatible": data["player"] == current, "fields": list(data["values"])})
         return entries
-
-    def path(self, name):
-        return start_path(self.directory, name)
 
     def read(self, keys):
         parts = {}
@@ -57,7 +60,7 @@ class StartPoints:
     def save(self, name, fields):
         if not fields:
             raise ValueError("保存起点需要指定 setup.fields 或 --fields")
-        path = self.path(name)
+        path = start_path(self.directory, name)
         _, values = self.read(fields)
         snapshot = {"player": self.identity(), "values": values}
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -66,7 +69,7 @@ class StartPoints:
         return {"name": name, "saved": list(values)}
 
     def restore(self, name, receipt):
-        snapshot = json.loads(self.path(name).read_bytes())
+        snapshot = read_start(self.directory, name)
         if snapshot["player"] != self.identity():
             raise ValueError("测试玩家或内容包与起点不匹配")
         values = snapshot["values"]

@@ -10,7 +10,7 @@ use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activities::shared::sidestory::stage_cleared;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::reward_claim::{Medals, Request, Requirement};
@@ -90,7 +90,7 @@ fn reward_id(package: &Package, now: i64) -> Option<&'static str> {
 
 pub(crate) fn archived(package: &Package, now: i64) -> bool {
     package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, ARCHIVE_ID)
+        .retro_activity(ARCHIVE_ID)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| now >= start)
 }
@@ -339,8 +339,7 @@ pub fn activity_recycle_charms(
     if coins > 0 {
         let received_path = &[EXT, id, "recycleGifts"];
         let received = ext_get_i64(state, received_path).unwrap_or_default();
-        let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-        let mut seed = random_seed(&uid, id, received as u64);
+        let mut seed = crate::activities::activity_seed(state, id, received as u64);
         let mut unowned: Vec<_> = missing.iter().map(String::as_str).collect();
         for _ in 0..gift_count {
             let pool_len = if unowned.is_empty() {
@@ -374,15 +373,6 @@ pub fn activity_recycle_charms(
         coin_got,
         items,
     })
-}
-
-fn random_seed(first: &str, second: &str, salt: u64) -> u64 {
-    first
-        .bytes()
-        .chain(second.bytes())
-        .fold(salt ^ 0xcbf29ce484222325, |seed, byte| {
-            (seed ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        })
 }
 
 pub fn charm_set_squad(

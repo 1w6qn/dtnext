@@ -1,8 +1,8 @@
 use super::Launch;
-use crate::{listeners::GameListeners, management::backend::RouterBackend};
+use crate::management::backend::RouterBackend;
 use anyhow::{Context, Result};
 use dtnext_data::Package;
-use dtnext_net::{AuthMode, ServerState};
+use dtnext_net::{AuthMode, GameListeners, ServerState};
 use dtnext_shard::ShardRouter;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -70,7 +70,6 @@ impl Launch<'_> {
             local_desktop,
             earned_progress_enabled,
         );
-        let listeners = GameListeners::bind(game_address.ip(), cfg).await?;
         let state = ServerState::new(
             cfg.server_uid.clone(),
             cfg.dev_secret.clone(),
@@ -82,7 +81,7 @@ impl Launch<'_> {
         )
         .with_user_accounts(cfg.user_accounts.as_ref())?;
 
-        let state = local_services(
+        let mut state = local_services(
             state,
             cfg,
             game_address,
@@ -90,9 +89,9 @@ impl Launch<'_> {
             auth_mode,
             self.history.is_some(),
         );
+        let listeners = GameListeners::bind(game_address.ip(), cfg, &mut state).await?;
         let state = Arc::new(
-            listeners
-                .advertise(state, cfg)
+            state
                 .with_arkhub_pixel_review(
                     cfg.arkhub_pixel_review_token_env.as_deref(),
                     cfg.arkhub_pixel_public_origin.as_deref(),

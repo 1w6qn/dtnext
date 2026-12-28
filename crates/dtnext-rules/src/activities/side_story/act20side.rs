@@ -10,6 +10,7 @@ pub use exhibition::{exhibition_profile, receive_exhibition_vote};
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
+pub use crate::activities::shared::battle::BattleStarted;
 use crate::activities::shared::currency::ShopCoin;
 use crate::PlayerEdit;
 use crate::activities::shared::sidestory::Archive;
@@ -118,23 +119,13 @@ pub struct RetroCompetitionStart {
     pub car: Value,
 }
 
-#[derive(Default)]
-pub struct CompetitionStarted {
-    pub result: i64,
-    pub battle_id: String,
-    pub ap_fail_return: i64,
-    pub is_ap_protect: bool,
-    pub in_ap_protect_period: bool,
-    pub notify_power_score_not_enough_if_failed: bool,
-}
-
 pub fn competition_start(
     player: PlayerEdit<'_>,
     package: &Package,
     now: i64,
     command: CompetitionStart,
     seed: u64,
-) -> RuleResult<CompetitionStarted> {
+) -> RuleResult<BattleStarted> {
     competition::start(
         player.state, package, now, &Act20SideScope::Activity(command.activity_id),
         &command.stage_id, &command.car, StdRng::seed_from_u64(seed).gen(),
@@ -147,7 +138,7 @@ pub fn retro_competition_start(
     now: i64,
     command: RetroCompetitionStart,
     seed: u64,
-) -> RuleResult<CompetitionStarted> {
+) -> RuleResult<BattleStarted> {
     competition::start(
         player.state, package, now, &Act20SideScope::Retro(command.retro_id),
         &command.stage_id, &command.car, StdRng::seed_from_u64(seed).gen(),
@@ -166,25 +157,7 @@ pub struct RetroCompetitionFinish {
     pub battle_data: Value,
 }
 
-#[derive(Default)]
 pub struct CompetitionResult {
-    pub result: i64,
-    pub ap_fail_return: i64,
-    pub exp_scale: i64,
-    pub gold_scale: i64,
-    pub item_return: Option<Value>,
-    pub rewards: &'static [Value],
-    pub first_rewards: &'static [Value],
-    pub unlock_stages: &'static [Value],
-    pub unusual_rewards: &'static [Value],
-    pub override_rewards: &'static [Value],
-    pub additional_rewards: &'static [Value],
-    pub diamond_material_rewards: &'static [Value],
-    pub furniture_rewards: &'static [Value],
-    pub pry_result: &'static [Value],
-    pub alert: &'static [Value],
-    pub suggest_friend: bool,
-    pub extra: Option<Value>,
     pub performance: i64,
     pub expression: i64,
     pub operation: i64,
@@ -244,9 +217,7 @@ crate::activities::shared::sidestory::story_stages! {
 }
 
 pub(crate) fn retro_unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get(&["retro", "block", PERMANENT, "open"])
-        .is_some_and(|v| v.as_bool() == Some(true) || v.as_i64() == Some(1))
+    crate::activities::shared::sidestory::archive_unlocked(state, PERMANENT)
 }
 
 fn workshop_unlocked(state: &mut PlayerState, package: &Package) -> bool {

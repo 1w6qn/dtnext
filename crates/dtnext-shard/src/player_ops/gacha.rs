@@ -15,7 +15,7 @@ player_operation! {
         let gacha = worker.resources.gacha.clone();
         let player = worker.player_mut(uid).map_err(anyhow_to_shard)?;
         let pool = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, &pool_id, now)?;
-        Ok(ShardReply::plain(response::get_pool_detail_body(
+        Ok(ShardReply::plain(response::gacha_get_pool_detail_body(
             &serde_json::to_vec(&pool.detail)?,
             group_type.unwrap_or(0),
             pool.has_rate_up,
@@ -33,7 +33,7 @@ player_operation! { |worker, uid, now|
                 gacha.as_deref(), package, &mut staged.player, &pool_id, &choose_char, now,
             )?;
             operation_info!(worker, pool = pool_id, applied, "choosePoolUp");
-            Ok(ShardReply::plain(response::choose_pool_up_body(
+            Ok(ShardReply::plain(response::gacha_choose_pool_up_body(
                 i64::from(!applied), staged.take_delta_part().as_bytes(),
             )))
         })
@@ -53,7 +53,7 @@ player_operation! { |worker, uid, now|
                 None => b"[]".to_vec(),
             };
             operation_info!(worker, pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
-            Ok(ShardReply::plain(response::get_free_char_body(
+            Ok(ShardReply::plain(response::gacha_get_free_char_body(
                 i64::from(outcome.is_none()), &items, staged.take_delta_part().as_bytes(),
             )))
         })

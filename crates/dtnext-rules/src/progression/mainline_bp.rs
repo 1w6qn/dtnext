@@ -3,7 +3,6 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::mission::{
     activity_missions_for_group, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
     MissionDef,
@@ -139,7 +138,7 @@ impl Content {
 
 pub fn active(package: &Package, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)
+        .activity_info(ID)
         .is_some_and(|row| {
             row.i64("Type") == Some(37)
                 && row.i64("StartTime").is_some_and(|start| now >= start)
@@ -153,7 +152,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
 
 fn ended(package: &Package, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)
+        .activity_info(ID)
         .and_then(|row| row.i64("RewardEndTime"))
         .is_some_and(|end| end > 0 && now > end)
 }

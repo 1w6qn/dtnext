@@ -159,16 +159,14 @@ pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> RuleResult {
     crate::rlv2::settle::clear_current(state)
 }
 
-fn practitioner_relic(id: &str) -> Option<&'static str> {
-    // 已开放期数的固定藏品没有写在 MonthSquad；按实践者列表逐期核对。
-    match id {
-        "month_team_1" => Some("rogue_6_relic_legacy_21"),
-        "month_team_2" => Some("rogue_6_relic_fight_25"),
-        "month_team_3" => Some("rogue_6_relic_legacy_79"),
-        "month_team_4" => Some("rogue_6_relic_hand_5"),
-        "month_team_5" => Some("rogue_6_relic_fight_1"),
-        _ => None,
-    }
+fn practitioner_opening(game: &Value) -> Option<(&'static str, &'static str)> {
+    crate::rlv2::opening::month_entry(game["predefined"].as_str()?, &[
+        ("rogue_6_relic_legacy_21", "rogue_6_band_18"),
+        ("rogue_6_relic_fight_25", "rogue_6_band_18"),
+        ("rogue_6_relic_legacy_79", "rogue_6_band_18"),
+        ("rogue_6_relic_hand_5", "rogue_6_band_18"),
+        ("rogue_6_relic_fight_1", "rogue_6_band_17"),
+    ])
 }
 
 fn pending_band_items(
@@ -180,12 +178,7 @@ fn pending_band_items(
 ) -> RuleResult<Value> {
     let ids = vec_strings(init, "InitialBandRelic");
     if game["mode"].as_str() == Some("MONTH_TEAM") {
-        let opening = game["predefined"].str_or_empty();
-        let superseded = match opening {
-            "month_team_1" | "month_team_2" | "month_team_3" | "month_team_4" => "rogue_6_band_18",
-            "month_team_5" => "rogue_6_band_17",
-            _ => "",
-        };
+        let superseded = practitioner_opening(game).map_or("", |(_, band)| band);
         return Ok(band_options(ids.into_iter().filter(|id| id != superseded)));
     }
     let band = state
@@ -245,7 +238,7 @@ pub(in crate::rlv2) fn prepare(
         .into_iter()
         .filter_map(|item| item["id"].as_str().map(str::to_owned))
         .collect();
-    if let Some(id) = game["predefined"].as_str().and_then(practitioner_relic) {
+    if let Some((id, _)) = practitioner_opening(game) {
         mode_relics.push(id.to_owned());
     }
     let mut events = OpeningEvents::default();

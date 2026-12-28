@@ -1,7 +1,6 @@
 use dtnext_data::record::{key_values, strings};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use super::{Version, ORIGINAL_ACTIVITY};
 
 mod original;
@@ -103,21 +102,15 @@ fn entry<'a>(root: Record<'a>, field: &str, id: &str) -> Option<Record<'a>> {
 }
 
 pub(super) fn seasons(package: &Package, refresh_at: Option<i64>) -> impl Iterator<Item = Season<'_>> {
-    let v2 = package
-        .root(TABLE)
-        .and_then(|row| row.table("Activity"))
-        .into_iter()
-        .flat_map(|row| key_values(row.list("TypeActVecBreakV2Data")))
+    let v2 = dtnext_rules_core::activity::tables::detail_entries(package, "TypeActVecBreakV2Data")
         .filter_map(move |(id, battle)| {
             if id == ORIGINAL_ACTIVITY {
                 return None;
             }
-            let basic = package.record(TABLE, "BasicInfo", id)?;
+            let basic = package.activity_info(id)?;
             let constants = battle.table("ConstData")?;
             let buff_limit = usize::try_from(constants.i64("DefenseEquipBuffLimit")?).ok()?;
-            let start = basic.i64("StartTime")?;
-            let end = basic.i64("EndTime")?;
-            let reward_end = basic.i64("RewardEndTime")?;
+            let (start, end, reward_end) = dtnext_rules_core::activity::window::ActivityWindow::from_fields(basic)?.bounds();
             if refresh_at.is_some_and(|now| !(start..=reward_end).contains(&now)) {
                 return None;
             }

@@ -91,7 +91,7 @@ impl LinkageWell {
         } else {
             pool.guarantee_target_6_char.clone()
         };
-        if target.is_empty() || !char_exists(package, &target) {
+        if target.is_empty() || package.character(&target).is_none() {
             return None;
         }
         Some(Self {

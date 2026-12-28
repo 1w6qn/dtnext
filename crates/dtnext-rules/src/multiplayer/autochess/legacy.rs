@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     ActivityClaim, MissionOutcome, complete_rewardless_activity_group, activity_missions,
@@ -481,7 +480,7 @@ pub(crate) fn confirm_missions(
 ) -> RuleResult<MissionOutcome> {
     let out = MissionOutcome::default();
     let rewarding = package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
+        .activity_info(activity)
         .is_some_and(|row| {
             matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
             (Some(start), Some(end)) if start <= now && now <= end)

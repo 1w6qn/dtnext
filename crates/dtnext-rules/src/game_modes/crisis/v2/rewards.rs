@@ -17,7 +17,6 @@ fn invalid_reward() -> RuleError {
 #[derive(Debug, Clone, Default)]
 pub struct CrisisEmptyOutcome {
     pub items: Vec<GrantedItem>,
-    pub changed: bool,
 }
 
 pub fn v2_confirm_missions(
@@ -43,8 +42,5 @@ pub fn v2_confirm_missions(
     let items = settlement::grant(&mut draft, package, now, rewards)?;
     draft.record_rule("领取危机合约作战节点奖励并排除已过期的物品");
     *state = draft;
-    Ok(CrisisEmptyOutcome {
-        items,
-        changed: true,
-    })
+    Ok(CrisisEmptyOutcome { items })
 }

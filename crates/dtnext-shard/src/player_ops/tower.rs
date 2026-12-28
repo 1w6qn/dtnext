@@ -46,15 +46,15 @@ tower_rules! { |worker, uid, player, now|
     SettleGame {}
         run outcome = settle_game(now)
         log(cleared_layers = outcome.cleared_layers, granted = outcome.granted.len(), "towerSettleGame")
-        => Ok(player.delta_reply(|delta| response::tower_settle_game_body(now, delta, None)));
+        => Ok(player.delta_reply(|delta| response::tower_settle_game_body(now, delta)));
     LayerReward { tower: Option<String>, layers: Value }
         run items = layer_reward(tower.as_deref(), Some(&layers), now)
         log(layers = ?layers.as_array().map(Vec::len), items = items.len(), "towerLayerReward")
-        => player.json_delta_reply(&items, |items, delta| response::tower_layer_reward_body(items, delta, None));
+        => player.json_delta_reply(&items, response::tower_layer_reward_body);
     SeasonMissionAward { mission_ids: Vec<String> }
         run items = season_mission_award(&mission_ids, now)
         log(mission_ids = mission_ids.len(), items = items.len(), "towerSeasonMissionAward")
-        => player.json_delta_reply(&items, |items, delta| response::tower_season_missons_award_body(items, delta, None));
+        => player.json_delta_reply(&items, response::tower_season_missons_award_body);
 }
 
 player_operation! { |worker, uid, now|
@@ -64,9 +64,7 @@ player_operation! { |worker, uid, now|
         worker.request(uid, now, OP_TOWER).commit_tower(|player, package| {
             dtnext_rules::battle_start(&mut player.player, package, &stage_id, &battle_id, now)?;
             operation_info!("tower", stage_id, "towerBattleStart");
-            Ok(ShardReply::plain(response::tower_battle_start_body(
-                0, &to_vec(&battle_id)?, 0, 0, false, false, player.take_delta_part().as_bytes(), None,
-            )))
+            player.json_delta_reply(&battle_id, response::tower_battle_start_body)
         })
     }
     BattleFinish { data: String } [Ordinary] => {
@@ -84,10 +82,7 @@ player_operation! { |worker, uid, now|
                 outcome.is_new_record,
                 &to_vec(&outcome.trap)?,
                 &to_vec(&outcome.reward)?,
-                b"[]",
-                b"\"\"",
                 player.take_delta_part().as_bytes(),
-                None,
             )))
         })
     }
@@ -118,7 +113,6 @@ player_operation! { |worker, uid, now|
                 outcome.is_hard,
                 outcome.best,
                 player.take_delta_part().as_bytes(),
-                None,
             )))
         })
     }

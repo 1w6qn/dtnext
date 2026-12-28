@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, MAX_CHAR_GRANTS_PER_BUNDLE};
-use crate::random::fnv1a_add;
 
 pub(crate) mod special_recruit;
 
@@ -211,13 +210,7 @@ impl VoucherTable {
 }
 
 pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    fnv1a_add(&mut hash, uid.as_bytes());
-    fnv1a_add(&mut hash, &seq.to_le_bytes());
-    fnv1a_add(&mut hash, &now.to_le_bytes());
-    fnv1a_add(&mut hash, item_id.as_bytes());
-    fnv1a_add(&mut hash, &count.to_le_bytes());
-    hash ^ 0x9E37_79B9_7F4A_7C15
+    crate::random::batch_seed(uid, seq, now, item_id, count) ^ 0x9E37_79B9_7F4A_7C15
 }
 
 /// 单次请求的资源上限，不推断游戏经济规则；库存检查发生在分配抽样数组之前。
@@ -226,7 +219,7 @@ const MAX_VOUCHER_BATCH: i64 = 10_000;
 fn real_type(package: &Package, id: &str) -> Option<String> {
     item_type_name(package, id).or_else(|| {
         package
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+            .character(id)
             .map(|_| "CHAR".to_string())
     })
 }
@@ -395,7 +388,7 @@ fn pick_info(
     // Only explicitly bound inputs may supplement a missing window. A choice
     // list or an instance already in inventory does not prove a redemption period.
     let supplied = package.release.as_ref().and(table).and_then(|t| t.get(id));
-    let item = package.record(ITEM_TABLE, ITEMS_CONTAINER, id)?;
+    let item = package.item(id)?;
     let native = if ty == "VOUCHER_PICK" {
         let row = package.record(ITEM_TABLE, "CharVoucherItems", id)?;
         if row.str("Id") != Some(id) {
@@ -530,7 +523,7 @@ pub fn material_info_json_with_table(
     } else {
         let rolls = observed_material_pool(package, id)?;
         let pool = rolls.items.iter().map(|(entry, _)| {
-            let sort = package.record(ITEM_TABLE, ITEMS_CONTAINER, &entry.id)?.i64("SortId")?;
+            let sort = package.item(&entry.id)?.i64("SortId")?;
             Some(json!({"itemId":entry.id,"itemType":entry.ty,"itemNum":entry.count,
                 "groupId":"1","sortId":sort}))
         }).collect::<Option<Vec<_>>>()?;
@@ -1027,7 +1020,7 @@ pub fn use_full_potential(
     else {
         return Ok(false);
     };
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
+    let Some(record) = package.character(&char_id) else {
         return Ok(false);
     };
     let max =

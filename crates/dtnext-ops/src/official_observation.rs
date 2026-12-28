@@ -10,33 +10,33 @@ pub const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TIME: u64 = 253_402_300_799_999;
 
 macro_rules! labels {
-    ($name:ident { $($v:ident => $label:expr),+ $(,)? }) => {
+    ($name:ident { $($v:ident => $label:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-        #[serde(rename_all="camelCase")]
+        #[serde(rename_all = "camelCase")]
         pub enum $name { $($v),+ }
-        impl $name { pub const fn label(self)->&'static str { match self { $(Self::$v => $label),+ } } }
+        impl $name {
+            pub const fn label(self) -> &'static str {
+                match self { $(Self::$v => $label),+ }
+            }
+        }
+    };
+    (parse $vis:vis $name:ident { $($v:ident => $label:literal),+ $(,)? }) => {
+        labels!($name { $($v => $label),+ });
+        impl $name {
+            $vis fn parse(s: &str) -> Option<Self> {
+                match s { $($label => Some(Self::$v),)+ _ => None }
+            }
+        }
     }
 }
 labels!(Source { LiveOfficial => "官服客户端（已验证）", Imported => "手选日志（来源声明）" });
 labels!(Protocol { Http => "HTTP", Tcp => "TCP", Sdk => "SDK HTTP" });
 labels!(State { Pending => "等待响应", Complete => "完成", Error => "错误", Timeout => "超时", Stopped => "已停止", Observed => "应用层帧" });
-labels!(Method { Get => "GET", Post => "POST", Head => "HEAD", Put => "PUT", Delete => "DELETE" });
-impl Method {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "GET" => Some(Self::Get),
-            "POST" => Some(Self::Post),
-            "HEAD" => Some(Self::Head),
-            "PUT" => Some(Self::Put),
-            "DELETE" => Some(Self::Delete),
-            _ => None,
-        }
-    }
-}
-labels!(Serializer { Server => "ServerNetMsgSerializer", LongService => "LongServiceNetMsgSerializer" });
+labels!(parse pub Method { Get => "GET", Post => "POST", Head => "HEAD", Put => "PUT", Delete => "DELETE" });
+labels!(parse Serializer { Server => "ServerNetMsgSerializer", LongService => "LongServiceNetMsgSerializer" });
 labels!(Direction { Send => "发送", Receive => "接收" });
 labels!(Availability { NotCaptured => "未采集", MetadataOnly => "仅元数据", Projected => "安全业务字段", TooLarge => "超过上限", Undecodable => "无法安全解码" });
-labels!(Route {
+labels!(parse Route {
     BattleStart => "/quest/battleStart", BattleFinish => "/quest/battleFinish",
     GachaSingle => "/gacha/advancedGacha", GachaTen => "/gacha/tenAdvancedGacha",
     AutoChess => "/activity/autochessSeason/syncInfo", AutoChessPermanent => "/autoChessPerm/syncInfo",
@@ -49,16 +49,22 @@ labels!(Route {
     ChannelPosts => "/sub-server/communication-channel/api/posts"
 });
 impl Route {
-    pub fn protocol(self) -> Protocol {
+    fn origin(self) -> (&'static str, Protocol) {
         match self {
-            Self::Version
-            | Self::RemoteConfig
-            | Self::Announcement
-            | Self::ChannelCategories
-            | Self::ChannelEmojis
-            | Self::ChannelPosts => Protocol::Sdk,
-            _ => Protocol::Http,
+            Self::BattleStart | Self::BattleFinish | Self::GachaSingle | Self::GachaTen
+            | Self::AutoChess | Self::AutoChessPermanent | Self::ServerTime => {
+                ("ak-gs-gf.hypergryph.com", Protocol::Http)
+            }
+            Self::Version | Self::RemoteConfig | Self::Announcement => {
+                ("ak-conf.hypergryph.com", Protocol::Sdk)
+            }
+            Self::ChannelCategories | Self::ChannelEmojis | Self::ChannelPosts => {
+                ("ak-webview.hypergryph.com", Protocol::Sdk)
+            }
         }
+    }
+    pub fn protocol(self) -> Protocol {
+        self.origin().1
     }
     pub fn method_allowed(self, method: Method) -> bool {
         let expected = if self.protocol() == Protocol::Sdk || self == Self::ServerTime {
@@ -90,51 +96,10 @@ pub fn classify(url: &str, method: Method) -> Option<Route> {
         return None;
     }
     let u = url.strip_prefix("https://")?;
-    let (host, tail) = u.split_once('/')?;
+    let (host, tail) = u.split_at(u.find('/')?);
     let path = tail.split_once('?').map_or(tail, |(p, _)| p);
-    let (route, allowed) = match (host, path) {
-        ("ak-gs-gf.hypergryph.com", "quest/battleStart") => {
-            (Route::BattleStart, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "quest/battleFinish") => {
-            (Route::BattleFinish, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "gacha/advancedGacha") => {
-            (Route::GachaSingle, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "gacha/tenAdvancedGacha") => {
-            (Route::GachaTen, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "activity/autochessSeason/syncInfo") => {
-            (Route::AutoChess, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "autoChessPerm/syncInfo") => {
-            (Route::AutoChessPermanent, method == Method::Post)
-        }
-        ("ak-gs-gf.hypergryph.com", "general/v1/server_time") => {
-            (Route::ServerTime, method == Method::Get)
-        }
-        ("ak-conf.hypergryph.com", "config/prod/official/Windows/version") => {
-            (Route::Version, method == Method::Get)
-        }
-        ("ak-conf.hypergryph.com", "config/prod/official/remote_config") => {
-            (Route::RemoteConfig, method == Method::Get)
-        }
-        ("ak-conf.hypergryph.com", "config/prod/announce_meta/Windows/announcement.meta.json") => {
-            (Route::Announcement, method == Method::Get)
-        }
-        ("ak-webview.hypergryph.com", "sub-server/communication-channel/api/categories") => {
-            (Route::ChannelCategories, method == Method::Get)
-        }
-        ("ak-webview.hypergryph.com", "sub-server/communication-channel/api/emojis") => {
-            (Route::ChannelEmojis, method == Method::Get)
-        }
-        ("ak-webview.hypergryph.com", "sub-server/communication-channel/api/posts") => {
-            (Route::ChannelPosts, method == Method::Get)
-        }
-        _ => return None,
-    };
-    (allowed && route.method_allowed(method)).then_some(route)
+    let route = Route::parse(path)?;
+    (host == route.origin().0 && route.method_allowed(method)).then_some(route)
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
@@ -228,7 +193,18 @@ impl Payload {
             fields: vec![],
         }
     }
+
+    fn project_fields(&mut self, route: Route, request: bool) {
+        self.fields.retain(|field| field.allowed(route, request));
+        self.fields.truncate(16);
+        self.availability = if self.fields.is_empty() {
+            Availability::MetadataOnly
+        } else {
+            Availability::Projected
+        };
+    }
 }
+
 pub fn project_payload(
     route: Route,
     request: bool,
@@ -239,11 +215,7 @@ pub fn project_payload(
     if !route.body_allowed() {
         return Payload::metadata(bytes);
     }
-    let mut p = Payload {
-        bytes,
-        availability: Availability::NotCaptured,
-        fields: vec![],
-    };
+    let mut p = Payload { bytes, ..Payload::default() };
     if truncated
         || bytes.is_some_and(|n| n > MAX_BODY_BYTES as u64)
         || raw.is_some_and(|s| s.len() > MAX_BODY_BYTES)
@@ -252,56 +224,26 @@ pub fn project_payload(
         return p;
     }
     let Some(raw) = raw else { return p };
-    let Ok(body) = serde_json::from_str::<Value>(raw) else {
+    let Ok(body @ Value::Object(_)) = serde_json::from_str(raw) else {
         p.availability = Availability::Undecodable;
         return p;
     };
-    if !body.is_object() {
-        p.availability = Availability::Undecodable;
-        return p;
-    }
-    let mut fields = Vec::new();
+    let fields = &mut p.fields;
     if request {
-        if let Some(n) = body["count"].as_i64() {
-            fields.push(Field::Count(n))
-        }
-        if let Some(n) = body["useTkt"].as_i64() {
-            fields.push(Field::UseTicket(n))
-        }
+        fields.extend(body["count"].as_i64().map(Field::Count));
+        fields.extend(body["useTkt"].as_i64().map(Field::UseTicket));
     } else {
-        if let Some(n) = body["result"].as_i64() {
-            fields.push(Field::Result(n))
-        }
-        if let Some(n) = body["status"].as_i64() {
-            fields.push(Field::Status(n))
-        }
-        if let Some(n) = body["serverTime"].as_i64() {
-            fields.push(Field::ServerTime(n))
-        }
+        fields.extend(body["result"].as_i64().map(Field::Result));
+        fields.extend(body["status"].as_i64().map(Field::Status));
+        fields.extend(body["serverTime"].as_i64().map(Field::ServerTime));
         if route == Route::Version {
-            if let Some(v) = body["clientVersion"].as_str() {
-                fields.push(Field::ClientVersion(v.to_owned()));
-            }
-            if let Some(v) = body["resVersion"].as_str() {
-                fields.push(Field::ResourceVersion(v.to_owned()));
-            }
+            fields.extend(body["clientVersion"].as_str().map(|v| Field::ClientVersion(v.to_owned())));
+            fields.extend(body["resVersion"].as_str().map(|v| Field::ResourceVersion(v.to_owned())));
         }
-        if let Some(b) = body["charGet"]["isNew"]
-            .as_bool()
-            .or_else(|| body["isNew"].as_bool())
-        {
-            fields.push(Field::NewOperator(b))
-        }
+        let is_new = body["charGet"]["isNew"].as_bool().or_else(|| body["isNew"].as_bool());
+        fields.extend(is_new.map(Field::NewOperator));
     }
-    p.fields = fields
-        .into_iter()
-        .filter(|f| f.allowed(route, request))
-        .collect();
-    p.availability = if p.fields.is_empty() {
-        Availability::MetadataOnly
-    } else {
-        Availability::Projected
-    };
+    p.project_fields(route, request);
     p
 }
 labels!(TcpContext { AutoChessIrrp => "卫戍协议 IRRP（导入日志标注）" });
@@ -340,14 +282,15 @@ impl TcpMeta {
                 (307 | 319 | 331 | 333, 1) | (315 | 321, 0)
             )
     }
-    fn accepts(&self, field: &Field) -> bool {
-        self.known_command()
+    fn accepts(&self, payload: &Payload) -> bool {
+        payload.availability == Availability::Projected
+            && payload.bytes == Some(self.bytes)
             && matches!(
-                (self.main, field),
-                (307, Field::ReadyType(_))
-                    | (319, Field::Frozen(_))
-                    | (331 | 333, Field::Slot(_))
-                    | (315 | 321, Field::EmptyCommand(true))
+                (self.main, payload.fields.as_slice()),
+                (307, [Field::ReadyType(_)])
+                    | (319, [Field::Frozen(_)])
+                    | (331 | 333, [Field::Slot(_)])
+                    | (315 | 321, [Field::EmptyCommand(true)])
             )
     }
     fn decode(&self, hex: Option<&str>, truncated: bool) -> Option<Field> {
@@ -427,16 +370,12 @@ impl SafeRecord {
                     return None;
                 }
                 for (p, request) in [(&mut self.request, true), (&mut self.response, false)] {
-                    p.fields.retain(|field| field.allowed(route, request));
-                    p.fields.truncate(16);
-                    if p.availability != Availability::Projected {
-                        p.fields.clear()
-                    }
-                    if p.fields.is_empty() && p.availability == Availability::Projected {
-                        p.availability = Availability::MetadataOnly
-                    }
                     if !route.body_allowed() {
-                        *p = Payload::metadata(p.bytes)
+                        *p = Payload::metadata(p.bytes);
+                    } else if p.availability == Availability::Projected {
+                        p.project_fields(route, request);
+                    } else {
+                        p.fields.clear();
                     }
                 }
             }
@@ -451,27 +390,15 @@ impl SafeRecord {
                 let mut meta = self.tcp.take()?.checked()?;
                 // Only explicitly imported logs can carry a protocol-context annotation.
                 // Neither live generic messages nor unlabelled imported logs are decoded.
-                if self.source != Source::Imported || !meta.known_command() {
+                let known = self.source == Source::Imported && meta.known_command();
+                if !known {
                     meta.context = None;
                 }
-                let field = (meta.known_command()
-                    && self.request.availability == Availability::Projected
-                    && self.request.bytes == Some(meta.bytes)
-                    && self.request.fields.len() == 1)
-                    .then(|| self.request.fields.first())
-                    .flatten()
-                    .filter(|f| meta.accepts(f))
-                    .cloned();
-                self.request = Payload::metadata(None);
-                self.response = Payload::metadata(None);
-                if let Some(field) = field {
-                    meta.decoded = true;
-                    self.request = Payload {
-                        bytes: Some(meta.bytes),
-                        availability: Availability::Projected,
-                        fields: vec![field],
-                    };
+                meta.decoded = known && meta.accepts(&self.request);
+                if !meta.decoded {
+                    self.request = Payload::metadata(None);
                 }
+                self.response = Payload::metadata(None);
                 self.tcp = Some(meta);
                 self.duration_ms = None;
             }

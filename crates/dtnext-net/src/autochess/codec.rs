@@ -2,7 +2,7 @@
 
 use std::io;
 
-pub use crate::frame::{read_frame, Frame, HEADER_LEN};
+pub use crate::frame::{read_frame, Frame};
 
 pub mod message_id {
     pub const HEARTBEAT_UP: u32 = 1;
@@ -478,28 +478,13 @@ pub fn encode_join_response(server_time: i64, ret_code: i32, reason: &str) -> io
     Ok(writer.into_inner())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Heartbeat {
-    pub sequence: u32,
-    pub time: i64,
-}
-
-impl Heartbeat {
-    pub fn decode(body: &[u8]) -> io::Result<Self> {
-        let mut reader = Reader::new(body);
-        let heartbeat = Self {
-            sequence: reader.read_u32()?,
-            time: reader.read_i64()?,
-        };
-        reader.finish()?;
-        Ok(heartbeat)
-    }
-
-    pub fn encode(self) -> Vec<u8> {
-        let mut writer = Writer::new();
-        writer.write_u32(self.sequence).write_i64(self.time);
-        writer.into_inner()
-    }
+pub(crate) fn heartbeat_reply(mut frame: Frame) -> io::Result<Frame> {
+    let mut reader = Reader::new(&frame.body);
+    reader.read_u32()?;
+    reader.read_i64()?;
+    reader.finish()?;
+    frame.message_id = message_id::HEARTBEAT_DN;
+    Ok(frame)
 }
 
 pub(crate) const MAX_STATS_BYTES: u64 = 2 * 1024 * 1024;

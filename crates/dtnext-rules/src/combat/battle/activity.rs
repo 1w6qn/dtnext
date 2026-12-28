@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use serde::Deserialize;
 use super::{
     BattleStartOptions, ObsidianBattleEntry, ObsidianEdition, StandardBattleFinishOutcome,
@@ -204,7 +203,7 @@ impl<'a> Activities<'a> {
             resolve_obsidian_stage(package, stage_id, edition, started_at).map(|(stage, _)| stage)
         } else if self.shared == SharedStage::Retro {
             package
-                .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
+                .retro_stage(stage_id)
                 .and_then(|row| stage_from_record(package, stage_id, &row, started_at))
         } else if crate::act12side::is_stage(stage_id) {
             resolve_stage_at(package, stage_id, self.now)
@@ -215,7 +214,7 @@ impl<'a> Activities<'a> {
 
     pub(super) fn can_replay(&self, stage_id: &str) -> bool {
         let record = if self.shared == SharedStage::Retro {
-            self.package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
+            self.package.retro_stage(stage_id)
         } else {
             stage_record_at(self.package, stage_id, self.started_at)
         };
@@ -275,7 +274,7 @@ impl<'a> Activities<'a> {
 
     pub(super) fn restore_retro_stage(&self, stage_id: &str, stage: &mut StandardBattleStage) -> Option<()> {
         if self.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
-            let row = self.package.record(RETRO_TABLE, "StageList", stage_id)?;
+            let row = self.package.retro_stage(stage_id)?;
             *stage = stage_from_record(self.package, stage_id, &row, self.started_at)?;
         }
         Some(())

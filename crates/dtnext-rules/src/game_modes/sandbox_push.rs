@@ -23,19 +23,8 @@ fn changed<'a>(a: &Value, b: &'a Value, eligible: impl Fn(&Value) -> bool) -> Ve
     keys
 }
 pub(super) fn merge(response: &mut Value, events: Vec<Value>) {
-    if events.is_empty() {
-        return;
-    }
-    if !response["pushMessage"].is_array() {
-        response["pushMessage"] = json!([]);
-    }
-    let current = response["pushMessage"]
-        .as_array_mut()
-        .expect("pushMessage array");
     for event in events {
-        if !current.contains(&event) {
-            current.push(event);
-        }
+        super::progress::append_once(&mut response["pushMessage"], event);
     }
 }
 

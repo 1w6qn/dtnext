@@ -91,7 +91,7 @@ struct ShareRow {
 pub use crate::reward_claim::Claim;
 
 fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let info = package.record(TABLE, "BasicInfo", id)?;
+    let info = package.activity_info(id)?;
     (info.str("Id") == Some(id)
         && package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, info.i64("Type")?) == Some(FAMILY))
     .then_some(info)

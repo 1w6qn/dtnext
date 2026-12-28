@@ -102,9 +102,6 @@ impl Schedule {
         }
     }
 
-    pub fn reference_now(&self, now: i64) -> i64 {
-        now.saturating_sub(self.offset)
-    }
 
     pub fn shop_start(&self) -> i64 {
         self.shift_time(self.start_ts)

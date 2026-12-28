@@ -121,7 +121,6 @@ pub(crate) mod gallery {
     use dtnext_data::List;
     use dtnext_rules_core::gallery::{initialize, item_definition, leaf_definition};
     use dtnext_rules_core::reward::RewardDecodeError;
-    use dtnext_rules_core::tables::ITEM_TABLE;
 
     const MAX_PACK_DEPTH: usize = 8;
 
@@ -152,7 +151,7 @@ pub(crate) mod gallery {
             return Ok(());
         }
         let contents = package
-            .record(ITEM_TABLE, "ItemPackInfos", &reward.id)
+            .item_pack(&reward.id)
             .and_then(|record| record.list("Content"))
             .ok_or_else(|| RuleError::internal(format!("缺少形艺礼包内容：{}", reward.id)))?;
         for mut nested in rewards_from_list(package, contents)? {

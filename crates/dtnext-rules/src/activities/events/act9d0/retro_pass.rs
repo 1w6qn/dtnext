@@ -1,21 +1,19 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::tables::dictionary;
-use dtnext_rules_core::tables::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE,
-};
+use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 
 
 pub(crate) const HISTORY: &str = "act9d0Retro";
 
 fn future_rerun(package: &Package, retro_id: &str, now: i64) -> bool {
     package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
+        .retro_activity(retro_id)
         .and_then(|row| row.list("LinkedActId"))
         .is_some_and(|ids| {
             (0..ids.len()).filter_map(|i| ids.str(i)).any(|id| {
                 super::is_activity(package, id)
                     && package
-                        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+                        .activity_info(id)
                         .is_some_and(|row| {
                             row.bool("IsReplicate") == Some(true)
                                 && row.i64("StartTime").is_some_and(|start| start > now)
@@ -52,7 +50,7 @@ pub(super) fn refresh_permissions(state: &mut PlayerState, package: &Package, no
             if !super::is_activity(package, id)
                 || !super::rewarding(package, id, now)
                 || !package
-                    .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+                    .activity_info(id)
                     .is_some_and(|row| row.bool("IsReplicate") == Some(true))
                 || state.get_i64(&["dnExt", HISTORY, "claimed", id]).is_some()
             {

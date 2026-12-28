@@ -6,7 +6,6 @@ mod standard;
 pub(crate) use standard::unlock_name_card_skin;
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::tables::ITEM_TABLE;
 use crate::char_grant::{grant_char, CharGetOutcome, CharPotent};
@@ -131,7 +130,7 @@ pub(crate) fn grant_activity_potential(
     if copies > 0 {
         let inst = received.char_inst_id;
         let max = package
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+            .character(char_id)
             .and_then(|record| crate::char_ops::max_potential_rank(&record))
             .or_internal("内容包缺少该干员的潜能配置")?;
         let current = state.get_i64_or_zero(&["troop", "chars", &inst.to_string(), "potentialRank"]);
@@ -332,7 +331,7 @@ pub(crate) fn grant_activity_rewards(
                     return ticket.expiry(package, &reward.id);
                 }
                 if reward.item_type == "AP_SUPPLY" {
-                    let supply = package.record(ITEM_TABLE, "ApSupplies", &reward.id)?;
+                    let supply = package.ap_supply(&reward.id)?;
                     return (!supply.bool("HasTs")?).then_some(-1);
                 }
                 Some(-1)

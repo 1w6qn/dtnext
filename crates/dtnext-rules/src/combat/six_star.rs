@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
+use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_confirmed_bundle;
 
@@ -52,7 +52,7 @@ fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
 
 /// 推演动作必须属于同一关，且各级假设由低到高连续选择。
 pub(crate) fn valid_simulation_selection(package: &Package, stage: &str, tags: &[String]) -> bool {
-    let record = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage), return false);
+    let record = some_or!(package.stage(stage), return false);
     if record.enum_name("Difficulty", DIFFICULTY_ENUM) != Some("SIX_STAR")
         || milestone_group(package, stage).is_none()
     {
@@ -94,7 +94,7 @@ pub fn edit_stage_six_star_tag(
 ) -> RuleResult {
     let stage_id = stage_id.trim();
     RuleError::reject_if(stage_id.is_empty(), "缺少关卡 id")?;
-    let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id).or_bad_request("未知关卡")?;
+    let record = package.stage(stage_id).or_bad_request("未知关卡")?;
     if record.enum_name("Difficulty", DIFFICULTY_ENUM) != Some("SIX_STAR")
     {
         return Err(RuleError::bad_request("不是六星关卡"));
@@ -143,7 +143,7 @@ pub fn accrue_six_star_point(
         return Ok(0);
     }
     let (group_id, group) = some_or!(milestone_group(package, stage_id), return Ok(0));
-    let record = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id), return Ok(0));
+    let record = some_or!(package.stage(stage_id), return Ok(0));
     let target = selected_level(record, selected);
     let old = state.get_i64_or_zero(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
         .clamp(0, 2);
@@ -246,7 +246,7 @@ pub fn confirm_six_star_reward(
             }
             Some("UNLOCK_STAGE") => {
                 let stage_id = milestone.str("UnlockStageId").filter(|id| {
-                    !id.is_empty() && package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some()
+                    !id.is_empty() && package.stage(id).is_some()
                 }).ok_or_else(invalid)?;
                 if !prepared.contains(&["dungeon", "stages", stage_id]) {
                     prepared.seed_dungeon_stage(stage_id)?;

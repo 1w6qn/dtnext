@@ -1,5 +1,4 @@
 use super::*;
-use dtnext_rules_core::tables::{MEDAL_CONTAINER, MEDAL_TABLE};
 
 const MISSIONS: &[&str] = &["mission", "missions", "ACTIVITY"];
 
@@ -114,7 +113,7 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleRe
     ];
     for (id, counter, extra) in counters {
         let Some(params) = package
-            .record(MEDAL_TABLE, MEDAL_CONTAINER, id)
+            .medal(id)
             .and_then(|row| row.list("UnlockParam"))
         else {
             continue;

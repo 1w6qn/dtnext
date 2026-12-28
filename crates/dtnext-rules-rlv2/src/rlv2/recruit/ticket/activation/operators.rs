@@ -79,7 +79,7 @@ impl<'a> RecruitTicket<'a> {
         if temporary.iter().any(|temp| temp.char_id == char_id) {
             return None;
         }
-        let data = self.pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+        let data = self.pkg.character(char_id)?;
         let rarity = character_rarity(&data)?;
         if !list_contains_i64(&self.rarities, rarity) {
             return None;

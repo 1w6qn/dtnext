@@ -23,7 +23,7 @@ impl PlayerWorker {
         let results = serde_json::to_vec(&results)?;
         let additional = serde_json::to_vec(&additional)?;
         Ok(self.delta_reply(|delta| {
-            response::workshop_synthesis_body(&results, &additional, outcome.ap_restore, delta)
+            response::building_workshop_synthesis_body(&results, &additional, outcome.ap_restore, delta)
         }))
     }
 
@@ -48,7 +48,7 @@ impl PlayerWorker {
         } else {
             None
         };
-        self.json_delta_reply(&results, response::workshop_decomposition_body)
+        self.json_delta_reply(&results, response::building_workshop_decomposition_body)
     }
 
     pub(crate) fn change_bgm_response(
@@ -67,7 +67,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeBGM applied"
         );
-        Ok(self.delta_reply(response::change_bgm_body))
+        Ok(self.delta_reply(response::building_change_bgm_body))
     }
 
     pub(crate) fn get_thumbnail_url_response(&mut self, solution_ids: &[i64]) -> ShardResult {
@@ -81,7 +81,7 @@ impl PlayerWorker {
             })
             .collect();
         let urls = serde_json::to_vec(&urls)?;
-        Ok(ShardReply::plain(response::get_thumbnail_url_body(
+        Ok(ShardReply::plain(response::building_get_thumbnail_url_body(
             &urls,
             dtnext_contract::encode::EMPTY_DELTA,
         )))

@@ -5,11 +5,10 @@ pub mod social_ops {
     use dtnext_data::record::strings;
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::{
-        assist_rarity_limit, char_row, character_rarity, skill_unlock_requirement, template_unlocked, ProfileRow,
-        CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
+        assist_rarity_limit, char_row, character_rarity, skill_unlock_requirement, template_unlocked,
+        ProfileRow,
     };
     use dtnext_rules_core::squad::{slot_string, SlotOptions};
-    use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
     use dtnext_state::ObjectRow;
 
     pub use dtnext_rules_core::tables::MEDAL_TABLE;
@@ -103,7 +102,7 @@ pub mod social_ops {
             selection?.validate(package, operator, &char_id)?;
             let limit = limits[slot];
             if limit >= 0 {
-                let rarity = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
+                let rarity = package.character(&char_id)
                     .as_ref().and_then(character_rarity)
                     .ok_or_else(|| RuleError::internal(format!("助战干员缺少稀有度: {char_id}")))?;
                 if rarity > limit {
@@ -158,7 +157,7 @@ pub mod social_ops {
 
         fn validate(self, package: &Package, operator: ObjectRow<'_>, char_id: &str) -> RuleResult {
             if let Some(templates) = self.templates {
-                let allowed = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+                let allowed = package.patch_info(char_id)
                     .and_then(|record| record.list("TmplIds"));
                 for (id, options) in templates {
                     if !strings(allowed).any(|candidate| candidate == id) {
@@ -193,9 +192,9 @@ pub mod social_ops {
             let skill = skills.as_ref().and_then(|skills| skills.get(skill_index as usize));
             RuleError::reject_if(!skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)), "助战技能不存在或尚未解锁")?;
             let definition = if template == char_id {
-                package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                package.character(char_id)
             } else {
-                package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
+                package.character_patch(template)
             };
             let skill_definition = definition
                 .and_then(|definition| definition.list("Skills"))
@@ -213,7 +212,7 @@ pub mod social_ops {
             let lock = profile.data.member("equip").and_then(|equips| equips.member(equip_id))
                 .and_then(|equip| equip.get_i64("locked"));
             RuleError::reject_if(lock != Some(0), "助战模组未拥有或尚未解锁")?;
-            let equip = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).or_bad_request("助战模组不存在")?;
+            let equip = package.equipment(equip_id).or_bad_request("助战模组不存在")?;
             let equip_template = equip.nonempty_str("TmplId").unwrap_or(char_id);
             RuleError::reject_if(equip.str("CharId") != Some(char_id) || equip_template != template, "助战模组不属于所选干员职业")?;
         }
@@ -291,7 +290,7 @@ pub mod social_ops {
         let base = medal_group_medals(package, template_group)?;
         let mut ids = Vec::with_capacity(base.len());
         for medal_id in base {
-            let advanced = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &medal_id)
+            let advanced = package.medal(&medal_id)
                 .and_then(|record| record.str("AdvancedMedal"))
                 .filter(|id| !id.is_empty());
             if medal_owned(state, &medal_id) {

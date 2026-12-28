@@ -4,7 +4,6 @@ pub mod item {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
-    use dtnext_rules_core::tables::ITEM_TABLE;
 
     pub use dtnext_rules_core::item::{
         grant_ap, item_type_name, pack_rewards, wallet_currency, wallet_item_type,
@@ -78,7 +77,7 @@ pub mod item {
             "ITEM_PACK" => Effect::Pack(pack_content(pkg, id, req.count)?),
             "AP_SUPPLY" => {
                 let ap = pkg
-                    .record(ITEM_TABLE, "ApSupplies", id)
+                    .ap_supply(id)
                     .and_then(|row| row.i64("Ap"))
                     .filter(|&ap| ap > 0)
                     .ok_or_else(|| RuleError::bad_request(format!("该物品无法使用（缺少理智配置）：{id}")))?
@@ -125,7 +124,7 @@ pub mod item {
         let mut amount = 0i64;
         for id in state.object_keys(&["consumable"]).unwrap_or_default() {
             let Some(ap) = package
-                .record(ITEM_TABLE, "ApSupplies", &id)
+                .ap_supply(&id)
                 .filter(|row| row.bool("HasTs") == Some(true))
                 .and_then(|row| row.i64("Ap"))
                 .filter(|&ap| ap > 0)
@@ -180,16 +179,6 @@ pub mod reslock {
             }
         }
 
-        pub fn from_wire(text: &str) -> Option<Self> {
-            Some(match text {
-                "lockInventory" => Self::LockInventory,
-                "unlockInventory" => Self::UnlockInventory,
-                "lockConsumable" => Self::LockConsumable,
-                "unlockConsumable" => Self::UnlockConsumable,
-                _ => return None,
-            })
-        }
-
         fn depositing(self) -> bool {
             matches!(self, Self::LockInventory | Self::LockConsumable)
         }
@@ -204,7 +193,7 @@ pub mod reslock {
             } else {
                 "内容包未加载，无法校验保险库物品分类"
             })?;
-            let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
+            let record = package.item(item_id)
                 .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
             if self.depositing() && record.bool("CanReslock") != Some(true) {
                 return Err(RuleError::bad_request(format!("该物品不可存入保险库：{item_id}")));

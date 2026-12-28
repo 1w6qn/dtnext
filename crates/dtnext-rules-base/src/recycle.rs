@@ -179,14 +179,10 @@ fn draw(
     let weight: u64 = rewards.iter().map(|entry| entry.0).sum();
     RuleError::internal_if(weight == 0, "回收站奖池为空")?;
     // 只依赖持久化的抽取序号和玩家/房间标识，切分区间不改变下一件产物。
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    let seed = uid
-        .bytes()
-        .chain(slot.bytes())
-        .chain(pool_id.bytes())
-        .fold(serial as u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
+    let uid = state.uid().unwrap_or_default();
+    let seed = crate::random::fnv1a_from(
+        serial as u64, &[uid.as_bytes(), slot.as_bytes(), pool_id.as_bytes()],
+    );
     let mut ticket = crate::random::splitmix64(seed) % weight;
     for (weight, id, count, ty, change) in rewards {
         if ticket >= weight {

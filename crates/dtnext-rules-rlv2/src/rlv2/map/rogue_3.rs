@@ -334,7 +334,7 @@ pub(in crate::rlv2) mod investigation {
         RuleError::reject_if(!(1..=5).contains(&floor), "深入调查层号无效")?;
         let default = FloorConfig::default();
         let rules = config.and_then(|c| c.floor(floor)).unwrap_or(&default);
-        let seed = fnv1a(seed, &format!("map|investigation|{id}|{floor}"));
+        let seed = map_seed(seed, &format!("map|investigation|{id}|{floor}"));
         let cols = &local.columns;
         let routes = &local.investigation;
         let layout = columns(cols, routes, id, floor, seed, rules);

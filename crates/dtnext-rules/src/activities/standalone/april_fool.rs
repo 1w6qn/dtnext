@@ -5,13 +5,9 @@ mod battles;
 
 use dtnext_rules_core::activity::april_fool::{archive_open_since_2021, family_open, featured, FAMILIES};
 use dtnext_rules_core::activity::window::ActivityPeriod;
-use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{
-    ACTIVITY_TABLE, BUILDING_TABLE,
-    ITEMS_CONTAINER, ITEM_TABLE,
-};
+use dtnext_rules_core::tables::{ACTIVITY_TABLE, BUILDING_TABLE, ITEM_TABLE};
 
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 
@@ -338,11 +334,11 @@ pub(crate) fn grant(
                 .is_some(),
             "PLAYER_AVATAR" => crate::user_profile::avatar_known(package, &reward.id),
             "CHAR_SKIN" => package
-                .record(SKIN_TABLE, SKINS_CONTAINER, &reward.id)
+                .skin(&reward.id)
                 .is_some(),
             _ => {
                 package
-                    .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+                    .item(&reward.id)
                     .and_then(|r| r.i64("ItemType"))
                     .and_then(|t| package.enum_name(ITEM_TYPE_ENUM, t))
                     == Some(reward.item_type.as_str())

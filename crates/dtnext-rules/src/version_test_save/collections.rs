@@ -25,7 +25,7 @@ fn complete_costumes(
     let mut keys = package.keys(SKIN_TABLE, SKINS_CONTAINER).unwrap_or_default();
     keys.sort();
     for id in keys {
-        let skin = some_or!(package.record(SKIN_TABLE, SKINS_CONTAINER, &id), continue);
+        let skin = some_or!(package.skin(&id), continue);
         let display = some_or!(skin.table("DisplaySkin"), continue);
         // 默认立绘和召唤物使用独立的原生所有权规则，只有可收藏的时装进入持有表。
         if skin.bool("IsBuySkin") != Some(true)

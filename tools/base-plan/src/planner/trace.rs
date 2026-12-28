@@ -502,12 +502,7 @@ mod replay {
                         .is_none_or(|limit| staff_rooms <= limit),
                     "total staff-change limit exceeded"
                 );
-                ensure!(
-                    self.targets(plan)
-                        .iter()
-                        .all(|(_, target, got)| got >= target),
-                    "final targets missed"
-                );
+                ensure!(self.meets_targets(plan), "final targets missed");
                 let budget = if self.drain_natural_drones {
                     stats.natural_drones_recovered
                 } else {

@@ -1,7 +1,7 @@
 use dtnext_rules_core::some_or;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
-use dtnext_rules_core::character::{record_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
+use dtnext_rules_core::character::record_profession;
 use dtnext_rules_core::medal::stat_number;
 use super::*;
 
@@ -197,13 +197,8 @@ fn extra_sum(stats: &Value, event: &str) -> i64 {
         .fold(0, i64::saturating_add)
 }
 
-fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
-    pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, id)
-        .or_else(|| pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id))
-}
-
 fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {
-    let row = some_or!(character(pkg, char_id), return false);
+    let row = some_or!(pkg.character_or_patch(char_id), return false);
     let matches = |record: &Record<'_>| {
         power_ids_of(record)
             .iter()
@@ -231,7 +226,7 @@ fn team_condition(pkg: &Package, meta: &MissionDef, stats: &Value, custom: &[Str
             custom
                 .iter()
                 .filter(|id| {
-                    character(pkg, id).is_some_and(|row| {
+                    pkg.character_or_patch(id).is_some_and(|row| {
                         str_list(&row, "TagList").iter().any(|tag| tag == param(4))
                     })
                 })
@@ -263,7 +258,7 @@ fn relic_condition(
 ) -> bool {
     let param = |index| param_at(meta, index);
     let number = |index| int_or(param(index), i64::MAX);
-    let profession = |id: &str| record_profession(pkg, &character(pkg, id)?);
+    let profession = |id: &str| record_profession(pkg, &pkg.character_or_patch(id)?);
     let profession_matches = |id: &str, wanted: &str| {
         profession(id).is_some_and(|job| wanted.split('^').any(|candidate| candidate == job))
     };

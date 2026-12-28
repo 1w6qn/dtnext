@@ -32,7 +32,7 @@ fn register_templates(
     stars: Option<i64>,
 ) {
     let Some(templates) = package
-        .record("char_patch_table", "Infos", id)
+        .patch_info(id)
         .and_then(|row| row.list("TmplIds"))
     else {
         return;

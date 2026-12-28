@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{self, resolve_stage_at};
@@ -94,7 +93,7 @@ fn open_stage(
 ) -> Option<StandardBattleStage> {
     if !activity.schedule.playing(now)
         || !in_window(
-            package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id),
+            package.stage_valid_info(stage_id),
             now,
         )
     {
@@ -103,7 +102,7 @@ fn open_stage(
     let stage = resolve_stage_at(package, stage_id, now)?;
     let zone = &stage.zone_id;
     (activity.detail.dict_record("ZoneAdditionDataMap", zone).is_some()
-        && in_window(package.record("zone_table", "ZoneValidInfo", zone), now)
+        && in_window(package.zone_valid_info(zone), now)
         && stage_conditions_satisfied(state, &stage.unlock_conditions))
     .then_some(stage)
 }
@@ -158,7 +157,7 @@ fn formation_size(
     assist: Option<&str>,
 ) -> RuleResult<usize> {
     if package
-        .record(STAGE_TABLE, "Stages", stage_id)
+        .stage(stage_id)
         .is_some_and(|row| row.bool("IsPredefined") == Some(true))
     {
         RuleError::reject_if(assist.is_some(), "固定编队关卡不可使用助战")?;

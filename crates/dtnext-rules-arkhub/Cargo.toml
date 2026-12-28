@@ -5,9 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-dtnext-data = { path = "../dtnext-data" }
-dtnext-rules-core = { path = "../dtnext-rules-core" }
-dtnext-rules-drops = { path = "../dtnext-rules-drops" }
+dtnext-data.workspace = true
+dtnext-rules-core.workspace = true
+dtnext-rules-drops.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

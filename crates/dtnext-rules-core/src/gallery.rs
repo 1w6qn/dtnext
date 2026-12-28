@@ -1,4 +1,3 @@
-use crate::character::{SKINS_CONTAINER, SKIN_TABLE};
 use crate::tables::DISPLAY_META_TABLE as TABLE;
 use crate::prelude::*;
 
@@ -69,7 +68,7 @@ pub fn item_definition<'a>(package: &'a Package, ty: &str, id: &str) -> Option<R
             .list("AvatarList")?
             .find_by_str("AvatarId", id),
         "STICKER" => root.table("StickerData")?.dict_record("StickerMap", id),
-        "CHAR_SKIN" => package.record(SKIN_TABLE, SKINS_CONTAINER, id),
+        "CHAR_SKIN" => package.skin(id),
         _ => None,
     }
 }

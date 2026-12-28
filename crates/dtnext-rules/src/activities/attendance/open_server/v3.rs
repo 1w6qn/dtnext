@@ -44,7 +44,7 @@ impl ResourceRules {
             table.table("OpenServerV3Data")?;
             let constants = table.table("Constant")?;
             let unlock_stage = constants.str("ResFullOpenUnlockStageId")?;
-            package.record("stage_table", "Stages", unlock_stage)?;
+            package.stage(unlock_stage)?;
             let duration = constants
                 .i64("ResFullOpenDuration")
                 .filter(|days| *days > 0)?;

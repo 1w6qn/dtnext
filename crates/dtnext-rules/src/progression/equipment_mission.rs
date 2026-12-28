@@ -1,10 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{
-    char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, CHAR_PATCH_TABLE,
-    PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
-};
+use dtnext_rules_core::character::{char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 
 const MISSION_CONTAINER: &str = "MissionList";
@@ -327,7 +324,7 @@ impl BattleCtx {
                 .filter(|id| !id.is_empty())
                 .unwrap_or(&char_id);
             if selected != char_id {
-                let templates = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id)
+                let templates = package.patch_info(&char_id)
                     .and_then(|patch| patch.list("TmplIds"));
                 let allowed = dtnext_data::record::strings(templates).any(|id| id == selected);
                 if !allowed
@@ -367,7 +364,7 @@ impl BattleCtx {
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)
-        .or_else(|| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id))
+        .or_else(|| package.character_patch(char_id))
         .and_then(|rec| rec.i64(field))
 }
 

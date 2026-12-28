@@ -5,10 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-dtnext-rules-core = { path = "../dtnext-rules-core" }
-dtnext-data = { path = "../dtnext-data" }
-dtnext-state = { path = "../dtnext-state" }
-serde_json = { workspace = true }
-serde = { workspace = true }
-tracing = { workspace = true }
+dtnext-rules-core.workspace = true
+dtnext-data.workspace = true
+dtnext-state.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+tracing.workspace = true
 anyhow.workspace = true

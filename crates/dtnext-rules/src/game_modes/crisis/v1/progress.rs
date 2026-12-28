@@ -42,18 +42,17 @@ pub(super) fn read(state: &mut PlayerState, season_id: &str, collect_boxes: bool
     Value::Object(map)
 }
 
-pub(super) fn store(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
-    let mut changed = false;
+pub(super) fn store(state: &mut PlayerState, root: &Value) -> RuleResult {
     for (key, value) in root.object_entries() {
         if key == "season" && value.is_object() && state.object_len(&["crisis", key]).is_some() {
             for (id, season) in value.object_entries() {
-                changed |= write(state, &["crisis", key, id], season)?;
+                write(state, &["crisis", key, id], season)?;
             }
         } else {
-            changed |= write(state, &["crisis", key], value)?;
+            write(state, &["crisis", key], value)?;
         }
     }
-    Ok(changed)
+    Ok(())
 }
 
 pub(super) fn ensure_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {

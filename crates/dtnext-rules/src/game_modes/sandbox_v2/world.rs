@@ -683,14 +683,8 @@ fn ensure_active(ctx: &Context<'_>) -> Result<()> {
 }
 
 fn roll(ctx: &Context<'_>, key: &str, upper: u64) -> u64 {
-    let hash = ctx
-        .uid
-        .bytes()
-        .chain(ctx.topic.bytes())
-        .chain(ctx.now.to_le_bytes())
-        .chain(key.bytes())
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    let hash = crate::random::fnv1a(&[
+        ctx.uid.as_bytes(), ctx.topic.as_bytes(), &ctx.now.to_le_bytes(), key.as_bytes(),
+    ]);
     hash % upper.max(1)
 }

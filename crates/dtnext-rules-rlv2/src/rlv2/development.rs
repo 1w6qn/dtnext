@@ -1,5 +1,5 @@
 pub(in crate::rlv2) mod effects;
-use crate::rlv2::content::{RogueTables, customize_data};
+use crate::rlv2::content::customize_data;
 use super::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
 use effects::Effect;
 use dtnext_rules_core::prelude::*;

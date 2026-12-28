@@ -1,7 +1,6 @@
 //! 关卡池依赖 Stages 的内容包顺序。官服抓包中跨列边的纵向距离可大于一格。
 //! 后期主题 rogue_4 到 rogue_6 的布局和权重缺少足量官服样本。
 
-use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
@@ -128,7 +127,7 @@ struct Rng {
 impl Rng {
     fn new(seed: u64, key: &str) -> Self {
         Self {
-            state: fnv1a(seed, key) | 1,
+            state: map_seed(seed, key) | 1,
         }
     }
 
@@ -149,17 +148,8 @@ impl Rng {
     }
 }
 
-fn fnv1a(seed: u64, key: &str) -> u64 {
-    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
-    for byte in seed.to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    for byte in key.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
+fn map_seed(seed: u64, key: &str) -> u64 {
+    crate::random::fnv1a(&[&seed.to_le_bytes(), key.as_bytes()])
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -291,7 +281,7 @@ fn with_main_floor<T>(
     }
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
-    let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
+    let seed = if zone == 1 { seed } else { map_seed(seed, &format!("map|zone|{theme}|{zone}")) };
     build(&detail, seed, rules, driver)
 }
 

@@ -38,6 +38,7 @@ mod achievement {
 mod base;
 mod kitchen;
 
+use crate::game_modes::progress::append_once;
 use crate::game_modes::sandbox::ConfigValue;
 use super::{array_mut, number, Context};
 use anyhow::{bail, ensure, Context as _, Result};
@@ -119,7 +120,7 @@ pub(super) fn change_item(ctx: &mut Context<'_>, id: &str, amount: i64) -> Resul
             } else if count == 0 {
                 craft.push(json!(id));
                 if ctx.data["runeDatas"][id].is_object() {
-                    push_unique(&mut ctx.save["buff"]["rune"]["global"], id);
+                    append_once(&mut ctx.save["buff"]["rune"]["global"], id);
                 }
                 let count = values(&ctx.save["bag"]["craft"]).count() as i64;
                 record_achievement(ctx, "achieve_3_22", count, 17);
@@ -309,12 +310,6 @@ fn spend_items(ctx: &mut Context<'_>, costs: &BTreeMap<&str, i64>) -> Result<()>
 
 fn contains(value: &Value, needle: &str) -> bool {
     values(value).any(|item| item == needle)
-}
-
-fn push_unique(value: &mut Value, item: &str) {
-    if !contains(value, item) {
-        array_mut(value).push(json!(item));
-    }
 }
 
 fn values(value: &Value) -> impl Iterator<Item = &Value> {

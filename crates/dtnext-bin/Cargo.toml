@@ -10,24 +10,24 @@ name = "dtnext"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = { workspace = true }
-base64 = { workspace = true }
-bytes = { workspace = true }
-clap = { workspace = true }
-toml = { workspace = true }
-serde_json = { workspace = true }
-dtnext-json = { workspace = true }
-tokio = { workspace = true }
-tracing = { workspace = true }
+anyhow.workspace = true
+base64.workspace = true
+bytes.workspace = true
+clap.workspace = true
+toml.workspace = true
+serde_json.workspace = true
+dtnext-json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 dtnext-log = { workspace = true, features = ["runtime"] }
-zip = { workspace = true }
-dtnext-config = { path = "../dtnext-config" }
-dtnext-ops = { path = "../dtnext-ops" }
-dtnext-data = { path = "../dtnext-data" }
-dtnext-net = { path = "../dtnext-net" }
-dtnext-state = { path = "../dtnext-state" }
-dtnext-shard = { path = "../dtnext-shard" }
-dtnext-social = { path = "../dtnext-social" }
-dtnext-rules = { path = "../dtnext-rules" }
-dtnext-store = { path = "../dtnext-store" }
-dtnext-manage = { path = "../dtnext-manage" }
+zip.workspace = true
+dtnext-config.workspace = true
+dtnext-ops.workspace = true
+dtnext-data.workspace = true
+dtnext-net.workspace = true
+dtnext-state.workspace = true
+dtnext-shard.workspace = true
+dtnext-social.workspace = true
+dtnext-rules.workspace = true
+dtnext-store.workspace = true
+dtnext-manage.workspace = true

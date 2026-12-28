@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::activity::window::validated_play_times;
 use std::collections::BTreeMap;
 use dtnext_data::List;
 
@@ -38,7 +39,7 @@ pub(super) fn active(package: &Package, now: i64) -> RuleResult<Option<Activity>
     editions(package)
         .filter_map(|(id, detail)| {
             let basic = basic_info(package, id)?;
-            let (start, end) = window(basic)?;
+            let (start, end) = validated_play_times(basic)?;
             (start..=end)
                 .contains(&now)
                 .then_some((start, id, basic, detail))
@@ -58,12 +59,6 @@ pub(super) fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a
     crate::activities::shared::tables::verified_basic(package, id, ACTIVITY_TYPE)
 }
 
-pub(super) fn window(row: Record<'_>) -> Option<(i64, i64)> {
-    let start = row.i64("StartTime")?;
-    let end = row.i64("EndTime")?;
-    (start > 0 && start <= end).then_some((start, end))
-}
-
 pub(super) fn trap_for_level(list: List<'_>, level: i64) -> Option<&str> {
     dtnext_data::record::key_values(Some(list))
         .find(|(_, row)| row.i64("SortId") == Some(level))
@@ -80,7 +75,7 @@ fn read_activity(
     basic: Record<'_>,
     detail: Record<'_>,
 ) -> Option<Activity> {
-    let (start, end) = window(basic)?;
+    let (start, end) = validated_play_times(basic)?;
     let constants = detail.table("ConstData")?;
     let base = constants.i64("HandBasicScore")?;
     let positive = constants.i64("HandPositiveScore")?;

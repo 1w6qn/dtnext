@@ -43,60 +43,33 @@ mod render {
             render_handlers(self, &mut out);
             // WebPortal has its own transport and session; these are not game ServiceCode rows.
             writeln!(out, "    pub const WEB_PORTAL_ENDPOINTS: &[(&str, &str)] = &{:?};", self.web_portal).unwrap();
-            writeln!(
-                out,
-                "    pub const ENDPOINT_COUNT: usize = {};",
-                self.rows.len()
-            )
-            .unwrap();
-            out.push_str("    pub static ENDPOINTS: &[Endpoint] = &[\n");
-            for row in &self.rows {
-                render_endpoint(row, &mut out);
-            }
-            out.push_str("    ];\n}\n\n#[cfg(feature = \"routes\")]\npub use routes::*;\n");
+            render_routes(&self.rows, &mut out);
+            out.push_str("}\n\n#[cfg(feature = \"routes\")]\npub use routes::*;\n");
             query::render_queries(&self.declarations.handlers, &mut out);
-            render_catalog(&self.surface, &self.type_map.mappings, &mut out, in_out_dir);
-            render_errors(&self.errors, &mut out);
-            render_results(&self.results, &mut out);
+            render_response_codes(self, &mut out);
             render_requests(self, &mut out);
             render_responses(self, &mut out);
             out
         }
     }
 
-    fn render_endpoint(row: &Row, out: &mut String) {
-        write!(out, "        endpoint!({:?}, {:?}", row.path, row.method).unwrap();
-        if let Some(h) = &row.handler {
-            match h.input {
-                HandlerInput::Get(_) => write!(out, " {}", h.variant),
-                HandlerInput::Post(_) => {
-                    write!(out, " {}::{}", handler_variant(&h.domain), h.variant)
-                }
+    fn render_routes(rows: &[Row], out: &mut String) {
+        for method in [Method::Get, Method::Post] {
+            writeln!(out, "    static {}: &[Endpoint<{method:?}Route>] = &[", method.as_str()).unwrap();
+            for row in rows.iter().filter(|row| row.method == method) {
+                let Some(handler) = &row.handler else { continue };
+                let route = match handler.input {
+                    HandlerInput::Get(_) => format!("GetRoute::{}", handler.variant),
+                    HandlerInput::Post(_) => {
+                        let domain = handler_variant(&handler.domain);
+                        format!("PostRoute::{domain}(handler::{domain}::{})", handler.variant)
+                    }
+                };
+                writeln!(out, "        Endpoint {{ path: {:?}, status: {}, auth: {}, route: {route} }},",
+                    row.path, row.status, row.auth).unwrap();
             }
-            .unwrap();
+            out.push_str("    ];\n");
         }
-        write!(
-            out,
-            ", {:?}, {:?}, {:?}, {}, {:?}",
-            row.request, row.response, row.envelope, row.priority, row.source
-        )
-        .unwrap();
-        if row.service != row.path {
-            write!(out, ", service: {:?}", row.service).unwrap();
-        }
-        if row.status != 200 {
-            write!(out, ", status: {}", row.status).unwrap();
-        }
-        if !row.auth {
-            out.push_str(", auth: false");
-        }
-        if !row.client_surface {
-            out.push_str(", client_surface: false");
-        }
-        if !row.client_types {
-            out.push_str(", client_types: false");
-        }
-        out.push_str("),\n");
     }
 
     type PostDomains<'a> = BTreeMap<&'a str, Vec<(&'a HandlerDecl, &'a PostInput)>>;
@@ -163,7 +136,7 @@ mod render {
         fields: &BTreeMap<&str, String>,
         out: &mut String,
     ) {
-        use std::collections::{btree_map::Entry, BTreeSet};
+        use std::collections::BTreeSet;
 
         let mut excluded = BTreeSet::new();
         for row in &contracts.rows {
@@ -175,7 +148,6 @@ mod render {
                 }
             }
         }
-        // 别名可共用同一处理器的编码器，但不能依路径选择不同的响应布局。
         let mut responses = BTreeMap::<_, (&str, &[ResponseFieldRow])>::new();
         for (index, function) in &contracts.declarations.response_functions {
             let row = &contracts.rows[*index];
@@ -184,24 +156,10 @@ mod render {
             }
             let handler = row.handler.as_ref().expect("validated response handler");
             let layout = row
-                .response_layout
+                .response_fields
                 .as_deref()
                 .expect("validated response layout");
-            match responses.entry(handler.name.as_str()) {
-                Entry::Vacant(entry) => {
-                    entry.insert((function, layout));
-                }
-                Entry::Occupied(entry) => {
-                    let (_, previous) = entry.get();
-                    if !previous
-                        .iter()
-                        .map(response_parameter)
-                        .eq(layout.iter().map(response_parameter))
-                    {
-                        excluded.insert(handler.name.as_str());
-                    }
-                }
-            }
+            responses.insert(handler.name.as_str(), (function, layout));
         }
 
         out.push_str("    #[macro_export]\n    macro_rules! for_each_delta_handler {\n");
@@ -218,7 +176,8 @@ mod render {
                 let args: Vec<_> = layout
                     .iter()
                     .map(response_parameter)
-                    .map(|(name, kind, _)| format!("{name}: {kind:?}"))
+                    .filter(|(_, _, _, fixed)| fixed.is_none())
+                    .map(|(name, kind, _, _)| format!("{name}: {kind:?}"))
                     .collect();
                 let update = &handler.update;
                 let argument = update.context.argument();
@@ -245,48 +204,13 @@ mod render {
         out.push_str("    }\n\n");
     }
 
-    fn response_parameter(field: &ResponseFieldRow) -> (&str, RespKind, &str) {
+    fn response_parameter(field: &ResponseFieldRow) -> (&str, RespKind, &str, Option<&str>) {
         let name = if field.kind == RespKind::Delta {
             "delta"
         } else {
             &field.name
         };
-        (name, field.kind, &field.wire)
-    }
-
-    fn render_fields(reference: Option<&TypeRefDef>, out: &mut String) {
-        out.push('[');
-        if let Some(reference) = reference {
-            for (i, field) in reference.fields.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write!(out, "{:?}: {:?}", field.name, field.ty).unwrap();
-            }
-        }
-        out.push(']');
-    }
-
-    fn render_mapping(entry: &TypeMapEntry, out: &mut String) {
-        let envelope = match entry.envelope.as_str() {
-            "delta" => Envelope::Delta,
-            "init" => Envelope::Init,
-            _ => Envelope::Plain,
-        };
-        let request = entry.request.as_ref();
-        let response = entry.response.as_ref();
-        let confidence = response.or(request).map_or("", |r| r.confidence.as_str());
-        write!(
-            out,
-            "{:?}, {:?}, {:?}, {envelope:?}, {confidence:?}, ",
-            request.map(|r| &r.class),
-            response.map(|r| &r.class),
-            response.and_then(|r| r.base.as_deref())
-        )
-        .unwrap();
-        render_fields(request, out);
-        out.push_str(", ");
-        render_fields(response, out);
+        (name, field.kind, &field.wire, field.fixed.as_deref())
     }
 
     fn include_template(out: &mut String, name: &str, in_out_dir: bool) {
@@ -301,96 +225,22 @@ mod render {
         }
     }
 
-    fn render_catalog(
-        surface: &[SurfaceRow],
-        mappings: &[TypeMapEntry],
-        out: &mut String,
-        in_out_dir: bool,
-    ) {
-        out.push_str("\n#[cfg(feature = \"catalog\")]\n");
-        include_template(out, "catalog.rs", in_out_dir);
-        out.push_str("#[cfg(feature = \"catalog\")]\ncatalog! {\n");
-        writeln!(out, "    {}, {};", surface.len(), mappings.len()).unwrap();
-        let mut codes = surface.iter().peekable();
-        let mut types = mappings.iter().peekable();
-        // 只合并两表当前路径相同的项，保留别名、缺项和原有查找顺序。
-        while let Some(path) = codes
-            .peek()
-            .copied()
-            .map(|c| &c.path)
-            .into_iter()
-            .chain(types.peek().copied().map(|t| &t.path))
-            .min()
-        {
-            write!(out, "    {path:?} [").unwrap();
-            if let Some(code) = codes.next_if(|c| c.path == *path) {
-                write!(
-                    out,
-                    "{:?}, {:?}, {}, {}",
-                    code.code, code.kind, code.refs, code.implemented
-                )
-                .unwrap();
-            }
-            out.push_str("] [");
-            if let Some(entry) = types.next_if(|t| t.path == *path) {
-                render_mapping(entry, out);
-            }
-            out.push_str("];\n");
-        }
-        out.push_str("}\n\n");
-    }
-
-    fn render_errors(errors: &[ErrorRow], out: &mut String) {
-        out.push_str("pub mod errors {\n");
-        out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
-        out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        /// 线上响应体里的 code 字段值（模板定义可能与 code 不同）。\n        pub wire_code: &'static str,\n        /// 静态响应体；模板定义里是含 {msg} 的模板文本。\n        pub body: &'static str,\n        /// 含 {msg} 的动态模板（None = 静态 body）。\n        pub template: Option<&'static str>,\n    }\n\n");
-        for def in errors {
+    fn render_response_codes(contracts: &Contracts, out: &mut String) {
+        out.push_str("pub mod errors {\n    pub use crate::encode::{ErrorDef, body_with_msg};\n");
+        for def in &contracts.errors {
             if !def.note.is_empty() {
                 writeln!(out, "    /// {}", def.note).unwrap();
             }
-            let template = match &def.template {
-                Some(template) => format!("Some({template:?})"),
-                None => "None".to_string(),
-            };
-            out.push_str(&format!(
-            "    pub const {}: ErrorDef = ErrorDef {{ code: {:?}, status: {}, wire_code: {:?}, body: {:?}, template: {} }};\n\n",
-            def.code, def.code, def.status, def.wire_code, def.body, template
-        ));
+            writeln!(out, "    pub const {}: ErrorDef = ErrorDef {{ status: {}, body: {:?} }};",
+                def.code, def.status, def.body).unwrap();
         }
-        out.push_str("    pub const ALL: &[ErrorDef] = &[");
-        let names: Vec<&str> = errors.iter().map(|def| def.code.as_str()).collect();
-        out.push_str(&names.join(", "));
-        out.push_str("];\n\n");
-        out.push_str("    /// 按错误码查找（生成标识，不是线上 wire_code）。\n    pub fn find(code: &str) -> Option<&'static ErrorDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
-        out.push_str("    /// 静态响应体字节；模板定义返回模板本身（用 body_with_msg 填充）。\n");
-        out.push_str("    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n\n");
-        out.push_str(
-        "    /// 动态错误响应体：模板里的 {msg} 会被 JSON 转义后的文案替换；静态定义忽略 msg。\n",
-    );
-        out.push_str("    pub fn body_with_msg(def: ErrorDef, msg: &str) -> Vec<u8> {\n        match def.template {\n            Some(template) => crate::encode::fill_template(template, msg),\n            None => def.body.as_bytes().to_vec(),\n        }\n    }\n");
-        out.push_str("}\n\n");
-    }
-
-    fn render_results(results: &[ResultDefJson], out: &mut String) {
-        out.push_str("/// 业务失败仍返回 HTTP 200，客户端按 result 分支。\n");
-        out.push_str("pub mod results {\n");
-        out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
-        out.push_str("    pub struct ResultDef {\n        pub code: &'static str,\n        pub result: i64,\n        pub body: &'static str,\n    }\n\n");
-        for def in results {
+        out.push_str("}\n\npub mod results {\n");
+        for def in &contracts.results {
             if !def.note.is_empty() {
                 writeln!(out, "    /// {}", def.note).unwrap();
             }
-            out.push_str(&format!(
-            "    pub const {}: ResultDef = ResultDef {{ code: {:?}, result: {}, body: {:?} }};\n\n",
-            def.code, def.code, def.result, def.body
-        ));
+            writeln!(out, "    pub const {}: &[u8] = {:?}.as_bytes();", def.code, def.body).unwrap();
         }
-        out.push_str("    pub const ALL: &[ResultDef] = &[");
-        let names: Vec<&str> = results.iter().map(|def| def.code.as_str()).collect();
-        out.push_str(&names.join(", "));
-        out.push_str("];\n\n");
-        out.push_str("    pub fn find(code: &str) -> Option<&'static ResultDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
-        out.push_str("    pub fn body_bytes(def: ResultDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
         out.push_str("}\n");
     }
 
@@ -429,7 +279,7 @@ mod render {
         result
     }
 
-    fn render_message(out: &mut String, header: &str, fields: &[String]) {
+    fn render_request(out: &mut String, header: &str, fields: &[String]) {
         let line = format!("    {header} {{ {} }});", fields.join(", "));
         if fields.is_empty() {
             writeln!(out, "    {header} {{}});").unwrap();
@@ -468,7 +318,7 @@ mod render {
                 }
                 format!("], {mode:?}")
             };
-            render_message(out, &header, &fields);
+            render_request(out, &header, &fields);
         }
         out.push_str("}\n");
     }
@@ -480,28 +330,31 @@ mod render {
         if functions.is_empty() {
             return;
         }
-        out.push_str("\npub mod response {\n    use crate::messages::response;\n\n");
+        out.push_str("\npub mod response {\n    use crate::encode::{body, Part};\n\n");
         let mut encoders = BTreeMap::new();
         for (index, func) in functions {
             let row = &contracts.rows[*index];
             let layout = row
-                .response_layout
+                .response_fields
                 .as_ref()
                 .expect("validated response layout");
-            let fields: Vec<_> = layout
-                .iter()
-                .map(response_parameter)
-                .map(|(name, kind, wire)| {
-                    if kind == RespKind::Delta || wire == name {
-                        format!("{name}: {kind:?}")
-                    } else {
-                        format!("{name}: {kind:?}({wire:?})")
+            let mut args = Vec::new();
+            let mut parts = String::new();
+            for (name, kind, wire, fixed) in layout.iter().map(response_parameter) {
+                let part = match fixed {
+                    Some("null") if kind == RespKind::OptionalJson => continue,
+                    Some(raw) => format!("Part::Json({raw:?}.as_bytes())"),
+                    None => {
+                        args.push(format!("{name}: {}", kind.parameter_type()));
+                        format!("Part::{kind:?}({name})")
                     }
-                })
-                .collect();
-            match encoders.entry(fields) {
+                };
+                writeln!(parts, "            ({wire:?}, {part}),").unwrap();
+            }
+            match encoders.entry((args.join(", "), parts)) {
                 Entry::Vacant(entry) => {
-                    render_message(out, &format!("response!({func}"), entry.key());
+                    let (args, parts) = entry.key();
+                    writeln!(out, "    pub fn {func}({args}) -> Vec<u8> {{\n        body(&[\n{parts}        ])\n    }}").unwrap();
                     entry.insert(func);
                 }
                 Entry::Occupied(entry) => {

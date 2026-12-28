@@ -302,7 +302,7 @@ mod payout {
 
 
 fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
-    pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
+    pkg.activity_info(activity_id)
         .and_then(|activity| pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity.i64("Type")?))
         == Some("TYPE_ACT20SIDE")
 }
@@ -642,7 +642,7 @@ fn confirm_loaded_activity_mission(
     if id == crate::arkodc::ACTIVITY_ID
         && (grants_character() || state.get_i64(&["mission", "missionGroups", id]) == Some(1))
     {
-        let medal_group = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)
+        let medal_group = pkg.activity_info(id)
             .and_then(|activity| activity.str("MedalGroupId"));
         let medals = crate::medal_progress::settle_medal_group(state, pkg, now, medal_group)?;
         crate::system_push::enqueue_medals(state, medals)?;

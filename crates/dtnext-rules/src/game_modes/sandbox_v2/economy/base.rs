@@ -1,7 +1,7 @@
 mod construct;
 mod daily {
     use crate::game_modes::sandbox::ConfigValue;
-    use dtnext_rules_core::character::{char_row, CHARACTER_TABLE, CHARS_CONTAINER};
+    use dtnext_rules_core::character::char_row;
     use super::super::{
         array_mut, change_item, contains, item_count, members, multiply, number, quantity, string,
         values, Context,
@@ -107,17 +107,10 @@ mod daily {
     }
 
     fn draw(ctx: &Context<'_>, day: i64, key: &str, range: i64) -> i64 {
-        let mut hash = 0xcbf29ce484222325_u64;
-        for byte in ctx
-            .uid
-            .bytes()
-            .chain(ctx.topic.bytes())
-            .chain(number(&ctx.save["status"]["ts"]).to_le_bytes())
-            .chain(day.to_le_bytes())
-            .chain(key.bytes())
-        {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
+        let hash = crate::random::fnv1a(&[
+            ctx.uid.as_bytes(), ctx.topic.as_bytes(), &number(&ctx.save["status"]["ts"]).to_le_bytes(),
+            &day.to_le_bytes(), key.as_bytes(),
+        ]);
         (hash % range.max(1) as u64) as i64
     }
 
@@ -253,7 +246,7 @@ mod daily {
             for inst in values(&ctx.save["supply"]["char"]) {
                 let char = some_or!(char_row(ctx.player, number(inst)), continue);
                 let id = some_or!(char.get_str("charId"), continue);
-                let record = some_or!(ctx.package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id), continue);
+                let record = some_or!(ctx.package.character(&id), continue);
                 let profession = record.enum_value("Profession").context("后勤干员职业无效")?;
                 let Some(suffix) = values(&ctx.data["logisticsData"])
                     .find(|row| row["profession"].as_i64() == Some(profession))
@@ -287,7 +280,7 @@ mod daily {
 
 use crate::game_modes::sandbox::ConfigValue;
 use super::{
-    array_mut, contains, members, number, push_unique, spend_items, string, values, Context,
+    append_once, array_mut, contains, members, number, spend_items, string, values, Context,
 };
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -481,7 +474,7 @@ pub(in super::super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Resul
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
             for node in outposts {
-                push_unique(&mut ctx.save["buff"]["rune"]["node"][&node], &rune);
+                append_once(&mut ctx.save["buff"]["rune"]["node"][&node], rune.as_str());
             }
         }
         17..=19 => {
@@ -492,7 +485,7 @@ pub(in super::super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Resul
         _ => {
             let rune = tech_rune(suffix).map(|rune| format!("{}_tech_{rune}", ctx.topic));
             if let Some(rune) = rune.filter(|rune| ctx.data["runeDatas"][rune].is_object()) {
-                push_unique(&mut ctx.save["buff"]["rune"]["global"], &rune);
+                append_once(&mut ctx.save["buff"]["rune"]["global"], rune);
             }
         }
     }

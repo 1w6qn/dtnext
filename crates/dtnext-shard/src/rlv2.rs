@@ -96,11 +96,11 @@ impl ShardWorker {
                         let divine = serde_json::to_vec(&draw.divine_event_id)?;
                         let reasons = serde_json::to_vec(&draw.hit_reason)?;
                         let exchange = serde_json::to_vec(&draw.exchange_info)?;
-                        response::rlv2_copper_redraw_body(None, &copper, &divine, &reasons, &exchange, delta)
+                        response::rlv2_copper_redraw_body(&copper, &divine, &reasons, &exchange, delta)
                     }
-                    CopperCommand::ConfirmDraw => response::rlv2_copper_confirm_draw_body(None, delta),
-                    CopperCommand::Change { .. } => response::rlv2_copper_change_body(None, delta),
-                    CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(None, delta),
+                    CopperCommand::ConfirmDraw => response::rlv2_copper_confirm_draw_body(delta),
+                    CopperCommand::Change { .. } => response::rlv2_copper_change_body(delta),
+                    CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(delta),
                 };
                 Ok(ShardReply::plain(bytes))
             })
@@ -175,9 +175,7 @@ impl ShardWorker {
                 tracing::info!(battle_id = %id, "rlv2 moveAndBattleStart");
                 id
             };
-            player.json_delta_reply(&battle_id, |id, delta| {
-                response::rlv2_move_and_battle_start_body(None, id, delta)
-            })
+            player.json_delta_reply(&battle_id, response::rlv2_move_and_battle_start_body)
         })
     }
 
@@ -309,12 +307,7 @@ impl ShardWorker {
                 let battle_id_bytes = serde_json::to_vec(&battle_id)?;
                 Ok(ShardReply::plain(response::rlv2_grid_zone_move_and_battle_start_body(
                     &serde_json::to_vec(&pushes)?,
-                    0,
                     &battle_id_bytes,
-                    false,
-                    0,
-                    false,
-                    false,
                     part.as_bytes(),
                 )))
             },

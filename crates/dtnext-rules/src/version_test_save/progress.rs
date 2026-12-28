@@ -77,7 +77,7 @@ pub(super) fn seed_stage_access(
         let current_progress = current
             .as_ref()
             .and_then(Value::as_str)
-            .and_then(|current| package.record(STAGE_TABLE, STAGES_CONTAINER, current))
+            .and_then(|current| package.stage(current))
             .and_then(|stage| stage.i64("SlProgress"));
         if current_progress.is_none_or(|current| current < progress) {
             state.set_value(&path, Value::String(id))?;

@@ -3,7 +3,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
 use super::buffs::{EffectQuery, OpeningEffect, Phase, Stack, View};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
 const PATH: &[&str] = &["rlv2", "run", "specialMastery"];
 const RADIAN: &str = "char_4195_radian";
@@ -265,9 +264,7 @@ fn recruit_free(
             .root(dtnext_rules_core::character::GAME_DATA_TABLE)
             .and_then(|row| row.int_lists("MaxLevel"))
             .or_internal("干员等级上限配置缺失")?;
-        let rarity = pkg
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
-            .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
+        let rarity = dtnext_rules_core::character::char_rarity(pkg, id)
             .or_internal("干员稀有度配置无效")?;
         let mut character = super::recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels).or_internal("干员精一等级上限缺失")?;
         if temporary_aid {

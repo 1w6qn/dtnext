@@ -21,7 +21,7 @@ pub(super) struct Activity {
 
 impl Activity {
     pub(super) fn load(package: &Package, id: &str) -> Option<Self> {
-        let basic = package.record(ACTIVITY_TABLE, "BasicInfo", id)?;
+        let basic = package.activity_info(id)?;
         let activity_type = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
         let (start_ts, end_ts, reward_end_ts) = crate::activities::shared::window::validated_times(basic)?;
         if activity_type != "TYPE_ACT53SIDE" {

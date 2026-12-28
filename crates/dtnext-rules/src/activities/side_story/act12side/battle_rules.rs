@@ -3,10 +3,9 @@
 pub mod battle {
     use crate::battle::activity::{DropRound, Drops};
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::stage::{COMPLETE_STATE, STAGES_CONTAINER, STAGE_TABLE};
+    use dtnext_rules_core::stage::{COMPLETE_STATE, STAGE_TABLE};
     use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
     use dtnext_rules_core::stage::StandardBattleStage;
-    use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
     use super::super::content::{ORIGINAL, RERUN, TYPE, constants};
     use super::super::{
         EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize,
@@ -21,13 +20,13 @@ pub mod battle {
         }
         if archived(package, now) {
             return package
-                .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)?
+                .retro_stage(stage_id)?
                 .nonempty_str("ZoneId")
                 .map(str::to_owned);
         }
         let id = active_id(package, now)?;
         let raw_zone = package
-            .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
+            .stage(stage_id)?
             .nonempty_str("ZoneId")?;
         let (namespace, suffix) = raw_zone.split_once('_')?;
         if !matches!(namespace, ORIGINAL | RERUN) {
@@ -41,7 +40,7 @@ pub mod battle {
         };
         let zone = format!("{id}_{suffix}");
         let start = package
-            .record("zone_table", "ZoneValidInfo", &zone)?
+            .zone_valid_info(&zone)?
             .i64("StartTs")?;
         (now >= start).then_some(zone)
     }
@@ -172,7 +171,7 @@ pub mod battle {
             return;
         };
         if rank != COMPLETE_STATE { return; }
-        let Some(info) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id)
+        let Some(info) = package.stage(&stage.stage_id)
             .and_then(|row| row.table("StageDropInfo")) else { return };
         for row in info.records("DisplayDetailRewards") {
             let Some(id) = row.nonempty_str("Id") else { continue };
@@ -213,7 +212,6 @@ pub mod battle {
 
 pub mod content {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 
     pub(in super::super) const TYPE: &str = "TYPE_ACT12SIDE";
     pub(in super::super) const ORIGINAL: &str = "act12side";
@@ -234,7 +232,7 @@ pub mod content {
         if !IDS.contains(&id) {
             return None;
         }
-        let row = package.record(TABLE, "BasicInfo", id)?;
+        let row = package.activity_info(id)?;
         let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
         let shop = row.nonempty_str("TemplateShopId")?;
         Some(Window {
@@ -314,7 +312,7 @@ pub mod content {
 
     pub(in super::super) fn repeat_reward(package: &Package, item_id: &str, count: i64) -> Option<RewardBundle> {
         let entries = package
-            .record("replicate_table", "Replications", RERUN)?
+            .replication(RERUN)?
             .list("ReplicateList")?;
         entries.records()
             .find_map(|entry| {

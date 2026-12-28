@@ -149,7 +149,7 @@ pub fn buff_group_key(buff_id: &str) -> &str {
 }
 
 pub mod skill_text {
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
+    use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_data::Package;
 
     pub(crate) struct SkillValue<'a> {
@@ -218,7 +218,7 @@ pub mod skill_text {
 
     pub fn character_name<'a>(package: &'a Package, char_id: &str) -> Option<&'a str> {
         package
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?
+            .character(char_id)?
             .str("Name")
     }
 

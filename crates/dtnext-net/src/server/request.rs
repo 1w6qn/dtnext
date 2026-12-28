@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use dtnext_config::clock::Clock;
 use dtnext_contract::handler::{Account, Arkhub, Multiplay, Payments};
-use dtnext_contract::{find_endpoint, Endpoint, Method as ContractMethod, PostRoute, Route};
+use dtnext_contract::{find_get, find_post, Endpoint, GetRoute, PostRoute};
 use http::header::{self, HeaderValue};
 use http::uri::Authority;
 use http::{HeaderMap, Method, Request};
@@ -20,13 +20,13 @@ use crate::state::ServerState;
 const POST_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 pub(crate) struct GetContext<'a> {
-    pub(crate) endpoint: &'static Endpoint,
+    pub(crate) endpoint: &'static Endpoint<GetRoute>,
     pub(crate) state: &'a ServerState,
     pub(crate) now: i64,
 }
 
 pub(crate) struct PostContext<'a> {
-    pub(crate) endpoint: &'static Endpoint,
+    pub(crate) endpoint: &'static Endpoint<PostRoute>,
     pub(crate) state: &'a ServerState,
     pub(crate) uid: String,
     pub(crate) now: i64,
@@ -105,15 +105,15 @@ fn is_appstore(post: PostRoute) -> bool {
 }
 
 pub(crate) fn is_account_capture_path(path: &str) -> bool {
-    find_endpoint(ContractMethod::Post, path)
-        .and_then(Endpoint::post_route)
+    find_post(path)
+        .map(|endpoint| endpoint.route)
         .is_some_and(is_account)
 }
 
 pub(crate) fn is_appstore_payment_path(path: &str) -> bool {
     path.starts_with("/pay/")
-        && find_endpoint(ContractMethod::Post, path)
-            .and_then(Endpoint::post_route)
+        && find_post(path)
+            .map(|endpoint| endpoint.route)
             .is_some_and(is_appstore)
 }
 
@@ -164,13 +164,10 @@ pub(super) async fn handle(
 ) -> PlayerResponse {
     let path = req.uri().path();
     // 即使方法不匹配，也要按路径排除可能携带凭证的请求。
-    let post = find_endpoint(ContractMethod::Post, path);
-    let private = private_path(path, post.and_then(Endpoint::post_route));
-    let endpoint = match *req.method() {
-        Method::POST => post,
-        Method::GET => find_endpoint(ContractMethod::Get, path),
-        _ => None,
-    };
+    let post = find_post(path);
+    let private = private_path(path, post.map(|endpoint| endpoint.route));
+    let get = if req.method() == Method::GET { find_get(path) } else { None };
+    let post = post.filter(|_| req.method() == Method::POST);
     let mut capture = (!private && state.capture.enabled()).then(|| {
         let started = Instant::now();
         let draft = state.capture.begin(
@@ -182,28 +179,27 @@ pub(super) async fn handle(
         );
         (started, draft)
     });
-    let mut response = match endpoint.and_then(|e| e.route.map(|route| (e, route))) {
-        Some((endpoint, Route::Get(route))) => {
+    let mut response = match (get, post) {
+        (Some(endpoint), _) => {
             let ctx = GetContext {
                 endpoint,
                 state,
                 now: clock.server_time_seconds(),
             };
-            let dispatch = handlers::dispatch_get(route, ctx, req.uri().query().unwrap_or_default());
+            let dispatch = handlers::dispatch_get(endpoint.route, ctx, req.uri().query().unwrap_or_default());
             dtnext_shard::with_endpoint(endpoint.path, dispatch).await
         }
-        Some((endpoint, Route::Post(route))) => {
+        (_, Some(endpoint)) => {
             dispatch_post(
                 req,
                 endpoint,
-                route,
                 state,
                 clock,
                 capture.as_mut().map(|(_, draft)| draft),
             )
             .await
         }
-        None => not_found(req.method(), path),
+        (None, None) => not_found(req.method(), path),
     };
     if private {
         let headers = response.headers_mut();
@@ -227,12 +223,12 @@ pub(super) async fn handle(
 
 async fn dispatch_post(
     req: Request<Incoming>,
-    endpoint: &'static Endpoint,
-    route: PostRoute,
+    endpoint: &'static Endpoint<PostRoute>,
     state: &ServerState,
     clock: Clock,
     draft: Option<&mut CaptureDraft>,
 ) -> PlayerResponse {
+    let route = endpoint.route;
     let (parts, incoming) = req.into_parts();
     let headers = &parts.headers;
     let uid = if endpoint.auth {

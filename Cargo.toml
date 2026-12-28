@@ -45,6 +45,33 @@ license = "AGPL-3.0-or-later"
 rust-version = "1.80"
 
 [workspace.dependencies]
+contract-gen = { path = "tools/contract-gen", default-features = false }
+dtnext-config = { path = "crates/dtnext-config" }
+dtnext-contract = { path = "crates/dtnext-contract" }
+dtnext-data = { path = "crates/dtnext-data" }
+dtnext-json = { path = "crates/dtnext-json" }
+dtnext-log = { path = "crates/dtnext-log", default-features = false }
+dtnext-manage = { path = "crates/dtnext-manage" }
+dtnext-match = { path = "crates/dtnext-match" }
+dtnext-multiplay-types = { path = "crates/dtnext-multiplay-types" }
+dtnext-net = { path = "crates/dtnext-net" }
+dtnext-ops = { path = "crates/dtnext-ops" }
+dtnext-plan-stream = { path = "tools/battle-plan/stream" }
+dtnext-plugins = { path = "crates/dtnext-plugins" }
+dtnext-rules = { path = "crates/dtnext-rules" }
+dtnext-rules-arkhub = { path = "crates/dtnext-rules-arkhub" }
+dtnext-rules-base = { path = "crates/dtnext-rules-base" }
+dtnext-rules-core = { path = "crates/dtnext-rules-core" }
+dtnext-rules-drops = { path = "crates/dtnext-rules-drops" }
+dtnext-rules-gacha = { path = "crates/dtnext-rules-gacha" }
+dtnext-rules-rlv2 = { path = "crates/dtnext-rules-rlv2" }
+dtnext-shard = { path = "crates/dtnext-shard" }
+dtnext-social = { path = "crates/dtnext-social" }
+dtnext-state = { path = "crates/dtnext-state" }
+dtnext-store = { path = "crates/dtnext-store" }
+dtnext-unityfs = { path = "crates/dtnext-unityfs" }
+il2cpp-metadata = { path = "tools/il2cpp/metadata" }
+
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "signal", "macros", "sync"] }
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
@@ -53,8 +80,6 @@ http = "1"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-dtnext-json = { path = "crates/dtnext-json" }
-dtnext-log = { path = "crates/dtnext-log", default-features = false }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
@@ -80,6 +105,14 @@ base64 = "0.22"
 hex = "0.4"
 rand = "0.8"
 sha1 = "0.10"
+fs2 = "0.4"
+md-5 = "0.10"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+ring = "0.17.14"
+tempfile = "3"
+windows-sys = "0.61"
+zeroize = "1"
 
 [profile.dev]
 # 保留本地代码回溯所需的文件和行号，减少 MinGW 链接时处理的调试信息。

@@ -241,7 +241,7 @@ impl ShardWorker {
                 .unwrap_or_default();
             profile["magazineBoard"] = serde_json::Value::Array(board);
         }
-        let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
+        let bytes = serde_json::to_vec(&profile)?;
         Ok(ShardReply::plain(bytes))
     }
 
@@ -279,7 +279,7 @@ impl ShardWorker {
         let player = self.existing_social_player(uid)?;
         let board = dtnext_rules::others_message_board_content(&mut player.player, now);
         let visitors: Vec<_> = board.this_week.iter().map(|v| dtnext_rules::meeting_board::public_board_visitor(v, true)).collect();
-        let bytes = serde_json::to_vec(&visitors).map_err(|err| ShardError::internal(err.to_string()))?;
+        let bytes = serde_json::to_vec(&visitors)?;
         Ok(ShardReply::plain(bytes))
     }
 }

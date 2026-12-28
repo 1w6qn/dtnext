@@ -61,7 +61,7 @@ struct Operator<'a> {
 
 impl<'a> Operator<'a> {
     fn load(package: &'a Package, id: &'a str) -> Option<Self> {
-        let data = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
+        let data = package.character(id)?;
         let rarity = data
             .i64("Rarity")
             .filter(|rarity| (0..=5).contains(rarity))?;

@@ -19,20 +19,20 @@ impl BattleStats {
         let stats = &report["battleData"]["stats"];
         let score = stats
             .pointer("/extraBattleInfo/gamecity_score")
-            .and_then(number).filter(|value| *value >= 0).or_bad_request("视相博物馆战报缺少有效得分")?;
+            .and_then(json_integer).filter(|value| *value >= 0).or_bad_request("视相博物馆战报缺少有效得分")?;
         // 演化的每关扭蛋池都有无限库存，自动触发一次技能即获得一张道具卡。
         let gacha = count(stats, "skillTrigStats", |key| {
-            field(key, "charId") == GACHA && field(key, "skillId") == GACHA_SKILL
+            key["charId"].str_or_empty() == GACHA && key["skillId"].str_or_empty() == GACHA_SKILL
         });
         let enemies_defeated = count(stats, "enemyStats", |key| {
-            matches!(field(key, "enemyId"), BANK | THIEF)
-                && matches!(field(key, "counterType"), "HP_ZERO" | "FALLDOWN")
+            matches!(key["enemyId"].str_or_empty(), BANK | THIEF)
+                && matches!(key["counterType"].str_or_empty(), "HP_ZERO" | "FALLDOWN")
                 && key["isInvalidKilled"].as_bool() != Some(true)
-                && number(&key["isInvalidKilled"]).unwrap_or_default() == 0
+                && json_integer(&key["isInvalidKilled"]).unwrap_or_default() == 0
         });
         let phones_deployed = count(stats, "charStats", |key| {
-            matches!(field(key, "charId"), PHONE_BOOTH | MENU_PHONE)
-                && field(key, "counterType") == "SPAWN"
+            matches!(key["charId"].str_or_empty(), PHONE_BOOTH | MENU_PHONE)
+                && key["counterType"].str_or_empty() == "SPAWN"
         });
         Ok(Self {
             score,
@@ -52,18 +52,10 @@ impl BattleStats {
     }
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].str_or_empty()
-}
-
-fn number(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
-}
-
 fn count(stats: &Value, name: &str, matches: impl Fn(&Value) -> bool) -> i64 {
     stats[name].array_items()
         .filter(|row| matches(&row["Key"]))
-        .filter_map(|row| number(&row["Value"]))
+        .filter_map(|row| json_integer(&row["Value"]))
         .filter(|value| *value > 0)
         .fold(0, i64::saturating_add)
 }

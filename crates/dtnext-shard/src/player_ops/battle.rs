@@ -32,7 +32,7 @@ player_operation! {
         worker.request(uid, now, crate::persist::OP_SOCIAL_COMMIT).commit_action(|player, pkg| {
             let Some((allow, normal, stars)) = expected.finish(&mut player.player, pkg, now, &profession, profiles, local)?
                 else { return Ok(None) };
-            Ok(Some(crate::ShardReply::plain(dtnext_contract::response::quest_get_assist_list_body(
+            Ok(Some(crate::ShardReply::plain(dtnext_contract::response::social_quest_get_assist_list_body(
                 allow.to_string().as_bytes(), &serde_json::to_vec(&normal)?, &serde_json::to_vec(&stars)?,
             ))))
         })

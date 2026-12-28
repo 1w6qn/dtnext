@@ -312,18 +312,24 @@ mod certificate {
         }
     }
 
+    pub(super) struct Replay<'a> {
+        pub(super) opening: &'a Node,
+        pub(super) pool: &'a [i64],
+        pub(super) shifts: &'a [Shift],
+        pub(super) budget: i64,
+        pub(super) cap: usize,
+        pub(super) deadline: Option<Instant>,
+    }
+
     impl Seed {
         fn replay(
             &self,
             model: &mut Model<'_>,
-            mut node: Node,
-            pool: &[i64],
-            shifts: &[Shift],
-            budget: i64,
-            cap: usize,
+            input: Replay<'_>,
             binding: Option<&str>,
-            deadline: Option<Instant>,
         ) -> Result<Node> {
+            let Replay { opening, pool, shifts, budget, cap, deadline } = input;
+            let mut node = opening.fork();
             ensure!(
                 self.schema == SCHEMA && binding.is_none_or(|key| self.binding == key),
                 "proof input binding or schema mismatch"
@@ -349,13 +355,7 @@ mod certificate {
                     .evaluate(model, step.clone(), shift, budget)?
                     .with_context(|| format!("proof choice rejected at shift {}", depth + 1))?;
             }
-            ensure!(
-                model
-                    .targets(&node)
-                    .iter()
-                    .all(|(_, goal, got)| got >= goal),
-                "proof witness violates terminal targets"
-            );
+            ensure!(model.meets_targets(&node), "proof witness violates terminal targets");
             ensure!(
                 binding.is_none() || self.terminal_rank == rank_value(model.rank(&node, true)),
                 "proof terminal rank mismatch"
@@ -378,80 +378,36 @@ mod certificate {
             ))?)
         }
 
-        pub(super) fn replay_seed(
+        pub(super) fn replay(
             &self,
             model: &mut Model<'_>,
-            opening: &Node,
-            pool: &[i64],
-            shifts: &[Shift],
-            budget: i64,
-            cap: usize,
-            binding: &str,
-            deadline: Option<Instant>,
+            input: Replay<'_>,
+            binding: Option<&str>,
         ) -> Result<Node> {
             ensure!(
                 self.content_hash == model.package.content_hash
-                    && self.start_ts == shifts[0].start
-                    && self.end_ts == shifts.last().unwrap().end,
-                "proof package or calendar mismatch"
+                    && self.start_ts == input.shifts[0].start
+                    && self.end_ts == input.shifts.last().unwrap().end,
+                if binding.is_some() {
+                    "proof package or calendar mismatch"
+                } else {
+                    "候选班表的内容包或时段不一致"
+                }
             );
-            self.optimality_proof.certificate.replay(
-                model,
-                opening.fork(),
-                pool,
-                shifts,
-                budget,
-                cap,
-                Some(binding),
-                deadline,
-            )
-        }
-
-        pub(super) fn replay_candidate(
-            &self,
-            model: &mut Model<'_>,
-            opening: &Node,
-            pool: &[i64],
-            shifts: &[Shift],
-            budget: i64,
-            cap: usize,
-            deadline: Option<Instant>,
-        ) -> Result<Node> {
-            ensure!(
-                self.content_hash == model.package.content_hash
-                    && self.start_ts == shifts[0].start
-                    && self.end_ts == shifts.last().unwrap().end,
-                "候选班表的内容包或时段不一致"
-            );
-            self.optimality_proof.certificate.replay(
-                model,
-                opening.fork(),
-                pool,
-                shifts,
-                budget,
-                cap,
-                None,
-                deadline,
-            )
+            self.optimality_proof.certificate.replay(model, input, binding)
         }
 
         pub(super) fn verify_witness(
             &self,
             model: &mut Model<'_>,
-            opening: &Node,
-            pool: &[i64],
-            shifts: &[Shift],
-            budget: i64,
-            cap: usize,
+            input: Replay<'_>,
             binding: &str,
-            deadline: Option<Instant>,
         ) -> Result<Node> {
             ensure!(
                 self.proven_optimal && self.optimality_proof.complete,
                 "report is not a complete optimality claim"
             );
-            let node =
-                self.replay_seed(model, opening, pool, shifts, budget, cap, binding, deadline)?;
+            let node = self.replay(model, input, Some(binding))?;
             ensure!(
                 self.objective_value == model.rank(&node, true).0,
                 "proof objective value differs from its witness"

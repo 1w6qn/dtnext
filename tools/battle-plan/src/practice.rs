@@ -19,9 +19,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
     );
     ensure!(
         obs.history.is_empty()
-            && obs.dp.is_none()
-            && obs.operator_hp.is_empty()
-            && obs.enemy_hp.is_empty()
+            && !obs.has_current_correction()
             && obs.disabled.is_empty()
             && obs.blocked_tiles.is_empty(),
         "不能把修改过费用、生命、禁用项或地图的方案用于演习"
@@ -32,7 +30,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
     );
     let level = c
         .pkg
-        .record("stage_table", "Stages", &stage.id)
+        .stage(&stage.id)
         .and_then(|row| row.str("LevelId"))
         .filter(|id| !id.is_empty())
         .context("当前版本未提供关卡标识")?;
@@ -89,7 +87,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
                 .context("缺少技能标识")?;
             let def = c
                 .pkg
-                .record("character_table", "Characters", id)
+                .character(id)
                 .and_then(|entry| entry.records("Skills").nth(index))
                 .and_then(|r| r.str("SkillId"));
             let rank = m.skill_level.context("缺少技能等级")?;

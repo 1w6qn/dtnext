@@ -183,7 +183,7 @@ pub(in crate::rlv2) mod finish {
 
     impl BattlePhase<'_, '_, '_> {
         pub fn apply_failure_protection(&mut self, result: &mut Resolution, exclude_leaders: bool) -> RuleResult {
-            use crate::rlv2::{battle::setup::FailureProtection, content::RogueTables};
+            use crate::rlv2::battle::setup::FailureProtection;
             let b = self.battle;
             if result.victory || result.protected || result.verdict.final_battle || !b.outcome.played_out() {
                 return Ok(());

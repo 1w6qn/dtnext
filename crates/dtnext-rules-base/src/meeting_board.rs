@@ -356,11 +356,6 @@ fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
     i64::try_from(completed_friend_assist_slots(state)).ok().filter(|&level| level > 0)
 }
 
-/// 建造目标不等于已完工等级。保留旧公开 API 与已存槽位的下标。
-pub fn unlocked_assist_slots(state: &mut PlayerState) -> usize {
-    completed_friend_assist_slots(state)
-}
-
 /// Strict completed-room gate for writing or materializing the player’s assist slots.
 pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
     let Some(Value::Object(slots)) = state.get(&["building", "roomSlots"]) else { return 0 };

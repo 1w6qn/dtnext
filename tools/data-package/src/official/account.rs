@@ -141,7 +141,7 @@ fn resolve_stage(input: &str, package: Option<&Path>) -> Result<String> {
     });
     if let Some(path) = package {
         let package = Package::open(path).context("无法打开关卡内容包")?;
-        let record = |id: &str| package.record("stage_table", "Stages", id);
+        let record = |id: &str| package.stage(id);
         if record(input).is_some() {
             return Ok(input.to_owned());
         }

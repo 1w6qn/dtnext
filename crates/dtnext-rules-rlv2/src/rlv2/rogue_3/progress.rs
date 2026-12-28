@@ -1,5 +1,4 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
-use crate::rlv2::content::RogueTables;
 use super::super::{authored_reopen_cooldown_active, common, development};
 use common::increment;
 use crate::ext::{ext_get_i64, ext_set};

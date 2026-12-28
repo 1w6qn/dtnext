@@ -50,10 +50,17 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
     out
 }
 
-pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ErrorDef {
+    pub status: u16,
+    pub body: &'static str,
+}
+
+pub fn body_with_msg(def: ErrorDef, msg: &str) -> Vec<u8> {
+    let Some((before, after)) = def.body.split_once("{msg}") else { return def.body.as_bytes().to_vec() };
     let quoted = serde_json::to_string(msg).expect("encode JSON string");
     let inner = &quoted[1..quoted.len() - 1];
-    template.replace("{msg}", inner).into_bytes()
+    [before, inner, after].concat().into_bytes()
 }
 
 #[derive(Clone, Copy)]
@@ -65,8 +72,8 @@ pub enum PayCreateVersion {
 impl PayCreateVersion {
     pub fn body(self, result: i64, id: &[u8], params: &[u8], message: &[u8]) -> Vec<u8> {
         match self {
-            Self::V1 => crate::response::pay_create_order_body(result, id, params, b"[]", false, message),
-            Self::V2 => crate::response::pay_create_order_v2_body(result, id, params, b"[]", 0, message),
+            Self::V1 => crate::response::payments_create_order_body(result, id, params, message),
+            Self::V2 => crate::response::payments_create_order_v2_body(result, id, params, message),
         }
     }
 }

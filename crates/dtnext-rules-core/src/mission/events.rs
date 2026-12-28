@@ -33,7 +33,7 @@ pub fn on_squad_formation(
 }
 
 fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> Option<String> {
-    use crate::character::{char_profession, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER};
+    use crate::character::char_profession;
     use dtnext_data::record::strings;
 
     let inst = slot.char_inst_id.to_string();
@@ -41,7 +41,7 @@ fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> 
     // 编队未指定形态时使用基础职业，不跟随干员详情页的 currentTmpl。
     let selected = slot.current_tmpl.as_deref().unwrap_or(&base);
     if selected != base {
-        let ids = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &base)?.list("TmplIds");
+        let ids = pkg.patch_info(&base)?.list("TmplIds");
         if !strings(ids).any(|id| id == selected) || !slot.template_unlocked(state, pkg) {
             return None;
         }

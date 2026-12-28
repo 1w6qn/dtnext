@@ -5,10 +5,7 @@ import json
 import secrets
 from collections import Counter
 
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+from client_common import require
 
 
 def battle_cipher(login_time, iv):

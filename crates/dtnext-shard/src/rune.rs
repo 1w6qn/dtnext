@@ -25,15 +25,12 @@ impl ShardWorker {
             Act5D1Action::GetInfo { activity_id, keys } => {
                 let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
                 let data = rune::info(player, &tables, now, &activity_id, &keys)?;
-                Ok(ShardReply::plain(response::act5d1_get_info_body(&encode(&data)?)))
+                Ok(ShardReply::plain(response::event_routes_act5d1_get_info_body(&encode(&data)?)))
             }
             Act5D1Action::GetGoodsList { activity_id } => {
                 let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
                 let goods = rune::goods_list(player, &tables, &activity_id)?;
-                Ok(ShardReply::plain(response::act5d1_get_goods_list_body(
-                    &encode(&goods)?,
-                    b"{}",
-                )))
+                Ok(ShardReply::plain(response::event_routes_act5d1_get_goods_list_body(&encode(&goods)?)))
             }
             Act5D1Action::BuyRune {
                 activity_id,
@@ -47,7 +44,7 @@ impl ShardWorker {
                     &stage_id,
                     &rune_id,
                 )?;
-                Ok(staged.delta_reply(response::act5d1_buy_rune_body))
+                Ok(staged.delta_reply(response::event_routes_act5d1_buy_rune_body))
             }),
             Act5D1Action::BuyGoods {
                 activity_id,
@@ -65,7 +62,7 @@ impl ShardWorker {
                 )?;
                 rune::refresh(&mut staged.player, &tables)?;
                 let delta = staged.take_delta_part();
-                Ok(ShardReply::plain(response::act5d1_buy_goods_body(
+                Ok(ShardReply::plain(response::event_routes_act5d1_buy_goods_body(
                     &encode(&item)?,
                     delta.as_bytes(),
                 )))
@@ -111,20 +108,8 @@ impl ShardWorker {
                     is_replay: request.is_replay.unwrap_or(false),
                 },
                 &battle_id,
-            )
-            .map_err(ShardError::from)?;
-            let delta = staged.take_delta_part();
-            let id =
-                serde_json::to_vec(&battle_id).map_err(|e| ShardError::internal(e.to_string()))?;
-            Ok(ShardReply::plain(response::rune_battle_start_body(
-                0,
-                &id,
-                0,
-                0,
-                false,
-                false,
-                delta.as_bytes(),
-            )))
+            )?;
+            staged.json_delta_reply(&battle_id, response::challenge_modes_rune_battle_start_body)
         })
     }
 
@@ -136,24 +121,10 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.rune_archive_tables()?;
         self.request(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT).commit_rune_archive(|staged, _| {
-            let out = rune::battle_finish(&mut staged.player, &tables, now, data)
-                .map_err(ShardError::from)?;
+            let out = rune::battle_finish(&mut staged.player, &tables, now, data)?;
             let delta = staged.take_delta_part();
-            Ok(ShardReply::plain(response::rune_battle_finish_body(
+            Ok(ShardReply::plain(response::challenge_modes_rune_battle_finish_body(
                 out.result,
-                0,
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"0",
-                b"0",
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                false,
                 out.score,
                 out.from,
                 out.to,

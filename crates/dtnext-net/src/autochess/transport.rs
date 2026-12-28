@@ -11,18 +11,18 @@ use dtnext_shard::player_ops::autochess::AutoChess;
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::broadcast,
     time,
 };
 
-use crate::ServerState;
+use crate::{listeners::GameListener, ServerState};
 
 use super::{
     battle_protocol::{self, BattleStep},
     codec::{
         self, message_id as wire, BattleRequest, BattleStepAction, BattleStepOperation,
-        ChessPosition, Frame, Heartbeat, JoinRequest,
+        heartbeat_reply, ChessPosition, Frame, JoinRequest,
     },
     native_capture::Capture,
     projection::{self, list, number, string, BattleProjection as View},
@@ -36,8 +36,8 @@ const MAX_PAYLOAD: usize = 64 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
-pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    let address = listener.local_addr()?;
+pub(crate) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
+    let address = listener.address;
     let capture = match Capture::open(address.ip().is_loopback()) {
         Ok(capture) => capture.map(Arc::new),
         Err(error) => {
@@ -45,11 +45,8 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
             None
         }
     };
-    tracing::info!(%address, "AutoChess TCP listener ready");
     let subscriptions = Arc::new(Subscriptions::default());
-    crate::multiplay_transport::listen(
-        listener,
-        "AutoChess",
+    listener.run(
         |stream, peer| {
             let state = Arc::clone(&state);
             let subscriptions = Arc::clone(&subscriptions);
@@ -349,12 +346,6 @@ impl Ticket<'_> {
             ),
         }
     }
-}
-
-fn heartbeat_reply(mut frame: Frame) -> io::Result<Frame> {
-    Heartbeat::decode(&frame.body)?;
-    frame.message_id = wire::HEARTBEAT_DN;
-    Ok(frame)
 }
 
 // The native transport can send its initial heartbeat before dispatching

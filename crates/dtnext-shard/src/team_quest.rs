@@ -203,7 +203,7 @@ impl ShardWorker {
                         player.take_delta_part().as_bytes(),
                     ),
                     TeamQuestCommand::RefreshInvites => {
-                        response::invite_refresh_list_body(player.take_delta_part().as_bytes())
+                        response::invite_refresh_body(player.take_delta_part().as_bytes())
                     }
                     TeamQuestCommand::SendInvite { .. } => {
                         response::invite_send_body(result, player.take_delta_part().as_bytes())

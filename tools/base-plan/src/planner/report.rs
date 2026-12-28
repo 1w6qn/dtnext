@@ -113,7 +113,7 @@ impl Node {
             .filter_map(|id| {
                 let character = state.get_str(&["troop", "chars", &id.to_string(), "charId"])?;
                 let name = package
-                    .record("character_table", "Characters", &character)
+                    .character(&character)
                     .and_then(|record| record.str("Name"))
                     .unwrap_or(&character)
                     .to_owned();

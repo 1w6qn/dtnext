@@ -142,7 +142,7 @@ impl RetroActivities {
             if crate::mainss::is_permanent_block(pkg, &id) {
                 continue;
             }
-            let Some(act) = pkg.record(RETRO_TABLE, RETRO_ACT_LIST, &id) else {
+            let Some(act) = pkg.retro_activity(&id) else {
                 activities.push(None);
                 break;
             };

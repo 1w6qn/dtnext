@@ -32,7 +32,7 @@ impl<B: Backend> AdminRequest<'_, B> {
             }
             _ => {}
         }
-        let body = if self.is_read() {
+        let body = if auth::is_read(self.method) {
             Bytes::new()
         } else {
             read_body(self.headers, incoming, ctx.cfg.max_body_bytes).await?

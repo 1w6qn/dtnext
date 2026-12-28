@@ -149,7 +149,7 @@ fn attachments(
             ));
         }
         let name = package
-            .record("item_table", "Items", &item.id)
+            .item(&item.id)
             .and_then(|row| row.str("Name"))
             .unwrap_or(&item.id);
         entries.push(json!({"id":item.id,"name":name,"kind":kind,"count":item.count,"expiresAt":expiry.filter(|end|*end>0)}));

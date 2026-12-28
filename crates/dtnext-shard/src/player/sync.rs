@@ -184,12 +184,12 @@ impl PlayerWorker {
         } else {
             self.take_delta_part()
         };
-        ShardReply::plain(response::sync_status_body(ts, b"{}", push, part.as_bytes()))
+        ShardReply::plain(response::account_sync_status_body(ts, push, part.as_bytes()))
     }
 
     pub(crate) fn sync_push_message_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
         let part = self.take_delta_part();
-        ShardReply::plain(response::sync_push_message_body(
+        ShardReply::plain(response::account_sync_push_message_body(
             ts,
             ts + 60,
             push,

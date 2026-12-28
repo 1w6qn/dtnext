@@ -2,10 +2,9 @@
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
 use crate::building_timeline::ActivationFlag;
 use crate::room::RoomSlot;
+use crate::specialization::seat_path;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use dtnext_rules_core::character::{
-    char_row, ProfileRow, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
+use dtnext_rules_core::character::{char_row, ProfileRow};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_rules_core::prelude::*;
 use super::skill_text::{
@@ -154,7 +153,7 @@ fn count_scaled_value(
     description: &str,
     pool: &HashMap<String, i64>,
     dorm_level_total: i64,
-    gold_lines: Option<i64>,
+    gold_lines: i64,
     extra_recruit_slots: i64,
     multi_resource_speed: bool,
 ) -> Option<f64> {
@@ -163,7 +162,7 @@ fn count_scaled_value(
         return Some(percent * dorm_level_total as f64);
     }
     if description.contains("赤金生产线") {
-        return Some(gold_line_value(description, gold_lines?));
+        return Some(gold_line_value(description, gold_lines));
     }
     if let Some(anchor) = description.find("每个招募位") {
         // 办公室等级就是「不含初始位」的额外招募位数。`hire_spd&clue` 的首个百分比是
@@ -362,22 +361,14 @@ fn training_target(
     slot: &str,
     members: &[i64],
 ) -> Option<TrainingTarget> {
-    let trainee = state
-        .get_i64(&[
-            "building",
-            "rooms",
-            "TRAINING",
-            slot,
-            "trainee",
-            "charInstId",
-        ])
+    let trainee = state.get_i64(&seat_path(slot, "trainee", "charInstId"))
         .filter(|inst| members.contains(inst))?;
-    let target = state.get_i64(&crate::specialization::seat_path(slot, "trainee", "targetSkill"))
+    let target = state.get_i64(&seat_path(slot, "trainee", "targetSkill"))
         .and_then(|index| usize::try_from(index).ok());
     let profile = ProfileRow::active(char_row(state, trainee)?)?;
     let record = package
-        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, profile.id())
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, profile.id()));
+        .character_patch(profile.id())
+        .or_else(|| package.character(profile.id()));
     let profession = record
         .and_then(|row| dtnext_rules_core::character::record_profession(package, &row))
         .map(str::to_owned);
@@ -396,24 +387,8 @@ fn training_target(
 }
 
 fn training_assistant(state: &mut PlayerState, slot: &str, members: &[i64]) -> Option<i64> {
-    let trainer = state
-        .get_i64(&[
-            "building",
-            "rooms",
-            "TRAINING",
-            slot,
-            "trainer",
-            "charInstId",
-        ])
-        .filter(|inst| *inst > 0)?;
-    let trainee = state.get_i64(&[
-        "building",
-        "rooms",
-        "TRAINING",
-        slot,
-        "trainee",
-        "charInstId",
-    ]);
+    let trainer = state.get_i64(&seat_path(slot, "trainer", "charInstId")).filter(|inst| *inst > 0)?;
+    let trainee = state.get_i64(&seat_path(slot, "trainee", "charInstId"));
     (members.contains(&trainer) && trainee != Some(trainer)).then_some(trainer)
 }
 
@@ -426,7 +401,7 @@ pub(crate) fn training_mood_cost(
     buffs: &[ActiveBuff],
 ) -> f64 {
     if training_assistant(state, slot, members) != Some(inst)
-        || state.get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "state"]) != Some(1)
+        || state.get_i64(&seat_path(slot, "trainee", "state")) != Some(1)
     {
         return 0.0;
     }
@@ -947,12 +922,22 @@ fn partner_speed_value(
 
 fn conditional_speed_value(
     description: &str,
-    context: Option<&RoomMemberContext<'_>>,
+    context: &RoomMemberContext<'_>,
 ) -> Option<f64> {
     let percentages = parse_percent_values(description);
     let first = percentages.first().copied().unwrap_or(0.0);
+    let extra = percentages.get(1).copied().unwrap_or(0.0);
+    let stationed_count = || {
+        let term = description_term_id(description)?;
+        Some(stationed_term_count_scoped(
+            context.slots,
+            context.stationed,
+            context.package,
+            &term,
+            context.activity_room_exclusion && description.contains("活动室"),
+        ))
+    };
     if description.contains("<$cc.sk.") && description.contains("为自身") {
-        let context = context?;
         let count = room_skill_class_count(context, description_cc_tag(description)?)?;
         return Some(first * count as f64);
     }
@@ -960,76 +945,56 @@ fn conditional_speed_value(
         && description.contains("除自身以外")
         && description.contains("干员")
     {
-        let context = context?;
-        let term = description_term_id(description)?;
-        let count = stationed_term_count_scoped(
-            context.slots,
-            context.stationed,
-            context.package,
-            &term,
-            context.activity_room_exclusion && description.contains("活动室"),
-        )
+        let count = stationed_count()?
             .saturating_sub(1)
             .min(number_after(description, "最多").unwrap_or(5).max(0));
-        return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count as f64);
+        return Some(first + extra * count as f64);
     }
     if description.contains("订单获取效率")
         && description.contains("全部归零")
         && description.contains("每人为自身")
     {
-        let context = context?;
         return Some(first * context.room_chars.len().saturating_sub(1) as f64);
     }
     if description.contains("入驻") && description.contains("工作场所") {
-        let context = context?;
         let mut matched = HashSet::new();
         for name in keyword_texts(description) {
             if name != "工作场所" && name_in_work_place(context, name) {
                 matched.insert(name);
             }
         }
-        let extra = percentages.get(1).copied().unwrap_or(0.0);
         return Some(first + extra * matched.len() as f64);
     }
     if description.contains("贸易站内除自身以外每名处于工作状态的干员") {
-        let context = context?;
         let others = context.working_room_chars.len().saturating_sub(1) as f64;
         return Some(first * others);
     }
     if description.contains("每有一个") && description.contains("干员进驻贸易站") {
-        let context = context?;
         let term = description_term_id(description)?;
         let count = term_count(context.working_room_chars, context.package, &term);
         return Some(first * count as f64);
     }
     if description.contains("同个贸易站中每有") {
-        let context = context?;
         let term = description_term_id(description)?;
         let count = term_count(context.working_room_chars, context.package, &term);
         let mut value = first * count as f64;
         if description.contains("当与") {
             if let Some(name) = keyword_after(description, "当与") {
                 if room_has_name(context.package, context.room_chars, name) {
-                    value += percentages.get(1).copied().unwrap_or(0.0);
+                    value += extra;
                 }
             }
         }
         return Some(value);
     }
     if description.contains("会客室每级") {
-        let context = context?;
-        let per_level = percentages.get(1).copied().unwrap_or(0.0);
         let cap = percentages.get(2).copied().unwrap_or(f64::INFINITY);
-        return Some(first + (per_level * context.meeting_level_sum as f64).min(cap));
+        return Some(first + (extra * context.meeting_level_sum as f64).min(cap));
     }
     if description.contains("制造站每有") && description.contains("配方") {
-        let context = context?;
-        return Some(
-            first + percentages.get(1).copied().unwrap_or(0.0) * context.formula_type_count as f64,
-        );
+        return Some(first + extra * context.formula_type_count as f64);
     }
     if description.contains("每有一间") && description.contains("设施") {
-        let context = context?;
         let term = description_term_id(description)?;
         let rooms = rooms_with_term(
             context,
@@ -1038,21 +1003,13 @@ fn conditional_speed_value(
         );
         let cap = number_after(description, "最多").unwrap_or(rooms).max(0);
         let rooms = rooms.min(cap) as f64;
-        let base = parse_percent_values(&description[..description.find("每有一间")?])
-            .last()
-            .copied()
-            .unwrap_or(0.0);
-        let per = if base > 0.0 {
-            percentages.get(1).copied().unwrap_or(0.0)
-        } else {
-            first
-        };
+        let base = percent_before(description, description.find("每有一间")?);
+        let per = if base > 0.0 { extra } else { first };
         return Some(base + per * rooms);
     }
     if description.contains("当与")
         && (description.contains("同一个制造站") || description.contains("同一个贸易站"))
     {
-        let context = context?;
         let matched = if let Some(term) = description_term_id(description) {
             term_count(context.working_room_chars, context.package, &term) > 0
         } else if let Some(name) = keyword_after(description, "当与") {
@@ -1060,14 +1017,7 @@ fn conditional_speed_value(
         } else {
             false
         };
-        return Some(
-            first
-                + if matched {
-                    percentages.get(1).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                },
-        );
+        return Some(first + if matched { extra } else { 0.0 });
     }
     let personnel_count = description.find("每有").is_some_and(|every| {
         let tail = &description[every..];
@@ -1075,18 +1025,10 @@ fn conditional_speed_value(
             .is_some_and(|role| tail[..role].contains("名"))
     });
     if description.contains("基建内") && personnel_count {
-        let context = context?;
-        let term = description_term_id(description)?;
-        let count = stationed_term_count_scoped(
-            context.slots,
-            context.stationed,
-            context.package,
-            &term,
-            context.activity_room_exclusion && description.contains("活动室"),
-        );
+        let count = stationed_count()?;
         let cap = number_after(description, "最多").unwrap_or(count).max(0);
         let count = count.min(cap) as f64;
-        return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count);
+        return Some(first + extra * count);
     }
     None
 }
@@ -1272,53 +1214,42 @@ fn member_capacity_bonus(
     buffs: &[ActiveBuff],
     members: i64,
     pool: &HashMap<String, i64>,
-    context: Option<&RoomMemberContext<'_>>,
+    context: &RoomMemberContext<'_>,
 ) -> Option<i64> {
-    let mut best: HashMap<String, i64> = HashMap::new();
+    let mut best = HashMap::<&str, i64>::new();
+    let bottles = pool.get("bd_tachanka").copied().unwrap_or(0);
     for buff in buffs {
         let desc = buff.description.as_str();
-        let drop_capacity = context
-            .filter(|context| context.elapsed)
-            .filter(|_| buff_group_key(&buff.buff_id) == "manu_prod_spd_addition&cost");
-        if !desc.contains("仓库容量上限")
-            && !buff.buff_id.starts_with("manu_skill_limit")
-            && drop_capacity.is_none()
-        {
+        let group = buff_group_key(&buff.buff_id);
+        let drop_capacity = context.elapsed && group == "manu_prod_spd_addition&cost";
+        let skill_limit = buff.buff_id.starts_with("manu_skill_limit");
+        if !desc.contains("仓库容量上限") && !skill_limit && !drop_capacity {
             continue;
         }
-        let elapsed_skill_limit = context
-            .filter(|context| context.elapsed && buff.buff_id.starts_with("manu_skill_limit"));
-        if desc.contains("技能为自身") && elapsed_skill_limit.is_none() {
+        if desc.contains("技能为自身") && !(context.elapsed && skill_limit) {
             continue;
         }
-        if !buff_targets_match(
-            &buff.targets,
-            context.and_then(|context| context.formula_type),
-        ) {
+        if !buff_targets_match(&buff.targets, context.formula_type) {
             continue;
         }
-        let value = if let Some(context) = drop_capacity {
+        let value = if drop_capacity {
             if mood_drop(context, inst) > number_after(desc, "大于")? as f64 {
                 number_after(desc, "仓库容量")?
             } else {
                 0
             }
-        } else if let Some(context) = elapsed_skill_limit {
+        } else if context.elapsed && skill_limit {
             manufacture_skill_capacity_value(desc, context)?
-        } else if buff.buff_id.starts_with("manu_skill_limit") {
-            let context = some_or!(context, continue);
+        } else if skill_limit {
             let count = room_skill_class_count(context, "cc.sk.manu2")?;
             number_after(desc, "自身")
                 .unwrap_or(0)
                 .saturating_mul(count)
         } else {
-            let value = some_or!(capacity_points(desc), continue);
-            value
+            some_or!(capacity_points(desc), continue)
         };
-        let bottles = pool.get("bd_tachanka").copied().unwrap_or(0);
         let value = scale_capacity(desc, value, members, bottles);
-        let group = buff_group_key(&buff.buff_id).to_string();
-        match best.get(&group).copied() {
+        match best.get(group).copied() {
             Some(previous) if value.abs() <= previous.abs() => {}
             _ => {
                 best.insert(group, value);
@@ -1330,13 +1261,12 @@ fn member_capacity_bonus(
 
 fn manufacture_capacity_bonus(
     members: &[i64],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
     pool: &HashMap<String, i64>,
-    context: Option<&RoomMemberContext<'_>>,
+    context: &RoomMemberContext<'_>,
 ) -> Option<i64> {
     let mut total = 0_i64;
     for inst in members {
-        let buffs = active.get(inst)?;
+        let buffs = context.active.get(inst)?;
         total = total.saturating_add(member_capacity_bonus(
             *inst,
             buffs,
@@ -1715,17 +1645,16 @@ enum SkillSpeed {
 struct RoomEfficiency<'a> {
     members: &'a [i64],
     families: &'a [&'a str],
-    active: &'a HashMap<i64, Vec<ActiveBuff>>,
     pool: &'a HashMap<String, i64>,
     dorm_levels: i64,
-    room_gold: Option<i64>,
+    room_gold: i64,
     facility: FacilityCounts,
     extra_recruit_slots: i64,
     trade_order_limit: i64,
     trade_stock: i64,
     trade_stock_limit: i64,
     warmup_secs: &'a HashMap<i64, i64>,
-    context: Option<&'a RoomMemberContext<'a>>,
+    context: &'a RoomMemberContext<'a>,
 }
 
 impl<'a> RoomEfficiency<'a> {
@@ -1738,11 +1667,11 @@ impl<'a> RoomEfficiency<'a> {
         let id = buff.buff_id.as_str();
         let group = buff_group_key(id);
         let desc = buff.description.as_str();
-        let elapsed = self.context.filter(|context| context.elapsed);
+        let elapsed = self.context.elapsed.then_some(self.context);
         let warmup = self.warmup_secs.get(&inst).copied().unwrap_or(0);
         let partner = || elapsed.and_then(|context| partner_speed_value(group, desc, inst, context));
         let speed = match (elapsed, group) {
-            (_, "power_rec_drone") => Fixed(drone_capacity_speed(desc, self.context?.labor_capacity)?),
+            (_, "power_rec_drone") => Fixed(drone_capacity_speed(desc, self.context.labor_capacity)?),
             (Some(context), group) if group.starts_with("train_spd") => {
                 // 训练目标缺失时必须清除旧速度。
                 Variable(training_speed_value(buff, context, self.pool).unwrap_or_default())
@@ -1822,7 +1751,7 @@ impl<'a> RoomEfficiency<'a> {
                 } else if count_based(desc) {
                     Variable(count_scaled_value(
                         desc, self.pool, self.dorm_levels, self.room_gold, self.extra_recruit_slots,
-                        self.context.is_some_and(|context| context.multi_resource_speed),
+                        self.context.multi_resource_speed,
                     )?)
                 } else {
                     Fixed(parse_percent_values(desc).iter().sum())
@@ -1837,19 +1766,18 @@ impl<'a> RoomEfficiency<'a> {
         let mut facility = BTreeMap::new();
         let mut normal = BTreeMap::new();
         let mut fixed = BTreeMap::new();
-        let elapsed = self.context.filter(|context| context.elapsed);
-        for buff in self.active.get(&inst)?.iter().filter(|buff| self.applies(buff)) {
+        for buff in self.context.active.get(&inst)?.iter().filter(|buff| self.applies(buff)) {
             let id = buff.buff_id.as_str();
-            if station_scaled_family(id) || (id.starts_with("manu_token_prod_spd") && elapsed.is_none()) {
+            if station_scaled_family(id) || (id.starts_with("manu_token_prod_spd") && !self.context.elapsed) {
                 continue;
             }
             let (value, fixed_value) = match self.skill(inst, buff, capacity)? {
                 SkillSpeed::Fixed(value) => (value, value),
                 SkillSpeed::Variable(value) => (value, 0.0),
             };
-            let matches = buff_targets_match(&buff.targets, self.context.and_then(|c| c.formula_type));
+            let matches = buff_targets_match(&buff.targets, self.context.formula_type);
             let excluded = !matches && id.starts_with("manu_formula_spd")
-                && elapsed.is_some_and(|c| c.manufacture_formula_speed_scope);
+                && self.context.elapsed && self.context.manufacture_formula_speed_scope;
             let group = buff_group_key(id);
             let record = |best: &mut BTreeMap<&'a str, f64>, value| {
                 let entry = best.entry(group).or_insert(value);
@@ -1886,10 +1814,10 @@ impl<'a> RoomEfficiency<'a> {
     }
 
     fn evaluate(mut self, base: f64, central_bonus: f64, abyssal_bonus: f64) -> Option<RoomSpeed> {
-        let capacity = manufacture_capacity_bonus(self.members, self.active, self.pool, self.context)?;
+        let capacity = manufacture_capacity_bonus(self.members, self.pool, self.context)?;
         let mut zeroers = Vec::with_capacity(self.members.len());
         for inst in self.members {
-            zeroers.push(self.active.get(inst)?.iter().any(|buff| {
+            zeroers.push(self.context.active.get(inst)?.iter().any(|buff| {
                 self.applies(buff) && zeroes_others(&buff.description)
             }));
         }
@@ -1898,7 +1826,7 @@ impl<'a> RoomEfficiency<'a> {
         let trade_room = self.families.contains(&"trade_ord_spd");
         if trade_room {
             // 市井之道按固定效率降低订单上限，变量效率必须等最终上限确定后再算。
-            let delta = trade_order_limit_delta(self.members, &fixed, self.active)?;
+            let delta = trade_order_limit_delta(self.members, &fixed, self.context.active)?;
             self.trade_order_limit = self.trade_order_limit.saturating_add(delta);
             self.trade_stock_limit = self.trade_stock_limit.saturating_add(delta).max(1);
             if delta != 0 {
@@ -1909,7 +1837,7 @@ impl<'a> RoomEfficiency<'a> {
         normal += if abyssal_bonus > 0.0 && !zeroing {
             abyssal_bonus
         } else {
-            station_scaled_room_bonus(self.members, &fixed, self.active, zeroing, &zeroers, self.context)?
+            station_scaled_room_bonus(self.members, &fixed, zeroing, &zeroers, self.context)?
         };
         Some(RoomSpeed {
             speed: round4(base + normal + facility + central_bonus),
@@ -1925,10 +1853,9 @@ impl<'a> RoomEfficiency<'a> {
 fn station_scaled_room_bonus(
     members: &[i64],
     member_fixed: &[f64],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
     zeroing: bool,
     zeroers: &[bool],
-    context: Option<&RoomMemberContext<'_>>,
+    context: &RoomMemberContext<'_>,
 ) -> Option<f64> {
     let fixed_total: f64 = member_fixed
         .iter()
@@ -1941,16 +1868,13 @@ fn station_scaled_room_bonus(
         if zeroing && !zeroers.get(index).copied().unwrap_or(false) {
             continue;
         }
-        let buffs = active.get(inst)?;
+        let buffs = context.active.get(inst)?;
         let mut best = BTreeMap::new();
         for buff in buffs
             .iter()
             .filter(|buff| station_scaled_family(&buff.buff_id))
         {
-            if !buff_targets_match(
-                &buff.targets,
-                context.and_then(|context| context.formula_type),
-            ) {
+            if !buff_targets_match(&buff.targets, context.formula_type) {
                 continue;
             }
             let include_self = buff.buff_id.starts_with("trade_ord_spd_variable2");

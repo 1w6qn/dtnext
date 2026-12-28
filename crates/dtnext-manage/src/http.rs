@@ -9,7 +9,7 @@ mod queries;
 mod routes;
 mod stronghold;
 
-use crate::backend::{Backend, BackendError};
+use crate::backend::{Backend, BackendResult};
 use crate::token::rand_hex;
 use crate::ManageContext;
 use access::Tickets;
@@ -21,7 +21,7 @@ use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use params::Query;
-use protocol::{with_security, ApiError, Reply};
+use protocol::{with_security, ApiError};
 use std::convert::Infallible;
 use std::future::Future;
 use std::rc::Rc;
@@ -44,12 +44,6 @@ struct AdminRequest<'a, B: Backend> {
     headers: &'a hyper::HeaderMap,
     query: Query<'a>,
     rid: &'a str,
-}
-
-impl<B: Backend> AdminRequest<'_, B> {
-    fn ok(&self, data: impl serde::Serialize) -> Reply {
-        protocol::json_ok(self.rid, data)
-    }
 }
 
 pub async fn serve<B: Backend + 'static>(
@@ -158,25 +152,25 @@ async fn dispatch<B: Backend>(
     Ok(resp)
 }
 
-async fn timed<F, T>(fut: F) -> Result<T, ApiError>
-where
-    F: Future<Output = T>,
-{
-    match tokio::time::timeout(BACKEND_TIMEOUT, fut).await {
-        Ok(value) => Ok(value),
-        Err(_) => {
-            tracing::warn!("admin backend call timed out");
-            Err(ApiError::timeout())
-        }
-    }
+async fn timed<T>(fut: impl Future<Output = T>) -> Result<T, ApiError> {
+    tokio::time::timeout(BACKEND_TIMEOUT, fut).await.map_err(|_| {
+        tracing::warn!("admin backend call timed out");
+        ApiError::timeout()
+    })
 }
 
-async fn backend_call<F, T>(fut: F) -> Result<T, ApiError>
-where
-    F: Future<Output = Result<T, BackendError>>,
-{
+async fn backend_call<T>(fut: impl Future<Output = BackendResult<T>>) -> Result<T, ApiError> {
     timed(fut).await?.map_err(|err| {
         tracing::warn!(error = %err, "admin backend error");
         ApiError::shard_unavailable()
     })
+}
+
+async fn backend_item<T>(
+    fut: impl Future<Output = BackendResult<Option<T>>>,
+    missing: &str,
+) -> Result<T, ApiError> {
+    backend_call(fut)
+        .await?
+        .ok_or_else(|| ApiError::not_found(missing))
 }

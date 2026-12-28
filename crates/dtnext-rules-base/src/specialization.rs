@@ -4,9 +4,7 @@ mod training_reductions;
 mod upgrade;
 
 use crate::building_skills::active_buffs_with_slot_selection;
-use dtnext_rules_core::character::{
-    char_row, ProfileRow, SkillEdit, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
+use dtnext_rules_core::character::{char_row, ProfileRow, SkillEdit};
 use dtnext_rules_core::prelude::*;
 use room::{
     is_dispersed, room_chars, trainee_inst, trainee_state, trainer_inst, training_rooms,
@@ -118,8 +116,8 @@ pub fn spec_cond(
         return None;
     }
     let record = package
-        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
+        .character_patch(char_id)
+        .or_else(|| package.character(char_id))?;
     let skills = record.list("Skills")?;
     let skill = skills.table(skill_index as usize)?;
     let data = skill.list("SpecializeLevelUpData")?;
@@ -137,7 +135,7 @@ pub fn spec_cond(
 fn has_max_main_skill(package: &Package, char_id: &str, level: i64) -> bool {
     // 主技能升级由基础干员记录控制、不随升变职业切换。第一等级没有升级条目。
     let Some(upgrades) = package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        .character(char_id)
         .and_then(|definition| definition.list("AllSkillLvlup"))
         .filter(|levels| !levels.is_empty())
     else {
@@ -172,8 +170,8 @@ pub(crate) fn can_select_trainee(
         return false;
     }
     let Some(definitions) = package
-        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+        .character_patch(char_id)
+        .or_else(|| package.character(char_id))
         .and_then(|character| character.list("Skills"))
     else {
         return false;

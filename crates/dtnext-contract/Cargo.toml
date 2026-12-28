@@ -6,12 +6,11 @@ license.workspace = true
 
 [features]
 routes = []
-catalog = ["routes"]
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
-dtnext-json = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+dtnext-json.workspace = true
 
 [build-dependencies]
-contract-gen = { path = "../../tools/contract-gen", default-features = false }
+contract-gen.workspace = true

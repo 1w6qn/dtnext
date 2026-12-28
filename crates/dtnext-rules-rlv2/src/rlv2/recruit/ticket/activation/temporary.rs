@@ -1,6 +1,6 @@
 use super::*;
 use crate::rlv2::training_effects;
-use dtnext_rules_core::character::character_rarity;
+use dtnext_rules_core::character::char_rarity;
 
 pub(super) struct TemporaryRecruit {
     pub(super) char_id: String,
@@ -69,10 +69,7 @@ impl RecruitTicket<'_> {
             let pool = temporary_pool(pkg, current, &self.professions, None);
             let roll = seed(run_seed, theme, &format!("elite|{id}"));
             for char_id in pick_n(roll, &pool, elite_count) {
-                if let Some(rarity) = pkg
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)
-                    .and_then(|row| character_rarity(&row))
-                {
+                if let Some(rarity) = char_rarity(pkg, &char_id) {
                     recruits.push(TemporaryRecruit {
                         char_id,
                         rarity,
@@ -162,9 +159,7 @@ impl RecruitTicket<'_> {
             {
                 continue;
             }
-            let Some(rarity) = pkg
-                .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                .and_then(|row| character_rarity(&row))
+            let Some(rarity) = char_rarity(pkg, char_id)
             else {
                 continue;
             };

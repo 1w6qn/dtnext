@@ -2,7 +2,6 @@ mod materials {
     // 先预留全部直接费用，以免合成和升级重复使用同一份材料。
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::item::Resource;
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use dtnext_rules_core::character;
@@ -151,7 +150,7 @@ mod materials {
         if !crate::special_operator::is_special_operator(package, &base) {
             let phase = operator.get_i64("evolvePhase").unwrap_or(0);
             let current = operator.get_i64("mainSkillLvl").unwrap_or(1).max(1);
-            let limit = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &base)
+            let limit = package.character(&base)
                 .and_then(|r| r.list("AllSkillLvlup")).map(|v| v.len() as i64 + 1).unwrap_or(1);
             let mut prior = Vec::new();
             for level in current.saturating_add(1)..=limit.min(20) {
@@ -216,7 +215,7 @@ use serde::{Deserialize, Serialize};
 pub fn catalog(package: &Package) -> Value {
     let mut stages = serde_json::Map::new();
     for id in package.keys(STAGE_TABLE, STAGES_CONTAINER).into_iter().flatten().take(20_000) {
-        let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &id) else { continue };
+        let Some(row) = package.stage(&id) else { continue };
         if let Some(cost) = row.i64("ApCost") {
             stages.insert(id.to_string(), Value::from(cost.max(0)));
         }

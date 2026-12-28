@@ -69,25 +69,25 @@ player_rules! { |now, player|
     UserRecvLongTermCheckInReward(req: ReceiveLongTermCheckInRewardRequest) [commit_events OP_LONG_TERM_CHECK_IN_REWARD]
         |package: "内容包未加载，无法处理累计签到领奖"| items = rules::long_term_check_in_reward(package, now, &req.group_id)
         log("player::progression", group_id = req.group_id, rewards = items.len(), "recvLongTermCheckInReward")
-        => user_recv_long_term_check_in_reward_body[items];
+        => event_routes_user_recv_long_term_check_in_reward_body[items];
     ActivityChainLogInReward(req: GetChainLogInRewardRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| reward = rules::chain_login_reward(package, now, req.index)
         log("player::progression", index = req.index, claimed = reward.is_some(), "getChainLogInReward")
-        => activity_get_chain_log_in_reward_body[reward];
+        => event_routes_activity_get_chain_log_in_reward_body[reward];
     ActivityChainLogInFinalRewards(_req: GetChainLogInFinalRewardsRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| rewards = rules::chain_login_final_rewards(package, now)
         log("player::progression", items = rewards.len(), "getChainLogInFinalRewards")
-        => activity_get_chain_log_in_final_rewards_body[rewards];
+        => event_routes_activity_get_chain_log_in_final_rewards_body[rewards];
     ActivityOpenServerCheckInReward(req: GetOpenServerCheckInRewardRequest) [commit_events OP_ACTIVITY_CHECKIN]
         |package: "内容包未加载，无法处理开服签到请求"| reward = rules::open_server_checkin_reward(package, now, req.index)
         log("player::progression", index = req.index, claimed = reward.is_some(), "getOpenServerCheckInReward")
-        => activity_get_open_server_check_in_reward_body[reward];
+        => event_routes_activity_get_open_server_check_in_reward_body[reward];
     InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [commit_action OP_INVITE_SWITCH_ACCEPT]
         |_| changed = rules::switch_invite_accept(&invite_type, &invite_id, operate)
         log(worker, invite_type, invite_id, operate, changed, "switchInviteAccept") => invite_switch_accept_body(0);
     PerformanceStoryStart(req: PerformanceStoryRequest) [commit_action OP_PERFORMANCE_STORY_START]
         |package| changed = rules::start_story(package, &req.story_id)
-        log(worker, story_id = req.story_id, changed, "startPerformanceStory") => performance_story_start_story_body;
+        log(worker, story_id = req.story_id, changed, "startPerformanceStory") => event_routes_performance_story_start_story_body;
 }
 
 player_operation! { |uid, now|
@@ -117,7 +117,7 @@ player_operation! {
             &shop_ids,
         );
         let body = serde_json::to_vec(&preview)?;
-        Ok(ShardReply::plain(response::backflow_v2_get_show_detail_body(0, &body)))
+        Ok(ShardReply::plain(response::event_routes_backflow_v2_get_show_detail_body(&body)))
     }
 }
 
@@ -125,12 +125,12 @@ player_operation! { |uid, now|
     BackflowNativeReward { action: rules::backflow::NativeRewardClaim } [Ordinary] =>
         backflow_claim(
             |state, package| rules::backflow::claim_native(state, package, now, &action),
-            response::backflow_v2_get_disposable_reward_body,
+            response::event_routes_backflow_v2_get_disposable_reward_body,
         );
     BackflowClaim { kind: String, id: Option<String>, index: Option<i64> } [Ordinary] =>
         backflow_claim(
             |state, package| rules::backflow::claim(state, package, now, &kind, id.as_deref(), index),
-            response::backflow_claim_body,
+            response::event_routes_backflow_claim_body,
         );
     /// 活动登录与签到领取；响应字段按契约路由路径决定。
     ActivityCheckin { action: rules::activity_checkin::CheckinAction } [Ordinary] =>

@@ -3,8 +3,7 @@
 pub mod battle {
     use crate::battle::activity::{DropRound, Drops};
     use dtnext_rules_core::prelude::*;
-    use super::super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
-    use crate::activities::shared::sidestory::battle as side_battle;
+    use super::super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked};
     use crate::activities::shared::sidestory::Archive;
 
     const STAGE_PREFIX: &str = "act38side_";
@@ -24,15 +23,10 @@ pub mod battle {
         favor: TRUST_BONUS,
     }
 
-    pub(crate) fn adjust_drops(
-        DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-        drops: &mut Drops,
-    ) {
-        if !stage.stage_id.starts_with(STAGE_PREFIX) { return; }
-        side_battle::clear_currency(&mut drops.first, &mut drops.normal, content::is_currency);
-        let edition = some_or!(edition_at(package, started_at, false), return);
-        let (_, coin) = some_or!(shop_currency(edition), return);
-        drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
+    pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+        drops.authored_edition_currency(round, STAGE_PREFIX, content::CURRENCIES, || {
+            (STAGES.active_id)(round.package, round.started_at)
+        });
     }
 }
 
@@ -63,10 +57,6 @@ pub mod content {
     pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
         let (_, shop, item) = CURRENCIES.into_iter().find(|&(id, _, _)| id == edition)?;
         Some((shop, item))
-    }
-
-    pub(in super::super) fn is_currency(id: &str) -> bool {
-        matches!(id, ORIGINAL_COIN | RERUN_COIN)
     }
 
     pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
@@ -128,7 +118,7 @@ pub mod content {
             .and_then(|table| table.list("TypeAct38SideData"));
         list.into_iter().flat_map(List::records).filter_map(move |entry| {
             let id = entry.str("Key")?;
-            let basic = package.record(TABLE, "BasicInfo", id)?;
+            let basic = package.activity_info(id)?;
             let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
             if !(start..=reward_end).contains(&now)
                 || package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)? != ACTIVITY_TYPE

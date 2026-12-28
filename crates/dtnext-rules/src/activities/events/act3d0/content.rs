@@ -192,7 +192,7 @@ pub(super) fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle>
 
 pub(super) fn replication(package: &Package, item_id: &str) -> Option<(i64, RewardBundle)> {
     let rows = package
-        .record("replicate_table", "Replications", RERUN)?
+        .replication(RERUN)?
         .list("ReplicateList")?;
     rows.records().find_map(|entry| {
         let item = entry.table("Item")?;

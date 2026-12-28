@@ -13,13 +13,13 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
     let context = rlv2::context(package);
     for theme in themes {
         if !package
-            .record(RLV2_TABLE, "Topics", &theme)
+            .rogue_topic(&theme)
             .and_then(|topic| topic.i64("StartTime"))
             .is_some_and(|start| start <= now)
         {
             continue;
         }
-        let detail = some_or!(package.record(RLV2_TABLE, "Details", &theme), continue);
+        let detail = some_or!(package.rogue_detail(&theme), continue);
         let init = some_or!(detail.records("Init").find(|row| row.i64("ModeId") == Some(2)), continue);
         rlv2::ensure_outer_theme(&mut draft, package, &theme, &detail, &init)?;
         let cap = some_or!(rlv2::sample_cap(package, &theme, now).filter(|&cap| cap > 0), continue);

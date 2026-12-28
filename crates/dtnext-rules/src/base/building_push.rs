@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::{ext, formula_unlock, workshop_synth::WorkshopCatalog};
 
 const FORMULAS_SEEN: &[&str] = &["building", "pushWorkshopFormulas"];
@@ -145,7 +145,7 @@ fn refresh_formulas(
     for f in rows {
         if seen.insert(&f.formula_id) && baseline.is_some() {
             let name = package
-                .record(ITEM_TABLE, ITEMS_CONTAINER, &f.item_id)
+                .item(&f.item_id)
                 .and_then(|row| row.str("Name"))
                 .unwrap_or(&f.item_id);
             alerts.push(json!({"text":format!("加工站解锁新配方：{name}"),"param":[]}));

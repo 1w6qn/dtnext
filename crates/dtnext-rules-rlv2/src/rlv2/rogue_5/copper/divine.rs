@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::{document, draw_count, draw_event, drawable, records, CopperDraw, THEME};
 use crate::rlv2::{
     next_event_index, pending_event, pick_n, random, rogue_5_mechanics, scene_choice_available_id,
-    RogueTables,
 };
 
 pub(in crate::rlv2) use choices::{

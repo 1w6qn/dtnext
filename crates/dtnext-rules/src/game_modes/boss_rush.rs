@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
 use dtnext_data::record::{rows, strings};
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::character::base_char_id;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::boss_rush::{
     fixed_team_chars, season, seasons, wave_rewards, Season, TYPE,
 };
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
-use crate::ext::{ext_read, ext_remove, ext_set};
+use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::reward_claim::{claimed_values, Medals, Request, Requirement};
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
@@ -67,7 +67,7 @@ pub struct Finish {
 
 pub use crate::reward_claim::Claim;
 
-pub use dtnext_rules_core::activity::{boss_rush::rewarding, is_boss_rush as is_activity};
+pub use dtnext_rules_core::activity::is_boss_rush as is_activity;
 
 fn entry_open(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
@@ -84,7 +84,7 @@ fn stage_open(
         return false;
     }
     if package
-        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id)
+        .stage_valid_info(stage_id)
         .is_some_and(|row| {
             row.i64("StartTs").is_none_or(|start| now < start)
                 || row.i64("EndTs").is_none_or(|end| end > 0 && now > end)
@@ -135,13 +135,23 @@ fn unlock_stages(
     Ok(stages)
 }
 
+fn refresh_season(
+    state: &mut PlayerState,
+    package: &Package,
+    season: &Season<'_>,
+    now: i64,
+) -> RuleResult<Vec<String>> {
+    initialize(state, season)?;
+    let stages = unlock_stages(state, package, season, now)?;
+    refresh_boss_rush_missions(state, package, season.id)?;
+    Ok(stages)
+}
+
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
     if entry_open(state) {
         for season in seasons(package).filter(|season| season.rewarding(now)) {
-            initialize(state, &season)?;
-            stages.extend(unlock_stages(state, package, &season, now)?);
-            refresh_boss_rush_missions(state, package, season.id)?;
+            stages.extend(refresh_season(state, package, &season, now)?);
         }
     }
     Ok(stages)
@@ -202,13 +212,6 @@ fn current_relic_level(state: &mut PlayerState, season: &Season<'_>, relic: &str
     Ok(level)
 }
 
-fn char_identity(id: &str) -> &str {
-    match id {
-        "char_1001_amiya2" | "char_1037_amiya3" => "char_002_amiya",
-        _ => id,
-    }
-}
-
 pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Start<'_>) -> RuleResult {
     let season = active_season(state, package, request.activity_id, now)?;
     let stage = season
@@ -225,7 +228,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
         (Some(team), team.require_i64("MaxCharNum")?)
     };
     let fixed: BTreeSet<String> = fixed_team_chars(team)
-        .map(|id| char_identity(id).to_owned())
+        .map(|id| base_char_id(id).to_owned())
         .collect();
     let assist_base = request
         .assist.field_str("charId")
@@ -238,7 +241,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     let count = slots.iter().flatten().count() + fixed.len() + usize::from(!assist_base.is_empty());
     RuleError::reject_if(count == 0 || count as i64 > limit, "试炼编队人数不符")?;
     let mut identities = fixed;
-    if !assist_base.is_empty() && !identities.insert(char_identity(assist_base).to_owned()) {
+    if !assist_base.is_empty() && !identities.insert(base_char_id(assist_base).to_owned()) {
         return Err(RuleError::bad_request("试炼助战干员与预选干员重复"));
     }
     for slot in slots.iter().flatten() {
@@ -246,12 +249,10 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
             .get_str(&["troop", "chars", &slot.char_inst_id.to_string(), "charId"])
             .filter(|id| !id.is_empty() && slot.char_inst_id > 0)
             .or_bad_request("试炼编队包含未拥有的干员")?;
-        RuleError::reject_if(!identities.insert(char_identity(&char).to_owned()), "试炼编队包含重复干员")?;
+        RuleError::reject_if(!identities.insert(base_char_id(&char).to_owned()), "试炼编队包含重复干员")?;
         RuleError::reject_if(!slot.template_unlocked(state, package), "试炼编队干员形态未解锁")?;
     }
-    initialize(state, &season)?;
-    unlock_stages(state, package, &season, now)?;
-    refresh_boss_rush_missions(state, package, season.id)?;
+    refresh_season(state, package, &season, now)?;
     let relic = state
         .get_str(&["activity", TYPE, season.id, "relic", "select"])
         .unwrap_or_default();
@@ -269,11 +270,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     let mut entry = state.dungeon_stage_entry_with_defaults(request.stage_id)?;
     entry.set(DungeonStageField::StartTimes, entry.get(DungeonStageField::StartTimes).saturating_add(1));
     state.put_dungeon_stage_entry(entry)?;
-    ext_set(
-        state,
-        PENDING,
-        serde_json::to_value(battle)?,
-    )?;
+    ext_write(state, PENDING, &battle)?;
     Ok(())
 }
 

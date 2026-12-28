@@ -107,7 +107,7 @@ mod validate {
     pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
         let mut items = Declarations::default();
         let mut requests = BTreeMap::new();
-        let mut functions = BTreeSet::new();
+        let mut functions = BTreeMap::new();
         let mut variants = BTreeMap::new();
         for (index, row) in rows.iter().enumerate() {
             if let Some(body) = &row.body {
@@ -143,23 +143,17 @@ mod validate {
                     None => items.handlers.push(handler.clone()),
                 }
             }
-            if row.response_layout.is_some() {
-                let handler = row
-                    .handler
-                    .as_ref()
-                    .context("response layout without handler")?;
-                let encoder = row
-                    .encoder
-                    .clone()
-                    .unwrap_or_else(|| handler.name.replace("::", "_"));
-                if !is_rust_ident(&encoder) {
-                    bail!("invalid response encoder {encoder} at {}", row.path);
+            if let Some(fields) = &row.response_fields {
+                let handler = row.handler.as_ref().context("response fields without handler")?;
+                let function = format!("{}_{}_body", handler.domain, handler.action);
+                let signature = (&handler.name, fields);
+                match functions.insert(function.clone(), signature) {
+                    Some(previous) if previous != signature => {
+                        bail!("conflicting response encoder {function} at {}", row.path);
+                    }
+                    Some(_) => {}
+                    None => items.response_functions.push((index, function)),
                 }
-                let function = format!("{encoder}_body");
-                if !functions.insert(function.clone()) {
-                    bail!("duplicate generated response function: {function}");
-                }
-                items.response_functions.push((index, function));
             }
         }
         for handler in &items.handlers {
@@ -210,14 +204,13 @@ mod validate {
         Ok(rows)
     }
 
-    pub(super) fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
-        let mut out = Vec::with_capacity(file.errors.len());
-        let mut seen: BTreeSet<String> = BTreeSet::new();
+    pub(super) fn errors(file: &ErrorsFile) -> Result<()> {
+        let mut seen = BTreeSet::new();
         for def in &file.errors {
             if !is_service_code_name(&def.code) {
                 bail!("error code must be UPPER_SNAKE ascii: {}", def.code);
             }
-            if !seen.insert(def.code.clone()) {
+            if !seen.insert(&def.code) {
                 bail!("duplicate error code: {}", def.code);
             }
             if !(400..=599).contains(&def.status) {
@@ -230,12 +223,8 @@ mod validate {
             if def.body.trim().is_empty() {
                 bail!("error {} has an empty body", def.code);
             }
-            let wire_code = if def.wire_code.is_empty() {
-                def.code.clone()
-            } else {
-                def.wire_code.clone()
-            };
-            if !is_service_code_name(&wire_code) {
+            let wire_code = if def.wire_code.is_empty() { def.code.as_str() } else { def.wire_code.as_str() };
+            if !is_service_code_name(wire_code) {
                 bail!(
                     "error {} wire_code must be UPPER_SNAKE ascii: {}",
                     def.code,
@@ -243,19 +232,10 @@ mod validate {
                 );
             }
             let placeholders = def.body.matches("{msg}").count();
-            let template = match placeholders {
-                0 => None,
-                1 => Some(def.body.clone()),
-                other => bail!(
-                    "error {} body has {} {{msg}} placeholders (at most 1)",
-                    def.code,
-                    other
-                ),
-            };
-            let filled = template
-                .clone()
-                .unwrap_or_else(|| def.body.clone())
-                .replace("{msg}", "x");
+            if placeholders > 1 {
+                bail!("error {} body has {placeholders} {{msg}} placeholders (at most 1)", def.code);
+            }
+            let filled = def.body.replace("{msg}", "x");
             let parsed: serde_json::Value = serde_json::from_str(&filled)
                 .with_context(|| format!("error {} body is not JSON: {}", def.code, def.body))?;
             let Some(object) = parsed.as_object() else {
@@ -272,33 +252,24 @@ mod validate {
                 ),
                 None => {}
             }
-            if template.is_none() && wire_code != def.code {
+            if placeholders == 0 && wire_code != def.code {
                 bail!(
                     "error {} declares wire_code {} but its static body carries no code",
                     def.code,
                     wire_code
                 );
             }
-            out.push(ErrorRow {
-                code: def.code.clone(),
-                status: def.status,
-                body: def.body.clone(),
-                wire_code,
-                template,
-                note: def.note.clone(),
-            });
         }
-        Ok(out)
+        Ok(())
     }
 
-    pub(super) fn build_results(file: &ResultsFile) -> Result<Vec<ResultDefJson>> {
-        let mut out = Vec::with_capacity(file.results.len());
-        let mut seen: BTreeSet<String> = BTreeSet::new();
+    pub(super) fn results(file: &ResultsFile) -> Result<()> {
+        let mut seen = BTreeSet::new();
         for def in &file.results {
             if !is_service_code_name(&def.code) {
                 bail!("result code must be UPPER_SNAKE ascii: {}", def.code);
             }
-            if !seen.insert(def.code.clone()) {
+            if !seen.insert(&def.code) {
                 bail!("duplicate result code: {}", def.code);
             }
             if !(0..=999).contains(&def.result) {
@@ -320,18 +291,8 @@ mod validate {
                 Some(value) if value == def.result => {}
                 other => bail!("result {} body declares result {:?}", def.code, other),
             }
-            out.push(def.clone());
         }
-        Ok(out)
-    }
-
-    fn normalize_surface_path(raw: &str) -> String {
-        let trimmed = raw.trim();
-        if trimmed.starts_with('/') {
-            trimmed.to_string()
-        } else {
-            format!("/{}", trimmed.trim_start_matches('/'))
-        }
+        Ok(())
     }
 
     fn is_service_code_name(name: &str) -> bool {
@@ -353,7 +314,7 @@ mod validate {
             if !is_service_code_name(&def.code) {
                 bail!("service code must be UPPER_SNAKE ascii: {}", def.code);
             }
-            let path = normalize_surface_path(&def.path);
+            let path = crate::normalize_path(&def.path);
             if path.len() < 2 || path.split('/').skip(1).any(|seg| seg.is_empty()) {
                 bail!(
                     "service code {} has malformed path {:?}",
@@ -364,7 +325,7 @@ mod validate {
             if def.note.trim() != def.note {
                 bail!("service code {} note has stray whitespace", def.code);
             }
-            if !def.raw_path.is_empty() && normalize_surface_path(&def.raw_path) != path {
+            if !def.raw_path.is_empty() && crate::normalize_path(&def.raw_path) != path {
                 bail!(
                     "service code {} path {:?} does not match raw_path {:?} after normalization",
                     def.code,
@@ -375,8 +336,6 @@ mod validate {
             out.push(SurfaceRow {
                 code: def.code,
                 path,
-                kind: SurfaceKind::parse(&def.match_kind)?,
-                refs: def.refs,
                 implemented: false,
             });
         }
@@ -478,7 +437,7 @@ mod validate {
         }
     }
 
-    fn check_response_layout(
+    fn check_response_fields(
         row: &Row,
         layout: &[ResponseFieldRow],
         response: &TypeRefDef,
@@ -623,8 +582,8 @@ mod validate {
                 );
                 }
             }
-            if let Some(layout) = &row.response_layout {
-                check_response_layout(row, layout, response)?;
+            if let Some(layout) = &row.response_fields {
+                check_response_fields(row, layout, response)?;
             }
         }
         Ok(())

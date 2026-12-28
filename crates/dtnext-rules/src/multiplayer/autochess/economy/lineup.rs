@@ -91,7 +91,7 @@ impl Economy {
                     let row = &season["charChessDataDict"][&unit.chess_id];
                     let name = row["charId"]
                         .as_str()
-                        .and_then(|id| package.record("character_table", "Characters", id))
+                        .and_then(|id| package.character(id))
                         .and_then(|record| record.str("Name"))
                         .or_else(|| row["name"].as_str())
                         .unwrap_or(&unit.chess_id);

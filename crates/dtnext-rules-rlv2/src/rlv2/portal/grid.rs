@@ -1,4 +1,3 @@
-use crate::rlv2::content::RogueTables;
 use crate::rlv2::{cursor_node, CursorNode, push};
 use crate::rlv2::rogue_6_bands as bands;
 use crate::rlv2::random::{draw, keyed};

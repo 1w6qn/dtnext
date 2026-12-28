@@ -400,13 +400,13 @@ impl Model<'_> {
                     continue;
                 }
                 let id = cost.id.as_str();
-                let item = self.package.record("item_table", "Items", id);
+                let item = self.package.item(id);
                 let title = item.as_ref().and_then(|row| row.str("Name")).unwrap_or(id);
                 let sources = item
                     .into_iter()
                     .flat_map(|row| row.records("StageDropList"))
                     .filter_map(|source| source.str("StageId"))
-                    .filter_map(|stage| self.package.record("stage_table", "Stages", stage))
+                    .filter_map(|stage| self.package.stage(stage))
                     .filter_map(|stage| stage.str("Code"))
                     .filter(|code| !code.is_empty())
                     .take(4)

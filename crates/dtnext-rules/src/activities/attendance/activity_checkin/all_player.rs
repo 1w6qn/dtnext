@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use super::{
-    TABLE, activity_state, activity_window, detail, flat_expiries,
-    require_type, response_checkin, rewards_from_record, state_object,
-    write_activity, require_string, Event, HISTORY,
+    activity_state, activity_window, detail, flat_expiries, require_type, response_checkin,
+    rewards_from_record, state_object, write_activity, require_string, Event, HISTORY,
 };
 
 pub const ACTIVITY_ID: &str = "act1checkin";
@@ -125,7 +124,7 @@ pub fn record_stage_clear(
         "act25side_10" => ("act1checkin_all_2", "act1checkin_2"),
         _ => return Ok(None),
     };
-    let basic = some_or!(package.record(TABLE, "BasicInfo", ACTIVITY_ID), return Ok(None));
+    let basic = some_or!(package.activity_info(ACTIVITY_ID), return Ok(None));
     let (Some(start), Some(end)) = (basic.i64("StartTime"), basic.i64("EndTime")) else {
         return Ok(None);
     };

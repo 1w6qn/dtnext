@@ -3,11 +3,11 @@
 //! a merely similar rerun, or a stochastic sample for a fixed event coin.
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::stage::{COMPLETE_STATE, STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::stage::COMPLETE_STATE;
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::battle::activity::{DropRound, Drops};
 use crate::battle::drop_patterns;
-use super::sidestory::battle::{configured_item, first_item, fixed_item, stage_rewards};
+use super::sidestory::battle::{FixedDrops, stage_rewards};
 use super::window::ActivityPeriod;
 
 fn scoped(stage: &str) -> Option<&str> {
@@ -21,7 +21,7 @@ fn active_edition(pkg: &Package, original: &str, now: i64) -> Option<String> {
     let rerun = format!("{}sre", original.strip_suffix("side")?);
     [original, rerun.as_str()].into_iter()
         .filter_map(|edition| {
-            let activity = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, edition)?;
+            let activity = pkg.activity_info(edition)?;
             let (start, end) = ActivityPeriod::Play.positive_range(activity).map(|range| (*range.start(), *range.end()))?;
             (start <= now && now <= end).then_some((start, edition))
         })
@@ -66,7 +66,7 @@ fn known(
         active_edition(pkg, original, started_at)
     };
     let edition = active.as_deref().unwrap_or(original);
-    let diamond = pkg.record(STAGE_TABLE, STAGES_CONTAINER, stage)
+    let diamond = pkg.stage(stage)
         .and_then(|row| row.i64("DiamondOnceDrop")).is_some_and(|count| count > 0);
     let mut rows_by_id = std::collections::BTreeMap::new();
     let unavailable = |strict: bool, error: RuleError| -> RuleResult {
@@ -114,22 +114,16 @@ fn known(
         if *record != initial { *record = None; }
     }
     let mut out = Vec::new();
+    let drops = FixedDrops { pkg, edition, stage, rank, info: Some(info) };
     for ((is_first, id), record) in rows_by_id {
         let strict = if is_first { check.strict_first } else { check.strict_repeat };
         let Some((slot, ty)) = record else {
             unavailable(strict, RuleError::internal(format!("原包掉落有不同奖励类别，不能合并推断：{stage}/{id}")))?;
             continue;
         };
-        let authored = if is_first { first_item(pkg, info, id) } else { fixed_item(pkg, info, rank, id) };
-        let reward = authored.or_else(|| {
-            if is_first && ty == "CHAR" {
-                // 干员不在物品表中，首通类型取自关卡展示行。
-                drop_patterns::fixed(pkg, edition, stage, rank, true, id)
-                    .map(|count| RewardBundle::new(id, count, ty))
-            } else {
-                configured_item(pkg, edition, stage, rank, is_first, id)
-            }
-        });
+        // 干员不在物品表中，首通类型取自关卡展示行。
+        let fallback_type = (is_first && ty == "CHAR").then_some(ty);
+        let reward = drops.item(is_first, id, fallback_type);
         if let Some(item) = reward.filter(|r| r.item_type == ty) {
             // An explicit zero is proof of no award, not a synthetic item.
             if item.count > 0 { out.push((slot, item)); }
@@ -147,12 +141,10 @@ fn known(
 }
 
 pub(crate) fn require_native_settlement(pkg: &Package, stage: &str, started_at: i64, first: bool) -> RuleResult {
-    if scoped(stage).is_some() {
-        // DisplayDetailRewards 未分评级。二星仅按实际 PassRewards 或二星配置结算。
-        known(pkg, stage, started_at, COMPLETE_STATE, Check {
-            include_first: first, strict_first: first, strict_repeat: true,
-        })?;
-    }
+    // DisplayDetailRewards 未分评级。二星仅按实际 PassRewards 或二星配置结算。
+    known(pkg, stage, started_at, COMPLETE_STATE, Check {
+        include_first: first, strict_first: first, strict_repeat: true,
+    })?;
     Ok(())
 }
 

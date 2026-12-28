@@ -118,7 +118,7 @@ pub(in crate::rlv2) mod grid {
 }
 
 pub(in crate::rlv2) mod routes {
-    use crate::rlv2::{self as engine, content::RogueTables, scene::ChoiceRow};
+    use crate::rlv2::{self as engine, scene::ChoiceRow};
     use dtnext_rules_core::prelude::*;
 
     pub(in crate::rlv2) struct AfterSelection<'a, 'p, 'd> {

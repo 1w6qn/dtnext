@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::ext;
 use super::super::{
     multiplay_battle::{MULTI_RECEIPT, recent_partner},
@@ -174,7 +173,7 @@ pub(super) fn banned(state: &mut PlayerState, now: i64) -> bool {
 
 fn temporary_operators(package: &Package, data: &Content) -> Value {
     let chars: BTreeMap<_, _> = data.temp_char_data_list.iter().enumerate().filter_map(|(index, config)| {
-        let row = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &config.char_id)?;
+        let row = package.character(&config.char_id)?;
         let skills = row.list("Skills").map_or(0, |skills| skills.len());
         let phase = config.evolve_phase.strip_prefix("PHASE_")?.parse::<i64>().ok()?;
         let instance = 1_000_000 + index;

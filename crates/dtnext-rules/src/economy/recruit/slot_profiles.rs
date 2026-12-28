@@ -4,7 +4,6 @@ pub(super) mod slot_rules {
     use dtnext_data::Package;
     use dtnext_rules_core::character::GAME_DATA_TABLE;
     use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-    use dtnext_rules_core::tables::BUILDING_TABLE;
 
     pub(in super::super) enum Gate {
         StagePassed { id: String },
@@ -36,7 +35,7 @@ pub(super) mod slot_rules {
             }
             let office = requirement.strip_prefix("人力办公室")?.strip_suffix("级")?;
             let level = office.parse::<i64>().ok()?;
-            let phases = package.record(BUILDING_TABLE, "Rooms", "HIRE")?.list("Phases")?;
+            let phases = package.building_room("HIRE")?.list("Phases")?;
             (level > 0 && usize::try_from(level).ok()? <= phases.len())
                 .then_some(Gate::OfficeCompletedLevel { level })
         }).collect()
@@ -50,7 +49,7 @@ pub(super) mod slot_rules {
 pub(super) mod recruit_only {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::ACTIVITY_ENUM;
-    use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+    use dtnext_rules_core::activity::{tables::detail_list, window::validated_play_times};
     use super::super::{RecruitData, Rng};
 
     const FAMILY: &str = "RECRUIT_ONLY";
@@ -65,28 +64,19 @@ pub(super) mod recruit_only {
         end: i64,
     }
 
-    fn window(row: &Record<'_>) -> Option<(i64, i64)> {
-        let start = row.i64("StartTime")?;
-        let end = row.i64("EndTime")?;
-        (start > 0 && start <= end).then_some((start, end))
-    }
-
     fn phases(package: &Package) -> impl Iterator<Item = Phase<'_>> {
-        let rows = package
-            .root(TABLE)
-            .and_then(|root| root.table("Activity"))
-            .and_then(|activity| activity.list("RecruitOnlyData"));
+        let rows = detail_list(package, "RecruitOnlyData");
         rows.into_iter().flat_map(move |rows| {
             (0..rows.len()).filter_map(move |index| {
                 let row = rows.table(index)?;
                 let activity_id = row.str("Key")?;
-                let basic = package.record(TABLE, "BasicInfo", activity_id)?;
+                let basic = package.activity_info(activity_id)?;
                 if basic.enum_name("Type", ACTIVITY_ENUM) != Some(FAMILY) {
                     return None;
                 }
-                let (activity_start, activity_end) = window(&basic)?;
+                let (activity_start, activity_end) = validated_play_times(basic)?;
                 let data = row.table("Value")?.table("RecruitData")?;
-                let (start, end) = window(&data)?;
+                let (start, end) = validated_play_times(data)?;
                 let tag_id = data.i64("TagId")?;
                 let tag_times = data.i64("TagTimes")?;
                 (tag_id > 0 && tag_times > 0).then_some(Phase {

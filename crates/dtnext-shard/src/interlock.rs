@@ -48,20 +48,19 @@ impl ShardWorker {
                         interlock::refresh_squad(state, package, now, activity_id, &stage_id)?;
                     response::interlock_refresh_squad_body(
                         trimmed,
-                        None,
                         player.take_delta_part().as_bytes(),
                     )
                 }
                 InterlockCommand::SetSquad { stage_id, squad } => {
                     interlock::set_squad(state, package, now, activity_id, &stage_id, &squad)?;
-                    response::interlock_set_squad_body(None, player.take_delta_part().as_bytes())
+                    response::interlock_set_squad_body(player.take_delta_part().as_bytes())
                 }
                 InterlockCommand::SetDefend {
                     stage_id,
                     is_defend,
                 } => {
                     interlock::set_defend(state, package, now, activity_id, &stage_id, is_defend)?;
-                    response::interlock_set_defend_body(None, player.take_delta_part().as_bytes())
+                    response::interlock_set_defend_body(player.take_delta_part().as_bytes())
                 }
                 InterlockCommand::Start {
                     stage_id,
@@ -98,7 +97,6 @@ impl ShardWorker {
                         outcome.ap_fail_return,
                         outcome.notify_power_score_not_enough_if_failed,
                         outcome.in_ap_protect_period,
-                        None,
                         player.take_delta_part().as_bytes(),
                     )
                 }

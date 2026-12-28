@@ -7,7 +7,7 @@ use super::{coin_counts, resolution::selector};
 use crate::rlv2::economy::{ResourceQuote, SpendKind};
 use crate::rlv2::{
     has_relic, pick_pool_n, random, recruit, rng_below, rng_chance, rogue_5_mechanics, PoolKind,
-    RogueTables, RunPoolConfig, SeededRng,
+    RunPoolConfig, SeededRng,
 };
 
 pub(in crate::rlv2) fn choice_available(
@@ -176,7 +176,6 @@ pub(in crate::rlv2) fn project_options(
 }
 
 pub(super) fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     let has_yan = |record: &Record<'_>| record.str("NationId") == Some("yan");
     let Some(detail) = pkg.rogue_detail(THEME) else {
         return false;
@@ -200,7 +199,7 @@ pub(super) fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter_map(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
+        .filter_map(|id| pkg.character(id))
         .filter(|record| {
             has_yan(record)
                 || record.table("MainPower").as_ref().is_some_and(has_yan)

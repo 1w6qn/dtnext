@@ -151,7 +151,6 @@ fn http_reply(player: &mut PlayerWorker, action: &str, args: &Value, value: &Val
     let delta = delta.as_bytes();
     let bytes = match action {
         "enterHall" => response::arkhub_enter_hall_body(
-            0,
             &encode(&args["endpoint"])?,
             required_i64(args, action, "port")?,
             delta,
@@ -161,10 +160,10 @@ fn http_reply(player: &mut PlayerWorker, action: &str, args: &Value, value: &Val
             response::arkhub_get_friend_uid_list_body(&encode(&args["friendUidList"])?, delta)
         }
         "getPixelArt" => response::arkhub_get_pixel_art_body(&encode(&args["pixelArts"])?, delta),
-        "setSecretary" => response::arkhub_set_secretary_body(0, delta),
+        "setSecretary" => response::arkhub_set_secretary_body(delta),
         "setSquad" => response::arkhub_set_squad_body(delta),
         "report" => response::arkhub_report_body(delta),
-        "refreshHallInvites" => response::invite_refresh_list_body(delta),
+        "refreshHallInvites" => response::invite_refresh_body(delta),
         "processHallInvite" => {
             response::invite_process_body(required_i64(value, action, "result")?, delta)
         }

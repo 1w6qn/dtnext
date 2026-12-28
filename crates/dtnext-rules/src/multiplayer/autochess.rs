@@ -20,9 +20,6 @@ pub mod shop;
 use simulation::settlement::titles;
 mod training;
 
-#[cfg(feature = "stronghold-npc-lab")]
-pub mod npc_battle;
-
 pub use data::AutoChessData;
 pub(super) use economy::promotion_materials;
 pub use legacy::{claim_milestones, LegacyMilestoneClaim};

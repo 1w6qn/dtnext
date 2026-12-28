@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_rules_core::reward::{merge_item, merge_items, GrantOutcome};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
@@ -19,12 +18,12 @@ fn consumable_expiry(
         && reward.id == "EXTERMINATION_AGENT";
     if weekly_ap || daily_agent {
         let item_type = pkg
-            .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+            .item(&reward.id)
             .and_then(|item| item.i64("ItemType"))
             .and_then(|value| pkg.enum_name(dtnext_data::enums::ITEM_TYPE, value));
         RuleError::internal_if(item_type != Some(reward.item_type.as_str()), "任务消耗品类型与内容包不一致")?;
         if weekly_ap {
-            let feature = pkg.record(ITEM_TABLE, "ApSupplies", &reward.id)
+            let feature = pkg.ap_supply(&reward.id)
                 .or_internal("周常理智补给缺少物品定义")?;
             if !feature.require_bool("HasTs")? || feature.require_i64("Ap")? <= 0 {
                 return Err(RuleError::internal("周常理智补给缺少有效限时物品定义"));

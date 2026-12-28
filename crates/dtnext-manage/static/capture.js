@@ -1,6 +1,6 @@
 import { get, latestRead, post, runButton } from "./api.js";
 import {
-  $, actionCell, badgeCell, cell, confirmAction, formatBytes, numberFormat, onRow,
+  $, actionCell, badgeCell, cell, confirmAction, formatBytes, node, numberFormat, onRow,
   onSubmit, renderRows, selectRow, setText, tableRow, timeFormat, toast,
 } from "./ui.js";
 
@@ -65,8 +65,8 @@ export function createCapturePage() {
       " · 已淘汰 " + numberFormat.format(stats.dropped));
     const rows = items.map((item) => {
       const path = cell("", "mono path");
-      const pathText = document.createElement("span");
-      pathText.textContent = pathText.title = item.path;
+      const pathText = node("span", item.path);
+      pathText.title = item.path;
       path.append(pathText);
       const tr = tableRow(actionCell("#" + item.seq, "captureDetail"),
         cell(captureSource(item.source), "wide-col"), cell(timeFormat.format(item.atMs), "wide-col mono"),
@@ -172,7 +172,7 @@ export function createCapturePage() {
     }));
     const blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
+    const link = node("a");
     link.href = url;
     link.download = "dtnext-capture.jsonl";
     document.body.append(link);

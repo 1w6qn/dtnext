@@ -66,7 +66,7 @@ pub(super) fn rewards_of(pkg: &Package, rec: &Record<'_>) -> RuleResult<Vec<Rewa
 }
 
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let row = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
+    let row = pkg.mission(mission_id)?;
     meta_from_record(mission_id, &row, None)
 }
 
@@ -93,7 +93,7 @@ pub fn meta_from_record(
 }
 
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
+    let rec = pkg.mission(mission_id)?;
     let mut meta = meta_from_record(mission_id, &rec, None)?;
     meta.rewards = rewards_of(pkg, &rec).ok()?;
     Some(meta)

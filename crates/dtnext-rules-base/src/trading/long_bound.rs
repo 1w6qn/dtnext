@@ -1120,11 +1120,6 @@ impl LongOrderBound {
         Some(chosen.iter().copied().chain(best.into_iter().take(left).map(|(_, id)| id)).collect())
     }
 
-    /// 估算整笔新长单数时免计跨班单、暖机和普通单工时。
-    pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
-        self.crew_new_long_cap_after_incoming(initial, chosen, old, seconds, 0)
-    }
-
     /// 只有本班起点能唯一匹配且已有部分进度的锁单才不可替换。
     pub fn required_locked_opening_work(&self, state: &mut PlayerState, slot: &str, start: i64) -> i64 {
         if crate::accrue::building_clock(state) != Some(start) || !has_blocking_opening_lock(state, slot, start) {

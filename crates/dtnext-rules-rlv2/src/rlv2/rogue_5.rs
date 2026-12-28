@@ -76,7 +76,7 @@ pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::{PoolKind, SeededRng, active_pool_config, pool_index, random::keyed, rng_chance, rogue_5::copper};
     use crate::rlv2::battle::policy::finish::*;
-    use crate::rlv2::{content::RogueTables, portal::sky_battle, rogue_5::{combat, mechanics, progress}, training};
+    use crate::rlv2::{portal::sky_battle, rogue_5::{combat, mechanics, progress}, training};
 
     pub(in crate::rlv2) struct Rogue5;
     impl FinishRules for Rogue5 {

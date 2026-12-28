@@ -331,11 +331,7 @@ impl ProofPlan<'_> {
         }
         frame.ceiling = Some(top.rank);
 
-        frame.done = !top.possible
-            || model
-                .targets(&top.top)
-                .iter()
-                .any(|(_, goal, got)| got < goal);
+        frame.done = !top.possible || !model.meets_targets(&top.top);
         if newly_checked_second && shifts.len() == 2 && !frame.done && !expired(deadline) {
             let already = frame.final_premium.as_ref().map_or(0, |p| p.1);
             let cash = bound.final_premiums_from_real_cash_and_gold(

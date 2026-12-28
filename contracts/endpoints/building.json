@@ -1,6 +1,5 @@
 [
   {
-    "service": "building/accelerateOrder",
     "path": "/building/accelerateOrder",
     "method": "POST",
     "request": "BuildingTradingLaborAccelRequest",
@@ -10,56 +9,11 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "order_id",
-          "wire": [
-            "orderId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "cost",
-          "wire": [
-            "cost"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["string_slot_id", "order_id", "cost"]},
     "handler": "building::accelerate_order",
-    "auth": true,
-    "response_layout": {
-      "encoder": "accelerate_order",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["zero_result", "delta"]
   },
   {
-    "service": "building/accelerateSolution",
     "path": "/building/accelerateSolution",
     "method": "POST",
     "request": "BuildingManufactLaborAccelRequest",
@@ -70,136 +24,54 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "cost",
-          "wire": [
-            "cost"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["string_slot_id", "cost"]},
     "handler": "building::accelerate_solution",
-    "auth": true,
-    "response_layout": {
-      "encoder": "accelerate_solution",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/addPresetQueue",
     "path": "/building/addPresetQueue",
     "method": "POST",
     "request": "BuildingAddPresetQueueRequest",
     "response": "BuildingAddPresetQueueResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "slot_id",
-          "command": { "via": "or-default", "name": "room_slot_id" },
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
+        "default_room_slot_id",
         {
           "name": "char_inst_ids",
-          "wire": [
-            "charInstIdList",
-            "charInstIds"
-          ],
+          "wire": ["charInstIdList", "charInstIds"],
           "ty": "i64-list",
-          "required": false,
           "source": "compat"
         }
       ]
     },
     "handler": "building::add_preset_queue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "add_preset_queue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/assignChar",
     "path": "/building/assignChar",
     "method": "POST",
     "request": "BuildingAssignCharRequest",
     "response": "BuildingAssignCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "char_inst_ids",
-          "wire": [
-            "charInstIdList"
-          ],
-          "ty": "i64-list",
-          "required": true
-        }
+        "room_slot_id",
+        {"name": "char_inst_ids", "wire": ["charInstIdList"], "ty": "i64-list", "required": true}
       ]
     },
     "handler": "building::assign_char",
-    "auth": true,
-    "response_layout": {
-      "encoder": "assign_char",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/batchChangeWorkChar",
     "path": "/building/batchChangeWorkChar",
     "method": "POST",
     "request": "BuildingBatchChangeWorkCharRequest",
@@ -212,381 +84,129 @@
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId",
-            "slotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "char_inst_ids",
-          "wire": [
-            "charInstIdList",
-            "charInstIds",
-            "list"
-          ],
-          "ty": "i64-list",
-          "required": false,
-          "source": "compat"
-        }
+        {"name": "room_slot_id", "wire": ["roomSlotId", "slotId"], "ty": "string", "source": "compat"},
+        "compat_char_inst_ids"
       ]
     },
     "handler": "building::batch_change_work_char",
-    "auth": true,
-    "response_layout": {
-      "encoder": "batch_change_work_char",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["delta", "compat_optional_push_message"]
   },
   {
-    "service": "building/batchRestChar",
     "path": "/building/batchRestChar",
     "method": "POST",
     "request": "BuildingBatchChangeRestCharRequest",
     "response": "BuildingBatchChangeRestCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "char_inst_ids",
-          "wire": [
-            "charInstIdList",
-            "charInstIds",
-            "list"
-          ],
-          "ty": "i64-list",
-          "required": false,
-          "source": "compat"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["compat_char_inst_ids"]},
     "handler": "building::batch_rest_char",
-    "auth": true,
-    "response_layout": {
-      "encoder": "batch_rest_char",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["delta", "compat_optional_push_message"]
   },
   {
-    "service": "building/boostRecycleRoom",
     "path": "/building/boostRecycleRoom",
     "method": "POST",
     "request": "BuildingBoostRecycleRequest",
     "response": "BuildingBoostRecycleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "handler": "building::boost_recycle_room",
-    "auth": true,
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "cost_item_list",
-          "wire": [
-            "costItemList"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
+      "fields": ["room_slot_id", {"name": "cost_item_list", "wire": ["costItemList"], "ty": "json", "required": true}]
     },
-    "response_layout": {
-      "encoder": "boost_recycle_room",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/buildRoom",
     "path": "/building/buildRoom",
     "method": "POST",
     "request": "BuildingBuildRoomRequest",
     "response": "BuildingBuildRoomResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "room_id",
-          "wire": [
-            "roomId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["room_slot_id", {"name": "room_id", "wire": ["roomId"], "ty": "string", "required": true}]
     },
     "handler": "building::build_room",
-    "auth": true,
-    "response_layout": {
-      "encoder": "build_room",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_result", "delta"]
   },
   {
-    "service": "building/buyLabor",
     "path": "/building/buyLabor",
     "method": "POST",
     "request": "BuildingBuyLaborRequest",
     "response": "BuildingBuyLaborResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "buy_count",
-          "wire": [
-            "buyCount"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "cost_ap",
-          "wire": [
-            "costAp"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "ts",
-          "command": { "via": "skip" },
-          "wire": [
-            "ts"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
+        {"name": "buy_count", "wire": ["buyCount"], "ty": "i64", "source": "compat"},
+        {"name": "cost_ap", "wire": ["costAp"], "ty": "i64"},
+        {"name": "ts", "command": {"via": "skip"}, "wire": ["ts"], "ty": "i64"}
       ]
     },
     "handler": "building::buy_labor",
-    "auth": true,
-    "response_layout": {
-      "encoder": "buy_labor",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/changeBGM",
     "path": "/building/changeBGM",
     "method": "POST",
     "request": "BuildingChangeBGMRequest",
     "response": "BuildingChangeBGMResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "music_id",
-          "wire": [
-            "musicId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "music_id", "wire": ["musicId"], "ty": "string", "required": true}]
     },
     "handler": "building::change_bgm",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_bgm",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/changeDiySolution",
     "path": "/building/changeDiySolution",
     "method": "POST",
     "request": "BuildingDIYChangeDIYSolutionRequest",
     "response": "BuildingDIYChangeDIYSolutionResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "solution",
-          "wire": [
-            "solution"
-          ],
-          "ty": "json",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["room_slot_id", "solution"]},
     "handler": "building::change_diy_solution",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_diy_solution",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/changeManufactureSolution",
     "path": "/building/changeManufactureSolution",
     "method": "POST",
     "request": "BuildingChangeManufactRequest",
     "response": "BuildingChangeManufactResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "target_formula_id",
-          "wire": [
-            "targetFormulaId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "solution_count",
-          "wire": [
-            "solutionCount"
-          ],
-          "ty": "i64",
-          "required": true
-        }
+        "room_slot_id",
+        {"name": "target_formula_id", "wire": ["targetFormulaId"], "ty": "string", "required": true},
+        {"name": "solution_count", "wire": ["solutionCount"], "ty": "i64", "required": true}
       ]
     },
     "handler": "building::change_manufacture_solution",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_manufacture_solution",
-      "fields": [
-        {
-          "name": "change",
-          "kind": "bool"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "change", "kind": "bool", "fixed": false}, "delta"]
   },
   {
-    "service": "building/changePresetName",
     "path": "/building/changePresetName",
     "method": "POST",
     "request": "BuildingDIYRenamePresetSolutionRequest",
@@ -600,59 +220,16 @@
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "solution_id",
-          "wire": [
-            "solutionId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "name",
-          "wire": [
-            "name"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "preset_name",
-          "wire": [
-            "presetName"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
+        "solution_id",
+        "name",
+        "compat_slot_id",
+        {"name": "preset_name", "wire": ["presetName"], "ty": "string", "source": "compat"}
       ]
     },
     "handler": "building::change_preset_name",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_preset_name",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/changeSaleSolution",
     "path": "/building/changeSaleSolution",
     "method": "POST",
     "request": "BuildingChangeShopRequest",
@@ -668,147 +245,56 @@
       "fields": [
         {
           "name": "room_slot_id",
-          "command": { "name": "slot_id" },
-          "wire": [
-            "roomSlotId"
-          ],
+          "command": {"name": "slot_id"},
+          "wire": ["roomSlotId"],
           "ty": "string",
-          "required": true,
-          "source": "client"
+          "required": true
         },
-        {
-          "name": "stock_index",
-          "command": { "via": "skip" },
-          "wire": [
-            "stockIndex"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
+        {"name": "stock_index", "command": {"via": "skip"}, "wire": ["stockIndex"], "ty": "i64"},
         {
           "name": "target_formula_id",
-          "command": { "name": "strategy" },
-          "wire": [
-            "targetFormulaId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
+          "command": {"name": "strategy"},
+          "wire": ["targetFormulaId"],
+          "ty": "string"
         },
         {
           "name": "solution_count",
-          "command": { "name": "stock_limit" },
-          "wire": [
-            "solutionCount"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
+          "command": {"name": "stock_limit"},
+          "wire": ["solutionCount"],
+          "ty": "i64"
         }
       ]
     },
     "handler": "building::change_sale_solution",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_sale_solution",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/changeStrategy",
     "path": "/building/changeStrategy",
     "method": "POST",
     "request": "BuildingTradingChangeStrategyRequest",
     "response": "BuildingTradingChangeStrategyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "strategy",
-          "wire": [
-            "strategy"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["string_slot_id", "strategy"]},
     "handler": "building::change_strategy",
-    "auth": true,
-    "response_layout": {
-      "encoder": "change_strategy",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/cleanRoomSlot",
     "path": "/building/cleanRoomSlot",
     "method": "POST",
     "request": "BuildingCleanRoomRequest",
     "response": "BuildingCleanRoomResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["room_slot_id"]},
     "handler": "building::clean_room_slot",
-    "auth": true,
-    "response_layout": {
-      "encoder": "clean_room_slot",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["result", "delta"]
   },
   {
-    "service": "building/completeUpgradeRoom",
     "path": "/building/completeUpgradeRoom",
     "method": "POST",
     "request": "BuildingUpgradeCompleteRoomRequest",
@@ -818,41 +304,11 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "target_level",
-          "wire": [
-            "targetLevel"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["room_slot_id", "target_level"]},
     "handler": "building::complete_upgrade_room",
-    "auth": true,
-    "response_layout": {
-      "encoder": "complete_upgrade_room",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/completeUpgradeSpecialization",
     "path": "/building/completeUpgradeSpecialization",
     "method": "POST",
     "request": "CompleteUpgradeSpecializationRequest",
@@ -863,141 +319,51 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::complete_upgrade_specialization",
-    "auth": true,
-    "response_layout": {
-      "encoder": "complete_upgrade_specialization",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/confirmMessageBoardReward",
     "path": "/building/confirmMessageBoardReward",
     "method": "POST",
     "request": "BuildingPayloadConfirmMessageBoardRewardRequest",
     "response": "BuildingPayloadConfirmMessageBoardRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::confirm_message_board_reward",
-    "auth": true,
-    "response_layout": {
-      "encoder": "confirm_message_board_reward",
-      "fields": [
-        {
-          "name": "reward",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["reward", "delta"]
   },
   {
-    "service": "building/confirmPrivateDormIntimacy",
     "path": "/building/confirmPrivateDormIntimacy",
     "method": "POST",
     "request": "BuildingPayloadConfirmPrivateDormIntimacyRequest",
     "response": "BuildingPayloadConfirmPrivateDormIntimacyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "char_inst_id",
-          "wire": [
-            "charInstId"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["char_inst_id"]},
     "handler": "building::confirm_private_dorm_intimacy",
-    "auth": true,
-    "response_layout": {
-      "encoder": "confirm_private_dorm_intimacy",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/degradeRoom",
     "path": "/building/degradeRoom",
     "method": "POST",
     "request": "BuildingDegradeRoomRequest",
     "response": "BuildingDegradeRoomResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "target_level",
-          "wire": [
-            "targetLevel"
-          ],
-          "ty": "i64",
-          "required": false
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["room_slot_id", "optional_target_level"]},
     "handler": "building::degrade_room",
-    "auth": true,
-    "response_layout": {
-      "encoder": "degrade_room",
-      "fields": [
-        {
-          "name": "payback",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "payback", "kind": "json"}, "delta"]
   },
   {
-    "service": "building/deleteOrder",
     "path": "/building/deleteOrder",
     "method": "POST",
     "request": "BuildingTradingDeleteOrderRequest",
@@ -1009,41 +375,12 @@
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "order_id",
-          "wire": [
-            "orderId"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": ["string_slot_id", {"name": "order_id", "wire": ["orderId"], "ty": "i64", "required": true}]
     },
     "handler": "building::delete_order",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delete_order",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/deleteOwnClue",
     "path": "/building/deleteOwnClue",
     "method": "POST",
     "request": "BuildingMeetingClueDeleteOwnClueRequest",
@@ -1053,93 +390,24 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "clue_id",
-          "command": { "via": "or-default", "or": "id" },
-          "wire": [
-            "clueId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "id",
-          "command": { "via": "skip" },
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["clue_id", "skipped_compat_id"]},
     "handler": "building::delete_own_clue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delete_own_clue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/deletePresetQueue",
     "path": "/building/deletePresetQueue",
     "method": "POST",
     "request": "BuildingDeletePresetQueueRequest",
     "response": "BuildingDeletePresetQueueResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "command": { "via": "or-default", "name": "room_slot_id" },
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["default_room_slot_id", "optional_index"]},
     "handler": "building::delete_preset_queue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delete_preset_queue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/deleteReceiveClue",
     "path": "/building/deleteReceiveClue",
     "method": "POST",
     "request": "BuildingMeetingClueDeleteReceiveClueRequest",
@@ -1149,132 +417,40 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "clue_id",
-          "command": { "via": "or-default", "or": "id" },
-          "wire": [
-            "clueId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "id",
-          "command": { "via": "skip" },
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["clue_id", "skipped_compat_id"]},
     "handler": "building::delete_receive_clue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delete_receive_clue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/deliveryBatchOrder",
     "path": "/building/deliveryBatchOrder",
     "method": "POST",
     "request": "BuildingDeliveryBatchOrderRequest",
     "response": "BuildingDeliveryBatchOrderResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_list",
-          "wire": [
-            "slotList"
-          ],
-          "ty": "string-list",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "slot_list", "wire": ["slotList"], "ty": "string-list", "required": true}]
     },
     "handler": "building::delivery_batch_order",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delivery_batch_order",
-      "fields": [
-        {
-          "name": "delivered",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "delivered", "kind": "json"}, "delta"]
   },
   {
-    "service": "building/deliveryOrder",
     "path": "/building/deliveryOrder",
     "method": "POST",
     "request": "BuildingTradingDeliveryRequest",
     "response": "BuildingTradingDeliveryResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "order_id",
-          "wire": [
-            "orderId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["string_slot_id", "order_id"]},
     "handler": "building::delivery_order",
-    "auth": true,
-    "response_layout": {
-      "encoder": "delivery_order",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/editLockQueue",
     "path": "/building/editLockQueue",
     "method": "POST",
     "request": "BuildingSaveDormLockRequest",
@@ -1288,109 +464,35 @@
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "lock_pos",
-          "command": { "via": "non-null" },
-          "wire": [
-            "lockPos"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "locked",
-          "wire": [
-            "locked"
-          ],
-          "ty": "bool",
-          "required": false,
-          "source": "compat"
-        }
+        {"name": "lock_pos", "command": {"via": "non-null"}, "wire": ["lockPos"], "ty": "json"},
+        "compat_slot_id",
+        {"name": "locked", "wire": ["locked"], "ty": "bool", "source": "compat"}
       ]
     },
     "handler": "building::edit_lock_queue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "edit_lock_queue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/editPresetQueue",
     "path": "/building/editPresetQueue",
     "method": "POST",
     "request": "BuildingEditPresetQueueRequest",
     "response": "BuildingEditPresetQueueResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "slot_id",
-          "command": { "via": "or-default", "name": "room_slot_id" },
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "queue",
-          "wire": [
-            "queue",
-            "charInstIdList"
-          ],
-          "ty": "i64-list",
-          "required": false,
-          "source": "client"
-        }
+        "default_room_slot_id",
+        "optional_index",
+        {"name": "queue", "wire": ["queue", "charInstIdList"], "ty": "i64-list"}
       ]
     },
     "handler": "building::edit_preset_queue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "edit_preset_queue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/gainAllIntimacy",
     "path": "/building/gainAllIntimacy",
     "method": "POST",
     "request": "BuildingGainAllIntimacyRequest",
@@ -1400,44 +502,17 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::gain_all_intimacy",
-    "auth": true,
-    "response_layout": {
-      "encoder": "gain_all_intimacy",
-      "fields": [
-        {
-          "name": "normal",
-          "kind": "i64"
-        },
-        {
-          "name": "assist",
-          "kind": "i64"
-        },
-        {
-          "name": "private_related",
-          "wire": "privateRelated",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "normal", "kind": "i64"},
+      {"name": "assist", "kind": "i64"},
+      {"name": "private_related", "wire": "privateRelated", "kind": "i64", "source": "compat"},
+      "delta",
+      "compat_optional_push_message"
+    ]
   },
   {
-    "service": "building/gainAssistIntimacy",
     "path": "/building/gainAssistIntimacy",
     "method": "POST",
     "request": "CharBuildIncAssistIntimacyRequest",
@@ -1447,40 +522,11 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "char_inst_id",
-          "wire": [
-            "charInstId"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["char_inst_id"]},
     "handler": "building::gain_assist_intimacy",
-    "auth": true,
-    "response_layout": {
-      "encoder": "gain_assist_intimacy",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json",
-          "source": "compat"
-        }
-      ]
-    }
+    "response_fields": ["delta", "compat_optional_push_message"]
   },
   {
-    "service": "building/gainIntimacy",
     "path": "/building/gainIntimacy",
     "method": "POST",
     "request": "CharBuildIncIntimacyRequest",
@@ -1490,132 +536,53 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "char_inst_id",
-          "wire": [
-            "charInstId"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["char_inst_id"]},
     "handler": "building::gain_intimacy",
-    "auth": true,
-    "response_layout": {
-      "encoder": "gain_intimacy",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/getAssistReport",
     "path": "/building/getAssistReport",
     "method": "POST",
     "request": "BuildingGetAssistReportRequest",
     "response": "BuildingGetAssistReportResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::get_assist_report",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_assist_report",
-      "fields": [
-        {
-          "name": "reports",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "reports", "kind": "json"}, "delta"]
   },
   {
-    "service": "building/getClueBox",
     "path": "/building/getClueBox",
     "method": "POST",
     "request": "BuildingGetClueBoxRequest",
     "response": "BuildingGetClueBoxResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::get_clue_box",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_clue_box",
-      "fields": [
-        {
-          "name": "clue_box",
-          "wire": "box",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "clue_box", "wire": "box", "kind": "json"}, "delta"]
   },
   {
-    "service": "building/getClueFriendList",
     "path": "/building/getClueFriendList",
     "method": "POST",
     "request": "BuildingGetClueFriendListRequest",
     "response": "BuildingGetClueFriendListResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::get_clue_friend_list",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_clue_friend_list",
-      "fields": [
-        {
-          "name": "result",
-          "wire": "result",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["json_result", "delta"]
   },
   {
-    "service": "building/getDailyClue",
     "path": "/building/getDailyClue",
     "method": "POST",
     "request": "BuildingMeetingClueGetDailyClueRequest",
@@ -1625,333 +592,130 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::get_daily_clue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_daily_clue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/getInfoShareReward",
     "path": "/building/getInfoShareReward",
     "method": "POST",
     "request": "BuildingMeetingClueGetInfoShareRewardRequest",
     "response": "BuildingMeetingClueGetInfoShareRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::get_info_share_reward",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_info_share_reward",
-      "fields": [
-        {
-          "name": "list",
-          "wire": "list",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["list", "delta"]
   },
   {
-    "service": "building/getInfoShareVisitorsNum",
     "path": "/building/getInfoShareVisitorsNum",
     "method": "POST",
     "request": "BuildingGetInfoShareVisitorsNumRequest",
     "response": "BuildingGetInfoShareVisitorsNumResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::get_info_share_visitors_num",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_info_share_visitors_num",
-      "fields": [
-        {
-          "name": "num",
-          "wire": "num",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "num", "kind": "i64"}, "delta"]
   },
   {
-    "service": "building/getMeetingroomReward",
     "path": "/building/getMeetingroomReward",
     "method": "POST",
     "request": "BuildingGetMeetingroomRewardRequest",
     "response": "BuildingGetMeetingroomRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::get_meetingroom_reward",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_meetingroom_reward",
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "building/getMessageBoardContent",
     "path": "/building/getMessageBoardContent",
     "method": "POST",
     "request": "BuildingPayloadGetMessageBoardContentRequest",
     "response": "BuildingPayloadGetMessageBoardContentResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "uid",
-          "command": { "via": "skip" },
-          "wire": [
-            "uid"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "friend_id",
-          "command": { "via": "skip" },
-          "wire": [
-            "friendId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        }
+        {"name": "uid", "command": {"via": "skip"}, "wire": ["uid"], "ty": "string"},
+        {"name": "friend_id", "command": {"via": "skip"}, "wire": ["friendId"], "ty": "string"}
       ]
     },
     "handler": "building::get_message_board_content",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_message_board_content",
-      "fields": [
-        {
-          "name": "this_week_visitors",
-          "wire": "thisWeekVisitors",
-          "kind": "json"
-        },
-        {
-          "name": "last_week_visitors",
-          "wire": "lastWeekVisitors",
-          "kind": "json"
-        },
-        {
-          "name": "today_visit",
-          "wire": "todayVisit",
-          "kind": "i64"
-        },
-        {
-          "name": "weekly_visit",
-          "wire": "weeklyVisit",
-          "kind": "i64"
-        },
-        {
-          "name": "last_week_visit",
-          "wire": "lastWeekVisit",
-          "kind": "i64"
-        },
-        {
-          "name": "last_week_sp_reward",
-          "wire": "lastWeekSpReward",
-          "kind": "i64"
-        },
-        {
-          "name": "last_show_ts",
-          "wire": "lastShowTs",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "this_week_visitors",
+      {"name": "last_week_visitors", "wire": "lastWeekVisitors", "kind": "json"},
+      {"name": "today_visit", "wire": "todayVisit", "kind": "i64"},
+      {"name": "weekly_visit", "wire": "weeklyVisit", "kind": "i64"},
+      {"name": "last_week_visit", "wire": "lastWeekVisit", "kind": "i64"},
+      {"name": "last_week_sp_reward", "wire": "lastWeekSpReward", "kind": "i64"},
+      {"name": "last_show_ts", "wire": "lastShowTs", "kind": "i64"},
+      "delta"
+    ]
   },
   {
-    "service": "building/getOthersMessageBoardContent",
     "path": "/building/getOthersMessageBoardContent",
     "method": "POST",
     "request": "BuildingPayloadGetOthersMessageBoardContentRequest",
     "response": "BuildingPayloadGetOthersMessageBoardContentResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "uid",
-          "wire": [
-            "uid"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "friend_id",
-          "wire": [
-            "friendId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "uid", "wire": ["uid"], "ty": "string"}, "optional_friend_id"]
     },
     "handler": "building::get_others_message_board_content",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_others_message_board_content",
-      "fields": [
-        {
-          "name": "this_week_visitors",
-          "wire": "thisWeekVisitors",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["this_week_visitors", "delta"]
   },
   {
-    "service": "building/getRecentVisitors",
     "path": "/building/getRecentVisitors",
     "method": "POST",
     "request": "BuildingGetRecentVisitorsRequest",
     "response": "BuildingGetRecentVisitorsResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::get_recent_visitors",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_recent_visitors",
-      "fields": [
-        {
-          "name": "visitors",
-          "wire": "visitors",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "visitors", "kind": "json"}, "delta"]
   },
   {
-    "service": "building/getThumbnailUrl",
     "path": "/building/getThumbnailUrl",
     "method": "POST",
     "request": "BuildingGetThumbnailUrlRequest",
     "response": "BuildingGetThumbnailUrlResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "solution_ids",
-          "command": { "via": "or-default" },
-          "wire": [
-            "solutionId"
-          ],
-          "ty": "i64-list",
-          "required": false
-        }
-      ]
+      "fields": [{"name": "solution_ids", "command": {"via": "or-default"}, "wire": ["solutionId"], "ty": "i64-list"}]
     },
     "handler": "building::get_thumbnail_url",
-    "auth": true,
-    "response_layout": {
-      "encoder": "get_thumbnail_url",
-      "fields": [
-        {
-          "name": "url",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["url", "delta"]
   },
   {
-    "service": "building/putClueToTheBoard",
     "path": "/building/putClueToTheBoard",
     "method": "POST",
     "request": "BuildingMeetingCluePutClueToTheBoardRequest",
@@ -1961,45 +725,11 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "clue_id",
-          "command": { "via": "or-default", "or": "id" },
-          "wire": [
-            "clueId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "id",
-          "command": { "via": "skip" },
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["clue_id", "skipped_compat_id"]},
     "handler": "building::put_clue_to_the_board",
-    "auth": true,
-    "response_layout": {
-      "encoder": "put_clue_to_the_board",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/putClueToTheBoardAuto",
     "path": "/building/putClueToTheBoardAuto",
     "method": "POST",
     "request": "BuildingMeetingClueAutoEquipCluesRequest",
@@ -2010,28 +740,11 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::put_clue_to_the_board_auto",
-    "auth": true,
-    "response_layout": {
-      "encoder": "put_clue_to_the_board_auto",
-      "fields": [
-        {
-          "name": "count",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "count", "kind": "i64"}, "delta"]
   },
   {
-    "service": "building/receiveClueToStock",
     "path": "/building/receiveClueToStock",
     "method": "POST",
     "request": "BuildingMeetingClueReceiveClueToStockRequest",
@@ -2043,41 +756,12 @@
     "source": "client-observed",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "clues",
-          "wire": [
-            "clues"
-          ],
-          "ty": "string-list",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
-      ]
+      "fields": [{"name": "clues", "wire": ["clues"], "ty": "string-list"}, "compat_id"]
     },
     "handler": "building::receive_clue_to_stock",
-    "auth": true,
-    "response_layout": {
-      "encoder": "receive_clue_to_stock",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/saveDiyPresetSolution",
     "path": "/building/saveDiyPresetSolution",
     "method": "POST",
     "request": "BuildingDIYSavePresetSolutionRequest",
@@ -2091,67 +775,17 @@
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "solution_id",
-          "wire": [
-            "solutionId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "room_type",
-          "wire": [
-            "roomType"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "name",
-          "wire": [
-            "name"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "thumbnail",
-          "wire": [
-            "thumbnail"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "solution",
-          "wire": [
-            "solution"
-          ],
-          "ty": "json",
-          "required": true,
-          "source": "client"
-        }
+        "solution_id",
+        {"name": "room_type", "wire": ["roomType"], "ty": "string"},
+        "name",
+        {"name": "thumbnail", "wire": ["thumbnail"], "ty": "string"},
+        "solution"
       ]
     },
     "handler": "building::save_diy_preset_solution",
-    "auth": true,
-    "response_layout": {
-      "encoder": "save_diy_preset_solution",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/sendClue",
     "path": "/building/sendClue",
     "method": "POST",
     "request": "BuildingMeetingClueAutoSendClueRequest",
@@ -2164,49 +798,15 @@
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "friend_id",
-          "wire": [
-            "friendId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "clue_id",
-          "wire": [
-            "clueId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "id",
-          "wire": [
-            "id"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
+        {"name": "friend_id", "wire": ["friendId"], "ty": "string", "source": "compat"},
+        {"name": "clue_id", "wire": ["clueId"], "ty": "string", "source": "compat"},
+        "compat_id"
       ]
     },
     "handler": "social::send_clue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "send_clue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/sendClueAuto",
     "path": "/building/sendClueAuto",
     "method": "POST",
     "request": "BuildingMeetingClueSendClueAutoRequest",
@@ -2217,24 +817,11 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::send_clue_auto",
-    "auth": true,
-    "response_layout": {
-      "encoder": "send_clue_auto",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/sendEmoji",
     "path": "/building/sendEmoji",
     "method": "POST",
     "request": "BuildingSendEmojiRequest",
@@ -2247,154 +834,60 @@
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "friend_id",
-          "wire": [
-            "friendId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "emoji",
-          "wire": [
-            "emoji"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": ["friend_id", {"name": "emoji", "wire": ["emoji"], "ty": "string", "required": true}]
     },
     "handler": "social::send_emoji",
-    "auth": true,
-    "response_layout": {
-      "encoder": "send_emoji",
-      "fields": [
-        {
-          "name": "next_ts",
-          "wire": "nextTs",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "next_ts", "wire": "nextTs", "kind": "i64"}, "delta"]
   },
   {
-    "service": "building/setBuildingAssist",
     "path": "/building/setBuildingAssist",
     "method": "POST",
     "request": "BuildingSetAssistRequest",
     "response": "BuildingSetAssistResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "slot_type",
-          "wire": [
-            "type"
-          ],
-          "ty": "i64",
-          "required": true
-        },
-        {
-          "name": "char_inst_id",
-          "wire": [
-            "charInstId"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "slot_type", "wire": ["type"], "ty": "i64", "required": true}, "char_inst_id"]
     },
     "handler": "building::set_building_assist",
-    "auth": true,
-    "response_layout": {
-      "encoder": "set_building_assist",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/setPrivateDormOwner",
     "path": "/building/setPrivateDormOwner",
     "method": "POST",
     "request": "BuildingPayloadSetPrivateDormOwnerRequest",
     "response": "BuildingPayloadSetPrivateDormOwnerResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "slot_id",
-          "wire": [
-            "slotId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "char_ins_id",
-          "command": { "via": "skip" },
-          "wire": [
-            "charInsId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
+        "string_slot_id",
+        {"name": "char_ins_id", "command": {"via": "skip"}, "wire": ["charInsId"], "ty": "i64"},
         {
           "name": "char_inst_id",
-          "command": { "or": "char_ins_id" },
-          "wire": [
-            "charInstId"
-          ],
+          "command": {"or": "char_ins_id"},
+          "wire": ["charInstId"],
           "ty": "i64",
-          "required": false,
           "source": "compat"
         }
       ]
     },
     "handler": "building::set_private_dorm_owner",
-    "auth": true,
-    "response_layout": {
-      "encoder": "set_private_dorm_owner",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/settleManufacture",
     "path": "/building/settleManufacture",
     "method": "POST",
     "request": "BuildingSettleManufactRequest",
     "response": "BuildingSettleManufactResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
@@ -2402,83 +895,41 @@
       "fields": [
         {
           "name": "room_slot_ids",
-          "command": { "via": "or-default" },
-          "wire": [
-            "roomSlotIdList"
-          ],
-          "ty": "string-list",
-          "required": false
+          "command": {"via": "or-default"},
+          "wire": ["roomSlotIdList"],
+          "ty": "string-list"
         },
-        {
-          "name": "supplement",
-          "command": { "via": "or-default" },
-          "wire": [
-            "supplement"
-          ],
-          "ty": "i64",
-          "required": false
-        }
+        {"name": "supplement", "command": {"via": "or-default"}, "wire": ["supplement"], "ty": "i64"}
       ]
     },
     "handler": "building::settle_manufacture",
-    "auth": true,
-    "response_layout": {
-      "encoder": "settle_manufacture",
-      "fields": [
-        {
-          "name": "supplement",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "supplement", "kind": "i64"}, "delta"]
   },
   {
-    "service": "building/settleRecycleRoom",
     "path": "/building/settleRecycleRoom",
     "method": "POST",
     "request": "BuildingSettleRecycleRequest",
     "response": "BuildingSettleRecycleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "handler": "building::settle_recycle_room",
-    "auth": true,
     "body": {
       "mode": "strict-object",
       "fields": [
         {
           "name": "room_slot_id_list",
-          "command": { "name": "room_slot_ids" },
-          "wire": [
-            "roomSlotIdList"
-          ],
+          "command": {"name": "room_slot_ids"},
+          "wire": ["roomSlotIdList"],
           "ty": "string-list",
           "required": true
         }
       ]
     },
-    "response_layout": {
-      "encoder": "settle_recycle_room",
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "building/settleSale",
     "path": "/building/settleSale",
     "method": "POST",
     "request": "BuildingSettleSaleRequest",
@@ -2493,30 +944,16 @@
       "fields": [
         {
           "name": "room_slot_id_list",
-          "command": { "via": "or-default", "name": "room_slot_ids" },
-          "wire": [
-            "roomSlotIdList"
-          ],
-          "ty": "string-list",
-          "required": false,
-          "source": "client"
+          "command": {"via": "or-default", "name": "room_slot_ids"},
+          "wire": ["roomSlotIdList"],
+          "ty": "string-list"
         }
       ]
     },
     "handler": "building::settle_sale",
-    "auth": true,
-    "response_layout": {
-      "encoder": "settle_sale",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/startInfoShare",
     "path": "/building/startInfoShare",
     "method": "POST",
     "request": "BuildingMeetingClueStartInfoShareRequest",
@@ -2527,88 +964,40 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "social::start_info_share",
-    "auth": true,
-    "response_layout": {
-      "encoder": "start_info_share",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/sync",
     "path": "/building/sync",
     "method": "POST",
     "request": "BuildingSyncRequest",
     "response": "BuildingSyncResponse",
     "envelope": "delta",
     "priority": 0,
-    "status": 200,
     "state": "implemented",
     "source": "traffic-top",
     "handler": "building::sync",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "ts",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": ["ts", "delta"],
     "input": "ignored"
   },
   {
-    "service": "building/takeClueFromBoard",
     "path": "/building/takeClueFromBoard",
     "method": "POST",
     "request": "BuildingMeetingClueTakeClueFromBoardRequest",
     "response": "BuildingMeetingClueTakeClueFromBoardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "ty",
-          "wire": [
-            "type"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "ty", "wire": ["type"], "ty": "string", "required": true}]
     },
     "handler": "building::take_clue_from_board",
-    "auth": true,
-    "response_layout": {
-      "encoder": "take_clue_from_board",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/upgradeDiyLevel",
     "path": "/building/upgradeDiyLevel",
     "method": "POST",
     "request": "BuildingUpgradeDiyLevelRequest",
@@ -2619,72 +1008,24 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": []
-    },
+    "body": {"mode": "optional-object"},
     "handler": "building::upgrade_diy_level",
-    "auth": true,
-    "response_layout": {
-      "encoder": "upgrade_diy_level",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/upgradeRoom",
     "path": "/building/upgradeRoom",
     "method": "POST",
     "request": "BuildingUpgradeRoomRequest",
     "response": "BuildingUpgradeRoomResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "room_slot_id",
-          "wire": [
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "target_level",
-          "wire": [
-            "targetLevel"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["room_slot_id", "target_level"]},
     "handler": "building::upgrade_room",
-    "auth": true,
-    "response_layout": {
-      "encoder": "upgrade_room",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["optional_result", "delta"]
   },
   {
-    "service": "building/upgradeSpecialization",
     "path": "/building/upgradeSpecialization",
     "method": "POST",
     "request": "UpgradeSpecializationRequest",
@@ -2697,50 +1038,12 @@
     "type_source": "internal",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "char_inst_id",
-          "wire": [
-            "charInstId"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "skill_index",
-          "wire": [
-            "skillIndex"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "target_level",
-          "wire": [
-            "targetLevel"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
+      "fields": ["optional_char_inst_id", "skill_index", "optional_target_level"]
     },
     "handler": "building::upgrade_specialization",
-    "auth": true,
-    "response_layout": {
-      "encoder": "upgrade_specialization",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/useOnePresetQueue",
     "path": "/building/useOnePresetQueue",
     "method": "POST",
     "request": "BuildingUsePresetQueueRequest",
@@ -2750,45 +1053,11 @@
     "status": 202,
     "state": "implemented",
     "source": "client-observed",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "slot_id",
-          "command": { "via": "or-default", "name": "room_slot_id" },
-          "wire": [
-            "slotId",
-            "roomSlotId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["default_room_slot_id", "optional_index"]},
     "handler": "building::use_one_preset_queue",
-    "auth": true,
-    "response_layout": {
-      "encoder": "use_one_preset_queue",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "building/visitBuilding",
     "path": "/building/visitBuilding",
     "method": "POST",
     "request": "BuildingVisitBuildingRequest",
@@ -2799,54 +1068,17 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "body": {
-      "mode": "optional-object",
-      "fields": [
-        {
-          "name": "friend_id",
-          "wire": [
-            "friendId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "optional-object", "fields": ["friend_id"]},
     "handler": "social::visit_building",
-    "auth": true,
-    "response_layout": {
-      "encoder": "visit_building",
-      "fields": [
-        {
-          "name": "snapshot",
-          "wire": "snapshot",
-          "kind": "json"
-        },
-        {
-          "name": "visitor_list",
-          "wire": "visitorList",
-          "kind": "json"
-        },
-        {
-          "name": "rewards",
-          "wire": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "notice",
-          "wire": "notice",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "snapshot", "kind": "json"},
+      {"name": "visitor_list", "wire": "visitorList", "kind": "json"},
+      "rewards",
+      {"name": "notice", "kind": "i64", "fixed": 0},
+      "delta"
+    ]
   },
   {
-    "service": "building/workshopDecomposition",
     "path": "/building/workshopDecomposition",
     "method": "POST",
     "request": "BuildingWorkshopDecompositionRequest",
@@ -2858,99 +1090,30 @@
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "furni_id",
-          "wire": [
-            "furniId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "times",
-          "wire": [
-            "times"
-          ],
-          "ty": "i64",
-          "required": true,
-          "source": "client"
-        }
-      ]
+      "fields": [{"name": "furni_id", "wire": ["furniId"], "ty": "string", "required": true}, "times"]
     },
     "handler": "building::workshop_decomposition",
-    "auth": true,
-    "response_layout": {
-      "encoder": "workshop_decomposition",
-      "fields": [
-        {
-          "name": "results",
-          "wire": "results",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["results", "delta"]
   },
   {
-    "service": "building/workshopSynthesis",
     "path": "/building/workshopSynthesis",
     "method": "POST",
     "request": "BuildingWorkshopSynthesisRequest",
     "response": "BuildingWorkshopSynthesisResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-observed",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "formula_id",
-          "wire": [
-            "formulaId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "times",
-          "wire": [
-            "times"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "formula_id", "wire": ["formulaId"], "ty": "string", "required": true}, "times"]
     },
     "handler": "building::workshop_synthesis",
-    "auth": true,
-    "response_layout": {
-      "encoder": "workshop_synthesis",
-      "fields": [
-        {
-          "name": "results",
-          "kind": "json"
-        },
-        {
-          "name": "additional",
-          "kind": "json"
-        },
-        {
-          "name": "recover_cost",
-          "wire": "recoverCost",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "results",
+      {"name": "additional", "kind": "json"},
+      {"name": "recover_cost", "wire": "recoverCost", "kind": "i64"},
+      "delta"
+    ]
   }
 ]

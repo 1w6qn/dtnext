@@ -121,6 +121,12 @@ pub(super) fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+pub(super) fn required_text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value.field_str(key)
+        .filter(|text| !text.is_empty())
+        .with_context(|| format!("缺少 {key}"))
+}
+
 pub(super) fn items(package: &Package, items: Value) -> Result<Map<String, Value>> {
     use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE;
 

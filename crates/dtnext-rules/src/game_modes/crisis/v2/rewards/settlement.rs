@@ -4,7 +4,7 @@ use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::{is_consumable_type, status_field};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 
 use super::super::{prepare_root, progress, ROOT};
 use super::{invalid_reward, COIN_ID, COIN_TYPE};
@@ -128,10 +128,10 @@ fn grant_item(
 fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> RuleResult<i64> {
     let package = package.ok_or_else(invalid_reward)?;
     let item_type = package
-        .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+        .item(&reward.id)
         .and_then(|item| item.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    let pack = package.record(ITEM_TABLE, "ItemPackInfos", &reward.id);
+    let pack = package.item_pack(&reward.id);
     let time_limited = package
         .contains_key(ITEM_TABLE, "ItemTimeLimit", &reward.id)
         .ok_or_else(invalid_reward)?;

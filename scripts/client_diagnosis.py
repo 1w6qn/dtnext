@@ -1,5 +1,7 @@
 """Explain a failed client run from its recorded observations."""
 
+from client_common import pick_fields
+
 
 _ACTIONS = ("ui_click", "ui_set_text", "ui_scroll", "battle")
 _PHASES = {
@@ -92,17 +94,15 @@ def diagnose(entry, case=None, *, phase=None, routes=None):
         endpoint = "/account/syncStatus"
     received = any(r["path"] == endpoint and not r.get("checked") for r in rows)
     code, summary, advice = _finding(phase, error, step, received)
-    facts = {key: entry[key] for key in ("error", "scene", "uiScene", "sceneError", "uiSceneError",
-                                        "captureError", "observationError", "start", "mailId") if key in entry}
+    facts = pick_fields(entry, "error", "scene", "uiScene", "sceneError", "uiSceneError",
+                        "captureError", "observationError", "start", "mailId")
     result = {"phase": phase, "code": code, "summary": summary, "facts": facts}
     if nav:
         facts["navigation"] = nav
         result.update(op="goto", target=nav["target"])
     if step:
         result.update(step=len(steps), op=step["op"])
-        for key in ("matches", "matchCount"):
-            if key in step:
-                facts[key] = step[key]
+        facts.update(pick_fields(step, "matches", "matchCount"))
         if step.get("failed"):
             facts["failed"] = step["failed"]
             selector = step["failed"][0]["selector"]
@@ -116,7 +116,7 @@ def diagnose(entry, case=None, *, phase=None, routes=None):
         result["endpoint"] = endpoint
         contract = (routes or {}).get(endpoint)
         if contract:
-            result["contract"] = {k: contract[k] for k in ("handler", "request", "response") if k in contract}
+            result["contract"] = pick_fields(contract, "handler", "request", "response")
         if code in ("request_body", "response_body") and case:
             key = "body" if code == "request_body" else "response"
             specs = [s["request"] for s in case["steps"] if s.get("request", {}).get("path") == endpoint]
@@ -128,7 +128,7 @@ def diagnose(entry, case=None, *, phase=None, routes=None):
     if rows:
         facts["requests"] = []
         for row in rows:
-            item = {k: row[k] for k in ("seq", "path", "status", "checked") if k in row}
+            item = pick_fields(row, "seq", "path", "status", "checked")
             if row.get("checked") and (contract := (routes or {}).get(row["path"])):
                 item["handler"] = contract.get("handler")
             facts["requests"].append(item)

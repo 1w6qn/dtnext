@@ -2,8 +2,8 @@
 use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::character::{
-    char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow, SkillEdit,
-    set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER,
+    char_rarity, char_row, official_skills, cost_items, costs_affordable, pay_costs, ProfileRow,
+    SkillEdit, set_char_value, CharCostItem, AMIYA,
 };
 use dtnext_rules_core::item::item_type_name;
 use dtnext_state::ObjectRow;
@@ -12,10 +12,8 @@ use crate::progression::account::{record_char_growth, CharGrowth};
 use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
 
-pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
-
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
-pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
+pub use dtnext_data::tables::EXP_ITEMS_CONTAINER;
 pub const GOLD_ITEM: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
 pub const VOUCHER_ELITE_II: &str = "VOUCHER_ELITE_II_";
@@ -92,17 +90,11 @@ fn row_value(rows: &[Vec<i64>], phase: i64, index: i64) -> Option<i64> {
     rows.get(phase as usize)?.get(index as usize).copied()
 }
 
-/// 星级索引（Rarity 枚举值，TIER_1 = 0 … TIER_6 = 5）。
-fn rarity_index(package: &Package, char_id: &str) -> Option<i64> {
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
-    dtnext_rules_core::character::character_rarity(&record)
-}
-
 fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> {
     if phase < 0 {
         return None;
     }
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let record = package.character(char_id)?;
     let phases = record.list("Phases")?;
     phases
         .table(phase as usize)?
@@ -114,7 +106,7 @@ fn evolve_gold(package: &Package, char_id: &str, dest_phase: i64) -> Option<i64>
     if dest_phase < 1 {
         return None;
     }
-    let rarity = rarity_index(package, char_id)?;
+    let rarity = char_rarity(package, char_id)?;
     let maps = const_maps(package)?;
     row_value(&maps.evolve_gold, rarity, dest_phase - 1).filter(|value| *value >= 0)
 }
@@ -129,7 +121,7 @@ fn level_gold(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
 
 fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
     package
-        .record(ITEM_TABLE, EXP_ITEMS_CONTAINER, item_id)?
+        .exp_item(item_id)?
         .i64("GainExp")
         .filter(|value| *value > 0)
 }
@@ -206,7 +198,7 @@ pub(crate) fn reconcile_caster_equips(
         matches!(value, Some(value) if value.as_i64() == Some(0) || value.as_bool() == Some(false))
     };
     let is_caster = |info: &EquipInfo<'_>| {
-        info.char_id == AMIYA_CASTER && info.template_id == AMIYA_CASTER
+        info.char_id == AMIYA && info.template_id == AMIYA
     };
     let mut basic = None;
     for info in infos.iter().filter(|info| is_caster(info) && evolve >= info.show_phase) {
@@ -244,7 +236,7 @@ pub(crate) fn reconcile_equips(
 ) -> RuleResult<bool> {
     let Some(operator) = char_row(state, char_inst_id) else { return Ok(false) };
     let evolve = operator.get_i64("evolvePhase").unwrap_or(0);
-    if char_id == AMIYA_CASTER {
+    if char_id == AMIYA {
         let Some(base) = ProfileRow::base(operator) else { return Ok(false) };
         let mut equips = match base.data.get_value("equip") {
             Some(Value::Object(entries)) => entries,
@@ -485,7 +477,7 @@ fn evolution_plan(
     if previous.checked_add(1)? != phase {
         return None;
     }
-    let phases = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)?.list("Phases")?;
+    let phases = package.character(&char_id)?.list("Phases")?;
     if phase as usize >= phases.len() {
         return None;
     }
@@ -558,7 +550,7 @@ fn voucher_effect(
     state: &mut PlayerState, package: &Package, char_inst_id: i64, item_id: &str, voucher: Voucher,
 ) -> Option<VoucherEffect> {
     let TrainableChar { id: char_id, row } = trainable_char(state, package, char_inst_id)?;
-    let rarity = rarity_index(package, &char_id)?;
+    let rarity = char_rarity(package, &char_id)?;
     let family = match voucher {
         Voucher::Elite => VOUCHER_ELITE_II,
         Voucher::MaxLevel => VOUCHER_LEVELMAX,

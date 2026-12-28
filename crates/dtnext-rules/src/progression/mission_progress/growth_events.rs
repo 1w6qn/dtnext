@@ -61,7 +61,7 @@ pub(super) mod faction {
                 .keys(HANDBOOK_TEAM_TABLE, HANDBOOK_TEAMS_CONTAINER)
                 .unwrap_or_default().into_iter().map(|id| (id, Vec::new())).collect();
             for char_id in package.keys(CHARACTER_TABLE, CHARACTER_CONTAINER).unwrap_or_default() {
-                let record = some_or!(package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, &char_id), continue);
+                let record = some_or!(package.character(&char_id), continue);
                 let mut ids = std::iter::once(record)
                     .chain(record.table("MainPower"))
                     .chain(record.records("SubPower"))

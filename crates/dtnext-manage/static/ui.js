@@ -36,15 +36,26 @@ export function formatDateTime(ts) {
   return Number.isFinite(ts) && Number.isFinite(date.getTime()) ? dateFormat.format(date) : "—";
 }
 
-export function cell(value, className = "") {
-  const td = document.createElement("td");
-  td.textContent = value;
-  td.className = className;
-  return td;
+export function node(tag, text = "", className = "") {
+  const el = document.createElement(tag);
+  if (tag === "button") el.type = "button";
+  if (className) el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+export function actionButton(label, action, className = "") {
+  const button = node("button", label, className);
+  button.addEventListener("click", action);
+  return button;
+}
+
+export function cell(value, className) {
+  return node("td", value, className);
 }
 
 export function tableRow(...cells) {
-  const tr = document.createElement("tr");
+  const tr = node("tr");
   tr.append(...cells);
   return tr;
 }
@@ -62,19 +73,13 @@ export function renderRows(id, rows, emptyMessage) {
 
 export function badgeCell(text, color) {
   const td = cell("");
-  const badge = document.createElement("span");
-  badge.className = "badge " + color;
-  badge.textContent = text;
-  td.append(badge);
+  td.append(node("span", text, "badge " + color));
   return td;
 }
 
 export function actionCell(value, controls, className = "") {
   const td = cell("", className);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "row-link mono";
-  button.textContent = value;
+  const button = node("button", value, "row-link mono");
   button.setAttribute("aria-controls", controls);
   button.setAttribute("aria-expanded", "false");
   td.append(button);
@@ -155,12 +160,5 @@ export function pager(prefix, load) {
 }
 
 export function putFields(list, fields) {
-  const nodes = fields.flatMap(([label, value]) => {
-    const dt = document.createElement("dt");
-    const dd = document.createElement("dd");
-    dt.textContent = label;
-    dd.textContent = value ?? "—";
-    return [dt, dd];
-  });
-  list.replaceChildren(...nodes);
+  list.replaceChildren(...fields.flatMap(([label, value]) => [node("dt", label), node("dd", value ?? "—")]));
 }

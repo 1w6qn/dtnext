@@ -1,5 +1,8 @@
 use dtnext_rules_core::prelude::*;
 use super::{season, AutoChessData};
+use crate::multiplayer::invite::{Inbox, accepts};
+
+const INVALID_OPERATION: &str = "无效的卫戍协议邀请操作";
 
 pub fn execute(
     state: &mut PlayerState,
@@ -13,11 +16,11 @@ pub fn execute(
 ) -> RuleResult<i64> {
     let active = data.active_version(now).is_some_and(|(id, _)| id == activity);
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
-    let path = ["invite", "ACTIVITY", activity];
-    let mut entry = state.get(&path).unwrap_or_else(|| json!({"closeAccept":false}));
-    let mut inbox = entry["inviteList"].as_array().cloned().unwrap_or_default();
     let ttl = data.match_seconds();
-    inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > phase_now));
+    let mut inbox = Inbox::load(
+        state, activity, |entry| entry.unwrap_or_else(|| json!({"closeAccept":false})),
+        |row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > phase_now),
+    );
     let mut result = 0;
     let unavailable = |state: &mut PlayerState| -> RuleResult<bool> {
         Ok(in_room || season::check_entry(state, activity).is_err()
@@ -26,56 +29,31 @@ pub fn execute(
     };
     match action {
         "inviteRefresh" => {}
-        "inviteSwitch" => entry["closeAccept"] = json!(!accept(args)?),
+        "inviteSwitch" => inbox.entry["closeAccept"] = json!(!accepts(args, INVALID_OPERATION)?),
         "inviteReceive" => {
-            let room = some_or!(room.filter(|_| active && entry["closeAccept"] != true), return Ok(3));
+            let room = some_or!(room.filter(|_| active && inbox.entry["closeAccept"] != true), return Ok(3));
             if unavailable(state)? {
                 return Ok(2);
             }
             let from = sender(args)?;
             let cooldown = data.shared["constData"]["invitationSendCd"].i64_or_zero();
-            let cooldown_path = ["dnExt", "autochess", "inviteSendAt", activity, from];
-            if state.get_i64(&cooldown_path).is_some_and(|ts| ts.saturating_add(cooldown) > phase_now) {
-                return Ok(1);
-            }
-            let counter = ["dnExt", "autochess", "inviteIndex", activity];
-            let index = state.get_i64_or_zero(&counter).checked_add(1)
-                .filter(|&index| index <= i64::from(i32::MAX)).or_internal("卫戍协议邀请序号超限")?;
-            inbox.retain(|row| row["uid"] != from);
-            if inbox.len() >= 50 {
-                return Ok(2);
-            }
-            inbox.push(json!({"uid":from, "idx":index, "ts":phase_now, "msg":[room]}));
-            state.set_value(&counter, json!(index))?;
-            state.set_value(&cooldown_path, json!(phase_now))?;
+            return inbox.receive(
+                state, from, room, phase_now, cooldown,
+                &["autochess", "inviteIndex", activity], &["autochess", "inviteSendAt", activity, from],
+                "卫戍协议邀请序号超限",
+            );
         }
         "inviteProcess" => {
             let from = sender(args)?;
             let index = args["fromIdx"].as_i64().or_bad_request("缺少卫戍协议邀请序号")?;
-            let accept = accept(args)?;
-            if let Some(i) = inbox.iter().position(|row| row["uid"] == from && row["idx"] == index) {
-                let entry = inbox.remove(i);
-                if accept && (room.is_none() || entry["msg"][0].as_str() != room || unavailable(state)?) {
-                    result = 2;
-                }
-            } else {
-                result = 2;
-            }
+            result = inbox.process(from, index, accepts(args, INVALID_OPERATION)?, |target| {
+                Ok(room.is_some() && target.as_str() == room && !unavailable(state)?)
+            })?;
         }
-        _ => return Err(RuleError::bad_request("无效的卫戍协议邀请操作")),
+        _ => return Err(RuleError::bad_request(INVALID_OPERATION)),
     }
-    entry["newInvite"] = json!(!inbox.is_empty());
-    entry["inviteList"] = json!(inbox);
-    state.set_value(&path, entry)?;
+    inbox.save(state)?;
     Ok(result)
-}
-
-fn accept(args: &Value) -> RuleResult<bool> {
-    match args["operate"].as_i64() {
-        Some(0) => Ok(false),
-        Some(1) => Ok(true),
-        _ => Err(RuleError::bad_request("无效的卫戍协议邀请操作")),
-    }
 }
 
 fn sender(args: &Value) -> RuleResult<&str> {

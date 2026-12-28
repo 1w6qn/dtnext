@@ -1,4 +1,3 @@
-use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::*;
 use std::collections::{BTreeMap, BTreeSet};

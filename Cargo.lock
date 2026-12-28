@@ -882,7 +882,6 @@ dependencies = [
  "dtnext-state",
  "serde",
  "serde_json",
- "tracing",
  "zip",
 ]
 

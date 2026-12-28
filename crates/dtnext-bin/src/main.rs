@@ -9,7 +9,6 @@ mod cli;
 mod clock_sandbox;
 mod desktop_recovery;
 mod launcher_host;
-mod listeners;
 mod management;
 mod resources;
 mod save_overview;

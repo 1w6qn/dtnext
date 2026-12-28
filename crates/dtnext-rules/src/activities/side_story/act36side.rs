@@ -1,7 +1,6 @@
 //! 泰拉饭的活动进度、涂写本与市场代币。
 
 use crate::battle::activity::{DropRound, Drops};
-use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
@@ -103,14 +102,7 @@ struct Handbook<'a> {
 impl<'a> Handbook<'a> {
     fn load(package: &'a Package) -> RuleResult<Self> {
         let missing = || RuleError::internal("小刻的吃吃涂写本配置缺失");
-        let details = package
-            .root(ACTIVITY_TABLE)
-            .and_then(|root| root.table("Activity"))
-            .and_then(|root| root.list("TypeAct36SideData"))
-            .ok_or_else(missing)?;
-        let row = details.records()
-            .find(|entry| entry.str("Key") == Some(ID))
-            .and_then(|entry| entry.table("Value"))
+        let row = crate::activities::shared::tables::first_detail(package, "TypeAct36SideData", ID)
             .ok_or_else(missing)?;
         let enemies = keys(row.list("EnemyHandbookData").ok_or_else(missing)?);
         let foods = keys(row.list("TokenHandbookData").ok_or_else(missing)?);

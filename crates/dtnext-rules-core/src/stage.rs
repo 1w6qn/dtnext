@@ -1,4 +1,4 @@
-pub use dtnext_data::tables::STAGE_TABLE;
+pub use dtnext_data::tables::{STAGE_TABLE, STAGES_CONTAINER, STAGE_VALID_INFO_CONTAINER};
 use crate::activity::stage_state;
 use crate::prelude::*;
 use crate::reward::{RewardBundle, ITEM_TYPE_ENUM};
@@ -95,9 +95,7 @@ mod unlock {
 }
 pub use unlock::UnlockIndex;
 
-pub const STAGES_CONTAINER: &str = "Stages";
 pub const MILESTONE_CONTAINER: &str = "SixStarMilestoneInfo";
-pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
 
 pub const DUNGEON: &str = "dungeon";
 
@@ -345,7 +343,7 @@ pub fn is_paradox_stage(package: &Package, id: &str) -> bool {
 }
 
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
-    match package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) {
+    match package.stage(stage_id) {
         Some(row) => stage_from_record(
             package,
             stage_id,

@@ -4,13 +4,10 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of, merge_activity_battle_stats};
 use serde::{Deserialize, Serialize};
 
-use super::super::{V1_PENDING, V2_PENDING};
+use super::super::{retain_current_battles, V2_PENDING};
 use super::graph::RuneGraph;
 use super::squad::{self, Squad};
-use super::{
-    discard_obsolete_pending, json_i64, json_str, refresh_current, CrisisTables, MapKind,
-    ONE_DAY_SECONDS,
-};
+use super::{json_i64, json_str, refresh_current, CrisisTables, MapKind, ONE_DAY_SECONDS};
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set, ext_write};
 use settlement::Settlement;
 
@@ -71,7 +68,10 @@ pub fn v2_battle_start_live(
     state.try_update(|draft| {
         let season = refresh_current(draft, tables, now)?
             .or_bad_request("危机合约 V2 需要先通关主线 2-10")?;
-        let login_time = check_session(draft, tables, now)?;
+        let active = retain_current_battles(draft, tables, now)?;
+        RuleError::reject_if(active.v1, "已有未结束的经典危机合约战斗")?;
+        let login_time = login_time_of(draft);
+        RuleError::reject_if(active.v2_login == Some(login_time), "已有未结束的危机合约 V2 战斗")?;
         let graph = RuneGraph::new(&info["mapDetailDataMap"][map_id]);
         let runes = graph.select(kind.record(&season, map_id), request.rune_slots)?;
         let squad = squad::capture(draft, request.squad, request.assist)?;
@@ -93,28 +93,13 @@ pub fn v2_battle_start_live(
     })
 }
 
-fn check_session(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult<i64> {
-    discard_obsolete_pending(state, tables, now)?;
-    RuleError::reject_if(
-        ext_get(state, V1_PENDING).is_some(),
-        "已有未结束的经典危机合约战斗",
-    )?;
-    let login_time = login_time_of(state);
-    if let Some(active) = ext_get(state, V2_PENDING) {
-        RuleError::reject_if(
-            json_i64(&active, "loginTime") == login_time,
-            "已有未结束的危机合约 V2 战斗",
-        )?;
-    }
-    Ok(login_time)
-}
-
-pub(in crate::game_modes::crisis) fn pending_current(
+pub(in crate::game_modes::crisis) fn pending_login(
     tables: &CrisisTables,
     now: i64,
-    value: &Value,
-) -> bool {
-    Pending::deserialize(value).is_ok_and(|pending| pending.current(tables, now))
+    value: Value,
+) -> Option<i64> {
+    let pending = serde_json::from_value::<Pending>(value).ok()?;
+    pending.current(tables, now).then_some(pending.login_time)
 }
 
 impl Pending {

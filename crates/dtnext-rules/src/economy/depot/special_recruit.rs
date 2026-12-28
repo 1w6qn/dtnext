@@ -106,7 +106,7 @@ fn build(pkg: &Package) -> Catalog {
                         a.iter()
                             .map(|v| {
                                 v.as_str()
-                                    .filter(|id| crate::gacha::char_rarity(pkg, id) == Some(5))
+                                    .filter(|id| dtnext_rules_core::character::char_rarity(pkg, id) == Some(5))
                                     .map(str::to_owned)
                             })
                             .collect::<Option<Vec<_>>>()
@@ -206,7 +206,7 @@ impl Offer {
         }
         let first = options[0]["item"]["id"].as_str()?;
         let desc = pkg
-            .record(ITEM_TABLE, ITEMS_CONTAINER, first)?
+            .item(first)?
             .str("Usage")?;
         Some(
             json!({"goodId":self.parent,"giftPackageId":self.native_id,"displayName":self.name,"options":options,
@@ -259,7 +259,7 @@ pub(crate) fn detail(pkg: &Package, id: &str) -> Option<Value> {
     let draw = catalog.vouchers.get(id)?;
     let pool = draw.members.iter().enumerate().rev().flat_map(|(rank, ids)| {
         ids.iter().map(move |id| {
-            let ch = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
+            let ch = pkg.character(id)?;
             let job = ch.enum_name("Profession", dtnext_data::enums::PROFESSION_CATEGORY)?;
             let name = ch.str("Name")?;
             let rate = draw.rates[rank] as f64 / 100.0 / ids.len() as f64;

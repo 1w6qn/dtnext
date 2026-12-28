@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
+use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, stage_cleared};
+use crate::activities::shared::sidestory::{self, battle::FixedDrops, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, stage_conditions_satisfied};
@@ -175,7 +175,7 @@ fn token_family(record: Record<'_>) -> Option<&str> {
 
 fn native_zone<'a>(package: &'a Package, stage: &str) -> Option<(&'a str, &'a str, Record<'a>)> {
     let zone = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)?
+        .stage(stage)?
         .str("ZoneId")?;
     let (id, suffix) = zone.split_once('_')?;
     basic(package, id)?;
@@ -202,11 +202,11 @@ pub(crate) fn edition_for_stage<'a>(
             let zone = format!("{id}_{suffix}");
             dictionary(*detail, "ZoneDescList").any(|(key, _)| key == zone)
                 && package
-                    .record("zone_table", "ZoneValidInfo", &zone)
+                    .zone_valid_info(&zone)
                     .is_some_and(open)
                 && (*id != native
                     || package
-                        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
+                        .stage_valid_info(stage)
                         .is_none_or(open))
         })
         .max_by_key(|(id, _)| basic(package, id).and_then(|row| row.i64("StartTime")))
@@ -215,7 +215,7 @@ pub(crate) fn edition_for_stage<'a>(
 
 fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
     let zone = package
-        .record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?
+        .retro_stage(stage)?
         .str("ZoneId")?;
     package.str(RETRO_TABLE, "ZoneToRetro", zone)
 }
@@ -233,7 +233,7 @@ pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Optio
 // 分区；常驻关、领奖期或其他同期活动的进度都不能作为限时参与凭据。
 fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64) -> bool {
     let Some(ids) = package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
+        .retro_activity(retro_id)
         .and_then(|row| row.list("LinkedActId"))
     else {
         return false;
@@ -249,7 +249,7 @@ fn linked_edition_open(package: &Package, retro_id: &str, stage: &str, now: i64)
         && editions().any(|id| {
             ActivityPeriod::Play.is_open_with_positive_start(package, id, now)
                 && package
-                    .record("zone_table", "ZoneValidInfo", &format!("{id}_{suffix}"))
+                    .zone_valid_info(&format!("{id}_{suffix}"))
                     .is_some_and(|zone| sidestory::valid_at(zone, now))
         })
 }
@@ -281,7 +281,7 @@ pub(crate) fn seed_retro_stages(
     now: i64,
 ) -> RuleResult {
     if !package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
+        .retro_activity(retro_id)
         .and_then(|row| row.list("LinkedActId"))
         .is_some_and(|ids| {
             (0..ids.len())
@@ -592,10 +592,8 @@ pub(crate) fn record_campaign(
     Ok(())
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at: now, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let DropRound { package, started_at: now, stage, .. } = round;
     let (native, _, config) = some_or!(native_zone(package, &stage.stage_id), return);
     if custom_edition(native) {
         return;
@@ -603,49 +601,36 @@ pub(crate) fn adjust_drops(
     let native_coin = some_or!(config.str("TokenItemId"), return);
     let active = edition_for_stage(package, &stage.stage_id, now)
         .and_then(|id| Some((id, token(package, id)?)));
-    sidestory::battle::clear_currency(first, normal, |item| {
+    sidestory::battle::clear_currency(&mut drops.first, &mut drops.normal, |item| {
         item == native_coin || active.is_some_and(|(_, coin)| item == coin)
     });
     let Some((id, coin)) = active else { return };
     if matches!(id, "act17d0" | "act1r6sre") {
         // OD-1 至 OD-4 的首次三星家具在复刻表里只保留了展示条目。
-        for reward in first.iter_mut() {
+        for reward in &mut drops.first {
             if reward.item_type == "FURN" && reward.count == 0 {
                 reward.count = 1;
             }
         }
     }
-    append_coin_drops(first, normal, package, id, &stage.stage_id, rank, coin, "ACTIVITY_ITEM");
+    drops.append_coin_drops(round, id, coin, "ACTIVITY_ITEM");
 }
 
-pub(crate) fn append_coin_drops(
-    first: &mut Vec<RewardBundle>, normal: &mut Vec<RewardBundle>, package: &Package,
-    id: &str, stage: &str, rank: i64, coin: &str, item_type: &str,
-) {
-    if rank == COMPLETE_STATE {
-        if let Some(count) = first_coin_count(package, id, stage).filter(|n| *n > 0) {
-            first.push(RewardBundle::new(coin, count, item_type));
-        }
-    }
-    if let Some(count) = normal_coin_count(package, id, stage, rank).filter(|n| *n > 0) {
-        normal.push(RewardBundle::new(coin, count, item_type));
+impl Drops {
+    pub(in crate::activities) fn append_coin_drops(
+        &mut self, round: DropRound<'_>, id: &str, coin: &str, item_type: &str,
+    ) {
+        // 数量查活动表内的代币，实际发放的物品与类型由活动指定。
+        let Some(source) = token(round.package, id) else { return };
+        self.append_currency(round, id, |table, first| {
+            table.count(first, source).map(|count| RewardBundle::new(coin, count, item_type))
+        });
     }
 }
 
 pub(crate) fn first_coin_count(package: &Package, id: &str, stage: &str) -> Option<i64> {
     let coin = token(package, id)?;
-    sidestory::battle::stage_rewards(package, stage)
-        .and_then(|info| sidestory::battle::first_item(package, info, coin))
-        .map(|item| item.count)
-        .or_else(|| crate::battle::drop_patterns::fixed(package, id, stage, COMPLETE_STATE, true, coin))
-}
-
-fn normal_coin_count(package: &Package, id: &str, stage: &str, rank: i64) -> Option<i64> {
-    let coin = token(package, id)?;
-    sidestory::battle::stage_rewards(package, stage)
-        .and_then(|info| sidestory::battle::fixed_item(package, info, rank, coin))
-        .map(|item| item.count)
-        .or_else(|| crate::battle::drop_patterns::fixed(package, id, stage, rank, false, coin))
+    FixedDrops::load(package, id, stage, COMPLETE_STATE).count(true, coin)
 }
 
 pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(bool, bool)> {
@@ -660,7 +645,7 @@ pub(crate) fn coin_display(package: &Package, id: &str, stage: &str) -> Option<(
         return None;
     }
     let native = native.nonempty_str("TokenItemId")?;
-    let info = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")?;
+    let info = sidestory::battle::stage_rewards(package, stage)?;
     let list = info.list("DisplayDetailRewards")?;
     let (mut first, mut normal) = (false, false);
     for i in 0..list.len() {
@@ -706,13 +691,14 @@ pub(crate) fn require_battle_coins(
     let native = native_zone(package, &stage.stage_id).and_then(|(_, _, row)| row.str("TokenItemId"));
     let shows = |item: &str| item == coin || Some(item) == native;
     let display = coin_display(package, id, &stage.stage_id);
+    let drops = FixedDrops::load(package, id, &stage.stage_id, COMPLETE_STATE);
     if first && (display.is_none_or(|(offered, _)| offered) || stage.first_rewards.iter().any(|reward| shows(&reward.id)))
-        && first_coin_count(package, id, &stage.stage_id).is_none()
+        && drops.count(true, coin).is_none()
     {
         return Err(RuleError::internal(format!("缺少已核实的别传首通代币数量：{id}/{}", stage.stage_id)));
     }
     if (display.is_none_or(|(_, offered)| offered) || stage.drop_entries.iter().any(|entry| shows(&entry.item_id)))
-        && normal_coin_count(package, id, &stage.stage_id, COMPLETE_STATE).is_none()
+        && drops.count(false, coin).is_none()
     {
         return Err(RuleError::internal(format!("缺少已核实的别传三星代币数量：{id}/{}", stage.stage_id)));
     }

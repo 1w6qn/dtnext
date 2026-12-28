@@ -1,4 +1,4 @@
-use super::content::{BandRefRow, RogueTables, band_ref_rows};
+use super::content::{BandRefRow, band_ref_rows};
 use super::{buff_unlocked, common, development};
 use dtnext_rules_core::prelude::*;
 use dtnext_data::{record::key_values, Package};

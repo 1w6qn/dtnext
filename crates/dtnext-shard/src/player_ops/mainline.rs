@@ -28,28 +28,28 @@ use dtnext_rules as rules;
 player_rules! { |now, player|
     UnlockHideStage(req: HiddenStageUnlockRequest) [commit_action OP_UNLOCK_HIDE_STAGE]
         |package| changed = rules::unlock_hide_stage(package, now, &req.stage_id)
-        log("player::progression", stage_id = req.stage_id, changed, "unlockHideStage") => quest_unlock_hide_stage_body;
+        log("player::progression", stage_id = req.stage_id, changed, "unlockHideStage") => progression_quest_unlock_hide_stage_body;
     EditStageSixStarTag(req: EditStageSixStarTagRequest) [commit_action OP_EDIT_SIX_STAR_TAG]
         |package: "内容包未加载，无法校验六星关卡"| _ = rules::edit_stage_six_star_tag(package, &req.stage_id, &req.selected)
         log("player::progression", stage_id = req.stage_id, runes = req.selected.len(), "editStageSixStarTag")
-        => quest_edit_stage_six_star_tag_body;
+        => progression_quest_edit_stage_six_star_tag_body;
     ConfirmSixStarReward(req: ConfirmSixStarRewardRequest) [commit_events OP_CONFIRM_SIX_STAR_REWARD]
         |package: "内容包未加载，无法处理六星里程碑"| items = rules::confirm_six_star_reward(
             package, now, &req.group_id, &req.reward_ids,
         )
         log("player::progression", group_id = req.group_id, rewards = items.len(), "confirmSixStarReward")
-        => quest_confirm_six_star_reward_body[items];
+        => progression_quest_confirm_six_star_reward_body[items];
     GetMainlineCache(_req: GetMainlineCacheRequest) [commit_events OP_GET_MAINLINE_CACHE]
         |package| items = rules::mainline_cache(package, now)
-        log("player::progression", items = items.len(), "getMainlineCache") => quest_get_mainline_cache_body[items];
+        log("player::progression", items = items.len(), "getMainlineCache") => progression_quest_get_mainline_cache_body[items];
     GetCowLevelReward { stage_id: String } [commit_events OP_GET_COW_LEVEL_REWARD]
         |package| rewards = rules::cow_level_reward(package, now, &stage_id)
         log("player::progression", stage_id, rewards = rewards.len(), "getCowLevelReward")
-        => quest_get_cow_level_reward_body[rewards];
+        => progression_quest_get_cow_level_reward_body[rewards];
     GetMainlineRecordRewards { stage_ids: Vec<String> } [commit_events OP_GET_MAINLINE_RECORD_REWARDS]
         |package| outcome = rules::mainline_record_rewards(package, now, &stage_ids)
         log("player::progression", items = outcome.items.len(), "getMainlineRecordRewards")
-        => quest_get_mainline_record_rewards_body[outcome.reward_items];
+        => progression_quest_get_mainline_record_rewards_body[outcome.reward_items];
 }
 
 player_operation! { |uid, now|

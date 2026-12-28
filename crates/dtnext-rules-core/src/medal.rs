@@ -118,19 +118,14 @@ pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
 /// 关卡所属原活动：复刻仍使用原关卡 id，优先读该 id 对应的活动，缺失时走区域映射。
 pub fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_data::Record<'a>> {
     if let Some(id) = stage_activity_id(stage_id) {
-        if let Some(activity) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id) {
+        if let Some(activity) = pkg.activity_info(id) {
             return Some(activity);
         }
     }
     let stage = pkg.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)?;
     let zone = stage.str("ZoneId")?;
     let id = pkg.str(ACTIVITY_TABLE, ACTIVITY_ZONE_MAP, zone)?;
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
-}
-
-pub fn activity_template_shop<'a>(pkg: &'a Package, activity_id: &str) -> Option<&'a str> {
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
-        .nonempty_str("TemplateShopId")
+    pkg.activity_info(id)
 }
 
 #[derive(Clone, Copy)]

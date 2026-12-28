@@ -6,7 +6,7 @@ use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
 use super::{
     content, installed, is_competition_stage, require_retro_workshop, require_workshop, STAGES,
-    validate_car, Act20SideScope, CompetitionResult, CompetitionStarted, EXT, PERMANENT, TYPE,
+    validate_car, Act20SideScope, BattleStarted, CompetitionResult, EXT, PERMANENT, TYPE,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -26,7 +26,7 @@ pub(super) fn start(
     stage: &str,
     car: &Value,
     nonce: u128,
-) -> RuleResult<CompetitionStarted> {
+) -> RuleResult<BattleStarted> {
     if !is_competition_stage(package, stage) || STAGES.open(package, stage, now) != Some(true) {
         return Err(RuleError::bad_request("自走车赛道尚未开放"));
     }
@@ -74,7 +74,7 @@ pub(super) fn start(
         .dungeon_stage(stage, DungeonStageField::StartTimes)
         .unwrap_or_default();
     state.set_dungeon_stage(stage, DungeonStageField::StartTimes, starts.saturating_add(1))?;
-    Ok(CompetitionStarted { battle_id: race.id, ..Default::default() })
+    Ok(BattleStarted { battle_id: race.id })
 }
 
 pub(super) fn finish(
@@ -186,7 +186,6 @@ pub(super) fn finish(
         total: score.total(),
         level: json!(score.level()),
         is_new,
-        ..Default::default()
     };
     ext_remove(state, &pending)?;
     ext_set(state, &[EXT, id, "lastRace"], json!({
@@ -220,7 +219,6 @@ fn cached_result(out: &Value) -> serde_json::Result<CompetitionResult> {
         total: score("total")?,
         level: out.get("level")
             .ok_or_else(|| serde_json::Error::custom("理想城响应缺少 level"))?.clone(),
-        ..Default::default()
     })
 }
 
@@ -251,24 +249,20 @@ impl Score {
     }
 }
 
-fn number(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
-}
-
 fn total(value: &Value) -> i64 {
     ["performance", "expression", "operation"]
         .into_iter()
-        .filter_map(|key| number(&value[key]))
+        .filter_map(|key| json_integer(&value[key]))
         .fold(0, i64::saturating_add)
 }
 
 fn score(package: &Package, race: &Race, report: &Value, battle_data: &Value) -> Score {
     let stats = &report["battleData"]["stats"];
     let extra = &stats["extraBattleInfo"];
-    let read = |key: &str| number(&extra[key]).or_else(|| number(&stats[key]));
+    let read = |key: &str| json_integer(&extra[key]).or_else(|| json_integer(&stats[key]));
     let packed = &extra["cartCompetition"];
     let score_field = |key: &str| {
-        number(&packed[key])
+        json_integer(&packed[key])
             .or_else(|| read(key))
             .map(|value| value.clamp(i32::MIN.into(), i32::MAX.into()))
     };
@@ -278,7 +272,7 @@ fn score(package: &Package, race: &Race, report: &Value, battle_data: &Value) ->
         read("SIMPLE,enemy_1263_durbus_2,take").or_else(|| read("enemy_1263_durbus_2_take")),
     );
     let kills = bounded(
-        read("SIMPLE,enemy_1265_durcar,kill_others").or_else(|| number(&report["killCnt"])),
+        read("SIMPLE,enemy_1265_durcar,kill_others").or_else(|| json_integer(&report["killCnt"])),
     );
     let collisions = bounded(read("enemy_1265_durcar_hit")).max(kills);
     let damage = bounded(read("enemy_1265_durcar_damage").or(Some(kills * 500)));
@@ -291,8 +285,8 @@ fn score(package: &Package, race: &Race, report: &Value, battle_data: &Value) ->
         })
         .sum();
     // 缺少分项时按战报可用统计和开战时的装配估算。
-    let elapsed = number(&report["battleData"]["completeTime"])
-        .or_else(|| number(&battle_data["completeTime"]))
+    let elapsed = json_integer(&report["battleData"]["completeTime"])
+        .or_else(|| json_integer(&battle_data["completeTime"]))
         .unwrap_or_default()
         .clamp(0, 120_000)
         / 1000;

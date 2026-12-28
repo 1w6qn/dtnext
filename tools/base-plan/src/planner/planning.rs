@@ -7,6 +7,10 @@ mod candidates {
     pub(super) type Rank = (i128, i64, i64, i64, i128, i64, i128);
     type ClosestRank = (usize, i64, i64, i64, i64, Reverse<Rank>);
     impl Model<'_> {
+        pub(super) fn meets_targets(&self, node: &Node) -> bool {
+            self.targets(node).iter().all(|(_, goal, got)| got >= goal)
+        }
+
         pub(super) fn targets(&self, node: &Node) -> [(&'static str, i64, i64); 4] {
             let options = self.options;
             [

@@ -1,5 +1,4 @@
 use crate::game_modes::sandbox::ConfigValue;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{
     ensure_active, flag, list, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
 };
@@ -276,7 +275,7 @@ pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Res
                 .context("invalid expedition operator record")?;
             let char_data = ctx
                 .package
-                .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                .character(char_id)
                 .context("missing expedition operator content")?;
             let profession = char_data.enum_value("Profession").context("派遣干员职业无效")?;
             ensure!(

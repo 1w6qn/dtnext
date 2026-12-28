@@ -17,6 +17,6 @@ impl ShardWorker {
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         let shop = default_activity::get_shop(state, &package, now, activity_id)?;
         let shop = serde_json::to_vec(&shop)?;
-        Ok(ShardReply::plain(response::default_activity_shop_info_body(&shop)))
+        Ok(ShardReply::plain(response::event_routes_default_activity_shop_info_body(&shop)))
     }
 }

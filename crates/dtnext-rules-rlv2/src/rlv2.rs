@@ -80,7 +80,6 @@ use buffs::runes;
 mod scene;
 
 use content::{
-    RogueTables,
     RelicBuff,
     active_relic_buffs, band_ref_rows,
     find_relic,

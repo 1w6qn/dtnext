@@ -185,10 +185,7 @@ fn record_social(social: &mut Value, total: i64, assist: &Value) {
         .parse::<i64>()
         .unwrap_or_default();
     social["maxPnt"] = json!(old.max(total).to_string());
-    if !social["chars"].is_array() {
-        social["chars"] = json!([]);
-    }
-    let chars = social["chars"].as_array_mut().unwrap();
+    let chars = crate::game_modes::progress::array_mut(&mut social["chars"]);
     if let Some(record) = chars
         .iter_mut()
         .find(|record| json_str(record, "charId") == char_id)

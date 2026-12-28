@@ -1,12 +1,9 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::AMIYA;
 use dtnext_rules_core::gamedata;
 use dtnext_state::WalletCurrency;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::{char_grant, home, user_profile};
 pub use crate::onboarding_phase::{mark_new, pending, started};
-
-const AMIYA: &str = "char_002_amiya";
 
 // 旧档可能已完成引导却缺少展示数据，仅补默认值。
 pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> RuleResult {
@@ -75,9 +72,9 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
     let distinct: std::collections::BTreeSet<_> = ids.iter().copied().collect();
     if distinct.len() != ids.len()
         || !distinct.contains(AMIYA)
-        || ids.iter().any(|id| !package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+        || ids.iter().any(|id| !package.character(id)
             .is_some_and(|record| record.bool("IsNotObtainable") == Some(false)))
-        || package.record(STAGE_TABLE, STAGES_CONTAINER, "main_00-01").is_none()
+        || package.stage("main_00-01").is_none()
         || home::starter_appearance(package).is_none()
     {
         return Ok(());

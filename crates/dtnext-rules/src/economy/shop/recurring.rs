@@ -1,8 +1,6 @@
 use super::*;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::item_type_name;
-use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,7 +51,7 @@ fn grantable(pkg: &Package, item: &Value) -> bool {
         return false;
     };
     match ty {
-        "CHAR" => pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some(),
+        "CHAR" => pkg.character(id).is_some(),
         "CHAR_SKIN" => skin_exists(Some(pkg), id),
         _ => item_type_name(pkg, id).as_deref() == Some(ty),
     }
@@ -84,7 +82,7 @@ fn item_name<'a>(pkg: &'a Package, id: &str) -> Option<&'a str> {
 }
 
 fn char_name<'a>(pkg: &'a Package, id: &str) -> Option<&'a str> {
-    pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?
+    pkg.character(id)?
         .nonempty_str("Name")
 }
 
@@ -195,7 +193,7 @@ fn bind_restocks(t: &mut ShopTables, pkg: &Package) {
     let mut increases = Vec::new();
     for (activity, stock) in t.exchange_facts["repRestock"].object_entries() {
         let Some(start) = pkg
-            .record(ACTIVITY_TABLE, "BasicInfo", activity)
+            .activity_info(activity)
             .and_then(|r| r.i64("StartTime"))
             .filter(|v| *v > 0)
         else {

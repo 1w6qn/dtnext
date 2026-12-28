@@ -1,4 +1,9 @@
 use hyper::header::HeaderMap;
+use hyper::Method;
+
+pub(crate) fn is_read(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
+}
 
 /// \`Authorization: Bearer <token>\`（大小写前缀都接受）。
 pub fn bearer(headers: &HeaderMap) -> Option<&str> {

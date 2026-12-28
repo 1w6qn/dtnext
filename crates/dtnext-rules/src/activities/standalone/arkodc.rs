@@ -20,6 +20,7 @@ use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use crate::activities::shared::battle::{BattleSlot, Report};
+pub use crate::activities::shared::battle::BattleStarted;
 use crate::activities::shared::stages;
 use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
@@ -331,16 +332,6 @@ pub struct ArkOdcBattleStart {
     pub stage_id: String,
 }
 
-#[derive(Default)]
-pub struct BattleStarted {
-    pub result: i64,
-    pub battle_id: String,
-    pub is_ap_protect: bool,
-    pub ap_fail_return: i64,
-    pub notify_power_score_not_enough_if_failed: bool,
-    pub in_ap_protect_period: bool,
-}
-
 pub fn ark_odc_battle_start(
     player: PlayerEdit<'_>,
     package: &Package,
@@ -402,7 +393,7 @@ pub fn ark_odc_battle_start(
     stages::record_start(state, stage_id)?;
     SLOT.start(state, &battle)?;
     ext_set_i64(state, &[ROOT, "sequence"], sequence)?;
-    Ok(BattleStarted { battle_id: id, ..BattleStarted::default() })
+    Ok(BattleStarted { battle_id: id })
 }
 
 fn battle_origin<'a>(battle: &'a Battle, actor: &str, operation: &str) -> Option<&'a BattleOrigin> {
@@ -419,29 +410,14 @@ pub struct ArkOdcBattleFinish {
     pub actor_id: String,
 }
 
-#[derive(Default)]
 pub struct BattleResult {
-    pub result: i64,
-    pub ap_fail_return: i64,
     pub exp_scale: f64,
     pub gold_scale: f64,
-    pub item_return: &'static [Value],
-    pub rewards: &'static [Value],
-    pub first_rewards: &'static [Value],
-    pub unlock_stages: &'static [Value],
-    pub unusual_rewards: &'static [Value],
-    pub override_rewards: &'static [Value],
-    pub additional_rewards: &'static [Value],
-    pub diamond_material_rewards: &'static [Value],
-    pub furniture_rewards: &'static [Value],
-    pub pry_result: &'static [Value],
-    pub alert: &'static [Value],
-    pub suggest_friend: bool,
 }
 
 impl BattleResult {
     fn settled() -> Self {
-        Self { exp_scale: 1.2, gold_scale: 1.2, ..Self::default() }
+        Self { exp_scale: 1.2, gold_scale: 1.2 }
     }
 }
 

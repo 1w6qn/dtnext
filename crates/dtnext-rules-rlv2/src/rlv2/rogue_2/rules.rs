@@ -389,32 +389,6 @@ pub(crate) mod modes {
             .ok()
     }
 
-    // 月队的固定开局藏品没有列在 MonthSquad（Items 是完成奖励）。
-    pub(in crate::rlv2) fn opening_relics(
-        pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
-    ) -> RuleResult<Vec<String>> {
-        if mode == "CHALLENGE" {
-            let items = crate::rlv2::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
-            return Ok(items);
-        }
-        let monthly: &[&str] = if mode == "MONTH_TEAM" {
-            match id {
-                "month_team_1" => &["rogue_2_relic_fight_127"],
-                "month_team_2" => &["rogue_2_relic_fight_107"],
-                "month_team_3" => &["rogue_2_relic_fight_130"],
-                "month_team_4" => &["rogue_2_relic_fight_30"],
-                "month_team_5" => &["rogue_2_relic_fight_85"],
-                "month_team_6" => &["rogue_2_relic_fight_80"],
-                "month_team_7" => &["rogue_2_relic_fight_54"],
-                "month_team_8" => &["rogue_2_relic_fight_132"],
-                _ => &[],
-            }
-        } else {
-            &[]
-        };
-        Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
-    }
-
     pub(in crate::rlv2) fn opening_virtues(
         state: &mut PlayerState,
         pkg: &crate::Context<'_>,
@@ -437,36 +411,6 @@ pub(crate) mod modes {
         let pushes = RunRewards::new(pkg, THEME, detail, now).virtues(state, &mut player, current, virtues)?;
         current["player"] = player;
         Ok(pushes)
-    }
-
-    pub(in crate::rlv2) fn monthly_tickets(
-        theme: &str,
-        group: &str,
-        group_seed: i64,
-        pool: Option<&RunPoolConfig>,
-    ) -> Vec<String> {
-        let ranged = ["sniper", "caster", "support", "medic"];
-        let melee = ["pioneer", "warrior", "tank", "special"];
-        let professions = match group {
-            "recruit_group_m3" => melee.to_vec(),
-            "recruit_group_m8" => ranged.into_iter().chain(melee).collect(),
-            _ => ranged.to_vec(),
-        };
-        let ids: Vec<_> = professions
-            .into_iter()
-            .map(|profession| format!("{theme}_recruit_ticket_{profession}"))
-            .collect();
-        (0..2)
-            .flat_map(|slot| {
-                pick_pool_n(
-                    seed(group_seed, theme, &format!("{group}|{slot}")),
-                    &ids,
-                    1,
-                    pool,
-                    PoolKind::RecruitTicket,
-                )
-            })
-            .collect()
     }
 
     fn default_task<'a>(detail: &Record<'a>, id: &str) -> Option<Record<'a>> {

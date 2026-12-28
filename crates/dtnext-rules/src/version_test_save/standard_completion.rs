@@ -115,7 +115,7 @@ fn settle_welcome_check_in(state: &mut PlayerState, package: &Package, now: i64)
         .saturating_sub(size as i64 - 1)
         .max(game_day_key(registered));
     let unlock_start = package
-        .record("stage_table", "StageValidInfo", v3::UNLOCK_STAGE)
+        .stage_valid_info(v3::UNLOCK_STAGE)
         .map(|row| row.require_i64("StartTs"))
         .transpose()?;
     for key in first..=day {
@@ -617,9 +617,8 @@ fn settle_welcome_voucher_exchange(
 }
 
 fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str) -> bool {
-    use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
     package
-        .record(STAGE_TABLE, STAGES_CONTAINER, id)
+        .stage(id)
         .is_some_and(|stage| stage.str("StageId") == Some(id))
         && stage_cleared(state, id)
 }

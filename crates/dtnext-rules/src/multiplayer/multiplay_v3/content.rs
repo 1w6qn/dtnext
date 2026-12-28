@@ -36,22 +36,16 @@ impl Season {
 }
 
 fn detail_rows(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root(TABLE)
-        .and_then(|root| root.table("Activity"))
-        .into_iter()
-        .flat_map(|row| key_values(row.list("TypeActMultiV3Data")))
+    dtnext_rules_core::activity::tables::detail_entries(package, "TypeActMultiV3Data")
 }
 
 fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option<&'a str>)> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
+    let basic = package.activity_info(id)?;
     let activity_type = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
     if activity_type != ACTIVITY_TYPE {
         return None;
     }
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
+    let (start, end, reward_end) = dtnext_rules_core::activity::window::ActivityWindow::from_fields(basic)?.bounds();
     (start < end && end <= reward_end).then_some((
         start,
         end,

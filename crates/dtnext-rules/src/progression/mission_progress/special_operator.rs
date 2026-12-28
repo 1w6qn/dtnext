@@ -1,7 +1,7 @@
 use dtnext_rules_core::some_or;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::mission::stage_complete_times;
-use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
+use dtnext_rules_core::tables::SPECIAL_OPERATOR_TABLE;
 use super::*;
 
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
@@ -262,7 +262,7 @@ fn training_value(pkg: &Package, meta: &MissionDef, totals: &Value) -> RuleResul
     let requires_ending = meta.id == "t_uniequip1_1" && template == "Rlv2PassZoneSpec"
         && p(1)? == "rogue_5" && p(5)? == "zone_5";
     let detail = if by_band || requires_ending {
-        Some(pkg.record(RLV2_TABLE, "Details", p(1)?).or_internal("特勤训练任务缺少主题配置")?)
+        Some(pkg.rogue_detail(p(1)?).or_internal("特勤训练任务缺少主题配置")?)
     } else {
         None
     };

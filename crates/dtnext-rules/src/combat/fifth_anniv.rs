@@ -1,7 +1,6 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::character::base_char_id;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activity_checkin::year5;
 use super::{fifth_anniv_archive, fifth_anniv_explore};
 
@@ -44,7 +43,7 @@ pub(super) fn check_open(
 
 fn late_claim(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, year5::ID)
+        .activity_info(year5::ID)
         .is_some_and(|row| {
             row.i64("EndTime").is_some_and(|end| now > end)
                 && row.i64("RewardEndTime").is_some_and(|end| now <= end)
@@ -69,13 +68,6 @@ pub(crate) fn on_battle_clear(
     Ok(state.version() != before)
 }
 
-fn base_char_id(id: &str) -> &str {
-    match id {
-        "char_1001_amiya2" | "char_1037_amiya3" => "char_002_amiya",
-        _ => id,
-    }
-}
-
 fn refresh_hidden_story(
     state: &mut PlayerState,
     package: &Package,
@@ -83,7 +75,7 @@ fn refresh_hidden_story(
     battle: Option<(&str, i64, &Value)>,
 ) -> RuleResult {
     let Some(conditions) = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, EG6)
+        .stage(EG6)
         .and_then(|row| row.list("S_extraCondition"))
         .filter(|list| !list.is_empty())
     else {

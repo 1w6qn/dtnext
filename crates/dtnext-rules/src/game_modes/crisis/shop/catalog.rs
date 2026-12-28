@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use dtnext_rules_core::item::item_type_name;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 
 use super::contracts::Contract;
 use super::{CrisisTables, ShopVersion};
@@ -171,7 +170,7 @@ fn append_season(
             continue;
         };
         let rarity = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, id)
+            .item(id)
             .and_then(|row| row.enum_name("Rarity", "enum__Torappu_RarityRank"))
             .or_internal("危机合约商店物品稀有度无效")?;
         let occurrence = occurrences.entry(id).or_insert(0);
@@ -217,7 +216,7 @@ fn permanent_good(
     } else {
         let exists = match kind {
             "FURN" => furniture.contains(id),
-            "CHAR_SKIN" => package.record("skin_table", "CharSkins", id).is_some(),
+            "CHAR_SKIN" => package.skin(id).is_some(),
             _ => item_type_name(package, id).as_deref() == Some(kind),
         };
         if !exists {

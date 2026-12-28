@@ -6,7 +6,6 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
@@ -191,7 +190,7 @@ fn sync_map(
     let maximum = data.cards.len() as i64;
     let total = if mode == ORIGINAL {
         let start = package
-            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
+            .activity_info(ORIGINAL)
             .and_then(|row| row.i64("StartTime")).or_internal("缺少叙拉古人首开时间")?;
         let days = crate::reset::game_day_key(now) - crate::reset::game_day_key(start) + 1;
         days.saturating_mul(data.opera_daily_num).clamp(0, maximum)

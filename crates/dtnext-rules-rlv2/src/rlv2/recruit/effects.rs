@@ -217,10 +217,7 @@ pub(in crate::rlv2) mod rules {
     use std::collections::{BTreeMap, BTreeSet};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::tables::RARITY_ENUM;
-    use dtnext_rules_core::character::{
-        CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
-        record_profession,
-    };
+    use dtnext_rules_core::character::{record_profession, AMIYA};
     use crate::ext::{ext_get, ext_set};
     use dtnext_rules_core::random::SeededRng;
     use crate::rlv2::buffs::{OperatorTarget, Phase, View, list_contains};
@@ -241,10 +238,10 @@ pub(in crate::rlv2) mod rules {
         source: &Value,
         owner: Option<&mut PlayerState>,
     ) -> Vec<HopeProfession<'a>> {
-        if char_id != "char_002_amiya" {
+        if char_id != AMIYA {
             return Vec::new();
         }
-        let templates = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+        let templates = pkg.patch_info(char_id)
             .and_then(|patch| patch.list("TmplIds"));
         let mut owner = owner;
         dtnext_data::record::strings(templates)
@@ -255,7 +252,7 @@ pub(in crate::rlv2) mod rules {
                     || owner.as_deref_mut().is_some_and(|state| dtnext_rules_core::character::template_unlocked(state, pkg, id))
             })
             .filter_map(|id| {
-                let row = pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, id)?;
+                let row = pkg.character_patch(id)?;
                 Some(HopeProfession {
                     template_id: id,
                     profession: record_profession(pkg, &row),
@@ -300,7 +297,7 @@ pub(in crate::rlv2) mod rules {
                 .filter(|char| char["evolvePhase"].as_i64() == Some(2))
             {
                 let id = some_or!(char["charId"].as_str(), continue);
-                let operator = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id), continue);
+                let operator = some_or!(pkg.character(id), continue);
                 let rarity = some_or!(operator.i64("Rarity"), continue);
                 let profession = some_or!(record_profession(pkg, &operator), continue);
                 roster
@@ -413,7 +410,7 @@ pub(in crate::rlv2) mod rules {
         excluded_once_slots: &[String],
     ) -> CandidateEffects {
         let theme = some_or!(current["game"]["theme"].as_str(), return CandidateEffects::default());
-        let Some(operator) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+        let Some(operator) = pkg.character(char_id) else {
             return CandidateEffects::default();
         };
 

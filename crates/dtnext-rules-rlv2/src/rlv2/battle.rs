@@ -61,8 +61,7 @@ pub fn move_and_battle_start(
 pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let troop = state.object_row(&["rlv2", "current", "troop", "chars"]);
     let members: Vec<_> = squad["slots"].array_items().filter_map(|slot| {
-        let inst = &slot["charInstId"];
-        let id = inst.as_i64().or_else(|| inst.as_str()?.parse().ok())?;
+        let id = json_integer(&slot["charInstId"])?;
         let char = troop?.member(&id.to_string())?;
         let mut member = json!({
             "charId": char.get_str("charId")?,

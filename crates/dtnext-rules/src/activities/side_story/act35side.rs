@@ -12,7 +12,6 @@ use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::ext::{ext_get, ext_remove, ext_write};
 use crate::reward_claim::{self, Medals, Request};
@@ -93,10 +92,7 @@ impl RunState {
         let rng = [uid, activity_id, challenge_id]
             .into_iter()
             .fold(now as u64, |hash, part| {
-                part.bytes()
-                    .fold(crate::random::splitmix64(hash), |hash, byte| {
-                        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-                    })
+                crate::random::fnv1a_from(crate::random::splitmix64(hash), &[part.as_bytes()])
             });
         Self {
             rng,
@@ -107,7 +103,7 @@ impl RunState {
 
 pub fn is_activity(package: &Package, id: &str) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+        .activity_info(id)
         .and_then(|row| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?))
         == Some(ACTIVITY_TYPE)
 }

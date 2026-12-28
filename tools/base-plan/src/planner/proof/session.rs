@@ -2,6 +2,7 @@ use super::*;
 use candidates::Rank;
 use envelope::{Ceiling, Envelope};
 use gold_requirement::{GoldRequirement, OpeningPremium};
+use seed_seat::SeedSeatStats;
 
 mod audit;
 mod branches;
@@ -55,13 +56,6 @@ impl RootBounds {
     fn work(&self) -> Option<&work::Work> {
         self.envelope.as_ref()?.work.as_ref()
     }
-}
-
-struct SeedSeatStats {
-    evaluated: usize,
-    terminal_alternatives_evaluated: usize,
-    improved_seats: usize,
-    all_requested_seats_checked: bool,
 }
 
 struct Witness {

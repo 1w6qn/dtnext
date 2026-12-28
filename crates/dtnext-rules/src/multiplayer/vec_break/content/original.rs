@@ -5,14 +5,11 @@ use super::{
 use dtnext_data::{record::key_values, Package, Record};
 use dtnext_rules_core::activity::tables::verified_basic;
 use dtnext_rules_core::reward::RewardBundle;
-use dtnext_rules_core::stage::{
-    prerequisites, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
-};
-use dtnext_rules_core::tables::ACTIVITY_TABLE;
+use dtnext_rules_core::stage::prerequisites;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn detail(package: &Package) -> Option<Record<'_>> {
-    let activity = package.root(ACTIVITY_TABLE)?.table("Activity")?;
+    let activity = package.activity_data()?;
     // 初代 schema 中该容器曾以 enum 名导出，用记录类型定位同一个原生字段。
     let field = activity
         .class()
@@ -26,8 +23,8 @@ fn detail(package: &Package) -> Option<Record<'_>> {
 }
 
 fn stage(package: &Package, id: &str, window: (i64, i64)) -> Option<OriginalStage> {
-    let row = package.record(STAGE_TABLE, STAGES_CONTAINER, id)?;
-    let period = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)?;
+    let row = package.stage(id)?;
+    let period = package.stage_valid_info(id)?;
     let (start, end) = (period.i64("StartTs")?, period.i64("EndTs")?);
     if id.split_once('_')?.0 != ORIGINAL_ACTIVITY
         || row.str("StageId")? != id
@@ -76,12 +73,7 @@ fn points(package: &Package, reward: Record<'_>, token: &str) -> Option<i64> {
 pub(super) fn load(package: &Package) -> Option<OriginalSeason> {
     let basic = verified_basic(package, ORIGINAL_ACTIVITY, "VEC_BREAK")?;
     let detail = detail(package)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
-    if !(0 < start && start <= end && end <= reward_end) {
-        return None;
-    }
+    let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
     let window = (start, end);
     let token = detail.table("ConstData")?.nonempty_str("MilestoneItemId")?;
     let offense_rows = dictionary(detail, "OffenseStageDict", 8)?;

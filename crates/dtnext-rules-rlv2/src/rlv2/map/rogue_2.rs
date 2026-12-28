@@ -88,7 +88,7 @@ pub(in crate::rlv2) fn generate_rogue_2_run_zone(
 ) -> Value {
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
-    let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
+    let seed = map_seed(seed, &format!("map|zone|rogue_2|{zone}"));
     let mut changed_width = variations.iter().filter_map(|id| {
         let description = detail.dict_record("VariationData", id)?.str("FunctionDesc")?;
         let (width, _) = description.strip_prefix("本层+")?.split_once("节点长度")?;

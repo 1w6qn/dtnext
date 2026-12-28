@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::ITEM_TABLE;
 
 /// 同时返回配置行数，整包确认时不能漏掉解码失败的奖励。
 pub(super) fn uni_collection_contents(
@@ -7,7 +6,7 @@ pub(super) fn uni_collection_contents(
     pack: &RewardBundle,
 ) -> Option<(Vec<RewardBundle>, usize)> {
     let content = package
-        .record(ITEM_TABLE, "UniCollectionInfo", &pack.id)?
+        .collection_info(&pack.id)?
         .list("UniqueItem")?;
     let expected = content.len();
     let mut out = Vec::with_capacity(expected);

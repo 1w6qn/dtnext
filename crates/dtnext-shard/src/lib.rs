@@ -241,7 +241,7 @@ impl ShardError {
 fn business_error(def: errors::ErrorDef) -> ShardError {
     ShardError {
         status: def.status,
-        body: Bytes::from_static(errors::body_bytes(def)),
+        body: Bytes::from_static(def.body.as_bytes()),
     }
 }
 

@@ -15,8 +15,8 @@ const PROFESSIONS: [(&str, &str); 8] = [
 
 const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
 pub(super) const ROGUE_6_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
-const ROGUE_6_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
-const ROGUE_6_RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
+const GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
+const RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
 pub(in crate::rlv2) fn profession_ticket(theme: &str, id: &str) -> bool {
     let suffix = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_"));
@@ -70,6 +70,25 @@ fn ticket_id(theme: &str, suffix: &str) -> String {
     format!("{theme}_recruit_ticket_{suffix}")
 }
 
+fn monthly_tickets(
+    theme: &str, group: &str, group_seed: i64, pool: Option<&RunPoolConfig>,
+) -> Vec<String> {
+    let both;
+    let slots: [&[&str]; 2] = match (theme, group) {
+        ("rogue_5", _) => [&RANGED_TICKETS, &GROUND_TICKETS],
+        (_, "recruit_group_m3") => [&GROUND_TICKETS; 2],
+        (_, "recruit_group_m8") => {
+            both = [RANGED_TICKETS, GROUND_TICKETS].concat();
+            [&both; 2]
+        }
+        _ => [&RANGED_TICKETS; 2],
+    };
+    slots.into_iter().enumerate().flat_map(|(slot, roles)| {
+        let ids: Vec<_> = roles.iter().map(|role| ticket_id(theme, role)).collect();
+        pick_pool_n(seed(group_seed, theme, &format!("{group}|{slot}")), &ids, 1, pool, PoolKind::RecruitTicket)
+    }).collect()
+}
+
 /// 招募组的 Desc（中文说明是唯一线索：RecruitGrps 只有 Name/Desc/IconId，没有职业字段）。
 fn recruit_group_desc(detail: &Record<'_>, group: &str) -> Option<String> {
     let rows = detail.list("RecruitGrps")?;
@@ -118,16 +137,9 @@ fn pick_recruit_tickets(
             return tickets.into_iter().map(str::to_owned).collect();
         }
     }
-    let pool = ticket_pool(detail, theme);
-    let base_pool: Vec<String> = {
-        let mut base: Vec<String> = PROFESSIONS
-            .iter()
-            .map(|(_, en)| ticket_id(theme, en))
-            .filter(|id| pool.iter().any(|suffix| ticket_id(theme, suffix) == *id))
-            .collect();
-        base.sort();
-        base
-    };
+    if game_mode == "MONTH_TEAM" && matches!(theme, "rogue_2" | "rogue_5") {
+        return monthly_tickets(theme, select, group_seed, pool_config);
+    }
     let rng_seed = seed(group_seed, theme, select);
     if theme == "rogue_1" {
         let challenge_professions = match select {
@@ -141,7 +153,7 @@ fn pick_recruit_tickets(
                 .collect();
         }
         if select == "recruit_group_random" {
-            let melee = ["pioneer", "warrior", "tank", "special"];
+            let melee = GROUND_TICKETS;
             let ranged = ["sniper", "caster", "medic", "support"];
             let advanced = melee.into_iter().chain(ranged).map(|profession| ticket_id(theme, &format!("{profession}_sp"))).collect::<Vec<_>>();
             let mut out = pick_pool_n(rng_seed, &advanced, 1, pool_config, PoolKind::RecruitTicket);
@@ -165,29 +177,24 @@ fn pick_recruit_tickets(
         }
         return Vec::new();
     }
-    if desc.is_empty() {
-        return pick_pool_n(
-            rng_seed,
-            &base_pool,
-            3,
-            pool_config,
-            PoolKind::RecruitTicket,
-        );
-    }
+    let pool = ticket_pool(detail, theme);
+    let available = |role: &str| pool.iter().any(|suffix| suffix == role);
+    let random_professions = |count| {
+        let mut ids: Vec<_> = PROFESSIONS.iter()
+            .filter(|(_, role)| available(role))
+            .map(|(_, role)| ticket_id(theme, role))
+            .collect();
+        ids.sort();
+        pick_pool_n(rng_seed, &ids, count, pool_config, PoolKind::RecruitTicket)
+    };
     if desc.contains("随机") {
         if select.starts_with("recruit_group_m") || game_mode == "MONTH_TEAM" {
-            return pick_pool_n(
-                rng_seed,
-                &base_pool,
-                2,
-                pool_config,
-                PoolKind::RecruitTicket,
-            );
+            return random_professions(2);
         }
         let preferred: Vec<String> = RANDOM_TICKETS
             .iter()
+            .filter(|suffix| available(suffix))
             .map(|suffix| ticket_id(theme, suffix))
-            .filter(|id| pool.iter().any(|suffix| ticket_id(theme, suffix) == *id))
             .collect();
         if preferred.len() == RANDOM_TICKETS.len() && pool_config.is_none() {
             return preferred;
@@ -204,7 +211,7 @@ fn pick_recruit_tickets(
     for (cn, en) in PROFESSIONS {
         if let Some(pos) = desc.find(cn) {
             let id = ticket_id(theme, en);
-            if pool.iter().any(|suffix| ticket_id(theme, suffix) == id)
+            if available(en)
                 && pool_config.and_then(|config| config.weight(PoolKind::RecruitTicket, &id))
                     != Some(0)
             {
@@ -214,22 +221,10 @@ fn pick_recruit_tickets(
     }
     hits.sort_by_key(|(pos, _)| *pos);
     let repeat = if desc.contains("各两张") { 2 } else { 1 };
-    let mut out = Vec::new();
-    for (_, id) in hits {
-        for _ in 0..repeat {
-            out.push(id.clone());
-        }
+    if hits.is_empty() {
+        return random_professions(3);
     }
-    if out.is_empty() {
-        return pick_pool_n(
-            rng_seed,
-            &base_pool,
-            3,
-            pool_config,
-            PoolKind::RecruitTicket,
-        );
-    }
-    out
+    hits.into_iter().flat_map(|(_, id)| std::iter::repeat_n(id, repeat)).collect()
 }
 
 fn initial_recruit_bonus_tickets(
@@ -332,8 +327,8 @@ fn rogue_6_initial_tickets(
         tickets.push(ROGUE_6_RANDOM_TICKET.to_owned());
     }
     for (kind, roles) in [
-        ("ground", ROGUE_6_GROUND_TICKETS),
-        ("ranged", ROGUE_6_RANGED_TICKETS),
+        ("ground", GROUND_TICKETS),
+        ("ranged", RANGED_TICKETS),
     ] {
         let candidates: Vec<_> = roles
             .map(|role| ticket_id("rogue_6", role))
@@ -401,9 +396,7 @@ fn choose_initial_recruit_set_inner(
 ) -> RuleResult<bool> {
     let theme = common::require_playable_theme(state, pkg)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let game_mode = state
-        .get(&["rlv2", "current", "game", "mode"])
-        .and_then(|v| v.as_str().map(str::to_string)).or_bad_request("当前没有进行中的集成战略对局")?;
+    let game_mode = state.get_str(&["rlv2", "current", "game", "mode"]).ok_or_else(common::no_run)?;
     let mut player = common::require_player(state)?;
     let mut pending = PendingQueue::take(&mut player);
     let is_rogue_6 = theme == "rogue_6";
@@ -425,20 +418,15 @@ fn choose_initial_recruit_set_inner(
     let Some((recruit_index, recruit_event)) = pending.find_kind("GAME_INIT_RECRUIT") else {
         return Ok(false);
     };
-    let tickets_empty = recruit_event
-        .get("content")
-        .and_then(|c| c.get("initRecruit"))
-        .and_then(|c| c.get("tickets"))
-        .and_then(Value::as_array).is_some_and(|t| t.is_empty());
+    let tickets_empty = recruit_event["content"]["initRecruit"]["tickets"]
+        .as_array().is_some_and(Vec::is_empty);
     if !tickets_empty {
         return Ok(false);
     }
     let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let group_seed = crate::rlv2::random::keyed(state, &current, "opening-recruit", select) as i64;
-    let mut picked = if theme == "rogue_5" && is_monthly {
-        crate::rlv2::rogue_5_progress::monthly_tickets(&theme, select, group_seed, pool_config.as_ref())
-    } else if is_rogue_6 {
+    let mut picked = if is_rogue_6 {
         rogue_6_initial_tickets(
             state,
             &current,
@@ -447,8 +435,6 @@ fn choose_initial_recruit_set_inner(
             is_monthly,
             pool_config.as_ref(),
         )?
-    } else if theme == "rogue_2" && is_monthly {
-        crate::rlv2::rogue_2_modes::monthly_tickets(&theme, select, group_seed, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
             &theme,

@@ -6,12 +6,12 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::login_time_of;
 use serde::{Deserialize, Serialize};
 
-use super::super::{discard_obsolete_pending, V1_PENDING, V2_PENDING};
+use super::super::{retain_current_battles, V1_PENDING};
 use super::{
     catalog, json_i64, json_str, progress, CrisisTables, Season, StageKind, MAX_CLIENT,
     ONE_DAY_SECONDS,
 };
-use crate::ext::{ext_get, ext_write};
+use crate::ext::ext_write;
 pub use settlement::v1_battle_finish_live;
 
 const PENDING_V1: &str = "v1";
@@ -23,11 +23,6 @@ pub struct V1BattleRequest<'a> {
     pub battle_id: &'a str,
     pub stage_type: StageKind,
     pub start_ts: Option<i64>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CrisisBattleStart {
-    pub total_risks: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -80,7 +75,7 @@ pub fn v1_battle_start_live(
     tables: &CrisisTables,
     now: i64,
     request: V1BattleRequest<'_>,
-) -> RuleResult<CrisisBattleStart> {
+) -> RuleResult {
     let season = Season::enter(state, tables, now)?;
     RuleError::reject_if(
         request.start_ts.is_some_and(|ts| ts < 0),
@@ -89,12 +84,8 @@ pub fn v1_battle_start_live(
     let kind = request.stage_type;
     let stage = season.stage(request.stage_id, kind, now)?;
     let login_time = login_time_of(state);
-    discard_obsolete_pending(state, tables, now)?;
-    if ext_get(state, V2_PENDING).is_some_and(|p| !p.is_null())
-        || ext_get(state, V1_PENDING).is_some_and(|p| !p.is_null())
-    {
-        return Err(RuleError::bad_request("已有未结束的危机合约战斗"));
-    }
+    let active = retain_current_battles(state, tables, now)?;
+    RuleError::reject_if(active.v1 || active.v2_login.is_some(), "已有未结束的危机合约战斗")?;
 
     let root = season.refresh(state, false);
     let (total_risks, used_benefit) = stage.score(&season, &root, &request)?;
@@ -115,7 +106,7 @@ pub fn v1_battle_start_live(
     };
     progress::store(state, &root)?;
     ext_write(state, V1_PENDING, &pending)?;
-    Ok(CrisisBattleStart { total_risks })
+    Ok(())
 }
 
 pub(in crate::game_modes::crisis) fn pending_current(

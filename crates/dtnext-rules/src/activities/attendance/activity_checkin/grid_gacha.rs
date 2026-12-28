@@ -2,8 +2,7 @@ use super::Event;
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::{
-    TABLE, activity_seed, game_day_key, orundum_receipt,
-    require_dyn_act_config, require_type, response_field,
+    activity_seed, game_day_key, orundum_receipt, require_dyn_act_config, require_type, response_field,
 };
 use crate::random::next_u64;
 
@@ -37,7 +36,7 @@ struct ActivityDay {
 impl ActivityDay {
     fn read(package: &Package, id: &str, now: i64) -> RuleResult<Self> {
         let basic = package
-            .record(TABLE, "BasicInfo", id)
+            .activity_info(id)
             .ok_or_else(|| RuleError::bad_request(format!("未知活动：{id}")))?;
         let start = basic
             .i64("StartTime")

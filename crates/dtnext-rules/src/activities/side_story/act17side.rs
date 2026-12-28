@@ -793,7 +793,7 @@ pub(crate) fn convert_repeat_reward(
         return unchanged();
     }
     let Some(list) = package
-        .record("replicate_table", "Replications", activity_id)
+        .replication(activity_id)
         .and_then(|row| row.list("ReplicateList"))
     else {
         return unchanged();

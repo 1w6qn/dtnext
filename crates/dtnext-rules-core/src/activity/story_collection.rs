@@ -4,7 +4,6 @@ use super::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use super::window::ActivityPeriod;
 use crate::prelude::*;
 use crate::reward::RewardBundle;
-use crate::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_data::List;
 
 pub mod legacy {
@@ -123,7 +122,7 @@ pub fn stage_gate(package: &Package, stage: &str, now: i64) -> Option<bool> {
     if !ActivityPeriod::Play.contains_with_positive_start(basic, now) {
         return Some(false);
     }
-    let validity = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage);
+    let validity = package.stage_valid_info(stage);
     Some(validity.is_none_or(|window| {
         window.i64("StartTs").is_some_and(|start| now >= start)
             && window.i64("EndTs").is_some_and(|end| end <= 0 || now <= end)

@@ -51,6 +51,12 @@ pub struct ManufactFormula {
     pub require_stages: Vec<crate::formula_unlock::StageRequirement>,
 }
 
+impl ManufactFormula {
+    fn has_costs(&self) -> bool {
+        self.costs.iter().any(|cost| cost.count > 0)
+    }
+}
+
 pub(crate) fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
     super::formula::load(
         package,
@@ -87,7 +93,7 @@ pub(crate) fn path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
 }
 
 pub(crate) fn production_speed(state: &mut PlayerState, slot: &str) -> f64 {
-    1.0 + state.get(&path(slot, "buff")).and_then(|buff| buff["speed"].as_f64()).unwrap_or_default()
+    1.0 + state.get_f64(&["building", "rooms", "MANUFACTURE", slot, "buff", "speed"]).unwrap_or_default()
 }
 
 const WAREHOUSE_ENABLED_AT: &[&str] = &["building", "manufactureWarehouseAt"];
@@ -96,21 +102,7 @@ activation_switch!(WAREHOUSE_ENABLED_AT, warehouse_enabled, enable_warehouse);
 
 /// 未启用施工仓容规则时仍按存档等级补齐。
 pub fn backfill_warehouse_capacity(state: &mut PlayerState, package: &Package) -> RuleResult {
-    for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
-        let room = ["building", "roomSlots", slot.as_str()];
-        if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
-            continue;
-        }
-        let cap = path(&slot, "capacity");
-        if state.get_i64(&cap).is_some_and(|value| value > 0) {
-            continue;
-        }
-        let level = state.get_i64_or_zero(&[room[0], room[1], room[2], "level"]);
-        if let Some(value) = manufact_capacity(package, level).filter(|&value| value > 0) {
-            state.set_i64(&cap, value)?;
-        }
-    }
-    Ok(())
+    fill_warehouse_capacity(state, package, false)
 }
 
 const CONSTRUCTION_WAREHOUSE_AT: &[&str] = &["building", "manufactureConstructionWarehouseAt"];
@@ -125,31 +117,38 @@ pub fn enable_construction_warehouse(
     package: &Package,
     now: i64,
 ) -> RuleResult {
+    fill_warehouse_capacity(state, package, true)?;
+    crate::ext::ext_set_i64(state, CONSTRUCTION_WAREHOUSE_AT, now)?;
+    Ok(())
+}
+
+fn fill_warehouse_capacity(state: &mut PlayerState, package: &Package, construction: bool) -> RuleResult {
     for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
-        let room = ["building", "roomSlots", slot.as_str()];
-        if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
-            continue;
-        }
-        let slot_state = state.get_i64_or_zero(&[room[0], room[1], room[2], "state"]);
-        let level = state.get_i64_or_zero(&[room[0], room[1], room[2], "level"]);
-        if slot_state != 1 || level <= 1 {
+        if state.get_str(&["building", "roomSlots", &slot, "roomId"]).as_deref() != Some("MANUFACTURE") {
             continue;
         }
         let cap = path(&slot, "capacity");
         let stored = state.get_i64(&cap).filter(|&value| value > 0);
-        let target = manufact_capacity(package, level).filter(|&value| value > 0);
-        // v43 可能已经写入目标级默认值；保留其它显式配置和已入库产物。
-        if stored.is_some() && stored != target {
-            continue;
-        }
-        let completed = crate::construction::completed_slot_level(slot_state, level);
-        if let Some(value) = manufact_capacity(package, completed).filter(|&value| value > 0) {
-            if stored != Some(value) {
-                state.set_i64(&cap, value)?;
+        let level = state.get_i64_or_zero(&["building", "roomSlots", &slot, "level"]);
+        let completed = if construction {
+            let status = state.get_i64_or_zero(&["building", "roomSlots", &slot, "state"]);
+            if status != 1 || level <= 1 {
+                continue;
             }
+            // v43 可能已经写入目标级默认值；保留其它显式配置和已入库产物。
+            if stored.is_some() && stored != manufact_capacity(package, level) {
+                continue;
+            }
+            crate::construction::completed_slot_level(status, level)
+        } else if stored.is_none() {
+            level
+        } else {
+            continue;
+        };
+        if let Some(value) = manufact_capacity(package, completed).filter(|&n| n > 0 && Some(n) != stored) {
+            state.set_i64(&cap, value)?;
         }
     }
-    crate::ext::ext_set_i64(state, CONSTRUCTION_WAREHOUSE_AT, now)?;
     Ok(())
 }
 
@@ -216,7 +215,7 @@ pub(crate) fn next_stop(
         let Some(formula) = formula_for(state, formulas, slot)? else { continue };
         let remain = state.get_i64_or_zero(&path(slot, "remainSolutionCnt"));
         let count = remain.min(warehouse_available(state, &formula, slot, cursor).unwrap_or(remain));
-        let speed = 1.0 + state.get_f64(&["building", "rooms", "MANUFACTURE", slot, "buff", "speed"]).unwrap_or(0.0);
+        let speed = production_speed(state, slot);
         if count <= 0 || formula.cost_point <= 0 || speed <= 0.0 {
             continue;
         }
@@ -298,13 +297,10 @@ pub fn accrue_manufacture_with(
     slot_id: &str,
     ts: i64,
 ) -> RuleResult<ManufactureAccrual> {
-    if state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE") {
-        return Ok(ManufactureAccrual::default());
-    }
-    if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
-        return Ok(ManufactureAccrual::default());
-    }
-    if formula.cost_point <= 0 {
+    if state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
+        || state.get_i64(&path(slot_id, "state")) != Some(1)
+        || formula.cost_point <= 0
+    {
         return Ok(ManufactureAccrual::default());
     }
     let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
@@ -327,10 +323,7 @@ pub fn accrue_manufacture_with(
         return Ok(ManufactureAccrual::default());
     }
 
-    let mut process_point = state
-        .get(&path(slot_id, "processPoint"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
+    let mut process_point = state.get_f64(&path(slot_id, "processPoint")).unwrap_or(0.0);
     let availability = warehouse_available(state, formula, slot_id, last_update);
     let work_limit = remain.min(availability.unwrap_or(remain));
     let produced = if work_limit > 0 {
@@ -350,18 +343,25 @@ pub fn accrue_manufacture_with(
     };
     let output_solution_cnt = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         + produced;
-    let remain_solution_cnt = remain - produced;
+    // 即便没有产出也推进时钟，否则下次会重复累计。
+    set_field(state, slot_id, "lastUpdateTime", ts)?;
+    store_progress(state, slot_id, process_point, produced, remain, output_solution_cnt)
+}
 
-    // 流逝时间必须落盘（即便本次没有产出），否则下次会重复累计。
-    state.set_i64(&path(slot_id, "lastUpdateTime"), ts)?;
-    state.set_value(
-        &path(slot_id, "processPoint"),
-        serde_json::Value::from(process_point),
-    )?;
+fn store_progress(
+    state: &mut PlayerState,
+    slot_id: &str,
+    process_point: f64,
+    produced: i64,
+    remain: i64,
+    output_solution_cnt: i64,
+) -> RuleResult<ManufactureAccrual> {
+    let remain_solution_cnt = remain - produced;
+    set_process_point(state, slot_id, process_point)?;
     if produced > 0 {
         reservation::mark_ready(state, slot_id, produced)?;
-        state.set_i64(&path(slot_id, "remainSolutionCnt"), remain_solution_cnt)?;
-        state.set_i64(&path(slot_id, "outputSolutionCnt"), output_solution_cnt)?;
+        set_field(state, slot_id, "remainSolutionCnt", remain_solution_cnt)?;
+        set_field(state, slot_id, "outputSolutionCnt", output_solution_cnt)?;
     }
     Ok(ManufactureAccrual {
         produced,
@@ -447,10 +447,7 @@ fn set_field(state: &mut PlayerState, slot_id: &str, field: &str, value: i64) ->
 }
 
 fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> RuleResult {
-    state.set_value(
-        &path(slot_id, "processPoint"),
-        serde_json::Value::from(value),
-    )?;
+    state.set_value(&path(slot_id, "processPoint"), Value::from(value))?;
     Ok(())
 }
 
@@ -617,7 +614,7 @@ fn reset_room_after_settle(
         && supplement > 0
         && remain < input_capacity
         && formula_for(state, formulas, slot_id)?
-            .is_some_and(|formula| formula.costs.iter().all(|cost| cost.count <= 0));
+            .is_some_and(|formula| !formula.has_costs());
     if restocked {
         set_field(state, slot_id, "remainSolutionCnt", input_capacity)?;
         if remain <= 0 {
@@ -630,17 +627,28 @@ fn reset_room_after_settle(
         set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(restocked);
     }
-    set_field(state, slot_id, "state", 0)?;
-    state.set_value(&path(slot_id, "formulaId"), serde_json::Value::from(""))?;
-    set_field(state, slot_id, "lastUpdateTime", ts)?;
-    set_field(state, slot_id, "completeWorkTime", -1)?;
-    set_field(state, slot_id, "remainSolutionCnt", 0)?;
-    set_field(state, slot_id, "outputSolutionCnt", 0)?;
-    set_process_point(state, slot_id, 0.0)?;
+    write_plan(state, slot_id, ts, None, false)?;
     if has_manufacture_reservation(state, slot_id) {
         reservation::clear(state, slot_id)?;
     }
     Ok(false)
+}
+
+fn write_plan(
+    state: &mut PlayerState, slot_id: &str, ts: i64, plan: Option<(&str, i64)>, keep_progress: bool,
+) -> RuleResult {
+    let running = plan.is_some() && !paused_for_staffing(state, slot_id);
+    let (formula_id, count) = plan.unwrap_or(("", 0));
+    set_field(state, slot_id, "state", i64::from(running))?;
+    state.set_value(&path(slot_id, "formulaId"), Value::from(formula_id))?;
+    set_field(state, slot_id, "lastUpdateTime", ts)?;
+    set_field(state, slot_id, "completeWorkTime", -1)?;
+    set_field(state, slot_id, "remainSolutionCnt", count)?;
+    set_field(state, slot_id, "outputSolutionCnt", 0)?;
+    if !keep_progress {
+        set_process_point(state, slot_id, 0.0)?;
+    }
+    Ok(())
 }
 
 /// 更换制造方案的结果（对应客户端响应的 change 字段，抓包恒 false）。
@@ -653,7 +661,7 @@ pub struct ChangeSolutionOutcome {
 
 /// PC 用空配方和零份量表示取消排产。
 pub fn change_manufacture_solution(
-    state: &mut PlayerState,
+    player: &mut PlayerState,
     package: Option<&Package>,
     formulas: &HashMap<String, ManufactFormula>,
     room_slot_id: &str,
@@ -663,27 +671,8 @@ pub fn change_manufacture_solution(
     ts: i64,
 ) -> RuleResult<ChangeSolutionOutcome> {
     // 切换失败须一并撤销收货、退款和时间推进。
-    let mut staged = state.fork();
-    let outcome = change_manufacture_plan(
-        &mut staged, package, formulas, room_slot_id, target_formula_id, solution_count,
-        input_capacity, ts,
-    )?;
-    if outcome.accepted {
-        *state = staged;
-    }
-    Ok(outcome)
-}
-
-fn change_manufacture_plan(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    formulas: &HashMap<String, ManufactFormula>,
-    room_slot_id: &str,
-    target_formula_id: &str,
-    solution_count: i64,
-    input_capacity: i64,
-    ts: i64,
-) -> RuleResult<ChangeSolutionOutcome> {
+    let mut staged = player.fork();
+    let state = &mut staged;
     let mut out = ChangeSolutionOutcome::default();
     if state.get(&path(room_slot_id, "state")).is_none()
         || state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
@@ -713,14 +702,14 @@ fn change_manufacture_plan(
         Some(target)
     };
     let legacy_paid = !had_prepaid && formula_for(state, formulas, room_slot_id)?
-        .is_some_and(|formula| formula.costs.iter().any(|cost| cost.count > 0));
+        .is_some_and(|formula| formula.has_costs());
     out.settlement.rooms = 1;
     collect_room(state, formulas, room_slot_id, ts, &mut out.settlement)?;
     let old = reservation::read(state, room_slot_id)?;
-    let still_legacy = legacy_paid
-        && state.get_i64_or_zero(&path(room_slot_id, "remainSolutionCnt")) > 0;
+    let has_remaining = state.get_i64_or_zero(&path(room_slot_id, "remainSolutionCnt")) > 0;
+    let still_legacy = legacy_paid && has_remaining;
     let new = match target.as_ref() {
-        Some(formula) if !still_legacy && formula.costs.iter().any(|cost| cost.count > 0) => {
+        Some(formula) if !still_legacy && formula.has_costs() => {
             Some(reservation::Reservation::new(formula, count)?)
         }
         _ => None,
@@ -729,27 +718,15 @@ fn change_manufacture_plan(
         return Ok(ChangeSolutionOutcome { found: true, ..ChangeSolutionOutcome::default() });
     }
     // 同配方改份数不重开正在加工的一份，免费配方没有预付记录。
-    let keep_progress = same && !cancel
-        && state.get_i64(&path(room_slot_id, "remainSolutionCnt")).is_some_and(|n| n > 0);
-    let running = !cancel && !paused_for_staffing(state, room_slot_id);
-    set_field(state, room_slot_id, "state", i64::from(running))?;
-    state.set_value(
-        &path(room_slot_id, "formulaId"),
-        serde_json::Value::from(target_formula_id),
-    )?;
-    set_field(state, room_slot_id, "lastUpdateTime", ts)?;
-    set_field(state, room_slot_id, "completeWorkTime", -1)?;
-    set_field(state, room_slot_id, "remainSolutionCnt", count)?;
-    set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
-    if !keep_progress {
-        set_process_point(state, room_slot_id, 0.0)?;
-    }
+    let plan = (!cancel).then_some((target_formula_id, count));
+    write_plan(state, room_slot_id, ts, plan, same && !cancel && has_remaining)?;
     if let Some(entry) = new.as_ref() {
         reservation::write(state, room_slot_id, entry)?;
     } else if old.is_some() {
         reservation::clear(state, room_slot_id)?;
     }
     out.settlement.record(state, package, ts)?;
+    *player = staged;
     out.accepted = true;
     Ok(out)
 }
@@ -773,49 +750,20 @@ pub fn accelerate_solution(
     reduce_time_unit: i64,
     ts: i64,
 ) -> RuleResult<AccelerateSolutionOutcome> {
-    let empty = || AccelerateSolutionOutcome {
-        slot_id: slot_id.to_string(),
-        ..AccelerateSolutionOutcome::default()
-    };
-    if state.get(&path(slot_id, "state")).is_none() {
-        return Ok(empty());
-    }
-    if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
-        return Ok(empty());
-    }
-    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(empty()));
-    accelerate_solution_with(state, &formula, slot_id, cost, reduce_time_unit, ts)
-}
-
-pub fn accelerate_solution_with(
-    state: &mut PlayerState,
-    formula: &ManufactFormula,
-    slot_id: &str,
-    cost: Option<i64>,
-    reduce_time_unit: i64,
-    ts: i64,
-) -> RuleResult<AccelerateSolutionOutcome> {
     let mut out = AccelerateSolutionOutcome {
         slot_id: slot_id.to_string(),
         ..AccelerateSolutionOutcome::default()
     };
-    if state.get(&path(slot_id, "state")).is_none() {
+    if state.get_i64(&path(slot_id, "state")) != Some(1) {
         return Ok(out);
     }
-    if state.get_i64_or_zero(&path(slot_id, "state")) != 1
-        || paused_for_staffing(state, slot_id)
-    {
+    let formula = some_or!(formula_for(state, formulas, slot_id)?, return Ok(out));
+    if paused_for_staffing(state, slot_id) || formula.cost_point <= 0 || cost.is_some_and(|n| n <= 0) {
         return Ok(out);
     }
-    if formula.cost_point <= 0 {
-        return Ok(out);
-    }
-    if cost.is_some_and(|n| n <= 0) {
-        return Ok(out);
-    }
-    accrue_manufacture_with(state, formula, slot_id, ts)?;
+    accrue_manufacture_with(state, &formula, slot_id, ts)?;
     let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
-    let work_limit = remain.min(warehouse_available(state, formula, slot_id, ts).unwrap_or(remain));
+    let work_limit = remain.min(warehouse_available(state, &formula, slot_id, ts).unwrap_or(remain));
     if work_limit <= 0 {
         return Ok(out);
     }
@@ -841,17 +789,12 @@ pub fn accelerate_solution_with(
     let output = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         .checked_add(produced).or_internal("制造产出数量溢出")?;
     state.set_i64(&["building", "status", "labor", "value"], labor - spent)?;
-    set_process_point(state, slot_id, next)?;
-    if produced > 0 {
-        reservation::mark_ready(state, slot_id, produced)?;
-        set_field(state, slot_id, "remainSolutionCnt", remain - produced)?;
-        set_field(state, slot_id, "outputSolutionCnt", output)?;
-    }
+    let accrual = store_progress(state, slot_id, next, produced, remain, output)?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
     out.applied = true;
     out.drone_cost = spent;
     out.produced = produced;
-    out.remain = remain - produced;
+    out.remain = accrual.remain_solution_cnt;
     out.labor_left = labor - spent;
     Ok(out)
 }

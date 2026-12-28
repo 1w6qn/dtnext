@@ -1,7 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
 use dtnext_rules_core::character::{GAME_DATA_TABLE, official_skills};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKIN_TABLE, SKINS_CONTAINER};
 use std::collections::BTreeMap;
 
 pub(super) use super::event_kind::EMERGENCY_AID as NODE;
@@ -64,7 +63,7 @@ pub(super) fn goods(
     for entry in items.records() {
         let Some(id) = entry.str("Key") else { continue };
         if entry.table("Value").and_then(|v| v.i64("Type")) != Some(50)
-            || pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none()
+            || pkg.character(id).is_none()
             || in_troop(current, id, false)
         {
             continue;
@@ -131,7 +130,7 @@ pub(super) fn refresh_cost(pkg: &Package, current: &Value, node_type: i64, base:
 }
 
 pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value> {
-    let data = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let data = pkg.character(char_id)?;
     let phase = data.list("Phases")?.len().checked_sub(1)?.min(2);
     let rarity = usize::try_from(dtnext_rules_core::character::character_rarity(&data)?).ok()?;
     let level = pkg
@@ -151,7 +150,7 @@ pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value
     let elite_skin = format!("{char_id}#2");
     let skin = if phase == 2
         && pkg
-            .record(SKIN_TABLE, SKINS_CONTAINER, &elite_skin)
+            .skin(&elite_skin)
             .is_some()
     {
         elite_skin

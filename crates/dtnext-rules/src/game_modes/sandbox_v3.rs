@@ -172,14 +172,7 @@ fn run_item(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
 }
 
 fn seed(uid: &str, topic: &str, run: i64, tag: &str) -> u64 {
-    uid.bytes()
-        .chain([0])
-        .chain(topic.bytes())
-        .chain(run.to_le_bytes())
-        .chain(tag.bytes())
-        .fold(0xcbf29ce484222325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        })
+    crate::random::fnv1a(&[uid.as_bytes(), &[0], topic.as_bytes(), &run.to_le_bytes(), tag.as_bytes()])
 }
 
 fn roll(seed: &mut u64, upper: u64) -> u64 {

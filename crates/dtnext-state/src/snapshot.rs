@@ -116,10 +116,6 @@ impl PlayerState {
         self.cached_user_bytes.as_deref().expect("cached public partitions")
     }
 
-    pub fn user_json(&mut self) -> String {
-        String::from_utf8_lossy(self.user_bytes()).into_owned()
-    }
-
     pub fn to_bytes(&mut self) -> Vec<u8> {
         self.user_bytes().to_vec()
     }

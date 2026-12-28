@@ -1,33 +1,21 @@
 // TrainingCampBattleFinishRequest 继承 CommonFinishBattleRequest。首通须核验战报，只有开战凭证不能发奖。
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::decrypt_is_cheat;
+use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards;
 use super::progress;
 
-pub use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
-pub const TRAINING_CAMP_DATA: &str = "TrainingCampData";
-pub const STAGE_DATA: &str = "StageData";
-pub const CONSTS: &str = "Consts";
-pub const REWARD_ITEM: &str = "RewardItem";
-pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-pub const PARTITION: &str = "trainingGround";
-pub const PENDING_BATTLE: &str = "pending";
+const PARTITION: &str = "trainingGround";
+const PENDING: &[&str] = &[PARTITION, "pending"];
 /// 已通关的 stage.state（四份真实存档实证：通关 = 3）。
-pub const CLEARED_STATE: i64 = 3;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrainingCampStage {
-    pub stage_id: String,
-    pub code: String,
-    pub name: String,
-}
+const CLEARED_STATE: i64 = 3;
 
 #[derive(Debug, Clone, Default)]
 pub struct TrainingGroundTables {
-    stages: BTreeMap<String, TrainingCampStage>,
+    stages: BTreeSet<String>,
     reward: Option<RewardBundle>,
     unlock_stage_id: String,
 }
@@ -35,26 +23,22 @@ pub struct TrainingGroundTables {
 impl TrainingGroundTables {
     pub fn load(package: &Package) -> RuleResult<Self> {
         let Some(root) = package.root(STORY_REVIEW_META_TABLE) else { return Ok(Self::default()) };
-        let camp = root.table(TRAINING_CAMP_DATA).or_internal("训练场配置缺失")?;
-        let consts = camp.table(CONSTS).or_internal("训练场常量缺失")?;
-        let reward = consts.table(REWARD_ITEM).or_internal("训练场首通奖励缺失")?;
+        let camp = root.table("TrainingCampData").or_internal("训练场配置缺失")?;
+        let consts = camp.table("Consts").or_internal("训练场常量缺失")?;
+        let reward = consts.table("RewardItem").or_internal("训练场首通奖励缺失")?;
         let mut tables = Self {
             unlock_stage_id: consts.nonempty_str("UnlockStageId").or_internal("训练场解锁关卡无效")?.to_owned(),
             reward: Some(RewardBundle::try_from_record(package, reward, |id| !id.is_empty())
                 .map_err(|_| RuleError::internal("训练场首通奖励无效"))?),
             ..Self::default()
         };
-        let stages = camp.list(STAGE_DATA).or_internal("训练场关卡列表缺失")?;
+        let stages = camp.list("StageData").or_internal("训练场关卡列表缺失")?;
         for index in 0..stages.len() {
             let entry = stages.table(index).or_internal("训练场关卡记录无效")?;
             let value = entry.table("Value").or_internal("训练场关卡配置缺失")?;
             let id = entry.nonempty_str("Key").or_internal("训练场关卡键无效")?;
             RuleError::internal_if(value.str("StageId") != Some(id), "训练场关卡键与编号不符")?;
-            tables.stages.insert(id.to_owned(), TrainingCampStage {
-                stage_id: id.to_owned(),
-                code: value.str("Code").unwrap_or_default().to_owned(),
-                name: value.str("Name").unwrap_or_default().to_owned(),
-            });
+            tables.stages.insert(id.to_owned());
         }
         Ok(tables)
     }
@@ -63,20 +47,13 @@ impl TrainingGroundTables {
         self.stages.len()
     }
 
-    pub fn has_stage(&self, stage_id: &str) -> bool {
-        self.stages.contains_key(stage_id)
-    }
-
-    pub fn stage(&self, stage_id: &str) -> Option<&TrainingCampStage> {
-        self.stages.get(stage_id)
-    }
-
     pub fn reward(&self) -> Option<&RewardBundle> {
         self.reward.as_ref()
     }
 
-    pub fn unlock_stage_id(&self) -> &str {
-        &self.unlock_stage_id
+    fn entry_unlocked(&self, state: &mut PlayerState) -> bool {
+        self.unlock_stage_id.is_empty()
+            || dtnext_rules_core::activity::stage_cleared(state, &self.unlock_stage_id)
     }
 }
 
@@ -84,8 +61,6 @@ impl TrainingGroundTables {
 pub struct TrainingGroundStart {
     pub result: i64,
     pub battle_id: String,
-    /// 解密战报使用开战时的登录时间。
-    pub login_time: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -116,12 +91,12 @@ pub(crate) fn seed_template_completion(
     now: i64,
 ) -> RuleResult {
     let tables = TrainingGroundTables::load(package)?;
-    if tables.stages.is_empty() || !entry_unlocked(state, &tables) {
+    if tables.stages.is_empty() || !tables.entry_unlocked(state) {
         return Ok(());
     }
     let reward = some_or!(tables.reward(), return Ok(()));
     state.try_update(|draft| {
-        for id in tables.stages.keys() {
+        for id in &tables.stages {
             if !stage_cleared(draft, id) {
                 let items = grant_first_clear(draft, id, now, reward)?;
                 RuleError::internal_if(items.is_empty(), "训练场模板的首通奖励未实际发放")?;
@@ -129,12 +104,6 @@ pub(crate) fn seed_template_completion(
         }
         Ok(())
     })
-}
-
-fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> bool {
-    let unlock_stage = tables.unlock_stage_id();
-    unlock_stage.is_empty()
-        || dtnext_rules_core::activity::stage_cleared(state, unlock_stage)
 }
 
 fn stage_cleared(state: &mut PlayerState, stage_id: &str) -> bool {
@@ -172,27 +141,24 @@ pub fn battle_start(
     battle_id: &str,
 ) -> RuleResult<TrainingGroundStart> {
     let requested = stage_id.unwrap_or("").trim();
-    if requested.is_empty()
-        || !tables.has_stage(requested)
-        || !entry_unlocked(state, tables)
+    if !tables.stages.contains(requested)
+        || !tables.entry_unlocked(state)
         || battle_id.is_empty()
     {
         return Ok(TrainingGroundStart {
             result: 1,
             battle_id: String::new(),
-            login_time: 0,
         });
     }
     let login_time = dtnext_rules_core::report::login_time_of(state);
     ext_set(
         state,
-        &[PARTITION, PENDING_BATTLE],
+        PENDING,
         json!({ "stageId": requested, "battleId": battle_id, "loginTime": login_time, "ts": now }),
     )?;
     Ok(TrainingGroundStart {
         result: 0,
         battle_id: battle_id.to_string(),
-        login_time,
     })
 }
 
@@ -204,10 +170,10 @@ pub fn battle_finish(
     now: i64,
 ) -> RuleResult<TrainingGroundFinish> {
     let rejected = || Ok(TrainingGroundFinish::default());
-    let pending = some_or!(ext_get(state, &[PARTITION, PENDING_BATTLE]), return rejected());
+    let pending = some_or!(ext_get(state, PENDING), return rejected());
     let stage_id = some_or!(pending.field_str("stageId"), return rejected());
     let pending_battle = pending["battleId"].str_or_empty();
-    if pending_battle.is_empty() || !tables.has_stage(stage_id) {
+    if pending_battle.is_empty() || !tables.stages.contains(stage_id) {
         return rejected();
     }
     if is_cheat.is_some_and(|value| decrypt_is_cheat(value).as_deref() != Some(pending_battle)) {
@@ -237,7 +203,7 @@ pub fn battle_finish(
     } else {
         Vec::new()
     };
-    ext_remove(&mut draft, &[PARTITION, PENDING_BATTLE])?;
+    ext_remove(&mut draft, PENDING)?;
     *state = draft;
     Ok(TrainingGroundFinish {
         result: 0,

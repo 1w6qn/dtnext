@@ -2,8 +2,7 @@
 
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE, STAGES_CONTAINER};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
+use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
 
 const TYPE: &str = "TYPE_MAINSS";
@@ -65,7 +64,7 @@ const CHAPTERS: [Chapter; 3] = [
 ];
 
 fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let record = package.record(TABLE, "BasicInfo", id)?;
+    let record = package.activity_info(id)?;
     (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, record.i64("Type")?) == Some(TYPE))
         .then_some(record)
 }
@@ -125,7 +124,7 @@ pub(crate) fn permanent_groups() -> impl Iterator<Item = (&'static str, &'static
 
 fn chapter_for_stage(package: &Package, stage: &str) -> Option<&'static Chapter> {
     let zone = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)?
+        .stage(stage)?
         .str("ZoneId")?;
     CHAPTERS
         .iter()
@@ -521,7 +520,7 @@ pub(crate) fn favored(
     if stage.ap_cost <= 0 {
         return &[];
     }
-    let row = some_or!(package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id), return &[]);
+    let row = some_or!(package.stage(&stage.stage_id), return &[]);
     let kind = row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
     if !matches!(kind, Some("MAIN" | "DAILY")) {
         return &[];

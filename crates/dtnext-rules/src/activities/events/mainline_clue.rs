@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use crate::reward_claim::{mark, Selection};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -36,7 +35,7 @@ fn unlock_stage(data: Record<'_>) -> Option<&str> {
 
 fn stage_zone<'a>(package: &'a Package, stage_id: &str) -> Option<&'a str> {
     package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
+        .stage(stage_id)?
         .str("ZoneId")
 }
 
@@ -103,7 +102,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
             if saved.get_i64("state").unwrap_or_default() < COMPLETE_STATE {
                 continue;
             }
-            let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, id) else {
+            let Some(row) = package.stage(id) else {
                 continue;
             };
             if row.str("ZoneId") == Some(zone) {

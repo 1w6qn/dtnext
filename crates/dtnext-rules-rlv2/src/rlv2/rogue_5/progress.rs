@@ -77,42 +77,6 @@ pub(in crate::rlv2) fn check_entry(
     Ok(None)
 }
 
-pub(in crate::rlv2) fn opening_relics(
-    pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
-) -> RuleResult<Vec<String>> {
-    if mode == "CHALLENGE" {
-        let items = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
-        return Ok(items);
-    }
-    let monthly: &[&str] = if mode == "MONTH_TEAM" {
-        match id {
-            "month_team_1" => &["rogue_5_relic_fight_15"],
-            "month_team_2" => &["rogue_5_relic_blockg_2"],
-            "month_team_3" => &["rogue_5_relic_legacy_18"],
-            "month_team_4" => &["rogue_5_relic_legacy_46"],
-            "month_team_5" => &["rogue_5_relic_fight_2"],
-            "month_team_6" => &["rogue_5_relic_legacy_80"],
-            "month_team_7" => &["rogue_5_relic_fight_4"],
-            "month_team_8" => &["rogue_5_relic_legacy_57"],
-            _ => &[],
-        }
-    } else {
-        &[]
-    };
-    Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
-}
-
-pub(in crate::rlv2) fn monthly_tickets(
-    theme: &str, select: &str, group_seed: i64, pool: Option<&RunPoolConfig>,
-) -> Vec<String> {
-    let melee = ["pioneer", "warrior", "tank", "special"];
-    let ranged = ["sniper", "caster", "support", "medic"];
-    [ranged, melee].into_iter().enumerate().flat_map(|(slot, professions)| {
-        let tickets: Vec<_> = professions.into_iter().map(|p| format!("{theme}_recruit_ticket_{p}")).collect();
-        pick_pool_n(seed(group_seed, theme, &format!("{select}|{slot}")), &tickets, 1, pool, PoolKind::RecruitTicket)
-    }).collect()
-}
-
 fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     dtnext_data::record::key_values(challenge.list("ChallengeTasks"))
 }

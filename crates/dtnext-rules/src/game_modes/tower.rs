@@ -10,7 +10,6 @@ pub use roster::{init_card, recruit};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{merge_item, RewardDecodeError};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
 use dtnext_rules_core::item::{grant, Resource};
@@ -18,6 +17,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
+use super::progress::append_once;
+use super::{json_i64 as at_i64, json_str as at_str};
 
 const TOWERS: &str = "Towers";
 const LEVELS: &str = "Levels";
@@ -172,7 +173,7 @@ fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a
 
 fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
     let power = package
-        .and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+        .and_then(|pkg| pkg.character(char_id))
         .and_then(|record| record.table("MainPower"));
     let power = some_or!(power, return Vec::new());
     ["NationId", "GroupId", "TeamId"]
@@ -593,16 +594,8 @@ fn store_tower(state: &mut PlayerState, mut root: Value) -> RuleResult<bool> {
     Ok(state.set_value(&["tower"], root)?)
 }
 
-fn at_i64(value: &Value, key: &str) -> i64 {
-    value.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-
 fn at_bool(value: &Value, key: &str) -> bool {
-    value.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-fn at_str<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
+    value.field_bool(key).unwrap_or(false)
 }
 
 fn current_state(root: &Value) -> &str {
@@ -630,18 +623,7 @@ fn load_run(
 }
 
 pub fn tower_seed(uid: &str, seq: u64, now: i64, tag: &str) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    let mut add = |bytes: &[u8]| {
-        for byte in bytes {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-        }
-    };
-    add(uid.as_bytes());
-    add(&seq.to_le_bytes());
-    add(&now.to_le_bytes());
-    add(tag.as_bytes());
-    hash
+    crate::random::fnv1a(&[uid.as_bytes(), &seq.to_le_bytes(), &now.to_le_bytes(), tag.as_bytes()])
 }
 
 struct Rng {
@@ -1034,7 +1016,7 @@ pub fn choose_sub_god_card(
     root["current"]["status"]["state"] = json!("STANDBY");
     root["current"]["godCard"]["subGodCardId"] = json!(sub_god_card_id);
     root["current"]["halftime"] = empty_halftime();
-    rewards::push_unique(&mut root["outer"]["pickedGodCard"][&god_card], sub_god_card_id);
+    append_once(&mut root["outer"]["pickedGodCard"][&god_card], sub_god_card_id);
     store_tower(state, root)?;
     Ok(())
 }

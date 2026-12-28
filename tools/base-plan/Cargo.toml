@@ -6,16 +6,16 @@ license.workspace = true
 
 [dependencies]
 dtnext-log = { workspace = true, features = ["runtime"] }
-dtnext-json = { workspace = true }
-anyhow = { workspace = true }
-clap = { workspace = true }
+dtnext-json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
 serde = { workspace = true, features = ["rc"] }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-base64 = { workspace = true }
-flate2 = { workspace = true }
-dtnext-data = { path = "../../crates/dtnext-data" }
-dtnext-rules-base = { path = "../../crates/dtnext-rules-base" }
-dtnext-rules-core = { path = "../../crates/dtnext-rules-core" }
-dtnext-store = { path = "../../crates/dtnext-store" }
-dtnext-state = { path = "../../crates/dtnext-state" }
+serde_json.workspace = true
+sha2.workspace = true
+base64.workspace = true
+flate2.workspace = true
+dtnext-data.workspace = true
+dtnext-rules-base.workspace = true
+dtnext-rules-core.workspace = true
+dtnext-store.workspace = true
+dtnext-state.workspace = true

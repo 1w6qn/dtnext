@@ -1,6 +1,17 @@
 use super::*;
 
 impl ProofPlan<'_> {
+    fn replay_input(&self) -> certificate::Replay<'_> {
+        certificate::Replay {
+            opening: &self.opening,
+            pool: &self.pool,
+            shifts: self.shifts,
+            budget: self.budget,
+            cap: self.cap,
+            deadline: self.deadline,
+        }
+    }
+
     pub(super) fn replay_witness(
         &self,
         model: &mut Model<'_>,
@@ -9,31 +20,14 @@ impl ProofPlan<'_> {
     ) -> Result<Witness> {
         let mut shared_seed_replay = false;
         if let Some(report) = &self.request.verification {
-            incumbent.best = Some(report.verify_witness(
-                model,
-                &self.opening,
-                &self.pool,
-                self.shifts,
-                self.budget,
-                self.cap,
-                &self.request.binding,
-                self.deadline,
-            )?);
+            incumbent.best = Some(report.verify_witness(model, self.replay_input(), &self.request.binding)?);
         } else if let Some(report) = &self.request.seed {
             let (node, reused) = self.replay_seed(model, report)?;
             incumbent.best = Some(node);
             shared_seed_replay = reused;
         }
         if let Some(report) = &self.request.candidate {
-            let node = report.replay_candidate(
-                model,
-                &self.opening,
-                &self.pool,
-                self.shifts,
-                self.budget,
-                self.cap,
-                self.deadline,
-            )?;
+            let node = report.replay(model, self.replay_input(), None)?;
             incumbent.consider(model, node);
         }
         let seed_seat_stats = self.refine_seats(model, bounds, incumbent)?;
@@ -100,16 +94,7 @@ impl ProofPlan<'_> {
                 return Ok((node, true));
             }
         }
-        let node = report.replay_seed(
-            model,
-            &self.opening,
-            &self.pool,
-            self.shifts,
-            self.budget,
-            self.cap,
-            &self.request.binding,
-            self.deadline,
-        )?;
+        let node = report.replay(model, self.replay_input(), Some(&self.request.binding))?;
         if let Some((shared, key)) = shared.zip(key) {
             *shared.replayed_seed.borrow_mut() = Some(ScopedSeedCache {
                 binding: self.request.binding.clone(),
@@ -174,11 +159,6 @@ impl ProofPlan<'_> {
             )?
         };
         incumbent.best = Some(refined.node);
-        Ok(Some(SeedSeatStats {
-            evaluated: refined.evaluated,
-            terminal_alternatives_evaluated: refined.terminal_alternatives_evaluated,
-            improved_seats: refined.improved_seats,
-            all_requested_seats_checked: refined.all_requested_seats_checked,
-        }))
+        Ok(Some(refined.stats))
     }
 }

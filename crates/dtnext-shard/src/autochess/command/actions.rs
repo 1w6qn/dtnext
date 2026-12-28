@@ -26,7 +26,7 @@ impl<'a> Command<'a> {
         };
         if self.action == "getGoodList" {
             return Ok((
-                ShardReply::plain(response::auto_chess_get_good_list_body(
+                ShardReply::plain(response::autochess_get_good_list_body(
                     &encode(&value["data"])?,
                     required_i64(&value, self.action, "nextSyncTime")?,
                 )),
@@ -79,7 +79,7 @@ impl<'a> Command<'a> {
         } else {
             let delta = player.take_delta_part();
             match self.action {
-                "inviteRefresh" => response::invite_refresh_list_body(delta.as_bytes()),
+                "inviteRefresh" => response::invite_refresh_body(delta.as_bytes()),
                 "inviteProcess" => response::invite_process_body(result, delta.as_bytes()),
                 _ => response::invite_switch_accept_body(result, delta.as_bytes()),
             }

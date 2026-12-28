@@ -173,8 +173,7 @@ pub(crate) async fn upload_client_log(
         return service_unavailable();
     }
     json_ok(dtnext_contract::response::multiplay_upload_client_log_body(
-        b"\"modified\":{},\"deleted\":{}",
-        None,
+        dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
 
@@ -226,7 +225,7 @@ async fn admission(
         return json_value(fields);
     }
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
-        let Some(address) = gateway.address(ctx.host()) else {
+        let Some(address) = gateway.endpoint.address(ctx.host()) else {
             return service_unavailable();
         };
         address
@@ -383,7 +382,7 @@ async fn status(
             .and_then(Value::as_bool)
             .unwrap_or(true)
             || policy.close
-            || state.multiplay.address(ctx.host()).is_none();
+            || state.multiplay.endpoint.address(ctx.host()).is_none();
         return json_ok(
             dtnext_contract::response::multiplay_get_forbidden_status_body(
                 fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),

@@ -212,7 +212,7 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
     let mut ids = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default();
     ids.sort_unstable();
     for id in ids.into_iter().filter(|id| id.starts_with("char_")) {
-        let Some(definition) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else { continue; };
+        let Some(definition) = package.character(&id) else { continue; };
         if definition.bool("IsNotObtainable") == Some(true)
             || definition.i64("Rarity").and_then(|n| package.enum_name(RARITY_ENUM, n)) != Some("TIER_4")
         {
@@ -338,10 +338,7 @@ impl SocialState {
     }
 
     pub fn friend_count(&self, uid: &str) -> usize {
-        self.players
-            .get(uid)
-            .map(|player| player.friends.len())
-            .unwrap_or(0)
+        self.friends(uid).len()
     }
 
     pub fn today_added_uids(&self, uid: &str, now: i64) -> usize {
@@ -365,9 +362,12 @@ impl SocialState {
             .collect()
     }
 
+    pub fn friend(&self, uid: &str, friend_uid: &str) -> Option<&Friend> {
+        self.friends(uid).iter().find(|friend| friend.uid == friend_uid)
+    }
+
     pub fn has_friend(&self, uid: &str, friend_uid: &str) -> bool {
-        self.players
-            .get(uid).is_some_and(|player| player.friends.iter().any(|friend| friend.uid == friend_uid))
+        self.friend(uid, friend_uid).is_some()
     }
 
     pub fn has_request(&self, to: &str, from: &str) -> bool {

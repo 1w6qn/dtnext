@@ -417,11 +417,7 @@ pub fn sale_settle(
 }
 
 fn market_seed(state: &mut PlayerState, id: &str, day: i64, now: i64) -> u64 {
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    uid.bytes().chain(id.bytes()).fold(
-        crate::random::splitmix64(day as u64 ^ now as u64),
-        |seed, byte| (seed ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3),
-    )
+    crate::activities::activity_seed_from(state, id, crate::random::splitmix64(day as u64 ^ now as u64))
 }
 
 pub fn claim(

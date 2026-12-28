@@ -2,6 +2,7 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::prelude::*;
 
 use crate::ext::{ext_get, ext_remove};
+use super::{json_i64, json_str};
 
 pub mod shop;
 mod tables;
@@ -20,36 +21,38 @@ fn unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, "main_02-10")
 }
 
-/// 切换目录时释放无法结算的凭证。V1 的私有凭证还会随登录会话及战斗有效期失效。
-fn discard_obsolete_pending(
+#[derive(Default)]
+struct PendingBattles {
+    v1: bool,
+    v2_login: Option<i64>,
+}
+
+// V1 凭证随登录会话失效。V2 允许重新登录后开新战，但原凭证仍能结算。
+fn retain_current_battles(
     state: &mut PlayerState,
     tables: &CrisisTables,
     now: i64,
-) -> RuleResult {
-    if ext_get(state, V1_PENDING)
-        .is_some_and(|pending| !v1::pending_current(state, tables, now, pending))
-    {
-        ext_remove(state, V1_PENDING)?;
+) -> RuleResult<PendingBattles> {
+    let mut active = PendingBattles::default();
+    if let Some(pending) = ext_get(state, V1_PENDING) {
+        active.v1 = v1::pending_current(state, tables, now, pending);
+        if !active.v1 {
+            ext_remove(state, V1_PENDING)?;
+        }
     }
-    if ext_get(state, V2_PENDING).is_some_and(|pending| !v2::pending_current(tables, now, &pending))
-    {
-        ext_remove(state, V2_PENDING)?;
+    if let Some(pending) = ext_get(state, V2_PENDING) {
+        active.v2_login = v2::pending_login(tables, now, pending);
+        if active.v2_login.is_none() {
+            ext_remove(state, V2_PENDING)?;
+        }
     }
-    Ok(())
+    Ok(active)
 }
 
 fn abandoned(report: &Value) -> bool {
     ["giveUp", "interrupt"]
         .iter()
         .any(|flag| report[*flag].as_bool() == Some(true) || report[*flag].as_i64() == Some(1))
-}
-
-fn json_i64(value: &Value, key: &str) -> i64 {
-    value.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-
-fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
 fn child<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

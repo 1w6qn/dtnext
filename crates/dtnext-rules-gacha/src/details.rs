@@ -3,7 +3,7 @@
 pub(super) mod generated_detail {
     use dtnext_rules_core::prelude::*;
     use super::super::{
-        avail_chars, char_rarity, dynamic_value, string_list, GACHA_TABLE, SIX_STAR,
+        avail_chars, char_rarity, dynamic_value, string_list, SIX_STAR,
     };
 
     // PC 2.8.01 的 RecruitSpecified6GachaItemView 仅声明 TEN，名单来自本池 DynMeta。
@@ -17,7 +17,7 @@ pub(super) mod generated_detail {
     }
 
     pub(in super::super) fn matches_specified_six(package: &Package, id: &str, detail: &Value) -> bool {
-        let Some(expected) = package.record(GACHA_TABLE, "GachaPoolClient", id)
+        let Some(expected) = package.gacha_pool(id)
             .and_then(|row| dynamic_value(&row, "DynMeta"))
             .and_then(|meta| specified_six(package, &meta))
         else {

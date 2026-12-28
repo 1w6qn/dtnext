@@ -1033,16 +1033,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "contract-gen"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "convert_case"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1469,16 +1459,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtnext-contract"
-version = "0.1.0"
-dependencies = [
- "contract-gen",
- "dtnext-json",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "dtnext-data"
 version = "0.1.0"
 dependencies = [
@@ -1497,7 +1477,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dtnext-client-bridge",
- "dtnext-contract",
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",

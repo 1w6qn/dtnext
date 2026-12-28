@@ -352,11 +352,10 @@ pub(in crate::economy) fn buy_gp_good(
 }
 
 pub(crate) mod shop_items {
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     use dtnext_rules_core::item::consumable::{self, GrantSource};
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
-    use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_TABLE};
+    use dtnext_rules_core::tables::{ITEM_TABLE, SHOP_CLIENT_TABLE};
     use std::collections::BTreeMap;
 
     const MAX_COUNT: i64 = i32::MAX as i64;
@@ -453,7 +452,7 @@ pub(crate) mod shop_items {
         gift: Option<PackClaim<'_>>,
     ) -> RuleResult<i64> {
         let item_type = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+            .item(&reward.id)
             .and_then(|item| item.enum_name("ItemType", ITEM_TYPE_ENUM));
         RuleError::internal_if(
             item_type != Some(reward.item_type.as_str()),
@@ -509,29 +508,6 @@ pub(crate) mod shop_items {
         expiry: Option<i64>,
     }
 
-    fn ordinary_reward_supported(item_type: &str) -> bool {
-        dtnext_rules_core::item::status_field(item_type).is_some()
-            || matches!(
-                item_type,
-                "MATERIAL"
-                    | "CARD_EXP"
-                    | "ACTIVITY_COIN"
-                    | "ACTIVITY_ITEM"
-                    | "PLOT_ITEM"
-                    | "TKT_GACHA_PRSV"
-                    | "EPGS_COIN"
-                    | "REP_COIN"
-                    | "VOUCHER_FULL_POTENTIAL"
-                    | "SO_CHAR_EXP"
-                    | "AP_GAMEPLAY"
-                    | "FURN"
-                    | "CHAR_SKIN"
-                    | "HOME_BACKGROUND"
-                    | "PLAYER_AVATAR"
-                    | "CHAR"
-            )
-    }
-
     /// 收藏包严格展开，不能复用通用管道里跳过缺失条目、夹断数量的宽松解码。
     fn plan_reward(
         package: Option<&Package>,
@@ -549,7 +525,7 @@ pub(crate) mod shop_items {
             RuleError::internal_if(depth >= 8, "商店家具收藏包嵌套过深")?;
             let package = package.or_internal("商店家具收藏包需要内容包")?;
             let contents = package
-                .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
+                .collection_info(&reward.id)
                 .and_then(|record| record.list("UniqueItem"))
                 .filter(|list| !list.is_empty())
                 .or_internal("商店家具收藏包内容缺失或为空")?;
@@ -584,21 +560,17 @@ pub(crate) mod shop_items {
             let package = package.or_internal("商店消耗品奖励需要内容包")?;
             Some(consumable_expiry(package, voucher, reward, gift)?)
         } else {
-            if !ordinary_reward_supported(&reward.item_type) {
+            if reward.item_type == "CHAR" {
+                let package = package.or_internal("商店干员奖励需要内容包")?;
+                RuleError::internal_if(
+                    reward.count > 8 || package.character(&reward.id).is_none(),
+                    "商店干员奖励配置缺失或数量超限",
+                )?;
+            } else if !dtnext_rules_core::item::is_direct_reward_type(&reward.item_type) {
                 return Err(RuleError::internal(format!(
                     "商店奖励类型尚不支持：{}",
                     reward.item_type
                 )));
-            }
-            if reward.item_type == "CHAR" {
-                let package = package.or_internal("商店干员奖励需要内容包")?;
-                RuleError::internal_if(
-                    reward.count > 8
-                        || package
-                            .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
-                            .is_none(),
-                    "商店干员奖励配置缺失或数量超限",
-                )?;
             }
             None
         };

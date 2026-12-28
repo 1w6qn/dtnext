@@ -7,7 +7,7 @@ mod roster;
 mod tech;
 
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ITEM_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
@@ -40,7 +40,7 @@ struct Content<'a> {
 
 impl<'a> Content<'a> {
     fn load(package: &'a Package) -> Option<Self> {
-        let basic = package.record(TABLE, "BasicInfo", ID)?;
+        let basic = package.activity_info(ID)?;
         if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(TYPE) {
             return None;
         }
@@ -424,7 +424,7 @@ pub(crate) fn elite_pack_contents(
         return Err(invalid());
     }
     let contents = package
-        .record(ITEM_TABLE, "ItemPackInfos", ELITE_PACK)
+        .item_pack(ELITE_PACK)
         .filter(|row| row.str("PackId") == Some(ELITE_PACK))
         .and_then(|row| row.list("Content"))
         .filter(|rows| !rows.is_empty())

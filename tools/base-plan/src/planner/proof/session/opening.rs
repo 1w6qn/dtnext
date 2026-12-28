@@ -104,13 +104,7 @@ impl ProofPlan<'_> {
     }
 
     fn check_targets(&self, model: &mut Model<'_>, initial: &Node, top: &Ceiling) -> Result<()> {
-        if self.scoped()
-            && (!top.possible
-                || model
-                    .targets(&top.top)
-                    .iter()
-                    .any(|(_, goal, upper)| goal > upper))
-        {
+        if self.scoped() && (!top.possible || !model.meets_targets(&top.top)) {
             let mut frame = self.frame(model, initial.fork(), 0)?;
             let scope = self.request.root_cell.as_ref().expect("scoped frame");
             frame.enter_cell(scope)?;

@@ -36,9 +36,9 @@ activity_operation! {
                 let battle_id = to_vec(if started { battle_id.as_str() } else { "" })?;
                 let delta = player.take_delta_part();
                 let reply = if challenge {
-                    response::act42d0_challenge_start_body
+                    response::activity_battle_act42d0_challenge_start_body
                 } else {
-                    response::act42d0_battle_start_body
+                    response::activity_battle_act42d0_battle_start_body
                 };
                 reply(i64::from(!started), &battle_id, delta.as_bytes())
             }
@@ -60,16 +60,7 @@ activity_operation! {
                 let push = push::encode(out.push)?;
                 let delta = player.take_delta_part();
                 if challenge {
-                    response::act42d0_challenge_finish_body(
-                        0,
-                        0,
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
+                    response::activity_battle_act42d0_challenge_finish_body(
                         &stage_id,
                         out.progress,
                         out.is_new,
@@ -81,16 +72,7 @@ activity_operation! {
                     )
                 } else {
                     let buffs = to_vec(&out.buffs)?;
-                    response::act42d0_battle_finish_body(
-                        0,
-                        0,
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
+                    response::activity_battle_act42d0_battle_finish_body(
                         &stage_id,
                         out.rating,
                         out.is_new,

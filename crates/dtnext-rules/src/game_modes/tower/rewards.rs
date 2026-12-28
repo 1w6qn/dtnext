@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
 use crate::reward_claim::{slots::collect_levels, Selection};
 
@@ -255,7 +254,7 @@ fn remember_squad(
     if god_card.is_empty() {
         return;
     }
-    push_unique(&mut root["season"]["passWithGodCard"][god_card], tower);
+    append_once(&mut root["season"]["passWithGodCard"][god_card], tower);
     let squad = &root["outer"]["squad"];
     if !detail_const(package).positive("SquadMemStartTime").is_some_and(|start| now >= start)
         || !squad.as_array().is_some_and(|slots| !slots.is_empty())
@@ -450,7 +449,7 @@ pub fn sweep_game(
             break 'sweep None;
         }
         let name = package
-            .and_then(|pkg| pkg.record(ITEM_TABLE, ITEMS_CONTAINER, SWEEP_ITEM))
+            .and_then(|pkg| pkg.item(SWEEP_ITEM))
             .and_then(|record| record.str("Name"))
             .unwrap_or("常态事务代理卡");
         for (inst, count) in costs {
@@ -725,14 +724,4 @@ pub(super) fn advance_recruit_mission(
     visit_missions(info, season, |def, current| {
         (def.template == "TowerRecruit" && param(def, 2) == profession).then_some(current + 1)
     });
-}
-
-pub(super) fn push_unique(target: &mut Value, value: &str) {
-    if let Some(values) = target.as_array_mut() {
-        if !values.iter().any(|existing| existing == value) {
-            values.push(json!(value));
-        }
-    } else {
-        *target = json!([value]);
-    }
 }

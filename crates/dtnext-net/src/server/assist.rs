@@ -6,6 +6,12 @@ use crate::bindings::PlayerResponse;
 use super::{ServerState, bad_request, player_reply, query_shard, service_unavailable, shard_error};
 use serde_json::{Value, json};
 
+pub(super) fn set_relationship(card: &mut Value, alias: impl Into<String>, friend: bool, can_request: bool) {
+    card["aliasName"] = Value::String(alias.into());
+    card["isFriend"] = Value::Bool(friend);
+    card["canRequestFriend"] = Value::Bool(can_request);
+}
+
 pub(super) async fn ticket_list(
     state: &ServerState, uid: &str, now: i64, status: u16, ticket_index: String, profession: String,
 ) -> PlayerResponse {

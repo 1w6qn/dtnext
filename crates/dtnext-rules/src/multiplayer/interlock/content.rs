@@ -32,12 +32,10 @@ pub(super) struct Progress {
 
 impl<'a> Activity<'a> {
     pub fn load(package: &'a Package) -> Option<Self> {
-        let basic = package.record(TABLE, "BasicInfo", ID)?;
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
+        let basic = package.activity_info(ID)?;
+        let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
         let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
-        if kind != "INTERLOCK" || start <= 0 || start > end || end > reward_end {
+        if kind != "INTERLOCK" {
             return None;
         }
         let detail = package

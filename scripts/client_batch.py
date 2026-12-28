@@ -1,11 +1,12 @@
 """Distribute a client plan across isolated local sessions and summarize evidence."""
 
 import argparse
-import json
 import time
 
+from client_common import read_json
 from client_history import History, workspace_revision
-from client_selection import contracts, endpoints, select
+from client_selection import contracts, endpoints
+from client_starts import read_start
 
 
 def instances(args):
@@ -14,7 +15,7 @@ def instances(args):
             raise ValueError("--instances 与单实例连接参数不能同时使用")
         if args.list_starts or args.save_start:
             raise ValueError("列出或保存起点请指定单个实例")
-        rows = json.loads(args.instances.read_bytes())
+        rows = read_json(args.instances)
         if not isinstance(rows, list) or not rows:
             raise ValueError("--instances 需要非空实例数组")
         workers = [argparse.Namespace(**{
@@ -50,17 +51,6 @@ def instances(args):
     return workers
 
 
-def choose(cases, base):
-    if len({c["name"] for c in cases}) != len(cases):
-        raise ValueError("计划中的场景名称不能重复")
-    selected, evidence = select(cases, base)
-    groups = {c["group"] for c in selected if "group" in c}
-    for case in cases:
-        if "group" in case and case["group"] in groups:
-            evidence["reasons"].setdefault(case["name"], [f"同组 {case['group']}"])
-    return [c for c in cases if c["name"] in evidence["reasons"]], evidence
-
-
 def distribute(workers, cases):
     def key(case):
         return ("group", case["group"]) if "group" in case else ("case", case["name"])
@@ -92,7 +82,7 @@ def history_context(args, navigation, jobs):
 
 
 def history_for(context, worker, starts, setup, cases):
-    snapshot = json.loads(starts.path(worker.restore_start).read_bytes())
+    snapshot = read_start(starts.directory, worker.restore_start)
     if snapshot["player"] != starts.identity():
         raise ValueError("测试玩家或内容包与历史起点不匹配")
     return History(worker.history_dir, worker.history_ttl, {

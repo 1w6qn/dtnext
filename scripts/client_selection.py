@@ -5,10 +5,8 @@ import re
 import subprocess
 from collections import defaultdict
 from fnmatch import fnmatchcase
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from client_common import ROOT
 
 
 def endpoints(case):
@@ -107,8 +105,8 @@ def _source_index(routes):
         parts = path.strip("/").split("/")
         for module in [domain, *parts[:-1]]:
             modules[_key(module)].add(path)
-        for symbol in (action, parts[-1], row.get("request"), row.get("response"),
-                       row.get("response_layout", {}).get("encoder")):
+        encoder = f"{domain}_{action}_body" if row.get("response_fields") else None
+        for symbol in (action, parts[-1], row.get("request"), row.get("response"), encoder):
             if symbol:
                 symbols[_key(symbol)].add(path)
     return modules, symbols
@@ -136,7 +134,7 @@ def _source_hits(name, patch, routes, modules, symbols):
     return hits or scope
 
 
-def select(cases, base=None):
+def _selection_evidence(cases, base):
     for case in cases:
         for key in ("sources", "endpoints"):
             values = case.get(key, [])
@@ -146,7 +144,7 @@ def select(cases, base=None):
                 "unmatchedEndpoints": [], "reasons": {}, "endpointSources": {}}
     if base is None:
         evidence["reasons"] = {case["name"]: ["全计划"] for case in cases}
-        return cases, evidence
+        return evidence
 
     commits, files = _changes(base)
     evidence["commits"] = commits
@@ -176,7 +174,7 @@ def select(cases, base=None):
         ):
             shared.append(name)
 
-    selected, covered = [], set()
+    covered = set()
     for case in cases:
         paths = endpoints(case)
         covered.update(paths)
@@ -185,8 +183,19 @@ def select(cases, base=None):
                        if any(fnmatchcase(name, pattern) for pattern in case.get("sources", [])))
         reasons.extend(f"共享变更 {name}" for name in shared)
         if reasons:
-            selected.append(case)
             evidence["reasons"][case["name"]] = reasons
     evidence.update(affectedEndpoints=sorted(affected), unmatchedEndpoints=sorted(affected.keys() - covered),
                     endpointSources=dict(sorted(affected.items())))
-    return selected, evidence
+    return evidence
+
+
+def select(cases, base=None):
+    if len({c["name"] for c in cases}) != len(cases):
+        raise ValueError("计划中的场景名称不能重复")
+    evidence = _selection_evidence(cases, base)
+    reasons = evidence["reasons"]
+    groups = {c["group"] for c in cases if c["name"] in reasons and "group" in c}
+    for case in cases:
+        if "group" in case and case["group"] in groups:
+            reasons.setdefault(case["name"], [f"同组 {case['group']}"])
+    return [c for c in cases if c["name"] in reasons], evidence

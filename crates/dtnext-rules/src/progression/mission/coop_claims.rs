@@ -59,7 +59,7 @@ pub(super) mod multiplay {
 
         let wallet_token = crate::act9d0::token(pkg, &linked);
         let wallet_shop = pkg
-            .record(ACTIVITY_TABLE, "BasicInfo", &linked)
+            .activity_info(&linked)
             .and_then(|row| row.str("TemplateShopId"));
         if meta.rewards.iter().any(|reward| {
             reward.item_type == "ACTIVITY_ITEM"

@@ -5,8 +5,7 @@ use catalog::EquipInfo;
 use dtnext_data::record::strings;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
-    char_row, cost_items, costs_affordable, pay_costs, ProfileRow,
-    template_unlocked, CharCostItem, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
+    char_row, cost_items, costs_affordable, pay_costs, ProfileRow, template_unlocked, CharCostItem,
 };
 use dtnext_rules_core::special_operator::is_special_operator;
 use crate::char_ops::{merge_costs, UpgradeTarget};
@@ -122,7 +121,7 @@ fn template_available(state: &mut PlayerState, package: &Package, base: &str, ta
     if target == base {
         return true;
     }
-    let templates = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, base)
+    let templates = package.patch_info(base)
         .and_then(|patch| patch.list("TmplIds"));
     strings(templates).any(|id| id == target) && template_unlocked(state, package, target)
 }

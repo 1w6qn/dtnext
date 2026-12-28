@@ -13,7 +13,7 @@ pub(super) fn check_entry(
     )?;
     let package = package.or_internal("奇象巡展活动日历未加载")?;
     let event = package
-        .record(TABLE, "BasicInfo", ACTIVITY_ID)
+        .activity_info(ACTIVITY_ID)
         .or_bad_request("奇象巡展未开放")?;
     let start = event.i64("StartTime").or_internal("奇象巡展开始时间缺失")?;
     let end = event.i64("EndTime").or_internal("奇象巡展结束时间缺失")?;

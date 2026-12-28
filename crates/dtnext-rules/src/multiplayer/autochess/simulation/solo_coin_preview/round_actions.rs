@@ -130,11 +130,11 @@ pub fn round_action(
     now: i64,
 ) -> Result<Value, CoinEditError> {
     use CoinEditError::*;
-    let (mut run, current) = editable_round(state, package, data, uid, activity, now)?;
-    if run.version_id != version || current.revision != revision || i64::from(run.round) != round {
+    let EditableRound { mut run, season, revision: current, .. } =
+        editable_round(state, package, data, uid, activity, now)?;
+    if run.version_id != version || current != revision || i64::from(run.round) != round {
         return Err(Stale);
     }
-    let season = data.season(activity, version).ok_or(WrongContent)?;
     let original = view(&mut run, package, data, season);
     let before = json!([run.economy, run.effects]);
     change(&mut run, data, season, action).map_err(|e| match e {

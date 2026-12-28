@@ -10,7 +10,7 @@ mod observations {
     //! Typed observations of real accepted Castle exploration actions. Exact
     //! package predicates consume these facts; neither path grants a collectible.
     use super::{THEME, count, between};
-    use crate::rlv2::{common, content::RogueTables, economy::NativeResource, ending_details};
+    use crate::rlv2::{common, economy::NativeResource, ending_details};
     use dtnext_rules_core::prelude::*;
     use serde::{Deserialize, Serialize};
     use std::collections::{BTreeMap, BTreeSet};
@@ -66,8 +66,7 @@ mod observations {
             let mut roster = Self::default();
             for member in members.object_values() {
                 let Some(id) = common::member_form_id(member) else { continue; };
-                let Some(row) = pkg.record("character_table", "Characters", id)
-                    .or_else(|| pkg.record("char_patch_table", "PatchChars", id)) else { continue; };
+                let Some(row) = pkg.character_or_patch(id) else { continue; };
                 if !dtnext_rules_core::character::record_profession(pkg, &row)
                     .is_some_and(|role| PROFESSIONS.iter().any(|pair| pair.1 == role))
                 { continue; }

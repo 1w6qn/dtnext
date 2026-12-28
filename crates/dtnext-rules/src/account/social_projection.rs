@@ -422,11 +422,8 @@ pub mod social_profile {
         package: &Package,
         profile: &mut Value,
     ) {
-        use dtnext_rules_core::character::{
-            initial_template_profile, template_unlocked, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
-        };
-        const AMIYA: &str = "char_002_amiya";
-        let Some(forms) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, AMIYA)
+        use dtnext_rules_core::character::{initial_template_profile, template_unlocked, AMIYA};
+        let Some(forms) = package.patch_info(AMIYA)
             .and_then(|patch| patch.list("TmplIds")) else { return; };
         let Some(slots) = profile["assistCharList"].as_array_mut() else { return; };
         for slot in slots.iter_mut().filter(|slot| slot["charId"].as_str() == Some(AMIYA)) {
@@ -557,7 +554,6 @@ pub mod social_profile {
 pub mod social_sort {
     use dtnext_rules_core::some_or;
     use dtnext_data::Package;
-    use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
     use dtnext_state::PlayerState;
     use serde_json::{json, Map, Value};
 
@@ -608,7 +604,7 @@ pub mod social_sort {
                 }
                 continue;
             }
-            let basic = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), continue);
+            let basic = some_or!(package.activity_info(activity_id), continue);
             if basic.str("Id") != Some(activity_id)
                 || basic
                     .i64("Type")

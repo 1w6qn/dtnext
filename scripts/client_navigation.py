@@ -3,6 +3,8 @@
 import time
 from collections import deque
 
+from client_common import elapsed
+
 
 def resolve_click(params, find, deadline, record):
     options = params.copy()
@@ -153,7 +155,7 @@ class Navigation:
         def repaired(code, start, origin, dest, step):
             entry.setdefault("repairs", []).append({
                 "code": code, "step": step, "from": origin, "to": dest,
-                "ms": round((time.monotonic() - start) * 1000),
+                "ms": elapsed(start),
             })
 
         if settling:

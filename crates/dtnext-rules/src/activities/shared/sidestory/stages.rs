@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, STAGES_CONTAINER};
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::tables::RETRO_TABLE;
 use dtnext_rules_core::stage::{StandardBattleStage, resolve_stage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{resolve_player_stage_at, resolve_stage_at};
 
@@ -16,7 +15,7 @@ impl Archive {
             Self::Activity(id) => archive_open(package, id, now),
             Self::ListedStage(id) | Self::TimedStage(id) => {
                 archive_open(package, id, now)
-                    && package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage).is_some()
+                    && package.retro_stage(stage).is_some()
                     && (matches!(self, Self::ListedStage(_))
                         || package.record(RETRO_TABLE, "StageValidInfo", stage).is_some_and(|row| {
                             matches!((row.i64("StartTs"), row.i64("EndTs")),
@@ -107,11 +106,11 @@ pub(in crate::activities) fn valid_at(row: Record<'_>, now: i64) -> bool {
 
 pub(in crate::activities) fn stage_valid(package: &Package, stage: &str, now: i64) -> bool {
     package
-        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
+        .stage_valid_info(stage)
         .is_some_and(|row| valid_at(row, now))
 }
 
-fn edition_zone_open(
+pub(in crate::activities) fn edition_zone_open(
     package: &Package,
     stage: &str,
     edition: &str,
@@ -120,11 +119,11 @@ fn edition_zone_open(
     now: i64,
 ) -> bool {
     package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
+        .stage(stage)
         .and_then(|row| row.str("ZoneId"))
         .and_then(|zone| edition_suffix(zone, first, second))
         .and_then(|suffix| {
-            package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
+            package.zone_valid_info(&format!("{edition}{suffix}"))
         })
         .is_some_and(|zone| valid_at(zone, now))
 }

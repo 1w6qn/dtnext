@@ -1,7 +1,6 @@
 //! The original band and difficulty effects are independent sources.
 
 pub(in crate::rlv2) mod bands {
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::buffs::{ActiveEffects, EffectQuery, Phase, Stack, View};
     use std::collections::BTreeSet;
     use dtnext_rules_core::prelude::*;
@@ -11,7 +10,7 @@ pub(in crate::rlv2) mod bands {
         RelicBuff, add_property_i64, pick_n, recruit,
     };
     use dtnext_rules_core::character::GAME_DATA_TABLE;
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
+    use dtnext_rules_core::character::record_profession;
     use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
 
     const THEME: &str = "rogue_6";
@@ -101,7 +100,7 @@ pub(in crate::rlv2) mod bands {
             if self.buffs.is_empty() {
                 return 0;
             }
-            let char = some_or!(pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return 0);
+            let char = some_or!(pkg.character(char_id), return 0);
             let deltas = self.buffs
                 .iter()
                 .filter(|buff| {
@@ -153,7 +152,7 @@ pub(in crate::rlv2) mod bands {
             };
             candidate["charId"]
                 .as_str()
-                .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
+                .and_then(|id| pkg.character(id))
                 .is_some_and(|char| applies_to_char(pkg, buff, &char))
         }
 
@@ -188,7 +187,7 @@ pub(in crate::rlv2) mod bands {
                 return Ok(());
             }
             let rarity = source["charId"].as_str()
-                .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
+                .and_then(|id| pkg.character(id))
                 .and_then(|row| dtnext_rules_core::character::character_rarity(&row))
                 .or_internal("干员稀有度配置无效")?;
             let max_levels = pkg.root(GAME_DATA_TABLE)
@@ -290,7 +289,7 @@ pub(in crate::rlv2) mod bands {
                 let id = row.str("Key")?;
                 (row.table("Value")?.i64("Type") == Some(50)
                     && pkg
-                        .record(CHARACTER_TABLE, CHARS_CONTAINER, id)?
+                        .character(id)?
                         .i64("Rarity")
                         == Some(5)
                     && !crate::rlv2::mercenary::in_troop(current, id, false))
@@ -594,7 +593,7 @@ pub(in crate::rlv2) mod difficulty {
         let buffs = crate::rlv2::relic_buffs(pkg, THEME, "rogue_6_relic_cargo_12")?;
         let mut candidates = buffs.iter().filter_map(|buff| {
             let id = buff.label_value("selector.enemy")?;
-            let enemy = pkg.record("enemy_handbook_table", "EnemyData", id)?;
+            let enemy = pkg.enemy_data(id)?;
             (enemy.nonempty_str("Name") == Some("猎犬proto"))
                 .then(|| enemy.nonempty_str("EnemyId")).flatten().filter(|actual| *actual == id)
         });

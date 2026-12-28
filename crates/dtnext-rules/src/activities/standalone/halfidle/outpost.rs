@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
+use dtnext_rules_core::character::{base_char_id, char_profession, AMIYA};
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
 };
 use dtnext_rules_core::stage::{
-    stage_conditions_satisfied, unlock_activity_stages, COMPLETE_STATE, FAIL_STATE, STAGES_CONTAINER,
-    STAGE_TABLE,
+    stage_conditions_satisfied, unlock_activity_stages, COMPLETE_STATE, FAIL_STATE,
 };
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
@@ -110,10 +109,10 @@ pub(super) fn start(
                 .or_bad_request("编队包含未加入战备的干员")?;
             RuleError::reject_if(!selected.insert(operator.char_id.as_str()), "战备编队包含重复干员")?;
             if let Some(form) = slot.current_tmpl.filter(|form| form != &operator.char_id) {
-                if operator.char_id != "char_002_amiya"
+                if operator.char_id != AMIYA
                     || operator.evolve_phase != 2
-                    || !matches!(form.as_str(), "char_1001_amiya2" | "char_1037_amiya3")
-                    || package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &form).is_none()
+                    || base_char_id(&form) != AMIYA
+                    || package.character_patch(&form).is_none()
                     || !dtnext_rules_core::character::template_unlocked(state, package, &form)
                 {
                     return Err(RuleError::bad_request("战备干员升变形态不可用"));
@@ -265,7 +264,7 @@ pub(super) fn finish(
         entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
         if best_state < 2 {
             let diamond = package
-                .record(STAGE_TABLE, STAGES_CONTAINER, &battle.stage)
+                .stage(&battle.stage)
                 .or_internal("次生预案缺少支点关卡")?
                 .require_i64("DiamondOnceDrop")?;
             if diamond > 0

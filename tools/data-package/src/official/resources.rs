@@ -31,7 +31,7 @@ pub(crate) fn open_pools(package: &Package) -> Result<Vec<Pool>> {
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
     let mut pools = Vec::new();
     for key in keys {
-        let Some(record) = package.record("gacha_table", "GachaPoolClient", &key) else {
+        let Some(record) = package.gacha_pool(&key) else {
             continue;
         };
         let (Some(open), Some(end)) = (record.i64("OpenTime"), record.i64("EndTime")) else {

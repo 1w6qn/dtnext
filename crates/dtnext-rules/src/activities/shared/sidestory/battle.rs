@@ -1,5 +1,4 @@
 use dtnext_rules_core::prelude::{Package, Record, RewardBundle};
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
@@ -53,45 +52,41 @@ impl Drops {
         active: impl FnOnce() -> Option<&'a str>,
     ) {
         let stage = &round.stage.stage_id;
-        if let Some((_, edition, coin)) = self.edition_currency(stage, prefix, editions, active) {
-            self.authored_currency(round.package, edition, stage, round.rank, coin);
+        if let Some((edition, coin)) = self.edition_currency(stage, prefix, editions, active) {
+            self.authored_currency(round, edition, coin);
         }
     }
 
-    pub(crate) fn edition_currency<'a, 'b>(
+    pub(in crate::activities) fn edition_currency<'a>(
         &mut self,
-        stage: &'a str,
+        stage: &str,
         prefix: &str,
         editions: [(&'static str, &'static str, &'static str); 2],
-        active: impl FnOnce() -> Option<&'b str>,
-    ) -> Option<(&'a str, &'static str, &'static str)> {
-        let suffix = stage.strip_prefix(prefix)?;
+        active: impl FnOnce() -> Option<&'a str>,
+    ) -> Option<(&'static str, &'static str)> {
+        stage.strip_prefix(prefix)?;
         clear_currency(&mut self.first, &mut self.normal, |id| editions.iter().any(|&(_, _, coin)| coin == id));
         let edition = active()?;
         let (edition, _, coin) = editions.into_iter().find(|&(id, _, _)| edition == id)?;
-        Some((suffix, edition, coin))
+        Some((edition, coin))
     }
 
-    /// The caller supplies the active edition, which may share the original
-    /// stage ID. Prefer authored quantities; a rank and episode must match
-    /// exactly before supplementing them from the drop catalog.
-    pub(in crate::activities) fn authored_currency(
-        &mut self, pkg: &Package, edition: &str, stage: &str, rank: i64, id: &str,
+    pub(in crate::activities) fn authored_currency(&mut self, round: DropRound<'_>, edition: &str, id: &str) {
+        self.append_currency(round, edition, |table, first| table.item(first, id, None));
+    }
+
+    pub(in crate::activities) fn append_currency(
+        &mut self, round: DropRound<'_>, edition: &str,
+        reward: impl Fn(&FixedDrops<'_>, bool) -> Option<RewardBundle>,
     ) {
-        let info = stage_rewards(pkg, stage);
-        if rank == COMPLETE_STATE {
-            if let Some(item) = info.and_then(|row| first_item(pkg, row, id))
-                .or_else(|| configured_item(pkg, edition, stage, rank, true, id))
-                .filter(|item| item.count > 0)
-            {
-                self.first.push(item);
+        let table = FixedDrops::load(round.package, edition, &round.stage.stage_id, round.rank);
+        for (first, rewards) in [(true, &mut self.first), (false, &mut self.normal)] {
+            if first && round.rank != COMPLETE_STATE {
+                continue;
             }
-        }
-        if let Some(item) = info.and_then(|row| fixed_item(pkg, row, rank, id))
-            .or_else(|| configured_item(pkg, edition, stage, rank, false, id))
-            .filter(|item| item.count > 0)
-        {
-            self.normal.push(item);
+            if let Some(item) = reward(&table, first).filter(|item| item.count > 0) {
+                rewards.push(item);
+            }
         }
     }
 
@@ -103,21 +98,52 @@ impl Drops {
         let Some(edition) = prefix.strip_suffix('_').filter(|_| stage.starts_with(prefix)) else { return };
         clear_currency(&mut self.first, &mut self.normal, |id| id == coin);
         if open(round.package, stage, round.started_at) {
-            self.authored_currency(round.package, edition, stage, round.rank, coin);
+            self.authored_currency(round, edition, coin);
         }
     }
 }
 
-pub(in crate::activities) fn configured_item(
-    pkg: &Package, edition: &str, stage: &str, rank: i64, first: bool, id: &str,
-) -> Option<RewardBundle> {
-    let count = crate::battle::drop_patterns::fixed(pkg, edition, stage, rank, first, id)?;
-    let ty = dtnext_rules_core::item::item_type_name(pkg, id)?;
-    Some(RewardBundle::new(id, count, ty))
+/// 首开和复刻可共用关卡 ID。仅当原表无固定奖励时才查同一期次、同一评级的掉落目录。
+pub(in crate::activities) struct FixedDrops<'a> {
+    pub pkg: &'a Package,
+    pub edition: &'a str,
+    pub stage: &'a str,
+    pub rank: i64,
+    pub info: Option<Record<'a>>,
+}
+
+impl<'a> FixedDrops<'a> {
+    pub fn load(pkg: &'a Package, edition: &'a str, stage: &'a str, rank: i64) -> Self {
+        Self { pkg, edition, stage, rank, info: stage_rewards(pkg, stage) }
+    }
+
+    fn authored(&self, first: bool, id: &str) -> Option<RewardBundle> {
+        if first {
+            first_item(self.pkg, self.info?, id)
+        } else {
+            fixed_item(self.pkg, self.info?, self.rank, id)
+        }
+    }
+
+    fn configured(&self, first: bool, id: &str) -> Option<i64> {
+        crate::battle::drop_patterns::fixed(self.pkg, self.edition, self.stage, self.rank, first, id)
+    }
+
+    pub fn count(&self, first: bool, id: &str) -> Option<i64> {
+        self.authored(first, id).map(|item| item.count).or_else(|| self.configured(first, id))
+    }
+
+    pub fn item(&self, first: bool, id: &str, fallback_type: Option<&str>) -> Option<RewardBundle> {
+        self.authored(first, id).or_else(|| {
+            let count = self.configured(first, id)?;
+            let ty = fallback_type.map(str::to_owned).or_else(|| dtnext_rules_core::item::item_type_name(self.pkg, id))?;
+            Some(RewardBundle::new(id, count, ty))
+        })
+    }
 }
 
 pub(in crate::activities) fn stage_rewards<'a>(pkg: &'a Package, stage: &str) -> Option<Record<'a>> {
-    pkg.record(STAGE_TABLE, STAGES_CONTAINER, stage)?.table("StageDropInfo")
+    pkg.stage(stage)?.table("StageDropInfo")
 }
 
 pub(in crate::activities) fn first_item(

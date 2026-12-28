@@ -1,5 +1,5 @@
 import { latestRead } from "./api.js";
-import { $, formatUptime, putFields, setText } from "./ui.js";
+import { $, formatUptime, node, putFields, setText } from "./ui.js";
 
 export function createBridgePanel() {
   const filesRead = latestRead();
@@ -143,16 +143,11 @@ export function createBridgePanel() {
       return;
     }
     const hints = bridgeComparison(snapshots, infos);
-    $("bridgeHints").replaceChildren(...hints.map((hint) => {
-      const item = document.createElement("li");
-      item.textContent = hint;
-      return item;
-    }));
+    $("bridgeHints").replaceChildren(...hints.map(hint => node("li", hint)));
     $("bridgeHints").hidden = !hints.length;
     const ordered = [...infos, ...snapshots.filter((s) => s.kind !== "info")];
     $("bridgeSnapshots").replaceChildren(...ordered.map(({source, fields}) => {
-      const list = document.createElement("dl");
-      list.className = "module-fields";
+      const list = node("dl", "", "module-fields");
       putFields(list, [["快照来源", source], ...fields]);
       return list;
     }));

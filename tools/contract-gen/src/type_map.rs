@@ -390,14 +390,7 @@ fn parse_binds(source: &str, relative: &Path) -> Vec<Bind> {
     out
 }
 
-fn normalize_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.starts_with('/') {
-        trimmed.to_string()
-    } else {
-        format!("/{}", trimmed.trim_start_matches('/'))
-    }
-}
+use contract_gen::normalize_path;
 
 fn split_words(input: &str) -> Vec<String> {
     let chars: Vec<char> = input.chars().collect();

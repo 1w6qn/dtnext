@@ -34,7 +34,7 @@ fn sample_zone<'a>(
         (stage.stage_id.split_once('_'), stage.zone_id.split_once("_zone"))
     {
         if zone != original && zone.ends_with("sre")
-            && pkg.record("activity_table", "BasicInfo", original).is_some_and(|row| {
+            && pkg.activity_info(original).is_some_and(|row| {
                 row.i64("StartTime").zip(row.i64("EndTime"))
                     .is_some_and(|(start, end)| (start..=end).contains(&now))
             })

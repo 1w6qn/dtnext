@@ -1,10 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_state::DungeonStageField;
 use dtnext_rules_core::activity::story_collection;
-use dtnext_rules_core::stage::{
-    self, StandardBattleStage, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
-};
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
+use dtnext_rules_core::stage::{self, StandardBattleStage};
 use super::sidestory::SideStory;
 use crate::{
     act5d0::STAGES as ACT5D0, act19side::STAGES as ACT19, act20side::STAGES as ACT20, act21side::STAGES as ACT21,
@@ -107,16 +104,16 @@ pub(crate) fn stage_record_at<'a>(
         || crate::act35side::retro_stage(package, stage_id, now)
         || [&ACT38, &ACT42, &ACT44, &ACT46].iter().any(|story| story.is_retro(package, stage_id, now))
     {
-        package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
+        package.retro_stage(stage_id)
     } else {
-        package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+        package.stage(stage_id)
     }
 }
 
 /// 只用于提前排除未解锁关卡。实际版本仍由 stage_record_at 按时间选取。
 pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Option<Vec<(String, i64)>> {
-    let row = package.record(STAGE_TABLE, STAGES_CONTAINER, id)?;
-    let retro = package.record(RETRO_TABLE, RETRO_STAGE_LIST, id);
+    let row = package.stage(id)?;
+    let retro = package.retro_stage(id);
     // 周年章节会限时解除部分前置，缺少回溯记录时还可能走无前置的悖论模拟。
     if row.str("ZoneId") == Some(year5::ZONE_ID)
         || retro.is_some_and(|r| r.str("ZoneId") == Some(year5::ZONE_ID))
@@ -143,7 +140,7 @@ pub(crate) fn stage_from_record(
     let zone_id = record.nonempty_str("ZoneId")?;
     let archived_rewards = if crate::act12side::is_stage(stage_id) && crate::act12side::archived(package, now)
     {
-        package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
+        package.retro_stage(stage_id)
     } else {
         None
     };
@@ -272,7 +269,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if crate::default_activity::stage_belongs(stage_id) {
         return true;
     }
-    let record = some_or!(package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id), return false);
+    let record = some_or!(package.stage_valid_info(stage_id), return false);
     let Some((start, end)) = record.i64("StartTs").zip(record.i64("EndTs")) else {
         return true;
     };

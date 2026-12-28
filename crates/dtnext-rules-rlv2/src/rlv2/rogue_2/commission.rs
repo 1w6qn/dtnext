@@ -1,6 +1,5 @@
 use crate::rlv2::development::effects::{self as native_growth, Effect as Growth};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 use super::super::runtime::pending::PendingQueue;
 
@@ -320,7 +319,7 @@ pub(in crate::rlv2) fn battle_dice(
     // 一次部署和对应的自动技能属于同一次掷骰。只认本场配发的卡和实际使用的预投前缀。
     let deployed = outcome.deployments.get(&card).copied().unwrap_or_default();
     let triggered = pkg
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, &card)
+        .character(&card)
         .and_then(|row| row.list("Skills"))
         .and_then(|skills| skills.table(0))
         .and_then(|skill| skill.str("SkillId"))

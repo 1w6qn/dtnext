@@ -353,7 +353,7 @@ pub(crate) mod act38side {
 pub(super) mod mainss {
     use crate::grant::grant_activity_rewards;
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::{DISPLAY_META_TABLE, ITEM_TABLE};
+    use dtnext_rules_core::tables::DISPLAY_META_TABLE;
 
     pub(in super::super) const EP15_SHOP: &str = "shop_act2mainss";
     const EP15: &str = "act2mainss";
@@ -456,7 +456,7 @@ pub(super) mod mainss {
                 _ => return Ok(None),
             };
             let valid_ap_sample = package
-                .record(ITEM_TABLE, "ApSupplies", AP_SAMPLE)
+                .ap_supply(AP_SAMPLE)
                 .is_some_and(|supply| {
                     supply.bool("HasTs") == Some(true) && supply.i64("Ap").is_some_and(|ap| ap > 0)
                 });

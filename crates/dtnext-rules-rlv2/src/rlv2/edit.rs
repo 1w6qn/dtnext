@@ -1,4 +1,4 @@
-use super::{battle, common, content::RogueTables, rogue_3_chaos, rogue_4_mechanics, scrap};
+use super::{battle, common, rogue_3_chaos, rogue_4_mechanics, scrap};
 use dtnext_rules_core::prelude::*;
 use dtnext_state::EXT_PARTITION;
 

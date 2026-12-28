@@ -2,7 +2,7 @@
 //! RuleDesc stacks; the selected row's AddDesc/customized columns do not.
 use super::{
     buffs::{BuffSet, EffectContract, OperatorTarget, Phase, Stack, Units},
-    content::{RogueTables, customize_data},
+    content::customize_data,
     RelicBuff,
 };
 use dtnext_data::{record::key_values, Package, Record};

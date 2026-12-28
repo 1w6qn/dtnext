@@ -17,15 +17,15 @@ impl ShardWorker {
         let (claim, encode): (ActivityClaim<'_>, fn(&[u8], &[u8]) -> Vec<u8>) = match &claim {
             ActivityMissionClaim::Single(mission_id) => (
                 ActivityClaim::Single(mission_id),
-                response::activity_confirm_mission_body,
+                response::activity_missions_confirm_mission_body,
             ),
             ActivityMissionClaim::List(mission_ids) => (
                 ActivityClaim::List(mission_ids),
-                response::activity_confirm_mission_list_body,
+                response::activity_missions_confirm_mission_list_body,
             ),
             ActivityMissionClaim::Group(group_id) => (
                 ActivityClaim::Group(group_id),
-                response::activity_confirm_mission_group_body,
+                response::activity_missions_confirm_mission_group_body,
             ),
         };
         if activity_id == dtnext_rules::rune::ACTIVITY_ID {

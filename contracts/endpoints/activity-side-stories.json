@@ -1,3660 +1,1092 @@
 [
   {
-    "service": "act25side/battleFinish",
     "path": "/act25side/battleFinish",
     "method": "POST",
     "request": "Act25sideBattleFinishRequest",
     "response": "Act25sideBattleFinishResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "optional-object",
-      "fields": [
-        {
-          "name": "data",
-          "wire": [
-            "data"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "battle_data",
-          "command": { "via": "non-null" },
-          "wire": [
-            "battleData"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "complete_time",
-          "command": { "via": "skip" },
-          "wire": [
-            "completeTime"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "compat"
-        },
-        {
-          "name": "is_cheat",
-          "command": { "via": "skip" },
-          "wire": [
-            "isCheat"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "compat"
-        }
-      ]
+      "fields": ["optional_data", "has_battle_data", "complete_time", "is_cheat"]
     },
     "handler": "combat::act25side_battle_finish",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act25side_battle_finish",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64",
-          "source": "client"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "item_return",
-          "wire": "itemReturn",
-          "kind": "optional-json",
-          "source": "client"
-        },
-        {
-          "name": "exp_scale",
-          "wire": "expScale",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "gold_scale",
-          "wire": "goldScale",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "rewards",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "first_rewards",
-          "wire": "firstRewards",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "unlock_stages",
-          "wire": "unlockStages",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "unusual_rewards",
-          "wire": "unusualRewards",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "additional_rewards",
-          "wire": "additionalRewards",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "furniture_rewards",
-          "wire": "furnitureRewards",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "alert",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "suggest_friend",
-          "wire": "suggestFriend",
-          "kind": "bool",
-          "source": "compat"
-        },
-        {
-          "name": "pry_result",
-          "wire": "pryResult",
-          "kind": "json",
-          "source": "compat"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": [
+      "result",
+      "compat_ap_fail_return",
+      "optional_item_return",
+      "compat_exp_scale",
+      "compat_gold_scale",
+      "rewards",
+      "first_rewards",
+      "unlock_stages",
+      "compat_unusual_rewards",
+      "compat_additional_rewards",
+      "compat_furniture_rewards",
+      {"name": "alert", "kind": "json", "source": "compat"},
+      {"name": "suggest_friend", "wire": "suggestFriend", "kind": "bool", "source": "compat"},
+      {"name": "pry_result", "wire": "pryResult", "kind": "json", "source": "compat"},
+      "optional_push_message",
+      "delta"
+    ],
     "input": "DefaultFinishBattleRequest"
   },
   {
-    "service": "act25side/battleStart",
     "path": "/act25side/battleStart",
     "method": "POST",
     "request": "Act25sideBattleStartRequest",
     "response": "Act25sideBattleStartResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
     "body": {
       "mode": "optional-object",
       "fields": [
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "use_practice_ticket",
-          "wire": [
-            "usePracticeTicket"
-          ],
-          "ty": "bool",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "squad",
-          "wire": [
-            "squad"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "assist_friend",
-          "wire": [
-            "assistFriend"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "is_replay",
-          "wire": [
-            "isReplay"
-          ],
-          "ty": "bool",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "start_ts",
-          "wire": [
-            "startTs"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "pry",
-          "wire": [
-            "pry"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "battle_type",
-          "wire": [
-            "battleType"
-          ],
-          "ty": "i64",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "is_retro",
-          "wire": [
-            "isRetro"
-          ],
-          "ty": "bool",
-          "required": false,
-          "source": "client"
-        },
-        {
-          "name": "extra",
-          "wire": [
-            "extra"
-          ],
-          "ty": "json",
-          "required": false,
-          "source": "client"
-        }
+        "optional_stage_id", "use_practice_ticket", "optional_squad", "assist_friend", "is_replay",
+        "start_ts", "pry", "battle_type", "is_retro", "extra"
       ]
     },
     "handler": "combat::act25side_battle_start",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act25side_battle_start",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64",
-          "source": "client"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "is_ap_protect",
-          "wire": "isApProtect",
-          "kind": "i64",
-          "source": "compat"
-        },
-        {
-          "name": "in_ap_protect_period",
-          "wire": "inApProtectPeriod",
-          "kind": "bool",
-          "source": "compat"
-        },
-        {
-          "name": "notify_power_score_not_enough_if_failed",
-          "wire": "notifyPowerScoreNotEnoughIfFailed",
-          "kind": "bool",
-          "source": "compat"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    },
+    "response_fields": [
+      "result", "battle_id", "compat_ap_fail_return", "compat_integer_ap_protect",
+      "compat_in_ap_protect_period", "compat_notify_power_score_not_enough_if_failed", "delta"
+    ],
     "input": "DefaultStartBattleRequest"
   },
   {
-    "service": "act25side/dailyRefresh",
     "path": "/act25side/dailyRefresh",
     "method": "POST",
     "request": "Act25sideDailyRefreshRequest",
     "response": "Act25sideDailyRefreshResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["act_id"]},
     "handler": "act25side::daily_refresh",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "token_delta",
-          "wire": "tokenDelta",
-          "kind": "i64",
-          "source": "client"
-        },
-        {
-          "name": "reach_recv_max",
-          "wire": "reachRecvMax",
-          "kind": "bool",
-          "source": "client"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "token_delta", "wire": "tokenDelta", "kind": "i64"},
+      {"name": "reach_recv_max", "wire": "reachRecvMax", "kind": "bool"},
+      "delta"
+    ]
   },
   {
-    "service": "act25side/finishInvestigation",
     "path": "/act25side/finishInvestigation",
     "method": "POST",
     "request": "Act25sideFinishInvestigationRequest",
     "response": "Act25sideFinishInvestigationResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "area_id",
-          "wire": [
-            "areaId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["act_id", "area_id"]},
     "handler": "act25side::finish_investigation",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "wire": "items",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "act25side/harvest",
     "path": "/act25side/harvest",
     "method": "POST",
     "request": "Act25sideDailyHarvestRequest",
     "response": "Act25sideDailyHarvestResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["act_id"]},
     "handler": "act25side::harvest",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "wire": "items",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "additional_items",
-          "wire": "additionalItems",
-          "kind": "json",
-          "source": "client"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "items",
+      {"name": "additional_items", "wire": "additionalItems", "kind": "json"},
+      "delta"
+    ]
   },
   {
-    "service": "act25side/investigate",
     "path": "/act25side/investigate",
     "method": "POST",
     "request": "Act25sideResearchRequest",
     "response": "Act25sideResearchResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "type_source": "client",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        },
-        {
-          "name": "area_id",
-          "wire": [
-            "areaId"
-          ],
-          "ty": "string",
-          "required": true,
-          "source": "client"
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["act_id", "area_id"]},
     "handler": "act25side::investigate",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "act29side/commitMelody",
     "path": "/act29side/commitMelody",
     "method": "POST",
     "request": "TuningChatCommitRequest",
     "response": "TuningChatCommitResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "melody_id",
-          "wire": [
-            "melodyId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "npc",
-          "wire": [
-            "npc"
-          ],
-          "ty": "string",
-          "required": true
-        }
+        "act_id",
+        {"name": "melody_id", "wire": ["melodyId"], "ty": "string", "required": true},
+        {"name": "npc", "wire": ["npc"], "ty": "string", "required": true}
       ]
     },
     "handler": "act29side::commit_melody",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "is_correct",
-          "wire": "isCorrect",
-          "kind": "bool"
-        },
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "last_major_npc",
-          "wire": "lastMajorNPC",
-          "kind": "json"
-        },
-        {
-          "name": "try_times",
-          "wire": "tryTimes",
-          "kind": "i64"
-        },
-        {
-          "name": "open_rare",
-          "wire": "openRare",
-          "kind": "bool"
-        },
-        {
-          "name": "daily_answer",
-          "wire": "dailyAnswer",
-          "kind": "optional-json"
-        },
-        {
-          "name": "answer",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "is_correct", "wire": "isCorrect", "kind": "bool"},
+      "items",
+      {"name": "last_major_npc", "wire": "lastMajorNPC", "kind": "json"},
+      {"name": "try_times", "wire": "tryTimes", "kind": "i64"},
+      {"name": "open_rare", "wire": "openRare", "kind": "bool"},
+      {"name": "daily_answer", "wire": "dailyAnswer", "kind": "optional-json"},
+      {"name": "answer", "kind": "optional-json"},
+      "delta"
+    ]
   },
   {
-    "service": "act29side/startMajorInvest",
     "path": "/act29side/startMajorInvest",
     "method": "POST",
     "request": "TuningStartMajorInvestRequest",
     "response": "TuningStartMajorInvestResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["act_id"]},
     "handler": "act29side::start_major_invest",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "act29side/syncthesize",
     "path": "/act29side/syncthesize",
     "method": "POST",
     "request": "TuningProductMusicRequest",
     "response": "TuningProductMusicResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "act_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "fragments",
-          "wire": [
-            "fragments"
-          ],
-          "ty": "string-list",
-          "required": true
-        },
-        {
-          "name": "orche_id",
-          "wire": [
-            "orcheId"
-          ],
-          "ty": "string-or-null",
-          "required": false
-        }
+        "act_id",
+        {"name": "fragments", "wire": ["fragments"], "ty": "string-list", "required": true},
+        {"name": "orche_id", "wire": ["orcheId"], "ty": "string-or-null"}
       ]
     },
     "handler": "act29side::syncthesize",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "melody_id",
-          "wire": "melodyId",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "melody_id", "wire": "melodyId", "kind": "json"}, "delta"]
   },
   {
-    "service": "act36side/confirmDexNavReward",
     "path": "/act36side/confirmDexNavReward",
     "method": "POST",
     "request": "FoodHandbookClaimCollectRewardRequest",
     "response": "FoodHandbookClaimCollectRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "actId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": [{"name": "activity_id", "wire": ["actId"], "ty": "string", "required": true}]
     },
     "handler": "act36side::confirm_dex_nav_reward",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act36side_confirm_dex_nav_reward",
-      "fields": [
-        {
-          "name": "reward",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["reward", "delta"]
   },
   {
-    "service": "activity/act13side/clearFlag",
     "path": "/activity/act13side/clearFlag",
     "method": "POST",
     "request": "Act13SideClearFlagRequest",
     "response": "Act13SideClearFlagResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "flag",
-          "wire": [
-            "flag"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "flag", "wire": ["flag"], "ty": "string", "required": true}]
     },
     "handler": "act13side::clear_flag",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act13side/dailyMissionAccept",
     "path": "/activity/act13side/dailyMissionAccept",
     "method": "POST",
     "request": "Act13SideDailyMissionAcceptRequest",
     "response": "Act13SideDailyMissionAcceptResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "pool_idx",
-          "wire": [
-            "poolIdx"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "pool_idx"]},
     "handler": "act13side::daily_mission_accept",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act13side/dailyMissionCancel",
     "path": "/activity/act13side/dailyMissionCancel",
     "method": "POST",
     "request": "Act13SideDailyMissionCancelRequest",
     "response": "Act13SideDailyMissionCancelResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "board_idx",
-          "wire": [
-            "boardIdx"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "board_idx"]},
     "handler": "act13side::daily_mission_cancel",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act13side/dailyMissionCommit",
     "path": "/activity/act13side/dailyMissionCommit",
     "method": "POST",
     "request": "Act13SideDailyMissionCommitRequest",
     "response": "Act13SideDailyMissionCommitResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "board_idx",
-          "wire": [
-            "boardIdx"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "board_idx"]},
     "handler": "act13side::daily_mission_commit",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "prestige",
-          "kind": "json"
-        },
-        {
-          "name": "random",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "prestige", {"name": "random", "kind": "json"}, "delta"]
   },
   {
-    "service": "activity/act13side/dailyMissionRandom",
     "path": "/activity/act13side/dailyMissionRandom",
     "method": "POST",
     "request": "Act13SideDailyMissionSearchRequest",
     "response": "Act13SideDailyMissionSearchResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "org_id",
-          "wire": [
-            "orgId"
-          ],
-          "ty": "string",
-          "required": false
-        },
-        {
-          "name": "reward",
-          "command": { "via": "decode-or-default" },
-          "wire": [
-            "reward"
-          ],
-          "ty": "json",
-          "required": false
-        }
+        "activity_id",
+        {"name": "org_id", "wire": ["orgId"], "ty": "string"},
+        {"name": "reward", "command": {"via": "decode-or-default"}, "wire": ["reward"], "ty": "json"}
       ]
     },
     "handler": "act13side::daily_mission_random",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act13side/dailyMissionReplace",
     "path": "/activity/act13side/dailyMissionReplace",
     "method": "POST",
     "request": "Act13SideDailyMissionReplaceRequest",
     "response": "Act13SideDailyMissionReplaceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "board_idxs",
-          "wire": [
-            "boardIdxs"
-          ],
-          "ty": "i64-list",
-          "required": true
-        },
-        {
-          "name": "pool_idx",
-          "wire": [
-            "poolIdx"
-          ],
-          "ty": "i64",
-          "required": true
-        }
+        "activity_id",
+        {"name": "board_idxs", "wire": ["boardIdxs"], "ty": "i64-list", "required": true},
+        "pool_idx"
       ]
     },
     "handler": "act13side::daily_mission_replace",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act13side/longMissionCommit",
     "path": "/activity/act13side/longMissionCommit",
     "method": "POST",
     "request": "Act13SideLongTermMissionCommitRequest",
     "response": "Act13SideLongTermMissionCommitResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "mission_id",
-          "wire": [
-            "missionId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "mission_id"]},
     "handler": "act13side::long_mission_commit",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "prestige",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "prestige", "delta"]
   },
   {
-    "service": "activity/act13side/longMissionCommitBatch",
     "path": "/activity/act13side/longMissionCommitBatch",
     "method": "POST",
     "request": "Act13SideLongTermMissionAllCommitRequest",
     "response": "Act13SideLongTermMissionAllCommitResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "group_id"]},
     "handler": "act13side::long_mission_commit_batch",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "prestige",
-          "kind": "json"
-        },
-        {
-          "name": "each",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "prestige", {"name": "each", "kind": "json"}, "delta"]
   },
   {
-    "service": "activity/act24side/alchemy",
     "path": "/activity/act24side/alchemy",
     "method": "POST",
     "request": "Act24SideAlchemyRequest",
     "response": "Act24SideAlchemyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "gacha_box",
-          "wire": [
-            "gachaBox"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "items",
-          "command": { "via": "decode" },
-          "wire": [
-            "items"
-          ],
-          "ty": "json",
-          "required": true
-        }
+        "activity_id",
+        {"name": "gacha_box", "wire": ["gachaBox"], "ty": "string", "required": true},
+        {"name": "items", "command": {"via": "decode"}, "wire": ["items"], "ty": "json", "required": true}
       ]
     },
     "handler": "act24side::alchemy",
-    "update": { "context": "training" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "training"},
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "activity/act24side/battleFinish",
     "path": "/activity/act24side/battleFinish",
     "method": "POST",
     "request": "Act24sideBattleFinishRequest",
     "response": "Act24sideBattleFinishResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "data",
-          "wire": [
-            "data"
-          ],
-          "ty": "string",
-          "required": false
-        },
-        {
-          "name": "battle_data",
-          "command": { "via": "non-null" },
-          "wire": [
-            "battleData"
-          ],
-          "ty": "json",
-          "required": false
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "optional_data", "has_battle_data"]},
     "handler": "activity_battle::act24side_battle_finish",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act24side_battle_finish",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "item_return",
-          "wire": "itemReturn",
-          "kind": "optional-json"
-        },
-        {
-          "name": "exp_scale",
-          "wire": "expScale",
-          "kind": "json"
-        },
-        {
-          "name": "gold_scale",
-          "wire": "goldScale",
-          "kind": "json"
-        },
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "first_rewards",
-          "wire": "firstRewards",
-          "kind": "json"
-        },
-        {
-          "name": "unlock_stages",
-          "wire": "unlockStages",
-          "kind": "json"
-        },
-        {
-          "name": "unusual_rewards",
-          "wire": "unusualRewards",
-          "kind": "json"
-        },
-        {
-          "name": "additional_rewards",
-          "wire": "additionalRewards",
-          "kind": "json"
-        },
-        {
-          "name": "furniture_rewards",
-          "wire": "furnitureRewards",
-          "kind": "json"
-        },
-        {
-          "name": "alert",
-          "kind": "json"
-        },
-        {
-          "name": "suggest_friend",
-          "wire": "suggestFriend",
-          "kind": "bool"
-        },
-        {
-          "name": "pry_result",
-          "wire": "pryResult",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "melding_rewards",
-          "wire": "meldingRewards",
-          "kind": "json"
-        },
-        {
-          "name": "first_melding_rewards",
-          "wire": "firstMeldingRewards",
-          "kind": "json"
-        },
-        {
-          "name": "meal_melding_rewards",
-          "wire": "mealMeldingRewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "result",
+      "ap_fail_return",
+      "optional_item_return",
+      "exp_scale",
+      "gold_scale",
+      "rewards",
+      "first_rewards",
+      "unlock_stages",
+      "unusual_rewards",
+      "additional_rewards",
+      "furniture_rewards",
+      "empty_alert",
+      "false_suggest_friend",
+      "empty_pry_result",
+      "optional_push_message",
+      {"name": "melding_rewards", "wire": "meldingRewards", "kind": "json"},
+      {"name": "first_melding_rewards", "wire": "firstMeldingRewards", "kind": "json"},
+      {"name": "meal_melding_rewards", "wire": "mealMeldingRewards", "kind": "json"},
+      "delta"
+    ]
   },
   {
-    "service": "activity/act24side/battleStart",
     "path": "/activity/act24side/battleStart",
     "method": "POST",
     "request": "Act24sideBattleStartRequest",
     "response": "Act24sideBattleStartResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "use_practice_ticket",
-          "command": { "via": "or-default" },
-          "wire": [
-            "usePracticeTicket"
-          ],
-          "ty": "bool",
-          "required": false
-        },
-        {
-          "name": "squad",
-          "wire": [
-            "squad"
-          ],
-          "ty": "json",
-          "required": false
-        },
-        {
-          "name": "assist_friend",
-          "command": { "via": "skip" },
-          "wire": [
-            "assistFriend"
-          ],
-          "ty": "json",
-          "required": false
-        },
-        {
-          "name": "is_replay",
-          "command": { "via": "or-default" },
-          "wire": [
-            "isReplay"
-          ],
-          "ty": "bool",
-          "required": false
-        },
-        {
-          "name": "start_ts",
-          "command": { "via": "skip" },
-          "wire": [
-            "startTs"
-          ],
-          "ty": "i64",
-          "required": false
-        },
-        {
-          "name": "pry",
-          "command": { "via": "skip" },
-          "wire": [
-            "pry"
-          ],
-          "ty": "i64",
-          "required": false
-        },
-        {
-          "name": "battle_type",
-          "command": { "via": "skip" },
-          "wire": [
-            "battleType"
-          ],
-          "ty": "i64",
-          "required": false
-        },
-        {
-          "name": "is_retro",
-          "command": { "via": "skip" },
-          "wire": [
-            "isRetro"
-          ],
-          "ty": "bool",
-          "required": false
-        },
-        {
-          "name": "multiple",
-          "command": { "via": "skip" },
-          "wire": [
-            "multiple"
-          ],
-          "ty": "json",
-          "required": false
-        },
-        {
-          "name": "extra",
-          "command": { "via": "skip" },
-          "wire": [
-            "extra"
-          ],
-          "ty": "json",
-          "required": false
-        }
+        "activity_id",
+        "stage_id",
+        "default_use_practice_ticket",
+        "optional_squad",
+        "skipped_assist_friend",
+        "default_is_replay",
+        {"name": "start_ts", "command": {"via": "skip"}, "wire": ["startTs"], "ty": "i64"},
+        {"name": "pry", "command": {"via": "skip"}, "wire": ["pry"], "ty": "i64"},
+        {"name": "battle_type", "command": {"via": "skip"}, "wire": ["battleType"], "ty": "i64"},
+        {"name": "is_retro", "command": {"via": "skip"}, "wire": ["isRetro"], "ty": "bool"},
+        {"name": "multiple", "command": {"via": "skip"}, "wire": ["multiple"], "ty": "json"},
+        {"name": "extra", "command": {"via": "skip"}, "wire": ["extra"], "ty": "json"}
       ]
     },
     "handler": "activity_battle::act24side_battle_start",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act24side_battle_start",
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "is_ap_protect",
-          "wire": "isApProtect",
-          "kind": "bool"
-        },
-        {
-          "name": "in_ap_protect_period",
-          "wire": "inApProtectPeriod",
-          "kind": "bool"
-        },
-        {
-          "name": "notify_power_score_not_enough_if_failed",
-          "wire": "notifyPowerScoreNotEnoughIfFailed",
-          "kind": "bool"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "result", "battle_id", "ap_fail_return", "is_ap_protect", "in_ap_protect_period",
+      "notify_power_score_not_enough_if_failed", "delta"
+    ]
   },
   {
-    "service": "activity/act24side/eat",
     "path": "/activity/act24side/eat",
     "method": "POST",
     "request": "Act24SideEatRequest",
     "response": "Act24SideEatResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "meal",
-          "wire": [
-            "meal"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "meal", "wire": ["meal"], "ty": "string", "required": true}]
     },
     "handler": "act24side::eat",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "status",
-          "kind": "i64"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "status", "kind": "i64"}, "delta"]
   },
   {
-    "service": "activity/act24side/getHuntCollectRewards",
     "path": "/activity/act24side/getHuntCollectRewards",
     "method": "POST",
     "request": "Act24sideGetHuntWikiRewardRequest",
     "response": "Act24sideGetHuntWikiRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act24side::get_hunt_collect_rewards",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "activity/act24side/setTool",
     "path": "/activity/act24side/setTool",
     "method": "POST",
     "request": "Act24SideSetToolRequest",
     "response": "Act24SideSetToolResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "tools",
-          "wire": [
-            "tools"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "tools"]},
     "handler": "act24side::set_tool",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/inquirePurchase",
     "path": "/activity/act27side/inquirePurchase",
     "method": "POST",
     "request": "GroceryOrderInquireRequest",
     "response": "GroceryOrderInquireResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "good_id",
-          "wire": [
-            "goodId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "shop_id",
-          "wire": [
-            "shopId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "good_id", "shop_id"]},
     "handler": "act27side::inquire_purchase",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/inquireSell",
     "path": "/activity/act27side/inquireSell",
     "method": "POST",
     "request": "GrocerySellInquireRequest",
     "response": "GrocerySellInquireResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act27side::inquire_sell",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/nextDay",
     "path": "/activity/act27side/nextDay",
     "method": "POST",
     "request": "GroceryNextDayRequest",
     "response": "GroceryNextDayResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act27side::next_day",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/purchase",
     "path": "/activity/act27side/purchase",
     "method": "POST",
     "request": "GroceryOrderPurchaseRequest",
     "response": "GroceryOrderPurchaseResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "strategy_ids",
-          "wire": [
-            "strategyIds"
-          ],
-          "ty": "i64-list",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "strategy_ids", "wire": ["strategyIds"], "ty": "i64-list", "required": true}]
     },
     "handler": "act27side::purchase",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/saleSettle",
     "path": "/activity/act27side/saleSettle",
     "method": "POST",
     "request": "GrocerySaleSettleRequest",
     "response": "GrocerySaleSettleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act27side::sale_settle",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "point_prev",
-          "wire": "pointPrev",
-          "kind": "i64"
-        },
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "point_prev", "wire": "pointPrev", "kind": "i64"}, "rewards", "delta"]
   },
   {
-    "service": "activity/act27side/saleStart",
     "path": "/activity/act27side/saleStart",
     "method": "POST",
     "request": "GroceryStartSaleRequest",
     "response": "GroceryStartSaleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act27side::sale_start",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act27side/sell",
     "path": "/activity/act27side/sell",
     "method": "POST",
     "request": "GrocerySellRequest",
     "response": "GrocerySellResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "price",
-          "wire": [
-            "price"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "price", "wire": ["price"], "ty": "i64", "required": true}]
     },
     "handler": "act27side::sell",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/buyCard",
     "path": "/activity/act35side/buyCard",
     "method": "POST",
     "request": "CarvingShopBuyCardRequest",
     "response": "CarvingShopBuyCardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "slot",
-          "wire": [
-            "slot"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "slot", "wire": ["slot"], "ty": "i64", "required": true}]
     },
     "handler": "act35side::buy_card",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/buySlot",
     "path": "/activity/act35side/buySlot",
     "method": "POST",
     "request": "CarvingShopBuySlotRequest",
     "response": "CarvingShopBuySlotResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::buy_slot",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/create",
     "path": "/activity/act35side/create",
     "method": "POST",
     "request": "CarvingCreateGameRequest",
     "response": "CarvingCreateGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "challenge_id",
-          "wire": [
-            "challengeId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "challenge_id", "wire": ["challengeId"], "ty": "string", "required": true}]
     },
     "handler": "act35side::create",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/nextRound",
     "path": "/activity/act35side/nextRound",
     "method": "POST",
     "request": "CarvingNextRoundRequest",
     "response": "CarvingNextRoundResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::next_round",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/process",
     "path": "/activity/act35side/process",
     "method": "POST",
     "request": "CarvingProcessRequest",
     "response": "CarvingProcessResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "cards",
-          "wire": [
-            "cards"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "cards", "wire": ["cards"], "ty": "string-list", "required": true}]
     },
     "handler": "act35side::process",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "score",
-          "kind": "i64"
-        },
-        {
-          "name": "is_task_finished",
-          "wire": "isTaskFinished",
-          "kind": "bool"
-        },
-        {
-          "name": "frames",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": [
+      "score",
+      {"name": "is_task_finished", "wire": "isTaskFinished", "kind": "bool"},
+      {"name": "frames", "kind": "json"},
+      "delta"
+    ]
   },
   {
-    "service": "activity/act35side/refreshShop",
     "path": "/activity/act35side/refreshShop",
     "method": "POST",
     "request": "CarvingRefreshShopRequest",
     "response": "CarvingRefreshShopResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::refresh_shop",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/settle",
     "path": "/activity/act35side/settle",
     "method": "POST",
     "request": "CarvingSettleRequest",
     "response": "CarvingSettleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::settle",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "challenge_id",
-          "wire": "challengeId",
-          "kind": "json"
-        },
-        {
-          "name": "score",
-          "kind": "i64"
-        },
-        {
-          "name": "old_round",
-          "wire": "oldRound",
-          "kind": "i64"
-        },
-        {
-          "name": "new_round",
-          "wire": "newRound",
-          "kind": "i64"
-        },
-        {
-          "name": "point_stage",
-          "wire": "pointStage",
-          "kind": "i64"
-        },
-        {
-          "name": "point_round",
-          "wire": "pointRound",
-          "kind": "i64"
-        },
-        {
-          "name": "point_before",
-          "wire": "pointBefore",
-          "kind": "i64"
-        },
-        {
-          "name": "point_after",
-          "wire": "pointAfter",
-          "kind": "i64"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": [
+      {"name": "challenge_id", "wire": "challengeId", "kind": "json"},
+      "score",
+      {"name": "old_round", "wire": "oldRound", "kind": "i64"},
+      {"name": "new_round", "wire": "newRound", "kind": "i64"},
+      {"name": "point_stage", "wire": "pointStage", "kind": "i64"},
+      {"name": "point_round", "wire": "pointRound", "kind": "i64"},
+      {"name": "point_before", "wire": "pointBefore", "kind": "i64"},
+      {"name": "point_after", "wire": "pointAfter", "kind": "i64"},
+      "optional_push_message",
+      "delta"
+    ]
   },
   {
-    "service": "activity/act35side/toBuy",
     "path": "/activity/act35side/toBuy",
     "method": "POST",
     "request": "CarvingShopToBuyRequest",
     "response": "CarvingShopToBuyResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::to_buy",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act35side/toProcess",
     "path": "/activity/act35side/toProcess",
     "method": "POST",
     "request": "CarvingShopToProcessRequest",
     "response": "CarvingShopToProcessResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act35side::to_process",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act38side/completePuzzle",
     "path": "/activity/act38side/completePuzzle",
     "method": "POST",
     "request": "FireworkCompletePuzzleRequest",
     "response": "FireworkCompletePuzzleResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "puzzle_id",
-          "wire": [
-            "puzzleId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "solution_list",
-          "command": { "via": "decode", "name": "solution" },
-          "wire": [
-            "solutionList"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "puzzle_id", "solution_list"]},
     "handler": "act38side::complete_puzzle",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "reward_items",
-          "wire": "rewardItems",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "reward_items", "wire": "rewardItems", "kind": "json"}, "delta"]
   },
   {
-    "service": "activity/act38side/getInfo",
     "path": "/activity/act38side/getInfo",
     "method": "POST",
     "request": "FireworkPuzzleGetInfoRequest",
     "response": "FireworkPuzzleGetInfoResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act38side::get_info",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "puzzle_data",
-          "wire": "puzzleData",
-          "kind": "json"
-        },
-        {
-          "name": "puzzle_info_map",
-          "wire": "puzzleInfoMap",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      {"name": "puzzle_data", "wire": "puzzleData", "kind": "json"},
+      {"name": "puzzle_info_map", "wire": "puzzleInfoMap", "kind": "json"},
+      "delta"
+    ]
   },
   {
-    "service": "activity/act38side/useHint",
     "path": "/activity/act38side/useHint",
     "method": "POST",
     "request": "FireworkUseHintRequest",
     "response": "FireworkUseHintResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "puzzle_id",
-          "wire": [
-            "puzzleId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "solution_list",
-          "command": { "via": "decode", "name": "solution" },
-          "wire": [
-            "solutionList"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "puzzle_id", "solution_list"]},
     "handler": "act38side::use_hint",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "solution",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "solution", "kind": "json"}, "delta"]
   },
   {
-    "service": "activity/act42side/acceptTask",
     "path": "/activity/act42side/acceptTask",
     "method": "POST",
     "request": "Act42sideAcceptTaskRequest",
     "response": "Act42sideAcceptTaskResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_id",
-          "wire": [
-            "taskId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "task_id"]},
     "handler": "act42side::accept_task",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act42side/confirmTask",
     "path": "/activity/act42side/confirmTask",
     "method": "POST",
     "request": "Act42sideSubmitTaskRequest",
     "response": "Act42sideSubmitTaskResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_id",
-          "wire": [
-            "taskId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "task_id"]},
     "handler": "act42side::confirm_task",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "optional_push_message", "delta"]
   },
   {
-    "service": "activity/act42side/getDailyRewards",
     "path": "/activity/act42side/getDailyRewards",
     "method": "POST",
     "request": "Act42sideDailyRewardRequest",
     "response": "Act42sideDailyRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act42side::get_daily_rewards",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "activity/act42side/getDailyTrustedItem",
     "path": "/activity/act42side/getDailyTrustedItem",
     "method": "POST",
     "request": "Act42sideTrustTokenRequest",
     "response": "Act42sideTrustTokenResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act42side::get_daily_trusted_item",
-    "update": { "force_activity": { "kind": "TYPE_ACT42SIDE", "field": "trustedItem" } },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"force_activity": {"kind": "TYPE_ACT42SIDE", "field": "trustedItem"}},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act44side/nextState",
     "path": "/activity/act44side/nextState",
     "method": "POST",
     "request": "InformantNextStateRequest",
     "response": "InformantNextStateResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "state",
-          "wire": [
-            "state"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "state", "wire": ["state"], "ty": "i64", "required": true}]
     },
     "handler": "act44side::next_state",
-    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"force_activity": {"kind": "TYPE_ACT44SIDE", "unchanged_only": true}},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act44side/selectChoice",
     "path": "/activity/act44side/selectChoice",
     "method": "POST",
     "request": "InformantSelectChoiceRequest",
     "response": "InformantSelectChoiceResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "index",
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "index"]},
     "handler": "act44side::select_choice",
-    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"force_activity": {"kind": "TYPE_ACT44SIDE", "unchanged_only": true}},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act44side/startGame",
     "path": "/activity/act44side/startGame",
     "method": "POST",
     "request": "InformantStartGameRequest",
     "response": "InformantStartGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act44side::start_game",
-    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"force_activity": {"kind": "TYPE_ACT44SIDE", "unchanged_only": true}},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act44side/useInsight",
     "path": "/activity/act44side/useInsight",
     "method": "POST",
     "request": "InformantUseInsightRequest",
     "response": "InformantUseInsightResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act44side::use_insight",
-    "update": { "force_activity": { "kind": "TYPE_ACT44SIDE", "unchanged_only": true } },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"force_activity": {"kind": "TYPE_ACT44SIDE", "unchanged_only": true}},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act45side/confirmChar",
     "path": "/activity/act45side/confirmChar",
     "method": "POST",
     "request": "Act45SideConfirmCharRequest",
     "response": "Act45SideConfirmCharResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act45side::confirm_char",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act45side/confirmMail",
     "path": "/activity/act45side/confirmMail",
     "method": "POST",
     "request": "Act45SideConfirmMailRequest",
     "response": "Act45SideConfirmMailResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act45side::confirm_mail",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["rewards", "delta"]
   },
   {
-    "service": "activity/act46side/endRound",
     "path": "/activity/act46side/endRound",
     "method": "POST",
     "request": "MonopolyEndRoundRequest",
     "response": "MonopolyEndRoundResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act46side::end_round",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "task_progressed",
-          "wire": "taskProgressed",
-          "kind": "bool"
-        },
-        {
-          "name": "combo",
-          "kind": "bool"
-        },
-        {
-          "name": "before_task_id_list",
-          "wire": "beforeTaskIdList",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["task_progressed", "combo", "before_task_id_list", "delta"]
   },
   {
-    "service": "activity/act46side/mining",
     "path": "/activity/act46side/mining",
     "method": "POST",
     "request": "MonopolyMiningRequest",
     "response": "MonopolyMiningResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "index",
-          "command": { "via": "try-into" },
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "converted_index"]},
     "handler": "act46side::mining",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "task_progressed",
-          "wire": "taskProgressed",
-          "kind": "bool"
-        },
-        {
-          "name": "combo",
-          "kind": "bool"
-        },
-        {
-          "name": "before_task_id_list",
-          "wire": "beforeTaskIdList",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["task_progressed", "combo", "before_task_id_list", "delta"]
   },
   {
-    "service": "activity/act46side/move",
     "path": "/activity/act46side/move",
     "method": "POST",
     "request": "MonopolyMoveRequest",
     "response": "MonopolyMoveResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "index",
-          "command": { "via": "try-into" },
-          "wire": [
-            "index"
-          ],
-          "ty": "i64",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "converted_index"]},
     "handler": "act46side::move_to",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "encoder": "act46side_move",
-      "fields": [
-        {
-          "name": "task_progressed",
-          "wire": "taskProgressed",
-          "kind": "bool"
-        },
-        {
-          "name": "combo",
-          "kind": "bool"
-        },
-        {
-          "name": "before_task_id_list",
-          "wire": "beforeTaskIdList",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["task_progressed", "combo", "before_task_id_list", "delta"]
   },
   {
-    "service": "activity/act46side/settleGame",
     "path": "/activity/act46side/settleGame",
     "method": "POST",
     "request": "MonopolySettleGameRequest",
     "response": "MonopolySettleGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act46side::settle_game",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "stage_id",
-          "wire": "stageId",
-          "kind": "json"
-        },
-        {
-          "name": "resource",
-          "kind": "json"
-        },
-        {
-          "name": "score",
-          "kind": "i64"
-        },
-        {
-          "name": "target",
-          "kind": "i64"
-        },
-        {
-          "name": "is_high_score",
-          "wire": "isHighScore",
-          "kind": "bool"
-        },
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "stage_id",
+      {"name": "resource", "kind": "json"},
+      "score",
+      {"name": "target", "kind": "i64"},
+      "is_high_score",
+      "rewards",
+      "optional_push_message",
+      "delta"
+    ]
   },
   {
-    "service": "activity/act46side/startGame",
     "path": "/activity/act46side/startGame",
     "method": "POST",
     "request": "MonopolyStartGameRequest",
     "response": "MonopolyStartGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "stage_id"]},
     "handler": "act46side::start_game",
-    "update": { "context": "uid" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "uid"},
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/act54side/getFinalReward",
     "path": "/activity/act54side/getFinalReward",
     "method": "POST",
     "request": "Act54SideGetCollectionRewardRequest",
     "response": "Act54SideGetCollectionRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act54side::get_final_reward",
-    "update": { "context": "seed" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "seed"},
+    "response_fields": ["rewards", "optional_push_message", "delta"]
   },
   {
-    "service": "activity/act54side/reading",
     "path": "/activity/act54side/reading",
     "method": "POST",
     "request": "Act54SideDivineRequest",
     "response": "Act54SideDivineResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "spread_id",
-          "wire": [
-            "spreadId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["activity_id", {"name": "spread_id", "wire": ["spreadId"], "ty": "string", "required": true}]
     },
     "handler": "act54side::reading",
-    "update": { "context": "seed" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "seed"},
+    "response_fields": ["rewards", "optional_push_message", "delta"]
   },
   {
-    "service": "activity/act55side/settleGame",
     "path": "/activity/act55side/settleGame",
     "method": "POST",
     "request": "Act55SideSettleGameRequest",
     "response": "Act55SideSettleGameResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "newspaper_id",
-          "wire": [
-            "newspaperId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "card_list",
-          "wire": [
-            "cardList"
-          ],
-          "ty": "string-list",
-          "required": true
-        }
+        "activity_id",
+        {"name": "newspaper_id", "wire": ["newspaperId"], "ty": "string", "required": true},
+        {"name": "card_list", "wire": ["cardList"], "ty": "string-list", "required": true}
       ]
     },
     "handler": "act55side::settle_game",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act55side_settle_game",
-      "fields": [
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "score",
-          "kind": "i64"
-        },
-        {
-          "name": "prev_state",
-          "wire": "prevState",
-          "kind": "i64"
-        },
-        {
-          "name": "prev_score",
-          "wire": "prevScore",
-          "kind": "i64"
-        },
-        {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "optional-json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [
+      "rewards",
+      "score",
+      {"name": "prev_state", "wire": "prevState", "kind": "i64"},
+      {"name": "prev_score", "wire": "prevScore", "kind": "i64"},
+      "optional_push_message",
+      "delta"
+    ]
   },
   {
-    "service": "activity/typeAct20side/competitionFinish",
     "path": "/activity/typeAct20side/competitionFinish",
     "method": "POST",
     "request": "CarCompetitionFinishRequest",
     "response": "CarCompetitionFinishResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "data",
-          "wire": [
-            "data"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "battle_data",
-          "wire": [
-            "battleData"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "data", "required_battle_data"]},
     "handler": "act20side::competition_finish",
-    "update": { "receipt": true },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "exp_scale",
-          "wire": "expScale",
-          "kind": "json"
-        },
-        {
-          "name": "gold_scale",
-          "wire": "goldScale",
-          "kind": "json"
-        },
-        {
-          "name": "item_return",
-          "wire": "itemReturn",
-          "kind": "json"
-        },
-        {
-          "name": "rewards",
-          "kind": "json"
-        },
-        {
-          "name": "first_rewards",
-          "wire": "firstRewards",
-          "kind": "json"
-        },
-        {
-          "name": "unlock_stages",
-          "wire": "unlockStages",
-          "kind": "json"
-        },
-        {
-          "name": "unusual_rewards",
-          "wire": "unusualRewards",
-          "kind": "json"
-        },
-        {
-          "name": "override_rewards",
-          "wire": "overrideRewards",
-          "kind": "json"
-        },
-        {
-          "name": "additional_rewards",
-          "wire": "additionalRewards",
-          "kind": "json"
-        },
-        {
-          "name": "diamond_material_rewards",
-          "wire": "diamondMaterialRewards",
-          "kind": "json"
-        },
-        {
-          "name": "furniture_rewards",
-          "wire": "furnitureRewards",
-          "kind": "json"
-        },
-        {
-          "name": "pry_result",
-          "wire": "pryResult",
-          "kind": "json"
-        },
-        {
-          "name": "alert",
-          "kind": "json"
-        },
-        {
-          "name": "suggest_friend",
-          "wire": "suggestFriend",
-          "kind": "bool"
-        },
-        {
-          "name": "extra",
-          "kind": "optional-json"
-        },
-        {
-          "name": "performance",
-          "kind": "i64"
-        },
-        {
-          "name": "expression",
-          "kind": "i64"
-        },
-        {
-          "name": "operation",
-          "kind": "i64"
-        },
-        {
-          "name": "total",
-          "kind": "i64"
-        },
-        {
-          "name": "level",
-          "kind": "json"
-        },
-        {
-          "name": "is_new",
-          "wire": "isNew",
-          "kind": "bool"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"receipt": true},
+    "response_fields": [
+      "zero_result", "zero_ap_fail_return", "zero_exp_scale", "zero_gold_scale", "null_item_return",
+      "empty_rewards", "empty_first_rewards", "empty_unlock_stages", "empty_unusual_rewards",
+      "empty_override_rewards", "empty_additional_rewards", "empty_diamond_material_rewards",
+      "empty_furniture_rewards", "empty_pry_result", "empty_alert", "false_suggest_friend", "omitted_extra",
+      "performance", "expression", "operation", "total", "level", "is_new", "delta"
+    ]
   },
   {
-    "service": "activity/typeAct20side/competitionStart",
     "path": "/activity/typeAct20side/competitionStart",
     "method": "POST",
     "request": "CarCompetitionStartRequest",
     "response": "CarCompetitionStartResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "stage_id",
-          "wire": [
-            "stageId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "car",
-          "wire": [
-            "car"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "stage_id", "car"]},
     "handler": "act20side::competition_start",
-    "update": { "context": "seed" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "result",
-          "kind": "i64"
-        },
-        {
-          "name": "battle_id",
-          "wire": "battleId",
-          "kind": "json"
-        },
-        {
-          "name": "ap_fail_return",
-          "wire": "apFailReturn",
-          "kind": "i64"
-        },
-        {
-          "name": "is_ap_protect",
-          "wire": "isApProtect",
-          "kind": "bool"
-        },
-        {
-          "name": "in_ap_protect_period",
-          "wire": "inApProtectPeriod",
-          "kind": "bool"
-        },
-        {
-          "name": "notify_power_score_not_enough_if_failed",
-          "wire": "notifyPowerScoreNotEnoughIfFailed",
-          "kind": "bool"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "seed"},
+    "response_fields": [
+      "zero_result", "battle_id", "zero_ap_fail_return", "false_ap_protect", "false_in_ap_protect_period",
+      "false_notify_power_score_not_enough_if_failed", "delta"
+    ]
   },
   {
-    "service": "activity/typeAct20side/confirmExhiCar",
     "path": "/activity/typeAct20side/confirmExhiCar",
     "method": "POST",
     "request": "ExhibitionCarConfirmRequest",
     "response": "ExhibitionCarConfirmResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "car",
-          "wire": [
-            "car"
-          ],
-          "ty": "json",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id", "car"]},
     "handler": "act20side::exhibition_car",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "activity/typeAct20side/judge",
     "path": "/activity/typeAct20side/judge",
     "method": "POST",
     "request": "CarExhibitionJudgeRequest",
     "response": "CarExhibitionJudgeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "exhibition::judge",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act20side_judge",
-      "fields": [
-        {
-          "name": "versus",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "versus", "kind": "json"}, "delta"]
   },
   {
-    "service": "activity/typeAct20side/pick",
     "path": "/activity/typeAct20side/pick",
     "method": "POST",
     "request": "CarExhibitionPickRequest",
     "response": "CarExhibitionPickResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        },
+        "activity_id",
         {
           "name": "picked",
-          "wire": [
-            "picked"
-          ],
+          "wire": ["picked"],
           "ty": "i64",
           "required": true,
           "min": -2147483648,
@@ -3663,485 +1095,166 @@
       ]
     },
     "handler": "exhibition::pick",
-    "auth": true,
-    "response_layout": {
-      "encoder": "act20side_pick",
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "activity/typeAct20side/quickGetMilestoneAward",
     "path": "/activity/typeAct20side/quickGetMilestoneAward",
     "method": "POST",
     "request": "ClaimMilestoneAwardRequest",
     "response": "ClaimMilestoneAwardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act20side::claim_packs",
-    "update": { "context": "seed" },
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "update": {"context": "seed"},
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "activity/typeAct20side/quickRecycle",
     "path": "/activity/typeAct20side/quickRecycle",
     "method": "POST",
     "request": "RecycleExtraPartsRequest",
     "response": "RecycleExtraPartsResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "activity_id",
-          "wire": [
-            "activityId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["activity_id"]},
     "handler": "act20side::recycle",
-    "auth": true,
-    "response_layout": {
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   },
   {
-    "service": "firework/changeAnimal",
     "path": "/firework/changeAnimal",
     "method": "POST",
     "request": "FireworkChangeAnimalRequest",
     "response": "FireworkChangeAnimalResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "animal",
-          "wire": [
-            "animal"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "group_id",
-          "command": { "via": "skip" },
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": false
-        }
-      ]
+      "fields": [{"name": "animal", "wire": ["animal"], "ty": "string", "required": true}, "skipped_group_id"]
     },
     "handler": "firework_workshop::firework_change_animal",
-    "auth": true,
-    "response_layout": {
-      "encoder": "firework_change_animal",
-      "fields": [
-        {
-          "name": "animal",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": [{"name": "animal", "kind": "json"}, "delta"]
   },
   {
-    "service": "firework/savePlateSlots",
     "path": "/firework/savePlateSlots",
     "method": "POST",
     "request": "FireworkSavePlateSlotRequest",
     "response": "FireworkSavePlateSlotResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "group_id",
-          "command": { "via": "skip" },
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": false
-        },
-        {
-          "name": "slots",
-          "command": { "via": "decode" },
-          "wire": [
-            "slots"
-          ],
-          "ty": "json",
-          "required": true
-        }
+        "skipped_group_id",
+        {"name": "slots", "command": {"via": "decode"}, "wire": ["slots"], "ty": "json", "required": true}
       ]
     },
     "handler": "firework_workshop::firework_save_plate_slots",
-    "auth": true,
-    "response_layout": {
-      "encoder": "firework_save_plate_slots",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/avgItemCardGain",
     "path": "/siracusaMap/avgItemCardGain",
     "method": "POST",
     "request": "SiracusaMapAvgItemCardGainRequest",
     "response": "SiracusaMapAvgItemCardGainResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_id",
-          "wire": [
-            "taskId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "item_card_id",
-          "wire": [
-            "itemCardId"
-          ],
-          "ty": "string",
-          "required": true
-        }
+        "group_id",
+        "task_id",
+        {"name": "item_card_id", "wire": ["itemCardId"], "ty": "string", "required": true}
       ]
     },
     "handler": "act21side::siracusa_map_avg_item_card_gain",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_avg_item_card_gain",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/avgOptionSelect",
     "path": "/siracusaMap/avgOptionSelect",
     "method": "POST",
     "request": "SiracusaMapAvgOptionSelectRequest",
     "response": "SiracusaMapAvgOptionSelectResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_id",
-          "wire": [
-            "taskId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "option_id",
-          "wire": [
-            "optionId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["group_id", "task_id", "option_id"]},
     "handler": "act21side::siracusa_map_avg_option_select",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_avg_option_select",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/avgTaskFinish",
     "path": "/siracusaMap/avgTaskFinish",
     "method": "POST",
     "request": "SiracusaMapAvgTaskFinishRequest",
     "response": "SiracusaMapAvgTaskFinishResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
-    "body": {
-      "mode": "strict-object",
-      "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_id",
-          "wire": [
-            "taskId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
-    },
+    "body": {"mode": "strict-object", "fields": ["group_id", "task_id"]},
     "handler": "act21side::siracusa_map_avg_task_finish",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_avg_task_finish",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/cardSelect",
     "path": "/siracusaMap/cardSelect",
     "method": "POST",
     "request": "SiracusaMapCharCardSelectRequest",
     "response": "SiracusaMapCharCardSelectResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "card_id",
-          "wire": [
-            "cardId"
-          ],
-          "ty": "string-or-null",
-          "required": true
-        }
-      ]
+      "fields": ["group_id", {"name": "card_id", "wire": ["cardId"], "ty": "string-or-null", "required": true}]
     },
     "handler": "act21side::siracusa_map_card_select",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_card_select",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/operaCommentLike",
     "path": "/siracusaMap/operaCommentLike",
     "method": "POST",
     "request": "SiracusaMapOperaCommentLikeRequest",
     "response": "SiracusaMapOperaCommentLikeResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
       "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "opera_id",
-          "wire": [
-            "operaId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "comment_id",
-          "wire": [
-            "commentId"
-          ],
-          "ty": "string",
-          "required": true
-        }
+        "group_id",
+        {"name": "opera_id", "wire": ["operaId"], "ty": "string", "required": true},
+        {"name": "comment_id", "wire": ["commentId"], "ty": "string", "required": true}
       ]
     },
     "handler": "act21side::siracusa_map_opera_comment_like",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_opera_comment_like",
-      "fields": [
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["delta"]
   },
   {
-    "service": "siracusaMap/taskRingGainReward",
     "path": "/siracusaMap/taskRingGainReward",
     "method": "POST",
     "request": "SiracusaTaskRingGainRewardRequest",
     "response": "SiracusaTaskRingGainRewardResponse",
     "envelope": "delta",
     "priority": 1,
-    "status": 200,
     "state": "implemented",
     "source": "client-decompiled",
     "body": {
       "mode": "strict-object",
-      "fields": [
-        {
-          "name": "group_id",
-          "wire": [
-            "groupId"
-          ],
-          "ty": "string",
-          "required": true
-        },
-        {
-          "name": "task_ring_id",
-          "wire": [
-            "taskRingId"
-          ],
-          "ty": "string",
-          "required": true
-        }
-      ]
+      "fields": ["group_id", {"name": "task_ring_id", "wire": ["taskRingId"], "ty": "string", "required": true}]
     },
     "handler": "act21side::siracusa_map_task_ring_gain_reward",
-    "auth": true,
-    "response_layout": {
-      "encoder": "siracusa_map_task_ring_gain_reward",
-      "fields": [
-        {
-          "name": "items",
-          "kind": "json"
-        },
-        {
-          "name": "playerDataDelta",
-          "kind": "delta"
-        }
-      ]
-    }
+    "response_fields": ["items", "delta"]
   }
 ]

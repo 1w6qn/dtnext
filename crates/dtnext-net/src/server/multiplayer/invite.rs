@@ -71,7 +71,7 @@ pub(crate) async fn refresh(
         }
         Mode::ArkHub => arkhub::refresh_invites(state, uid, now).await,
         Mode::MultiplayV3(id) => multiplay_v3::refresh_invites(state, uid, id, now).await,
-        Mode::Other => json_ok(response::invite_refresh_list_body(EMPTY_DELTA)),
+        Mode::Other => json_ok(response::invite_refresh_body(EMPTY_DELTA)),
     }
 }
 

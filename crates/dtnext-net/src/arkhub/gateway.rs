@@ -1,4 +1,4 @@
-use super::{exchange, multiplayer, pheromone, scene, Packet, Session, MAX_CONNECTIONS};
+use super::{exchange, multiplayer, pheromone, scene, Packet, Session};
 use crate::{AuthMode, ServerState};
 use rand::{rngs::OsRng, RngCore};
 use std::collections::{BTreeMap, HashMap};
@@ -10,8 +10,7 @@ const RECONNECT_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub(crate) struct Gateway {
-    port: u16,
-    host: Option<String>,
+    pub(crate) endpoint: crate::listeners::Endpoint,
     reconnect: Mutex<HashMap<String, Reconnect>>,
     pub(super) exchanges: Mutex<BTreeMap<(String, String), exchange::Offer>>,
     pub(super) duels: Mutex<multiplayer::Duels>,
@@ -49,25 +48,8 @@ impl Session {
 }
 
 impl Gateway {
-    pub(crate) fn new(port: u16, host: Option<String>) -> Self {
-        Self {
-            port,
-            host,
-            ..Self::default()
-        }
-    }
-
     pub(crate) fn battle_expire(&self, uid: &str, now: i64) -> Option<i64> {
         self.duels.lock().ok()?.battle_expire(uid, now)
-    }
-
-    pub(super) fn address<'a>(&'a self, request_host: &'a str) -> Option<(&'a str, u16)> {
-        let host = self
-            .host
-            .as_deref()
-            .filter(|host| !host.is_empty())
-            .unwrap_or(request_host);
-        (self.port != 0 && !host.is_empty()).then_some((host, self.port))
     }
 
     pub(super) fn authenticate(
@@ -97,7 +79,7 @@ impl Gateway {
         if !session.source_session_active() {
             return None;
         }
-        if !reconnect.contains_key(uid) && reconnect.len() >= MAX_CONNECTIONS * 2 {
+        if !reconnect.contains_key(uid) && reconnect.len() >= crate::listeners::MAX_CLIENTS * 2 {
             let expired_first = reconnect
                 .iter()
                 .min_by_key(|(_, entry)| entry.expires)?

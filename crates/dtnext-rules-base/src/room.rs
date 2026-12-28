@@ -326,7 +326,7 @@ pub const FULL_AP: i64 = 8_640_000;
 pub const TIMED_AUTO_PRESET: ActivationFlag = ActivationFlag(&["building", "timedAutoPresetSince"]);
 pub const DORM_ENTRY_ORDER: ActivationFlag = ActivationFlag(&["building", "dormEntryOrderSince"]);
 
-fn room_slots(state: &mut PlayerState) -> ObjectSnapshot {
+pub fn room_slots(state: &mut PlayerState) -> ObjectSnapshot {
     state.object_snapshot(&["building", "roomSlots"]).unwrap_or_default()
 }
 

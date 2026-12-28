@@ -79,3 +79,63 @@ catalog! {
     UNIEQUIP_TABLE: "uniequip_table" => "clz_Torappu_UniEquipTable",
     ZONE_TABLE: "zone_table" => "clz_Torappu_ZoneTable",
 }
+
+macro_rules! record_accessors {
+    ($($method:ident($table:ident, $($field:ident = )? $name:literal);)+) => {
+        $($(pub const $field: &str = $name;)?)+
+
+        impl crate::Package {
+            $(
+                pub fn $method(&self, id: &str) -> Option<crate::Record<'_>> {
+                    self.record($table, $name, id)
+                }
+            )+
+        }
+    };
+}
+
+record_accessors! {
+    activity_info(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO = "BasicInfo");
+    building_room(BUILDING_TABLE, ROOMS_CONTAINER = "Rooms");
+    building_layout(BUILDING_TABLE, "Layouts");
+    character(CHARACTER_TABLE, CHARS_CONTAINER = "Characters");
+    character_patch(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER = "PatchChars");
+    patch_info(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER = "Infos");
+    enemy_data(ENEMY_HANDBOOK_TABLE, "EnemyData");
+    gacha_pool(GACHA_TABLE, "GachaPoolClient");
+    item(ITEM_TABLE, ITEMS_CONTAINER = "Items");
+    exp_item(ITEM_TABLE, EXP_ITEMS_CONTAINER = "ExpItems");
+    ap_supply(ITEM_TABLE, "ApSupplies");
+    item_pack(ITEM_TABLE, "ItemPackInfos");
+    collection_info(ITEM_TABLE, "UniCollectionInfo");
+    medal(MEDAL_TABLE, MEDAL_CONTAINER = "MedalList");
+    mission(MISSION_TABLE, "Missions");
+    replication(REPLICATE_TABLE, "Replications");
+    retro_activity(RETRO_TABLE, RETRO_ACT_LIST = "RetroActList");
+    retro_stage(RETRO_TABLE, RETRO_STAGE_LIST = "StageList");
+    rogue_detail(RLV2_TABLE, "Details");
+    rogue_module(RLV2_TABLE, "Modules");
+    rogue_topic(RLV2_TABLE, "Topics");
+    skill(SKILL_TABLE, "Skills");
+    skin(SKIN_TABLE, SKINS_CONTAINER = "CharSkins");
+    stage(STAGE_TABLE, STAGES_CONTAINER = "Stages");
+    stage_valid_info(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER = "StageValidInfo");
+    story_review(STORY_REVIEW_TABLE, REVIEWS_CONTAINER = "StoryReviews");
+    story(STORY_TABLE, STORIES_CONTAINER = "Stories");
+    equipment(UNIEQUIP_TABLE, "EquipDict");
+    zone_valid_info(ZONE_TABLE, "ZoneValidInfo");
+}
+
+impl crate::Package {
+    pub fn character_or_patch(&self, id: &str) -> Option<crate::Record<'_>> {
+        self.character(id).or_else(|| self.character_patch(id))
+    }
+
+    pub fn rogue_root(&self) -> Option<crate::Record<'_>> {
+        self.root(RLV2_TABLE)
+    }
+
+    pub fn activity_data(&self) -> Option<crate::Record<'_>> {
+        self.root(ACTIVITY_TABLE)?.table("Activity")
+    }
+}

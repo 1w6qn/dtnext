@@ -141,7 +141,7 @@ mod stats {
     impl Module {
         pub(crate) fn advanced(&self, pkg: &Package) -> Result<bool> {
             let data = pkg
-                .record("uniequip_table", "EquipDict", &self.id)
+                .equipment(&self.id)
                 .context("所选模组不在当前发布中")?;
             match pkg.enum_name(
                 "enum__Torappu_UniEquipType",
@@ -179,7 +179,7 @@ mod maxed {
                 .context("缺少本版模组表")?
             {
                 let entry = pkg
-                    .record("uniequip_table", "EquipDict", &id)
+                    .equipment(&id)
                     .context("缺少模组记录")?;
                 if entry.bool("IsSpecialEquip") == Some(true)
                     || pkg.enum_name(
@@ -519,7 +519,7 @@ impl OperatorPool {
                         continue;
                     }
                     let row = pkg
-                        .record("character_table", "Characters", &id)
+                        .character(&id)
                         .context("invalid_character")?;
                     if row.bool("IsNotObtainable") == Some(true) {
                         continue;
@@ -554,9 +554,7 @@ impl OperatorPool {
         let mut omitted = BTreeMap::new();
         let mut ops = Vec::new();
         for (id, mut m) in requested {
-            let row = pkg
-                .record("character_table", "Characters", &id)
-                .or_else(|| pkg.record("char_patch_table", "PatchChars", &id))
+            let row = pkg.character_or_patch(&id)
                 .with_context(|| format!("未知干员: {id}"))?;
             ensure!(
                 id.starts_with("char_") && row.bool("IsNotObtainable") != Some(true),
@@ -615,7 +613,7 @@ fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
     );
     if let Some(module) = &m.module {
         let entry = pkg
-            .record("uniequip_table", "EquipDict", &module.id)
+            .equipment(&module.id)
             .context("所选模组不在当前发布中")?;
         let owner = entry
             .str("TmplId")
@@ -648,7 +646,7 @@ fn validate_slot(pkg: &Package, row: &Record<'_>, m: &Member) -> Result<()> {
     ensure!(eligible(&slot, m), "所选技能尚未解锁");
     let key = slot.str("SkillId").context("技能槽未绑定技能")?;
     ensure!(
-        pkg.record("skill_table", "Skills", key)
+        pkg.skill(key)
             .and_then(|s| s.list("Levels"))
             .and_then(|s| s.table(usize::from(rank - 1)))
             .is_some(),
@@ -922,7 +920,7 @@ fn selected_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Ability>
     }
     let key = slot.str("SkillId")?;
     let def = pkg
-        .record("skill_table", "Skills", key)?
+        .skill(key)?
         .list("Levels")?
         .table(skill_level.checked_sub(1)? as usize)?;
     let sp = def.table("SpData")?;

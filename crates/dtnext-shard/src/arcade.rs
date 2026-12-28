@@ -31,16 +31,7 @@ impl ShardWorker {
                         &squad,
                         assist_friend.as_deref(),
                     )?;
-                    let delta = player.take_delta_part();
-                    Ok(response::activity_arcade_battle_start_body(
-                        0,
-                        &serde_json::to_vec(&battle_id)?,
-                        0,
-                        0,
-                        false,
-                        false,
-                        delta.as_bytes(),
-                    ))
+                    player.json_delta_reply(&battle_id, response::arcade_activity_arcade_battle_start_body)
                 })
             }
             ArcadeCommand::Finish { activity_id, data, battle_data } => {
@@ -54,23 +45,7 @@ impl ShardWorker {
                         &battle_data,
                     )?;
                     let delta = player.take_delta_part();
-                    Ok(response::activity_arcade_battle_finish_body(
-                        0,
-                        0,
-                        b"0",
-                        b"0",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        false,
+                    Ok(response::arcade_activity_arcade_battle_finish_body(
                         finish.score,
                         finish.prev_highest_score,
                         finish.milestone_before,

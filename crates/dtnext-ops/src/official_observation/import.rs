@@ -2,6 +2,7 @@ use super::{
     classify, project_payload, Availability, Direction, Method, Payload, Protocol, SafeRecord,
     Serializer, Source, State, TcpContext, TcpMeta, MAX_RECORDS,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 pub fn import_document(raw: &Value) -> Vec<SafeRecord> {
@@ -26,7 +27,7 @@ pub fn import_document(raw: &Value) -> Vec<SafeRecord> {
 }
 
 pub fn project_import(raw: &Value) -> Option<SafeRecord> {
-    if let Ok(mut record) = serde_json::from_value::<SafeRecord>(raw.clone()) {
+    if let Ok(mut record) = SafeRecord::deserialize(raw) {
         record.source = Source::Imported;
         return record.checked();
     }
@@ -94,11 +95,7 @@ fn import_tcp(record: &mut SafeRecord, tcp: &Value) -> Option<()> {
     if tcp["stage"] != "application" || tcp["event"] != "data" {
         return None;
     }
-    let serializer = match tcp["source"].as_str()? {
-        "ServerNetMsgSerializer" => Serializer::Server,
-        "LongServiceNetMsgSerializer" => Serializer::LongService,
-        _ => return None,
-    };
+    let serializer = Serializer::parse(tcp["source"].as_str()?)?;
     let direction = match tcp["direction"].as_str()? {
         "send" => Direction::Send,
         "receive" => Direction::Receive,

@@ -1,9 +1,9 @@
 use crate::bindings::PlayerResponse;
-use crate::server::assist::select_strangers;
+use crate::server::assist::{select_strangers, set_relationship};
 use crate::server::{send_to_shard, shard_reply, social, PostContext};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act20SideCommand, Act20SideExhibitionProfile};
@@ -58,9 +58,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
     let mut candidates = Vec::new();
     for (index, alias) in probes {
         if let Some(mut candidate) = exhibition_profile(state, &friends[index], id, now).await {
-            candidate["businessCard"]["aliasName"] = Value::String(alias);
-            candidate["businessCard"]["isFriend"] = json!(true);
-            candidate["businessCard"]["canRequestFriend"] = json!(false);
+            set_relationship(&mut candidate["businessCard"], alias, true, false);
             candidates.push(candidate);
             if candidates.len() == REAL_CONTESTANTS {
                 return candidates;
@@ -80,9 +78,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
                     social.check_send_request(uid, other, now, social_store.friend_rules()).is_ok(),
                 )
             });
-            candidate["businessCard"]["aliasName"] = json!("");
-            candidate["businessCard"]["isFriend"] = json!(is_friend);
-            candidate["businessCard"]["canRequestFriend"] = json!(can_request);
+            set_relationship(&mut candidate["businessCard"], "", is_friend, can_request);
             candidates.push(candidate);
             if candidates.len() == REAL_CONTESTANTS {
                 break;

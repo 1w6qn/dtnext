@@ -116,8 +116,8 @@ impl Enemy {
             .and_then(|r| r.str("MValue"))
             .unwrap_or(id);
         let book = pkg
-            .record("enemy_handbook_table", "EnemyData", id)
-            .or_else(|| pkg.record("enemy_handbook_table", "EnemyData", prefab));
+            .enemy_data(id)
+            .or_else(|| pkg.enemy_data(prefab));
         let damage = book.and_then(|r| r.list("DamageType"));
         let damage_type = damage
             .and_then(|d| d.i64(0))

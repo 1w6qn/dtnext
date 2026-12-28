@@ -6,7 +6,7 @@ pub(super) use dtnext_rules_core::mission::{
     group_mission_rows, group_unlocked, int_or, load_group, meta_from_record, meta_of, param_at,
     progress_full, saved_value, saved_value_at, set_node, stage_complete_times, state_of,
     state_path, target_of, write_node, BattleMissionCtx, GroupDef, MissionDef, ACTIVITY_MISSION_TYPE,
-    ACTIVITY_TABLE, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 pub(super) use dtnext_rules_core::reward::RewardBundle;
 pub(super) use dtnext_state::PlayerState;

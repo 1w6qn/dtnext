@@ -1,12 +1,11 @@
 import { post } from "./api.js";
 import { createPlayerPanel, operationId, playerPath } from "./player-panel.js";
 import {
-  $, cell, confirmAction, formatBytes, formatDateTime, onSubmit, renderRows, setText, tableRow, toast,
+  $, actionButton, cell, confirmAction, formatBytes, formatDateTime, node, onSubmit, renderRows, setText, tableRow, toast,
 } from "./ui.js";
 
 export function createBackupPanel(player) {
   const backups = createPlayerPanel(player, "backupStatus", "ADMIN_BACKUP_CONFLICT", syncControls);
-  let entries = [];
 
   function write(uid, data) {
     return post(playerPath(uid, "/backups"), data);
@@ -24,7 +23,6 @@ export function createBackupPanel(player) {
 
   function close() {
     backups.invalidate();
-    entries = [];
     $("playerBackups").hidden = true;
     $("backupRows").replaceChildren();
     $("backupForm").reset();
@@ -40,34 +38,22 @@ export function createBackupPanel(player) {
     load();
   }
 
-  function backupButton(action, label, id) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.dataset.action = action;
-    button.dataset.id = id;
-    return button;
-  }
-
   function renderEntry(entry, currentPackageHash) {
-    const actions = document.createElement("td");
-    const group = document.createElement("div");
-    group.className = "actions";
+    const actions = cell("");
+    const group = node("div", "", "actions");
     const compatible = entry.packageHash === currentPackageHash;
-    const preview = backupButton("preview", "预览恢复", entry.id);
+    const run = action => backups.run(selection => action(selection, entry), load);
+    const preview = actionButton("预览恢复", () => run(restoreBackup));
     preview.dataset.mismatch = String(!compatible);
-    group.append(preview, backupButton("delete", "删除", entry.id));
+    group.append(preview, actionButton("删除", () => run(deleteBackup)));
     actions.append(group);
     const pack = cell(compatible ? "匹配" : "需切回原包");
-    const hash = document.createElement("code");
-    hash.textContent = entry.packageHash ?? "无内容包";
-    pack.append(hash);
+    pack.append(node("code", entry.packageHash ?? "无内容包"));
     return tableRow(cell(entry.label || "手动备份"), cell(formatDateTime(entry.createdAt)),
       cell(formatBytes(entry.size)), pack, actions);
   }
 
   function renderBackups(result) {
-    entries = result.entries;
     const rows = result.entries.map(entry => renderEntry(entry, result.currentPackageHash));
     renderRows("backupRows", rows, "暂无备份");
     setText("backupStatus", result.entries.length + " / " + result.limit + " 个备份位。恢复需要一个空位留作自动备份。");
@@ -128,18 +114,7 @@ export function createBackupPanel(player) {
     await player.refresh(uid);
   }
 
-  function onAction(event) {
-    const button = event.target.closest("button[data-action]");
-    if (!button || button.disabled) return;
-    const entry = entries.find((item) => item.id === button.dataset.id);
-    if (!entry) return;
-    backups.run(selection => button.dataset.action === "delete"
-      ? deleteBackup(selection, entry)
-      : restoreBackup(selection, entry), load);
-  }
-
   $("backupRefresh").addEventListener("click", load);
   onSubmit("backupForm", () => backups.run(createBackup, load));
-  $("backupRows").addEventListener("click", onAction);
   return {open, close, load, syncControls, invalidate: backups.invalidate};
 }

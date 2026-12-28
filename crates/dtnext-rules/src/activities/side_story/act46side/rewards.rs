@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::content::Stage;
 use crate::grant::grant_rewards_with_chars;
 
@@ -16,7 +15,7 @@ pub(super) fn grant(
     // stage declares item and count; it does not declare an instance expiry.
     for reward in &stage.rewards {
         let native_type = package
-            .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+            .item(&reward.id)
             .and_then(|item| item.i64("ItemType"))
             .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
         if reward.item_type == RANDOM_MATERIAL_VOUCHER

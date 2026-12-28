@@ -268,11 +268,7 @@ fn invalid_game(error: serde_json::Error) -> RuleError {
 }
 
 fn seed(state: &mut PlayerState, activity_id: &str, day: i64, now: i64) -> u64 {
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    uid.bytes().chain(activity_id.bytes()).fold(
-        now as u64 ^ crate::random::splitmix64(day as u64),
-        |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3),
-    )
+    crate::activities::activity_seed_from(state, activity_id, now as u64 ^ crate::random::splitmix64(day as u64))
 }
 
 fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> RuleResult {

@@ -4,7 +4,6 @@ pub(super) use bonuses::dorm_bonuses;
 
 use dtnext_rules_core::some_or;
 use crate::building_timeline::ActivationFlag;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::*;
 
 pub const DORM_SCOPE_FIX: ActivationFlag = ActivationFlag(&["building", "dormSkillScopeFixAt"]);
@@ -157,7 +156,7 @@ fn count_entities(
     let mut count = 0;
     for (_, char_id) in stationed {
         let meta = meta_cache.entry(char_id.clone()).or_insert_with(|| {
-            match package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) {
+            match package.character(char_id) {
                 Some(rec) => (
                     rec.str("SubProfessionId").map(str::to_owned),
                     rec.str("GroupId").map(|group| group.to_ascii_lowercase()),

@@ -70,7 +70,7 @@ impl ShardWorker {
             }
             // 无时间戳的请求只能在未结算时去重，结算后新一局可以沿用原编队。
             if !settled || (same && start_ts.is_some()) {
-                return Ok(ShardReply::plain(response::campaign_v2_battle_start_body(
+                return Ok(ShardReply::plain(response::combat_campaign_v2_battle_start_body(
                     1, br#""""#, 0, 0, false, false, player.take_delta_part().as_bytes(),
                 )));
             }
@@ -109,7 +109,7 @@ impl ShardWorker {
                 }
             }
             tracing::info!(?stage_id, result = outcome.result, "campaignV2 battleStart");
-            let body = response::campaign_v2_battle_start_body(
+            let body = response::combat_campaign_v2_battle_start_body(
                 outcome.result, &serde_json::to_vec(&outcome.battle_id)?, outcome.ap_fail_return, outcome.is_ap_protect,
                 outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed,
                 player.take_delta_part().as_bytes(),
@@ -202,7 +202,7 @@ impl ShardWorker {
                 result = outcome.result,
                 "charBuild addonStage battleStart"
             );
-            let body = response::char_build_addon_battle_start_body(
+            let body = response::combat_char_build_addon_battle_start_body(
                 outcome.result,
                 &battle_id,
                 outcome.ap_fail_return,
@@ -251,7 +251,7 @@ impl ShardWorker {
     pub(super) fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let replay = dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id);
-        player.json_delta_reply(&replay, response::quest_get_battle_replay_body)
+        player.json_delta_reply(&replay, response::combat_quest_get_battle_replay_body)
     }
 
     pub(super) fn quest_save_battle_replay(
@@ -264,7 +264,7 @@ impl ShardWorker {
         self.request(uid, now, OP_QUEST_SAVE_REPLAY).commit_action(|player, _| {
             dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)?
                 .ok_or_else(|| RuleError::bad_request("无法保存回放：未找到战斗的关卡记录"))?;
-            Ok(player.delta_reply(response::quest_save_battle_replay_body))
+            Ok(player.delta_reply(response::combat_quest_save_battle_replay_body))
         })
     }
 
@@ -287,9 +287,7 @@ impl ShardWorker {
             Ok((started.result == 0, started))
         }, |_| Trace::training_start(stage_id), |started, delta| {
             let battle_id = serde_json::to_vec(&started.battle_id)?;
-            Ok(response::training_ground_battle_start_body(
-                started.result, &battle_id, 0, 0, false, false, delta,
-            ))
+            Ok(response::combat_training_ground_battle_start_body(started.result, &battle_id, delta))
         })
     }
 
@@ -312,7 +310,7 @@ impl ShardWorker {
             Ok((outcome.applied, outcome))
         }, Trace::training_finish, |outcome, delta| {
             let items = serde_json::to_vec(&outcome.items)?;
-            Ok(response::training_ground_battle_finish_body(outcome.result, &items, delta))
+            Ok(response::combat_training_ground_battle_finish_body(outcome.result, &items, delta))
         })
     }
 }

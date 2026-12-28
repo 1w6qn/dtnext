@@ -13,7 +13,7 @@ pub(super) fn from_newbee_text(package: &Package, pool_id: &str) -> Option<Value
 }
 
 pub(super) fn from_standard_text(package: &Package, pool_id: &str) -> Option<Value> {
-    let row = package.record(GACHA_TABLE, "GachaPoolClient", pool_id)?;
+    let row = package.gacha_pool(pool_id)?;
     let original = row.nonempty_str("GachaPoolDetail")?;
     let detail = original.replace("\\n", "\n");
     let (title, rest) = detail.split_once("<@ga.up>※出现率上升※</>")?;

@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::{ITEM_TABLE, RETRO_ACT_LIST};
+use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
 pub use dtnext_rules_core::tables::RETRO_TABLE;
@@ -112,7 +112,7 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> Ru
     if progress < 2 {
         return Ok(0);
     }
-    let stage = package.record(RETRO_TABLE, "StageList", stage_id).or_internal("记录修复缺少关卡配置")?;
+    let stage = package.retro_stage(stage_id).or_internal("记录修复缺少关卡配置")?;
     if stage.require_bool("IsStoryOnly")? || stage.require_enum_value("AppearanceStyle")? == 3 {
         return Ok(0);
     }
@@ -154,7 +154,7 @@ fn trail_reward_bundles(
         "CHAR_SKIN" if flag(state, &["skin", "characterSkins", &reward.id]) => return Ok(Vec::new()),
         "UNI_COLLECTION" => {
             let list = package
-                .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
+                .collection_info(&reward.id)
                 .and_then(|record| record.list("UniqueItem"))
                 .filter(|list| !list.is_empty())
                 .or_internal("记录修复收藏包缺少物品")?;
@@ -204,7 +204,7 @@ fn restore_already_owned(state: &mut PlayerState, package: &Package, reward: &Re
             cap > 0 && state.get_i64(&["building", "furniture", &reward.id, "count"])
                 .is_some_and(|count| count >= cap)
         }),
-        "UNI_COLLECTION" => package.record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
+        "UNI_COLLECTION" => package.collection_info(&reward.id)
             .and_then(|row| row.list("UniqueItem")).is_some_and(|items| {
                 !items.is_empty() && (0..items.len()).all(|index| {
                     let Some(item) = items.table(index) else { return false; };
@@ -298,7 +298,7 @@ pub fn retro_trail_reward(
     retro_id: &str,
     reward_id: &str,
 ) -> RuleResult<RetroTrailRewardOutcome> {
-    let Some(act) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
+    let Some(act) = package.retro_activity(retro_id) else {
         return Ok(RetroTrailRewardOutcome::default());
     };
     let Some(trail) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
@@ -367,10 +367,6 @@ pub mod retro_pass {
     use dtnext_rules_core::prelude::*;
     use dtnext_rules_core::activity::tables::dictionary;
     use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-    use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-    use dtnext_rules_core::tables::{
-        ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
-    };
 
     use crate::act9d0::{self, retro_pass::HISTORY};
 
@@ -405,14 +401,14 @@ pub mod retro_pass {
         if !permitted {
             return Ok(Vec::new());
         }
-        let retro = some_or!(package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id), return Ok(Vec::new()));
+        let retro = some_or!(package.retro_activity(retro_id), return Ok(Vec::new()));
         let linked = retro
             .list("LinkedActId")
             .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(activity_id)));
         if !linked {
             return Ok(Vec::new());
         }
-        let activity = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id), return Ok(Vec::new()));
+        let activity = some_or!(package.activity_info(activity_id), return Ok(Vec::new()));
         if activity.bool("IsReplicate") != Some(true)
             || !act9d0::is_activity(package, activity_id)
             || !act9d0::rewarding(package, activity_id, now)
@@ -502,13 +498,13 @@ pub mod retro_pass {
         activity_id: &str,
         stage: &str,
     ) -> Option<Vec<&'a str>> {
-        let live = package.record(STAGE_TABLE, STAGES_CONTAINER, stage)?;
+        let live = package.stage(stage)?;
         let live_zone = live.str("ZoneId")?;
         let edition = act9d0::detail(package, activity_id)?;
         if !dictionary(edition, "ZoneDescList").any(|(id, _)| id == live_zone) {
             return None;
         }
-        let archived = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?;
+        let archived = package.retro_stage(stage)?;
         let live = first_clear_furniture(live)?;
         let archived = first_clear_furniture(archived)?;
         Some(live.difference(&archived).copied().collect())

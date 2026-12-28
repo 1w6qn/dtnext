@@ -3,7 +3,6 @@
 pub(in crate::rlv2) mod endbook {
     use dtnext_rules_core::{prelude::{PlayerState, RuleResult}, some_or};
     use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
-    use crate::rlv2::content::RogueTables;
     use dtnext_data::{Package, Record, record::key_values};
     use crate::rlv2::common::enrollment_open;
     use serde_json::{json, Value};
@@ -200,7 +199,7 @@ pub(in crate::rlv2) mod endbook {
             let witnessed = battles.iter().any(|battle| {
                 battle.victory && battle.ending.as_deref() == Some(ending)
                     && battle.enemy_exits.iter().any(|(enemy, &count)| {
-                        count > 0 && pkg.record("enemy_handbook_table", "EnemyData", enemy)
+                        count > 0 && pkg.enemy_data(enemy)
                             .and_then(|row| row.nonempty_str("Name")).is_some_and(|name| {
                                 wanted.iter().any(|target| {
                                     name == *target || name.split_once('，').is_some_and(|(base, _)| base == *target)
@@ -254,7 +253,7 @@ pub(in crate::rlv2) mod ending_details {
     //! Original-package narrative details belong to the accepted run, not to an
     //! encounter menu. These receipts are private. Only separately verified wire
     //! fields may be copied into the client report.
-    use crate::rlv2::{content::RogueTables, BattleOutcome};
+    use crate::rlv2::BattleOutcome;
     use dtnext_rules_core::prelude::*;
     use serde::{Deserialize, Serialize};
     use std::collections::{BTreeMap, BTreeSet};

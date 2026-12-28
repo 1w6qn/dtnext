@@ -3,7 +3,6 @@ pub(crate) mod hidden;
 use crate::battle::activity::{DropRound, Drops};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
@@ -27,7 +26,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
     [RERUN, ORIGINAL].into_iter().find(|id| {
-        let basic = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id), return false);
+        let basic = some_or!(package.activity_info(id), return false);
         let Some(start) = basic.i64("StartTime") else { return false };
         let start = if *id == ORIGINAL && start == 1_656_993_600 {
             ORIGINAL_OPEN
@@ -140,16 +139,12 @@ fn write_coin(state: &mut PlayerState, activity: &str, shop: &str, count: i64) -
     Ok(())
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    drops: &mut Drops,
-) {
-    let Some((_, edition, coin)) = drops.edition_currency(
-        &stage.stage_id, STAGES.prefix, CURRENCIES, || (STAGES.active_id)(package, started_at),
-    ) else { return };
-    crate::act9d0::append_coin_drops(
-        &mut drops.first, &mut drops.normal, package, edition, &stage.stage_id, rank, coin, "ACTIVITY_ITEM",
-    );
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    if let Some((edition, coin)) = drops.edition_currency(
+        &round.stage.stage_id, STAGES.prefix, CURRENCIES, || (STAGES.active_id)(round.package, round.started_at),
+    ) {
+        drops.append_coin_drops(round, edition, coin, "ACTIVITY_ITEM");
+    }
 }
 
 pub(crate) mod mission_rules {

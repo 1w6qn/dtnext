@@ -35,7 +35,7 @@ pub(crate) async fn survey_start_survey(
 ) -> PlayerResponse {
     if let Some(url) = ctx.state.survey_url(&req.survey_id) {
         let encoded = serde_json::Value::String(url.to_owned()).to_string();
-        return json_ok(dtnext_contract::response::survey_start_survey_body(encoded.as_bytes()));
+        return json_ok(dtnext_contract::response::event_routes_survey_start_survey_body(encoded.as_bytes()));
     }
     json_status(
         StatusCode::BAD_REQUEST,

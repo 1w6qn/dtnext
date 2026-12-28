@@ -89,7 +89,7 @@ pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::rogue_3::totem;
     use crate::rlv2::battle::policy::finish::*;
-    use crate::rlv2::{battle::{apply_battle_exp, experience}, content::RogueTables, economy::RunRewards, rogue_3::{chaos, modes, progress, story}};
+    use crate::rlv2::{battle::{apply_battle_exp, experience}, economy::RunRewards, rogue_3::{chaos, modes, progress, story}};
 
     pub(in crate::rlv2) struct Rogue3;
     impl FinishRules for Rogue3 {

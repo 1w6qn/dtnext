@@ -85,16 +85,11 @@ impl SceneChoice<'_> {
             CHOICE_EXPEDITION | CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
         ) {
             self.expedition(draft, next)?;
-        } else if let Some(rewards) = dice.wish {
-            self.wish(
-                draft,
-                next,
-                group.or_internal("祈愿选项缺少骰子规则组")?,
-                rewards,
-            )?;
+        } else if dice.wish.is_some() {
+            self.roll_scene(draft, next, group.or_internal("祈愿选项缺少骰子规则组")?, dice)?;
         } else if !self.queue_battle(draft, route, next)? {
             if let Some(group) = group.filter(|_| self.row.ty == 4 && self.theme == "rogue_2") {
-                self.story_roll(draft, next, group, dice.royal)?;
+                self.roll_scene(draft, next, group, dice)?;
             } else if self.has_followup() {
                 self.chain_scene(draft, next)?;
             }
@@ -243,20 +238,17 @@ impl SceneChoice<'_> {
             &draft.current,
             draft.player["cursor"]["zone"].i64_or_zero(),
         ) {
-            let advance = advance_after_exit(
-                draft.state,
-                self.pkg,
-                self.now,
-                self.theme,
-                self.detail,
-                &mut draft.current,
-                &mut draft.player,
-                self.event_index,
-                route.quiet_room,
-            )?;
+            let advance = self.node_exit(draft, route.quiet_room)?;
             next.advance(draft, advance);
         }
         Ok(())
+    }
+
+    pub(super) fn node_exit(&self, draft: &mut ChoiceDraft<'_>, quiet_room: bool) -> RuleResult<LeaveAdvance> {
+        advance_after_exit(
+            draft.state, self.pkg, self.now, self.theme, self.detail,
+            &mut draft.current, &mut draft.player, self.event_index, quiet_room,
+        )
     }
 
     fn grid_exit(&self, draft: &mut ChoiceDraft<'_>, next: &mut Continuation) -> RuleResult {
@@ -268,16 +260,7 @@ impl SceneChoice<'_> {
         ) && draft.current["module"]["gridZone"]["stepRemain"].as_i64()
             == Some(0);
         if exit_selected && !portal_has_ended {
-            let advance = advance_after_node_leave(
-                draft.state,
-                self.pkg,
-                self.now,
-                self.theme,
-                self.detail,
-                &mut draft.current,
-                &mut draft.player,
-                self.event_index,
-            )?;
+            let advance = self.node_exit(draft, false)?;
             next.advance(draft, advance);
         }
         Ok(())

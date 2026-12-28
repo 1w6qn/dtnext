@@ -11,20 +11,16 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from client_batch import Coverage, choose, distribute, history_context, history_for, instances, setup_for
+from client_batch import Coverage, distribute, history_context, history_for, instances, setup_for
+from client_common import elapsed, read_json, require
 from client_diagnosis import diagnose
 from client_navigation import Navigation, resolve_click
 from client_regression import save_regression, validate_regression
+from client_selection import select
 from client_starts import StartPoints, field
 
 
-def elapsed(start):
-    return round((time.monotonic() - start) * 1000)
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+UI_STEPS = ("ui_click", "ui_set_text", "ui_scroll", "ui_wait", "ui_check")
 
 
 class Client:
@@ -391,13 +387,13 @@ def run_case(client, admin, navigation, case, timeout, routes):
 
 
 def load_plan(path, args):
-    plan = json.loads(path.read_bytes())
+    plan = read_json(path)
     if isinstance(plan, list):
         plan = {"cases": plan}
     validate_regression(plan, args)
     config = plan.get("navigation", {})
     if isinstance(config, str):
-        config = json.loads((path.parent / config).read_bytes())
+        config = read_json(path.parent / config)
     navigation = Navigation(config)
     cases = plan["cases"]
     setup = plan.get("setup", {})
@@ -407,8 +403,7 @@ def load_plan(path, args):
     for routes in navigation.routes.values():
         for _, steps in routes:
             for step in steps:
-                require(next(iter(step)) in ("ui_click", "ui_set_text", "ui_scroll", "ui_wait", "ui_check"),
-                        f"无效导航步骤 {step}")
+                require(next(iter(step)) in UI_STEPS, f"无效导航步骤 {step}")
     for case in cases:
         require(case["name"] and case["steps"], "场景需要名称和操作")
         for step in case["steps"]:
@@ -418,7 +413,7 @@ def load_plan(path, args):
             elif op == "battle":
                 from client_battle import prepare_battle
                 prepare_battle(params, path.parent)
-            elif op in ("ui_click", "ui_set_text", "ui_scroll", "ui_wait", "ui_check"):
+            elif op in UI_STEPS:
                 step[op] = navigation.expand(params)
             elif op != "request":
                 raise ValueError(f"无效步骤 {op}")
@@ -432,7 +427,7 @@ def load_plan(path, args):
 def run_batch(args, navigation, setup, cases):
     start = time.monotonic()
     report = {"startedAtMs": time.time_ns() // 1000000}
-    selected, selection = choose(cases, args.changed)
+    selected, selection = select(cases, args.changed)
     coverage = Coverage(cases, selected, selection)
     report.update(selection=selection, planned=len(selected), cases=[], instances=[])
     lock = threading.Lock()

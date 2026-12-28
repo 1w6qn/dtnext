@@ -3,6 +3,10 @@ use serde_json::Value;
 use simd_json::{Node, StaticNode, Tape};
 use std::{any::TypeId, cell::RefCell};
 
+pub fn integer(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
+
 pub const DEPTH_LIMIT: usize = 127;
 
 /// 外层已占用的容器深度由调用方扣除，空容器也占一层。

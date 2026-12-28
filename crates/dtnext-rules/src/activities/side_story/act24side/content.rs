@@ -2,8 +2,6 @@ use crate::activities::shared::content::{rows, positive, Schedule as Window};
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use super::COLLAB_SEQUEL;
 
 pub(super) const TYPE: &str = "TYPE_ACT24SIDE";
@@ -56,7 +54,7 @@ pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
     if !IDS.contains(&id) {
         return None;
     }
-    let row = package.record(TABLE, "BasicInfo", id)?;
+    let row = package.activity_info(id)?;
     let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)?;
     let window = Window::read(row)?;
     (kind == TYPE).then_some(window)
@@ -80,7 +78,7 @@ pub(super) fn stage_open(
 ) -> Option<bool> {
     let window = window(package, activity_id)?;
     let zone = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)?
+        .stage(stage)?
         .str("ZoneId")?;
     let (edition, section) = zone.rsplit_once('_')?;
     if !IDS.contains(&edition) || (edition == COLLAB_SEQUEL) != (activity_id == COLLAB_SEQUEL) {
@@ -88,7 +86,7 @@ pub(super) fn stage_open(
     }
     // 共用关卡记录指向当前包的版本，分区窗口按请求的活动版本查询。
     let zone_id = format!("{activity_id}_{section}");
-    let zone = package.record("zone_table", "ZoneValidInfo", &zone_id)?;
+    let zone = package.zone_valid_info(&zone_id)?;
     let start = window.start.max(zone.i64("StartTs")?);
     let end = window.end.min(zone.i64("EndTs")?);
     Some((start..=end).contains(&now))
@@ -192,7 +190,7 @@ fn read_tool<'a>(package: &'a Package, row: Record<'a>) -> Option<Tool<'a>> {
             "skill_stop" => Some("act50side_06"),
             _ => None,
         })
-        .and_then(|id| package.record(STAGE_TABLE, STAGES_CONTAINER, id)?.str("StageId"));
+        .and_then(|id| package.stage(id)?.str("StageId"));
     Some(Tool {
         sort_id: positive(row, "SortId")?,
         stage_id,

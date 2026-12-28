@@ -1,30 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::RLV2_TABLE;
-
-pub(super) trait RogueTables {
-    fn rogue_root(&self) -> Option<Record<'_>>;
-    fn rogue_topic(&self, theme: &str) -> Option<Record<'_>>;
-    fn rogue_detail(&self, theme: &str) -> Option<Record<'_>>;
-    fn rogue_module(&self, theme: &str) -> Option<Record<'_>>;
-}
-
-impl RogueTables for Package {
-    fn rogue_root(&self) -> Option<Record<'_>> {
-        self.root(RLV2_TABLE)
-    }
-
-    fn rogue_topic(&self, theme: &str) -> Option<Record<'_>> {
-        self.record(RLV2_TABLE, "Topics", theme)
-    }
-
-    fn rogue_detail(&self, theme: &str) -> Option<Record<'_>> {
-        self.record(RLV2_TABLE, "Details", theme)
-    }
-
-    fn rogue_module(&self, theme: &str) -> Option<Record<'_>> {
-        self.record(RLV2_TABLE, "Modules", theme)
-    }
-}
 
 pub(super) fn customize_data<'a>(root: &Record<'a>, theme: &str) -> Option<Record<'a>> {
     let field = match theme {

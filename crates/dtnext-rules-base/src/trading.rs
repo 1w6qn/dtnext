@@ -1143,36 +1143,12 @@ pub fn change_strategy_with_constants(
     slot_id: &str,
     strategy: &str,
 ) -> RuleResult<StrategyOutcome> {
-    let mut out = StrategyOutcome {
-        room_found: false,
-        changed: false,
-        strategy: strategy.to_string(),
-    };
-    if slot_id.is_empty() {
-        return Ok(out);
-    }
-    if state
-        .get(&["building", "rooms", "TRADING", slot_id])
-        .is_none()
-    {
-        return Ok(out);
-    }
-    out.room_found = true;
-    if strategy_locked(state, constants, slot_id, strategy) {
-        return Ok(out);
-    }
-    let current = state
-        .get_str(&tr_path(slot_id, "strategy"))
-        .unwrap_or_default()
-        .to_string();
-    if current != strategy {
-        state.set_value(
-            &tr_path(slot_id, "strategy"),
-            Value::from(strategy.to_string()),
-        )?;
-        out.changed = true;
-    }
-    Ok(out)
+    let result = change_sale_solution(state, constants, slot_id, Some(strategy), None)?;
+    Ok(StrategyOutcome {
+        room_found: result.room_found,
+        changed: result.changed,
+        strategy: result.strategy,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1200,31 +1176,16 @@ pub fn change_sale_solution(
         strategy: strategy.unwrap_or_default().to_string(),
         stock_limit,
     };
-    if slot_id.is_empty() {
-        return Ok(out);
-    }
-    if state
-        .get(&["building", "rooms", "TRADING", slot_id])
-        .is_none()
-    {
+    if slot_id.is_empty() || state.get(&["building", "rooms", "TRADING", slot_id]).is_none() {
         return Ok(out);
     }
     out.room_found = true;
     if let Some(strategy) = strategy.filter(|value| !value.is_empty()) {
-        if strategy_locked(state, constants, slot_id, strategy) {
-            out.strategy_locked = true;
-        } else {
-            let current = state
-                .get_str(&tr_path(slot_id, "strategy"))
-                .unwrap_or_default()
-                .to_string();
-            if current != strategy {
-                state.set_value(
-                    &tr_path(slot_id, "strategy"),
-                    Value::from(strategy.to_string()),
-                )?;
-                out.changed = true;
-            }
+        out.strategy_locked = strategy_locked(state, constants, slot_id, strategy);
+        let path = tr_path(slot_id, "strategy");
+        if !out.strategy_locked && state.get_str(&path).as_deref() != Some(strategy) {
+            state.set_value(&path, Value::from(strategy))?;
+            out.changed = true;
         }
     }
     if let Some(limit) = stock_limit.filter(|value| *value >= 0) {

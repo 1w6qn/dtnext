@@ -6,11 +6,10 @@ use crate::{
 };
 use dtnext_rules_core::activity::{stage_cleared, window::ActivityPeriod};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
 fn activity_playable(package: &Package, id: &str, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+        .activity_info(id)
         .is_some_and(|row| ActivityPeriod::Play.contains_with_positive_start(row, now))
 }
 
@@ -26,7 +25,7 @@ impl BattleScenes {
             .keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER)
             .unwrap_or_default()
         {
-            let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &id) else {
+            let Some(group) = package.story_review(&id) else {
                 continue;
             };
             let open = match story_review::story_review_entry_type(&group) {
@@ -52,7 +51,7 @@ impl BattleScenes {
             .unwrap_or_default();
         scripts.sort_unstable();
         for script in scripts {
-            let Some(row) = package.record(STORY_TABLE, STORIES_CONTAINER, &script) else {
+            let Some(row) = package.story(&script) else {
                 continue;
             };
             if availability.get(script.as_str()) == Some(&false)
@@ -125,7 +124,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
         .collect();
 
     for id in &groups {
-        let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, id) else {
+        let Some(group) = package.story_review(id) else {
             continue;
         };
         let kind = story_review::story_review_entry_type(&group);
@@ -187,7 +186,7 @@ fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> R
         if !id.starts_with("obt/guide/l") {
             continue;
         }
-        let Some(row) = package.record(STORY_TABLE, STORIES_CONTAINER, &id) else {
+        let Some(row) = package.story(&id) else {
             continue;
         };
         let Some(progress) = row.i64("SetProgress").filter(|n| *n > 0) else {

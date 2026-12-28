@@ -5,7 +5,6 @@ use dtnext_rules_core::{
     medal::{MEDAL_CONTAINER, MEDAL_TABLE},
     reward::ITEM_TYPE_ENUM,
     str_list,
-    tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE},
 };
 
 use crate::{medal::reward_medal_v2, medal_progress::refresh_medals};
@@ -53,7 +52,7 @@ fn visible_and_available(
         }
         // 旧包缺少关联表时只接受指向有效活动的显式参数。
         return str_list(&definition, "UnlockParam").first().is_some_and(|activity| {
-            package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity).is_some()
+            package.activity_info(activity).is_some()
                 && ActivityPeriod::Play.is_open_with_positive_start(package, activity, now)
         });
     }
@@ -138,7 +137,7 @@ fn complete_reward_bearing_recruitment_medals(
 
     const MAX_TEMPLATE_RECRUITMENTS: i64 = 1_000;
     let target = ids.iter().filter_map(|id| {
-        let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
+        let def = package.medal(id)?;
         if def.str("Template") != Some("RecruitCount")
             || !visible_and_available(package, id, def, links, now)
             || sole_safe_reward_group(package, def).is_none()
@@ -168,7 +167,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             let mut added = false;
             for id in &ids {
                 let path = ["medal", "medals", id];
-                let Some(def) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id) else { continue };
+                let Some(def) = package.medal(id) else { continue };
                 if !visible_and_available(package, id, def, &links, now)
                     || draft.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) > 0
                 {
@@ -189,7 +188,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Rule
             changed = true;
         }
         for id in &ids {
-            let Some(def) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id) else { continue };
+            let Some(def) = package.medal(id) else { continue };
             if !visible_and_available(package, id, def, &links, now)
                 || draft.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0
                 || draft.get_i64(&["medal", "medals", id, "rts"]).unwrap_or(-1) != -1
@@ -247,7 +246,7 @@ fn historical_event_status(
 ) -> Option<bool> {
     use dtnext_rules_core::activity::window::ActivityWindow;
     let started = |activity: &str| -> Option<bool> {
-        let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)?;
+        let record = package.activity_info(activity)?;
         Some(ActivityWindow::validated(record).is_some_and(|window| window.bounds().0 <= now))
     };
     if let Some(linked) = links.get(id).filter(|activities| !activities.is_empty()) {
@@ -310,7 +309,7 @@ fn seed_public_collection(
 ) -> RuleResult {
     let public = public_medal_index(package);
     let mut pending: Vec<_> = ids.iter().filter_map(|id| {
-        let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
+        let def = package.medal(id)?;
         // 预载图鉴不能证明领奖资格，带奖励的勋章须由进度规则判定。
         if def.list("MedalRewardGroup").is_some_and(|groups| !groups.is_empty()) {
             return None;

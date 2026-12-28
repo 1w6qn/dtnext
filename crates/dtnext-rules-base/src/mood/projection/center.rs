@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::character::AMIYA;
 
 use super::{MoodRates, Roster};
 use crate::building_skills::ActiveBuff;
@@ -119,7 +120,7 @@ impl Roster {
                 None
             };
 
-        let has_amiya = members.iter().any(|(_, id)| id == "char_002_amiya");
+        let has_amiya = members.iter().any(|(_, id)| id == AMIYA);
         let has_reset_partner = members.iter().any(|(_, id)| id == "char_4182_oblvns");
         let control_buffs = || members.iter().flat_map(|(holder, _)| self.buffs(*holder));
         let resets_sui =
@@ -182,7 +183,7 @@ impl MoodRates<'_> {
             personal = personal.max(0);
         }
         if let Some(double) = control.double.filter(|_| {
-            id.is_some_and(|id| id == "char_002_amiya") || owns("control_mp_cost_double")
+            id.is_some_and(|id| id == AMIYA) || owns("control_mp_cost_double")
         }) {
             personal += points_to_scale(double);
         }

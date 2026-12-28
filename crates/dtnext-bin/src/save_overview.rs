@@ -1,4 +1,5 @@
 use anyhow::{ensure, Context, Result};
+use dtnext_json::integer;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -126,10 +127,6 @@ fn squads(troop: &Value, roster: Option<&Map<String, Value>>) -> (Option<Vec<Val
         })
         .collect();
     (Some(squads), saved.is_none())
-}
-
-fn integer(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| value.as_str()?.parse().ok())
 }
 
 fn instance(value: &Value) -> Option<u64> {

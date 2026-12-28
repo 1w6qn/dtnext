@@ -22,9 +22,13 @@ const COIN: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID, "coin"];
 const SHOP_COIN: &[&str] = &["tshop", "shop_act1arkhub", "coin"];
 const PRIVATE: &[&str] = &["dnExt", "arkhub"];
 
+pub fn unit_id(uid: &str) -> u64 {
+    let id = uid.parse::<u64>().unwrap_or_else(|_| dtnext_rules_core::random::fnv1a(&[uid.as_bytes()]));
+    id | (1 << 40)
+}
+
 pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
-    let root = package.root(TABLE)?.table("Activity")?;
-    root.dict_record("TypeActArkHubData", ACTIVITY_ID)
+    package.activity_data()?.dict_record("TypeActArkHubData", ACTIVITY_ID)
 }
 
 fn initialize(state: &mut PlayerState) -> RuleResult {

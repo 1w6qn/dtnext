@@ -69,7 +69,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use anyhow::{Context as _, Result, ensure};
 use dtnext_rules_core::prelude::*;
-use super::{Context, economy, world};
+use super::{Context, economy, required_text as string, world};
 
 const TRAINING: &str = "sandbox_1_95";
 
@@ -581,11 +581,4 @@ fn random(ctx: &Context<'_>, input: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     (ctx.uid, ctx.topic, ctx.now, input).hash(&mut hash);
     hash.finish()
-}
-
-pub(super) fn string<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
-    object[key]
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .with_context(|| format!("缺少 {key}"))
 }

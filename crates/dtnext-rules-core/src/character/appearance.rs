@@ -1,4 +1,3 @@
-use super::{SKINS_CONTAINER, SKIN_TABLE};
 use crate::prelude::*;
 use dtnext_state::ObjectRow;
 
@@ -20,7 +19,7 @@ pub fn resolve_owned_skin(
     expected_char: Option<&str>,
 ) -> RuleResult<(String, i64)> {
     let skin = package
-        .record(SKIN_TABLE, SKINS_CONTAINER, skin_id)
+        .skin(skin_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知皮肤：{skin_id}")))?;
     let char_id = skin
         .nonempty_str("CharId")

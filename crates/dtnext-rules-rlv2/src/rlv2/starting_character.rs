@@ -1,10 +1,6 @@
-use super::content::RogueTables;
 use dtnext_data::List;
 use dtnext_rules_core::{
-    character::{
-        initial_template_profile, skill_unlock_requirement, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
-        GAME_DATA_TABLE, PATCH_CHARS_CONTAINER,
-    },
+    character::{initial_template_profile, skill_unlock_requirement, GAME_DATA_TABLE},
     equipment::{char_equips, lookup, EquipInfo},
     prelude::*,
 };
@@ -28,11 +24,11 @@ impl<'a> Member<'a> {
     }
 
     pub(super) fn definitions<'p>(self, pkg: &'p Package) -> Option<(Record<'p>, Record<'p>)> {
-        let base = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, self.id)?;
+        let base = pkg.character(self.id)?;
         let active = if self.form() == self.id {
             base
         } else {
-            pkg.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, self.form())?
+            pkg.character_patch(self.form())?
         };
         Some((base, active))
     }

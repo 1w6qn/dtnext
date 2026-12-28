@@ -14,7 +14,7 @@ activity_operation! {
         );
         let outcome = act12side::apply(&mut player.player, package, now, command)?;
         let bytes = match outcome {
-            Outcome::Fog => response::quest_unlock_stage_fog_body(player.take_delta_part().as_bytes()),
+            Outcome::Fog => response::progression_quest_unlock_stage_fog_body(player.take_delta_part().as_bytes()),
             Outcome::Milestone { items, claimed } => {
                 player.milestone_body(claim_all, &claimed, &items, &[])?
             }

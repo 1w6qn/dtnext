@@ -13,7 +13,6 @@ pub(crate) use sweep::sweep_preview;
 use period::CampaignPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{campaign_root, CAMPAIGN_TABLE};
 use crate::grant::grant_rewards;
 

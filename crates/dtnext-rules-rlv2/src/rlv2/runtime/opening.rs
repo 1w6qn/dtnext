@@ -126,7 +126,12 @@ mod recipes {
             Ok(None)
         }),
         queue: Queue::Standard(StandardOpening {
-            preset_relics: Some(rogue_2_modes::opening_relics),
+            monthly_relics: &[
+                "rogue_2_relic_fight_127", "rogue_2_relic_fight_107",
+                "rogue_2_relic_fight_130", "rogue_2_relic_fight_30",
+                "rogue_2_relic_fight_85", "rogue_2_relic_fight_80",
+                "rogue_2_relic_fight_54", "rogue_2_relic_fight_132",
+            ],
             reached_support: rogue_2_progress::support_available,
             random_group_locked: true,
             ..STANDARD
@@ -174,7 +179,12 @@ mod recipes {
         },
         outer: Some(|state, e| rogue_4_progress::initialise_outer(state, e.pkg, &e.detail, e.now)),
         queue: Queue::Standard(StandardOpening {
-            preset_relics: Some(rogue_4_progress::opening_relics),
+            monthly_relics: &[
+                "rogue_4_relic_fight_11", "rogue_4_relic_fight_5",
+                "rogue_4_relic_fight_2", "rogue_4_relic_legacy_149",
+                "rogue_4_relic_legacy_76", "rogue_4_relic_fight_19",
+                "rogue_4_relic_fight_3", "rogue_4_relic_fight_15",
+            ],
             exact_preset_bands: true,
             show_mapped_template: true,
             ..STANDARD
@@ -198,7 +208,12 @@ mod recipes {
             Ok(())
         }),
         queue: Queue::Standard(StandardOpening {
-            preset_relics: Some(rogue_5_progress::opening_relics),
+            monthly_relics: &[
+                "rogue_5_relic_fight_15", "rogue_5_relic_blockg_2",
+                "rogue_5_relic_legacy_18", "rogue_5_relic_legacy_46",
+                "rogue_5_relic_fight_2", "rogue_5_relic_legacy_80",
+                "rogue_5_relic_fight_4", "rogue_5_relic_legacy_57",
+            ],
             exact_preset_bands: true,
             ..STANDARD
         }),
@@ -388,7 +403,7 @@ struct StageResult {
 
 #[derive(Clone, Copy)]
 struct StandardOpening {
-    preset_relics: Option<fn(&Package, &Record<'_>, &str, &str) -> RuleResult<Vec<String>>>,
+    monthly_relics: &'static [&'static str],
     reached_support: fn(&mut PlayerState, &Value) -> bool,
     random_group_locked: bool,
     exact_preset_bands: bool,
@@ -396,7 +411,7 @@ struct StandardOpening {
 }
 
 const STANDARD: StandardOpening = StandardOpening {
-    preset_relics: None,
+    monthly_relics: &[],
     reached_support: |_, record| has_reached_zone3(record),
     random_group_locked: false,
     exact_preset_bands: false,
@@ -508,21 +523,20 @@ fn standard_queue(
     } else {
         ""
     };
-    let preset = e.mode.preset() && recipe.preset_relics.is_some();
+    let preset = e.mode.preset() && !recipe.monthly_relics.is_empty();
     let support = !preset && (recipe.reached_support)(state, &record);
-    let legacy: Vec<String> = (!preset)
-        .then_some(&record)
-        .and_then(|record| record.field_array("legacy"))
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
+    let legacy: Vec<_> = record["legacy"].array_items()
+        .filter(|_| !preset)
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     let mut events = OpeningEvents::default();
     if preset {
-        if let Some(relics) = recipe.preset_relics {
-            events.mode_relics(&relics(e.pkg, &e.detail, e.mode(), predefined)?);
+        if e.mode == Mode::Challenge {
+            let holdings = crate::rlv2::opening::challenge_holdings(e.pkg, &e.detail, theme, predefined)?;
+            events.mode_relics(&holdings.items);
+        } else if let Some(relic) = crate::rlv2::opening::month_entry(predefined, recipe.monthly_relics) {
+            events.mode_relics(&[relic]);
         }
     }
     if let Some(character) = mapped {
@@ -623,9 +637,7 @@ pub(in crate::rlv2) fn create(
     )?;
     RuleError::reject_if(current_theme(state).is_some(), "请先完成当前探索的结算")?;
     let theme = args.theme.as_str();
-    let detail = pkg
-        .rogue_detail(theme)
-        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
+    let detail = common::theme_detail(pkg, theme)?;
     RuleError::reject_if(
         !common::topic_open(state, pkg, theme, now),
         "集成战略尚未解锁或该主题尚未开放",

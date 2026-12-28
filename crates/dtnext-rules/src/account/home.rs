@@ -1,7 +1,7 @@
 // 背景和主题须有解锁时间，仅满足解锁条件不足以证明拥有。
 
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
+use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::tables::{DISPLAY_META_TABLE, HANDBOOK_TABLE};
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
@@ -142,12 +142,6 @@ pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> RuleResult<bool
         )));
     }
     Ok(state.set_i64(&["setting", "perf", "lowPower"], new_value)?)
-}
-
-pub fn char_known(package: &Package, char_id: &str) -> bool {
-    package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .is_some()
 }
 
 /// /npcAudio/changeLan 的兼容回包字段（0 成功 / 1 非音频 NPC 或该语种不可用）。

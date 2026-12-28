@@ -194,7 +194,6 @@ impl Effect {
             _ => None,
         };
         let detail = || {
-            use crate::rlv2::content::RogueTables;
             pkg.rogue_detail(theme)
         };
         if let Some(field) = const_id {
@@ -224,7 +223,6 @@ impl Effect {
             DuelEntryIdeas => label("node", "DUEL"),
             StashEntryHope => label("node", "STASHED_RECRUIT"),
             FirstSkyAp => {
-                use crate::rlv2::content::RogueTables;
                 let item = pkg.rogue_module(theme)?.table("Sky")?
                     .table("ModuleConsts")?.nonempty_str("SkyApItemId")?;
                 label("id", item);
@@ -377,7 +375,7 @@ fn linked_record(pkg: &Package, theme: &str, text: &str) -> Option<(Effect, When
         }
         let mut b = RelicBuff::scalar("range_reward", "min", low as f64);
         b.entries.push(("max".into(), Some(high as f64), None));
-        use crate::rlv2::{content::RogueTables, economy::NativeResource};
+        use crate::rlv2::economy::NativeResource;
         let gold = NativeResource::Gold.id(&pkg.rogue_detail(theme)?)?;
         b.entries.push(("id".into(), None, Some(gold.to_owned())));
         return Some((ScoutGold, When::Always, b));

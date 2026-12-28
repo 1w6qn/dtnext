@@ -5,4 +5,4 @@ mod native_capture;
 mod transport;
 mod projection;
 
-pub use transport::serve;
+pub(super) use transport::serve;

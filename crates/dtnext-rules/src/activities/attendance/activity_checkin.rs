@@ -18,6 +18,7 @@ use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_ENUM;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_ENUM};
 use dtnext_rules_core::reward::RewardDecodeError;
+use crate::activities::activity_seed;
 use crate::activities::shared::tables::{detail_entries, first_detail as detail};
 use crate::april_fool;
 use crate::reward_claim::slots::{ClaimFlag, HISTORY};
@@ -47,7 +48,7 @@ fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Recor
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> RuleResult<Record<'a>> {
-    package.record(TABLE, "BasicInfo", id)
+    package.activity_info(id)
         .ok_or_else(|| RuleError::bad_request(format!("未知活动: {id}")))
 }
 
@@ -100,7 +101,7 @@ fn checkin_window(package: &Package, id: &str, now: i64) -> RuleResult<(i64, i64
 
 fn active_switches(package: &Package, now: i64) -> impl Iterator<Item = (&str, Record<'_>)> {
     detail_entries(package, "SwitchCheckinData").filter(move |(id, _)| {
-        package.record(TABLE, "BasicInfo", id).is_some_and(|row| {
+        package.activity_info(id).is_some_and(|row| {
             activity_row_type(package, row) == Some("SWITCH_ONLY")
                 && reward_window(row).is_some_and(|window| window.contains(&now))
         })
@@ -638,13 +639,4 @@ pub fn refresh(
     }
     year5::open_chapter(state, package, now)?;
     Ok(())
-}
-
-fn activity_seed(state: &mut PlayerState, activity_id: &str, salt: u64) -> u64 {
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    uid.bytes()
-        .chain(activity_id.bytes())
-        .fold(0xcbf2_9ce4_8422_2325_u64 ^ salt, |seed, byte| {
-            (seed ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-        })
 }

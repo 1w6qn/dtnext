@@ -41,28 +41,28 @@ mission_rewards! {
     } else {
         persist::OP_CONFIRM_MISSION
     }, MISSING_MISSION_REWARDS]
-    confirm_mission => confirm_mission_body, "confirmMission" { mission = %mission_id }
+    confirm_mission => progression_confirm_mission_body, "confirmMission" { mission = %mission_id }
 
     ConfirmMissionList { mission_ids: Vec<String> }
     [persist::OP_CONFIRM_MISSION_LIST, MISSING_MISSION_REWARDS]
-    confirm_mission_list => confirm_mission_list_body(items), "confirmMissionList" { count = mission_ids.len() }
+    confirm_mission_list => progression_confirm_mission_list_body(items), "confirmMissionList" { count = mission_ids.len() }
 
     AutoConfirmMissions { mission_type: String }
     [persist::OP_AUTO_CONFIRM_MISSIONS, MISSING_MISSION_REWARDS]
-    auto_confirm_missions => auto_confirm_missions_body(items), "autoConfirmMissions" { mission_type = %mission_type }
+    auto_confirm_missions => progression_auto_confirm_missions_body(items), "autoConfirmMissions" { mission_type = %mission_type }
 
     // 任务组回执须包含 MissionGroupRewards.charGet。
     ConfirmMissionGroup { mission_group_id: String }
     [persist::OP_CONFIRM_MISSION_GROUP, MISSING_GROUP_REWARDS]
-    confirm_mission_group => confirm_mission_group_body(group_rewards), "confirmMissionGroup" { group = %mission_group_id }
+    confirm_mission_group => progression_confirm_mission_group_body(group_rewards), "confirmMissionGroup" { group = %mission_group_id }
 
     /// 客户端抓包 R-1786877191677-0085 使用 missionIds。任务与任务组分别按各自的 ID 领取。
     ConfirmMultiGroupMissionList { mission_ids: Vec<String>, mission_group_ids: Vec<String> }
     [persist::OP_CONFIRM_MULTI_GROUP_MISSION_LIST, MISSING_GROUP_REWARDS]
-    confirm_multi_group_missions => confirm_multi_group_mission_list_body(reward_items),
+    confirm_multi_group_missions => progression_confirm_multi_group_mission_list_body(reward_items),
     "confirmMultiGroupMissionList" { missions = mission_ids.len(), groups = mission_group_ids.len() }
 
     ExchangeMissionRewards { target_rewards_id: String }
     [persist::OP_EXCHANGE_MISSION_REWARDS, "内容包未加载，无法兑换任务奖励"]
-    exchange_mission_rewards => exchange_mission_rewards_body, "exchangeMissionRewards" { reward = %target_rewards_id }
+    exchange_mission_rewards => progression_exchange_mission_rewards_body, "exchangeMissionRewards" { reward = %target_rewards_id }
 }

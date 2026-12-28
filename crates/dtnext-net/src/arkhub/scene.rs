@@ -4,6 +4,7 @@ mod entry;
 mod peers;
 mod player;
 
+pub(super) use dtnext_rules::arkhub::unit_id;
 pub(super) use actor::guide_change;
 pub(super) use peers::{reconnect, sync_peers};
 
@@ -126,15 +127,6 @@ fn check_version(bytes: &[u8]) -> io::Result<Packet> {
 
 fn signed(value: i32) -> u64 {
     i64::from(value) as u64
-}
-
-pub(super) fn unit_id(uid: &str) -> u64 {
-    let id = uid.parse::<u64>().unwrap_or_else(|_| {
-        uid.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
-    });
-    id | (1 << 40)
 }
 
 pub(super) fn vector(position: [f32; 3]) -> ProtoBuilder {

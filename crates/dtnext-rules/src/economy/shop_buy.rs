@@ -773,7 +773,7 @@ fn chosen_festival_shop_char(
         .as_array()?
         .first()?
         .as_str()?;
-    (crate::gacha::char_rarity(package, char_id) == Some(rank)).then(|| char_id.to_owned())
+    (dtnext_rules_core::character::char_rarity(package, char_id) == Some(rank)).then(|| char_id.to_owned())
 }
 
 /// A direct, single reward: retain the native receipt from the same actual grant.

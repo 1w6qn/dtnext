@@ -2,7 +2,7 @@
 
 pub mod construction {
     pub use dtnext_rules_core::tables::BUILDING_TABLE;
-    pub const ROOMS_CONTAINER: &str = "Rooms";
+    pub use dtnext_data::tables::ROOMS_CONTAINER;
     pub const ROOM_UNLOCK_CONDS_CONTAINER: &str = "RoomUnlockConds";
     pub const ITEM_TYPE_GOLD: i64 = 4;
 

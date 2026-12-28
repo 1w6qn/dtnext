@@ -1,8 +1,7 @@
 use super::StageCandidates;
-use crate::rlv2::content::RogueTables;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::{
-    ColumnMaps, fnv1a, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig,
+    ColumnMaps, map_seed, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig,
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMPTY_GLADE,
     EXPEDITION, PORTAL, RAIN_VIEW, RESIDENT,
     SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH,
@@ -372,7 +371,7 @@ pub fn generate_rogue_6_floor(
     let detail = pkg.rogue_detail("rogue_6").or_bad_request("黑流树海主题缺失")?;
     let default = FloorConfig::default();
     let rules = config.and_then(|config| config.floor(floor)).unwrap_or(&default);
-    let seed = fnv1a(seed, &format!("map|zone|rogue_6|{floor}"));
+    let seed = map_seed(seed, &format!("map|zone|rogue_6|{floor}"));
     let zone_id = if floor == 6 && options.route == Rogue6Route::Replicate {
         7
     } else {

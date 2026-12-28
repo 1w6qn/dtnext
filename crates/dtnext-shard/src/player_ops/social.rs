@@ -69,7 +69,7 @@ player_operation! { |uid, now|
             } else {
                 player.take_delta_part()
             };
-            Ok(crate::ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
+            Ok(crate::ShardReply::plain(response::social_set_card_show_medal_body(part.as_bytes())))
         });
     ReceiveSocialPoint {} [Ordinary] =>
         request(persist::OP_RECEIVE_SOCIAL_POINT_V2).commit_action(|player, package| {
@@ -81,12 +81,12 @@ player_operation! { |uid, now|
             }
             let outcome = dtnext_rules::receive_social_point(&mut player.player, package)?;
             operation_info!("player::account", point = outcome.point, "receiveSocialPoint");
-            player.social_point_reply(outcome.point, response::receive_social_point_body)
+            player.social_point_reply(outcome.point, response::social_receive_social_point_body)
         });
 }
 
 player_rules! { |now, player|
     SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [commit_action OP_SET_ASSIST_CHAR_LIST_V2]
         |_| outcome = dtnext_rules::set_assist_char_list(player.package.as_deref(), &assist_char_list)
-        log("player::account", count = outcome.count, "setAssistCharList") => set_assist_char_list_body;
+        log("player::account", count = outcome.count, "setAssistCharList") => social_set_assist_char_list_body;
 }

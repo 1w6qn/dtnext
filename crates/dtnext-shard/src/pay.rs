@@ -73,7 +73,7 @@ impl ShardWorker {
             .map(|id| serde_json::json!({ "id": id, "type": 0 }))
             .collect();
         let list = serde_json::to_vec(&orders)?;
-        Ok(ShardReply::plain(response::pay_poll_unconfirmed_orders_body(&list)))
+        Ok(ShardReply::plain(response::payments_poll_unconfirmed_orders_body(&list)))
     }
 
     pub(super) fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -81,7 +81,7 @@ impl ShardWorker {
         let list = serde_json::to_vec(&ids)?;
         let part = self.take_player_delta_part(uid)?;
         tracing::info!(uid, count = ids.len(), "pay getUnconfirmedOrderIdList");
-        Ok(ShardReply::plain(response::pay_get_unconfirmed_order_id_list_body(
+        Ok(ShardReply::plain(response::payments_get_unconfirmed_body(
             &list,
             part.as_bytes(),
         )))
@@ -254,7 +254,7 @@ impl ShardWorker {
         }))?;
         let good_id = serde_json::to_vec(&outcome.good_id)?;
         let push = crate::activities::push::encode(outcome.subscription_notice())?;
-        Ok(ShardReply::plain(response::pay_confirm_order_body(
+        Ok(ShardReply::plain(response::payments_confirm_order_body(
             outcome.result,
             &good_id,
             &receive_items,

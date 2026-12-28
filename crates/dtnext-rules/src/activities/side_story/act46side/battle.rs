@@ -1,9 +1,7 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::tables::{
-    ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
-};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
@@ -25,7 +23,7 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
 
 pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
     package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, RETRO)
+        .retro_activity(RETRO)
         .filter(|row| {
             row.i64("StartTime")
                 .is_some_and(|start| start > 0 && now >= start)
@@ -41,7 +39,7 @@ pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, n
         .into_iter().flatten()
         .any(|(id, stage)| {
             stage_belongs(id) && stage.get_i64_or_zero("state") >= 1
-                && package.record(RETRO_TABLE, RETRO_STAGE_LIST, id).is_some()
+                && package.retro_stage(id).is_some()
         });
     if participated {
         state.set_value(&["retro", "block", RETRO, "locked"], json!(false))?;
@@ -85,7 +83,7 @@ fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> O
     }
     let domain = if let Some(edition) = edition_at(package, now, false) {
         package
-            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, edition)?
+            .activity_info(edition)?
             .str("TrapDomainId")?
     } else {
         if !retro::block_open(state, RETRO) {

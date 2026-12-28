@@ -26,7 +26,7 @@ pub mod main_buff {
     const EP12_DEBUT_START: i64 = 1_680_768_000;
 
     fn basic(package: &Package) -> Option<Record<'_>> {
-        let row = package.record(ACTIVITY_TABLE, "BasicInfo", ID)?;
+        let row = package.activity_info(ID)?;
         let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)?;
         (kind == KIND).then_some(row)
     }
@@ -38,7 +38,7 @@ pub mod main_buff {
     }
 
     fn content(package: &Package) -> Option<Record<'_>> {
-        package.root(ACTIVITY_TABLE)?.table("Activity")?
+        package.activity_data()?
             .dict_record("MainlineBuffData", ID)
     }
 
@@ -267,7 +267,7 @@ pub mod mission_only {
             // 早期限时任务的奖励 Type 为 NONE，实际入账类型由奖励 ID 指向的内容表决定。
             if matches!(reward.item_type.as_str(), "NONE" | "DEFAULT") {
                 reward.item_type = if pkg
-                    .record(CHARACTER_TABLE, CHARACTER_CONTAINER, &reward.id)
+                    .character(&reward.id)
                     .is_some()
                 {
                     "CHAR".to_owned()

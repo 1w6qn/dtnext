@@ -63,12 +63,12 @@ player_commands! {
         ExpeditionChoice { choice: Option<String>, leave: bool } =>
             request(OP_RLV2_EXPEDITION_CHOICE).commit_rlv2(Effects::PUSHES, |player, package| {
                 let pushes = rogue::expedition_choice(&mut player.player, package, now, choice.as_deref(), leave)?;
-                reply_with_pushes(player, &pushes, |delta, pushes| response::rlv2_expedition_choice_body(1, delta, pushes))
+                reply_with_pushes(player, &pushes, response::rlv2_expedition_choice_body)
             });
         ConfirmExpeditionReturn =>
             request(OP_RLV2_CONFIRM_EXPEDITION_RETURN).commit_rlv2(Effects::PUSHES, rogue_action! {
                 |package| _ = confirm_expedition_return(&rogue_context(package), now)
-                => rlv2_confirm_expedition_return_body(None)
+                => rlv2_confirm_expedition_return_body
             });
         SetSeed { theme: String, activity_id: String, seed: String } =>
             request(OP_RLV2_SET_SEED).commit_rlv2(Effects::PLAIN, rogue_action! {
@@ -97,7 +97,7 @@ player_commands! {
         GiveUpGame =>
             request(OP_RLV2_GIVE_UP_GAME).commit_rlv2(Effects::PLAIN.observe(Action::Leave, None), rogue_action! {
                 |package| _ = give_up_game(package, now)
-                => rlv2_give_up_game_body(b"\"ok\"")
+                => rlv2_give_up_game_body
             });
         FinishEvent =>
             request(OP_RLV2_FINISH_EVENT).commit_rlv2(Effects::PUSH_ON_CHANGE.observe(Action::Event, None), rogue_action! {
@@ -142,7 +142,7 @@ player_commands! {
         MoveTo { to: serde_json::Value } =>
             request(OP_RLV2_MOVE_TO).commit_rlv2(Effects::PUSH_ON_CHANGE.observe(Action::Move, None), rogue_action! {
                 |package| _ = move_to(&rogue_context(package), now, &to)
-                => rlv2_move_to_body(None)
+                => rlv2_move_to_body
             });
         SelectChoice { choice: String } =>
             request(OP_RLV2_SELECT_CHOICE).commit_rlv2(Effects::PUSH_ON_CHANGE.observe(Action::Branch, Some(&choice)), |player, package| {
@@ -214,7 +214,7 @@ player_commands! {
         RefreshShop =>
             request(OP_RLV2_REFRESH_SHOP).commit_rlv2(Effects::PUSHES, rogue_action! {
                 |package| changed = refresh_shop(package, now)
-                => rlv2_refresh_shop_body(None) transition(changed)
+                => rlv2_refresh_shop_body transition(changed)
             });
         BankPut =>
             request(OP_RLV2_BANK_PUT).commit_rlv2(Effects::PLAIN, rogue_action! {
@@ -258,7 +258,7 @@ player_commands! {
             request(OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL).commit_action(rogue_action! {
                 |_| changed = choose_initial_explore_tool(now, &select)
                 log(changed, select, "rlv2 chooseInitialExploreTool")
-                => rlv2_choose_initial_explore_tool_body(None)
+                => rlv2_choose_initial_explore_tool_body
             });
         /// 即使只消费展示标记，客户端也需要完整的 current.player。
         ConfirmZoneReward { item_type: String } =>
@@ -274,7 +274,7 @@ player_commands! {
                 } else {
                     player.take_delta_part()
                 };
-                Ok(ShardReply::plain(response::rlv2_confirm_zone_reward_body(None, part.as_bytes())))
+                Ok(ShardReply::plain(response::rlv2_confirm_zone_reward_body(part.as_bytes())))
             });
         RerollNode { node_index: String } =>
             request(OP_RLV2_REROLL_NODE).commit_rlv2(Effects::PLAIN, rogue_action! {
@@ -329,7 +329,7 @@ player_commands! {
         LeaveSpecialZone =>
             request(OP_RLV2_SPECIAL_ZONE_LEAVE).commit_rlv2(Effects::PUSHES, rogue_action! {
                 |package| _ = leave_special_zone(&rogue_context(package), now)
-                => rlv2_special_zone_leave_body(None)
+                => rlv2_special_zone_leave_body
             });
         GridZoneMoveTo { route: serde_json::Value } =>
             request(OP_RLV2_GRID_ZONE_MOVE_TO).commit_rlv2(Effects::PUSHES.observe(Action::Move, None), rogue_action! {

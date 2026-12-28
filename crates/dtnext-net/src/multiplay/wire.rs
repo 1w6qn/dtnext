@@ -39,7 +39,7 @@ wire_requests! {
         615 => TeamChat { operation: i8, param: i32 },
         617 => TeamKick(String),
         ;
-        Heartbeat(Vec<u8>),
+        Heartbeat(Frame),
         Action(Vec<Vec<u8>>),
         Settle(Settlement),
         Unknown,
@@ -52,10 +52,7 @@ impl Message {
     pub(super) fn decode(frame: Frame) -> io::Result<Self> {
         let mut input = Reader::new(&frame.body);
         let message = match frame.message_id {
-            1 => {
-                codec::Heartbeat::decode(&frame.body)?;
-                return Ok(Self::Heartbeat(frame.body));
-            }
+            codec::message_id::HEARTBEAT_UP => return codec::heartbeat_reply(frame).map(Self::Heartbeat),
             201 => Self::Action(input.read_actions(
                 MAX_ACTIONS,
                 || invalid_data("too many Multiplay actions in one frame"),
@@ -103,13 +100,6 @@ pub(super) fn bound_action(mut raw: Vec<u8>, position: i32) -> Option<Vec<u8>> {
 fn decode_stats(encoded: &str) -> Option<Value> {
     let compressed = STANDARD.decode(encoded).ok()?;
     codec::read_battle_stats(ZlibDecoder::new(compressed.as_slice()))
-}
-
-pub(super) fn heartbeat(body: Vec<u8>) -> Frame {
-    Frame {
-        message_id: 2,
-        body,
-    }
 }
 
 pub(super) struct TeamPlayer<'a> {

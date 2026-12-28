@@ -53,7 +53,7 @@ impl FinishReply {
 
     pub(super) fn body(&self, push_message: Option<&[u8]>, part: &str) -> Vec<u8> {
         match self {
-            Self::Continue { result, id, ap_fail_return } => response::quest_battle_continue_body(
+            Self::Continue { result, id, ap_fail_return } => response::combat_quest_battle_continue_body(
                 *result, id, *ap_fail_return, part.as_bytes(),
             ),
             Self::Finish { fields, ticket_refund, extra, hunt } => fields.quest_body(

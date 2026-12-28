@@ -2,7 +2,7 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use dtnext_rules_core::prelude::*;
 
 pub use dtnext_rules_gacha::{
-    char_exists, char_rarity, choose_pool_up, gacha_pity_scope, gacha_type,
+    choose_pool_up, gacha_pity_scope, gacha_type,
     initialize_fresh_gacha_pity, pool_detail, up_for_rank, Draw, FreeEntry, GachaTables,
     PoolDetail, PoolDiagnostics, PoolInfo, GACHA_TABLE, RULE_TYPE_ENUM,
 };

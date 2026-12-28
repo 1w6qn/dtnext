@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -13,6 +14,35 @@ struct Manifest {
     #[serde(default)]
     web_portal: Vec<(String, String)>,
     files: Vec<EndpointSource>,
+    #[serde(default)]
+    fields: FieldSets,
+}
+
+#[derive(Default, Deserialize)]
+struct FieldSets {
+    request: BTreeMap<String, Value>,
+    response: BTreeMap<String, Value>,
+}
+
+impl FieldSets {
+    fn expand(&self, row: &mut Value) -> Result<()> {
+        for (section, definitions) in [
+            ("/body/fields", &self.request),
+            ("/response_fields", &self.response),
+        ] {
+            let Some(fields) = row.pointer_mut(section).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for field in fields {
+                if let Some(name) = field.as_str() {
+                    *field = definitions.get(name)
+                        .with_context(|| format!("unknown {section} field {name:?}"))?
+                        .clone();
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -31,6 +61,7 @@ struct EndpointSection {
 
 pub struct Contracts {
     manifest_version: u32,
+    fields: FieldSets,
     web_portal: Vec<(String, String)>,
     rows: Vec<Row>,
     declarations: Declarations,
@@ -38,7 +69,7 @@ pub struct Contracts {
     surface_version: u32,
     surface_source: String,
     type_map: TypeMapFile,
-    errors: Vec<ErrorRow>,
+    errors: Vec<ErrorDefJson>,
     errors_version: u32,
     results: Vec<ResultDefJson>,
     results_version: u32,
@@ -72,6 +103,11 @@ impl Contracts {
             &codes,
             &codes,
         )
+    }
+
+    pub fn expand_fields(&self, mut row: Value) -> Result<Value> {
+        self.fields.expand(&mut row)?;
+        Ok(row)
     }
 
     pub fn routes(&self) -> impl Iterator<Item = Route<'_>> {
@@ -109,7 +145,7 @@ impl Contracts {
         for (method, path) in &manifest.web_portal {
             anyhow::ensure!(matches!(method.as_str(), "GET" | "POST" | "DELETE") && path.starts_with('/') && !path.contains(['?', '#']) && portal_routes.insert((method, path)), "invalid or duplicate WebPortal route {method} {path}");
         }
-        let endpoints = load_endpoints(base, &manifest.files)?;
+        let endpoints = load_endpoints(base, &manifest)?;
         let rows = validate::build_rows(&endpoints)?;
         drop(endpoints);
         let declarations = validate::declarations(&rows)?;
@@ -118,8 +154,11 @@ impl Contracts {
         let type_map = read_json(type_map_path)?;
         validate::validate_types(&rows, &type_map)?;
         let (errors_file, results_file) = load_response_codes(errors_path, results_path)?;
+        validate::errors(&errors_file)?;
+        validate::results(&results_file)?;
         Ok(Self {
             manifest_version: manifest.version,
+            fields: manifest.fields,
             web_portal: manifest.web_portal,
             rows,
             declarations,
@@ -127,9 +166,9 @@ impl Contracts {
             surface_version: surface_file.version,
             surface_source: surface_file.source,
             type_map,
-            errors: validate::build_errors(&errors_file)?,
+            errors: errors_file.errors,
             errors_version: errors_file.version,
-            results: validate::build_results(&results_file)?,
+            results: results_file.results,
             results_version: results_file.version,
         })
     }
@@ -224,13 +263,13 @@ fn handler_variant(name: &str) -> String {
         .collect()
 }
 
-fn load_endpoints(base: &Path, sources: &[EndpointSource]) -> Result<Vec<EndpointDef>> {
+fn load_endpoints(base: &Path, manifest: &Manifest) -> Result<Vec<EndpointDef>> {
     let mut endpoints = Vec::new();
-    let mut bundles = BTreeMap::<&Path, BTreeMap<String, Vec<EndpointDef>>>::new();
-    for source in sources {
+    let mut bundles = BTreeMap::<&Path, BTreeMap<String, Vec<Value>>>::new();
+    for source in &manifest.files {
         let (file, rows) = match source {
             EndpointSource::File(file) => {
-                (file, read_json::<Vec<EndpointDef>>(&base.join(file))?)
+                (file, read_json::<Vec<Value>>(&base.join(file))?)
             }
             EndpointSource::Section(EndpointSection { bundle, section }) => {
                 let sections = match bundles.entry(bundle.as_path()) {
@@ -249,10 +288,14 @@ fn load_endpoints(base: &Path, sources: &[EndpointSource]) -> Result<Vec<Endpoin
             }
         };
         let file = base.join(file);
-        endpoints.extend(rows.into_iter().map(|mut row| {
-            row.file.clone_from(&file);
-            row
-        }));
+        for mut row in rows {
+            let path = row["path"].as_str().unwrap_or_default().to_owned();
+            let location = || format!("{}: {path}", file.display());
+            manifest.fields.expand(&mut row).with_context(location)?;
+            let mut endpoint: EndpointDef = serde_json::from_value(row).with_context(location)?;
+            endpoint.file.clone_from(&file);
+            endpoints.push(endpoint);
+        }
     }
     for (bundle, sections) in bundles {
         if let Some(section) = sections.keys().next() {
@@ -328,43 +371,27 @@ struct SurfaceCodeDef {
     /// 原始字面量：可能无前导 /、带尾随空格（归一化前的证据）。
     #[serde(default)]
     raw_path: String,
-    #[serde(rename = "match", default = "default_match_kind")]
-    match_kind: String,
-    #[serde(default)]
-    refs: u32,
+    #[serde(rename = "match", default)]
+    _kind: SurfaceKind,
+    #[serde(rename = "refs", default)]
+    _refs: u32,
     #[serde(default)]
     note: String,
 }
 
-fn default_match_kind() -> String {
-    "exact".to_string()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum SurfaceKind {
+    #[default]
     Exact,
     Segment,
     Loose,
     Missing,
 }
 
-impl SurfaceKind {
-    fn parse(raw: &str) -> Result<Self> {
-        match raw {
-            "exact" => Ok(Self::Exact),
-            "segment" => Ok(Self::Segment),
-            "loose" => Ok(Self::Loose),
-            "missing" => Ok(Self::Missing),
-            other => bail!("unsupported service-code match kind: {other}"),
-        }
-    }
-}
-
 struct SurfaceRow {
     code: String,
     path: String,
-    kind: SurfaceKind,
-    refs: u32,
     implemented: bool,
 }
 
@@ -412,8 +439,8 @@ struct TypeRefDef {
     class: String,
     #[serde(default)]
     confidence: String,
-    #[serde(default)]
-    base: Option<String>,
+    #[serde(rename = "base", default)]
+    _base: Option<String>,
     #[serde(default)]
     fields: Vec<FieldInfoDef>,
 }
@@ -529,13 +556,10 @@ impl CheckDef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct ResponseDef {
-    encoder: Option<String>,
-    fields: Vec<ResponseFieldDef>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 struct ResponseFieldDef {
+    // 缺省由调用方传值。显式 null 对 optional-json 表示省略该字段。
+    #[serde(default, deserialize_with = "fixed_value")]
+    fixed: Option<Value>,
     /// 生成函数参数名（snake_case，delta 字段除外）；默认同时是 JSON 顶层字段名。
     name: String,
     /// JSON 顶层字段名；与参数名不同时用它（例如 Rust 关键字 "box"）。
@@ -545,6 +569,10 @@ struct ResponseFieldDef {
     /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
     #[serde(default)]
     source: Option<String>,
+}
+
+fn fixed_value<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(input).map(Some)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,6 +585,15 @@ enum RespKind {
 }
 
 impl RespKind {
+    fn parameter_type(self) -> &'static str {
+        match self {
+            Self::I64 => "i64",
+            Self::Bool => "bool",
+            Self::Json | Self::Delta => "&[u8]",
+            Self::OptionalJson => "Option<&[u8]>",
+        }
+    }
+
     fn parse(text: &str) -> Result<Self> {
         Ok(match text {
             "i64" => RespKind::I64,
@@ -694,26 +731,26 @@ struct FieldRow {
 struct EndpointDef {
     #[serde(skip)]
     file: PathBuf,
-    service: String,
+    service: Option<String>,
     path: String,
     method: String,
     #[serde(default)]
     request: Option<String>,
     response: String,
     envelope: String,
-    #[serde(default)]
-    priority: u8,
+    #[serde(rename = "priority", default)]
+    _priority: u8,
     #[serde(default = "default_status")]
     status: u16,
     #[serde(default = "default_state")]
     state: String,
-    #[serde(default)]
-    source: String,
+    #[serde(rename = "source", default)]
+    _source: String,
     #[serde(default)]
     body: Option<BodyDef>,
     query: Option<query::QueryDef>,
     #[serde(default)]
-    response_layout: Option<ResponseDef>,
+    response_fields: Option<Vec<ResponseFieldDef>>,
     #[serde(default)]
     handler: Option<String>,
     #[serde(default)]
@@ -762,16 +799,6 @@ struct ErrorDefJson {
     #[serde(default)]
     wire_code: String,
     #[serde(default)]
-    note: String,
-}
-
-#[derive(Debug, Clone)]
-struct ErrorRow {
-    code: String,
-    status: u16,
-    body: String,
-    wire_code: String,
-    template: Option<String>,
     note: String,
 }
 
@@ -840,9 +867,10 @@ impl Envelope {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ResponseFieldRow {
     name: String,
+    fixed: Option<String>,
     wire: String,
     kind: RespKind,
     client: bool,
@@ -856,13 +884,10 @@ struct Row {
     request: Option<String>,
     response: String,
     envelope: Envelope,
-    priority: u8,
     status: u16,
     implemented: bool,
-    source: String,
     body: Option<BodyRow>,
-    response_layout: Option<Vec<ResponseFieldRow>>,
-    encoder: Option<String>,
+    response_fields: Option<Vec<ResponseFieldRow>>,
     handler: Option<HandlerDecl>,
     auth: bool,
     client_surface: bool,

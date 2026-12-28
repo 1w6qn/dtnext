@@ -17,10 +17,8 @@ player_operation! { |worker, uid, now|
             dtnext_rules::recal_rune_battle_start(
                 &mut player.player, &tables, &season_id, &stage_id, &runes, now,
             )?;
-            let part = player.take_delta_part();
             operation_info!(worker, season_id, stage_id, runes = runes.len(), "recalRune battleStart");
-            let battle_id = serde_json::to_vec(ShardWorker::CRISIS_BATTLE_ID)?;
-            Ok(ShardReply::plain(response::recal_rune_battle_start_body(0, &battle_id, part.as_bytes())))
+            player.json_delta_reply(ShardWorker::CRISIS_BATTLE_ID, response::challenge_modes_recal_rune_battle_start_body)
         })
     }
     RecalRuneBattleFinish { data: Option<String> } [Ordinary] => {
@@ -41,7 +39,7 @@ player_operation! { |worker, uid, now|
             let season_id = serde_json::to_vec(&outcome.season_id)?;
             let stage_id = serde_json::to_vec(&outcome.stage_id)?;
             let runes = serde_json::to_vec(&outcome.runes)?;
-            Ok(ShardReply::plain(response::recal_rune_battle_finish_body(
+            Ok(ShardReply::plain(response::challenge_modes_recal_rune_battle_finish_body(
                 &season_id,
                 &stage_id,
                 outcome.state,
@@ -60,7 +58,6 @@ player_operation! { |worker, uid, now|
             let outcome = dtnext_rules::recal_rune_gain_season_reward(
                 &mut player.player, &tables, package, now, &season_id, reward_type,
             )?;
-            let part = player.take_delta_part();
             operation_info!(worker,
                 season_id,
                 reward_type,
@@ -68,8 +65,7 @@ player_operation! { |worker, uid, now|
                 changed = outcome.changed,
                 "recalRune gainSeasonReward"
             );
-            let items = serde_json::to_vec(&outcome.items)?;
-            Ok(ShardReply::plain(response::recal_rune_gain_season_reward_body(&items, part.as_bytes())))
+            player.json_delta_reply(&outcome.items, response::challenge_modes_recal_rune_gain_season_reward_body)
         })
     }
 }

@@ -66,31 +66,30 @@ pub struct Observation {
     pub enemy_hp: BTreeMap<usize, i32>,
 }
 
-impl Correction {
-    fn changes_state(&self) -> bool {
-        self.dp.is_some() || !self.operator_hp.is_empty() || !self.enemy_hp.is_empty()
-    }
+fn changes_state(
+    dp: Option<i32>,
+    operator_hp: &BTreeMap<String, i32>,
+    enemy_hp: &BTreeMap<usize, i32>,
+) -> bool {
+    dp.is_some() || !operator_hp.is_empty() || !enemy_hp.is_empty()
 }
 
 impl Observation {
     pub(crate) fn has_current_correction(&self) -> bool {
-        self.dp.is_some() || !self.operator_hp.is_empty() || !self.enemy_hp.is_empty()
+        changes_state(self.dp, &self.operator_hp, &self.enemy_hp)
     }
 
     // Passive samples still need validation, but rotating them out cannot invalidate a suffix.
-    fn state_corrections(&self) -> impl Iterator<Item = &Correction> {
-        self.history.iter().filter(|c| c.changes_state())
+    fn state_corrections(&self) -> impl DoubleEndedIterator<Item = &Correction> {
+        self.history
+            .iter()
+            .filter(|c| changes_state(c.dp, &c.operator_hp, &c.enemy_hp))
     }
 
     pub(crate) fn corrections_follow(&self, before: &Self) -> bool {
         let mut history = self.state_corrections();
-        for c in before.state_corrections() {
-            if history.next() != Some(c) {
-                return false;
-            }
-        }
         if before.has_current_correction() {
-            let Some(c) = history.next() else {
+            let Some(c) = history.next_back() else {
                 return false;
             };
             if c.tick != before.tick
@@ -101,7 +100,7 @@ impl Observation {
                 return false;
             }
         }
-        history.next().is_none()
+        history.eq(before.state_corrections())
     }
     fn validate(&self, s: &Stage) -> Result<()> {
         let o = self;

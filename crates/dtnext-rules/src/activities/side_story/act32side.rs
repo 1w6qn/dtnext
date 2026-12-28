@@ -104,7 +104,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
 }
 
 fn trap_config(package: &Package) -> Option<Record<'_>> {
-    let basic = package.record(TABLE, "BasicInfo", ID)?;
+    let basic = package.activity_info(ID)?;
     (basic.str("TrapDomainId") == Some(ID)).then_some(())?;
     package.record(TABLE, "ActivityTraps", ID)
 }

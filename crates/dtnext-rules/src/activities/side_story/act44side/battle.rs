@@ -23,17 +23,17 @@ crate::activities::shared::sidestory::story_stages! {
 }
 
 pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
+    round: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    if !stage.stage_id.starts_with(PREFIX) { return; }
+    if !round.stage.stage_id.starts_with(PREFIX) { return; }
     side_battle::clear_currency(&mut drops.first, &mut drops.normal, |id| {
         id.starts_with("act44side_token_ticket") || id.starts_with("act44side_token_information")
     });
-    let edition = some_or!(edition_at(package, started_at, false), return);
+    let edition = some_or!(edition_at(round.package, round.started_at, false), return);
     let (_, coin) = some_or!(shop_currency(edition), return);
-    drops.authored_currency(package, edition, &stage.stage_id, rank, coin);
-    if let Some((rumor, _)) = content::token(package, edition) {
-        drops.authored_currency(package, edition, &stage.stage_id, rank, rumor);
+    drops.authored_currency(round, edition, coin);
+    if let Some((rumor, _)) = content::token(round.package, edition) {
+        drops.authored_currency(round, edition, rumor);
     }
 }

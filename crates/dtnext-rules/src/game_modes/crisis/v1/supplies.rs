@@ -1,7 +1,7 @@
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
+use dtnext_rules_core::tables::ITEM_TABLE;
 
 use super::{check_entry, json_i64, progress, CrisisTables, MAX_CLIENT};
 
@@ -130,7 +130,7 @@ pub(super) fn grant(
 ) -> RuleResult {
     if let Some(pkg) = package {
         let ty = pkg
-            .record(ITEM_TABLE, ITEMS_CONTAINER, &bundle.id)
+            .item(&bundle.id)
             .and_then(|item| item.i64("ItemType"))
             .and_then(|ty| pkg.enum_name(ITEM_TYPE_ENUM, ty));
         if ty != Some(bundle.item_type.as_str())

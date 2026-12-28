@@ -28,7 +28,7 @@ fn declaration(route: &Route<'_>) -> Result<Value> {
             && row["auth"] != false
             && row["input"].is_null()
             && row["body"]["fields"].is_array()
-            && (!route.implemented || row["response_layout"]["fields"].is_array()),
+            && (!route.implemented || row["response_fields"].is_array()),
         "{} 需要手写适配。仅支持鉴权、使用契约默认请求及响应编码的 POST delta 端点",
         route.path
     );
@@ -61,7 +61,7 @@ pub(super) fn contract(
         draft
             .files
             .push(("contract.json", serde_json::to_string_pretty(&row)?));
-        return Ok(row);
+        return contracts.expand_fields(row);
     }
     let stem = format!("{}{}", pascal(domain), pascal(action));
     let mut template = if let Some(from) = from {
@@ -77,18 +77,18 @@ pub(super) fn contract(
     };
     let mut row = existing.unwrap_or_else(|| {
         json!({
-            "path": path, "service": path.trim_start_matches('/'), "method": "POST",
+            "path": path, "method": "POST",
             "request": format!("{stem}Request"), "response": format!("{stem}Response"),
-            "envelope": "delta", "auth": true, "state": "planned",
+            "envelope": "delta", "state": "planned",
             "body": template.as_mut().map(|t| t["body"].take())
                 .unwrap_or_else(|| json!({"mode":"strict-object","fields":[]})),
         })
     });
     let fields = template
-        .map(|mut t| t["response_layout"]["fields"].take())
-        .unwrap_or_else(|| json!([{"name":"playerDataDelta","kind":"delta"}]));
+        .map(|mut t| t["response_fields"].take())
+        .unwrap_or_else(|| json!(["delta"]));
     let activation = json!({
-        "state":"implemented", "handler":format!("{domain}::{action}"), "response_layout":{"fields": fields}
+        "state":"implemented", "handler":format!("{domain}::{action}"), "response_fields": fields
     });
     println!(
         "先核对服务码、类型映射与 contract.json。业务完成后才合并 activation.json 并重新生成契约。"
@@ -106,7 +106,7 @@ pub(super) fn contract(
     row.as_object_mut()
         .context("契约声明必须为对象")?
         .extend(activation);
-    Ok(row)
+    contracts.expand_fields(row)
 }
 
 fn field_type(field: &Value, via: CommandRead) -> Result<String> {
@@ -177,7 +177,10 @@ pub(super) fn render(
     };
     let mut output = String::new();
     let mut activity_id = update.force_activity.is_some();
-    for field in row["response_layout"]["fields"].as_array().context("缺少响应字段")? {
+    for field in row["response_fields"].as_array().context("缺少响应字段")? {
+        if field.get("fixed").is_some() {
+            continue;
+        }
         let name = field["name"].as_str().context("缺少响应字段名")?;
         let ty = match field["kind"].as_str().context("缺少响应字段类型")? {
             "delta" => continue,

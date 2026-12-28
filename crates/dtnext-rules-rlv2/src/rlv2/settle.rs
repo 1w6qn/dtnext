@@ -1,6 +1,5 @@
 //! 挑战结算的 game.challenge 形状仅有官服 706 单个样本。
 
-use crate::rlv2::content::RogueTables;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_rules_core::prelude::*;

@@ -228,6 +228,16 @@ mod gold_requirement {
             self.packing_min_hunters(key).is_some()
         }
 
+        fn controlled_base(&self, total_hunters: usize, room_hunters: usize) -> i64 {
+            let gain = self
+                .hunt_per
+                .saturating_mul(total_hunters as i64)
+                .saturating_mul(room_hunters as i64)
+                .min(self.hunt_cap);
+            self.base
+                .saturating_add(self.ordinary.max(self.hunt.saturating_add(gain)))
+        }
+
         fn packing_min_hunters(&self, key: &GoldPackingKey) -> Option<usize> {
             let GoldPackingKey {
                 room_base,
@@ -246,16 +256,8 @@ mod gold_requirement {
                         .iter()
                         .copied()
                         .filter_map(|t| {
-                            let room_hunters = (hunters + t.hunters) as i64;
-                            let hunt = self
-                                .hunt_per
-                                .saturating_mul(total as i64)
-                                .saturating_mul(room_hunters)
-                                .min(self.hunt_cap);
-                            let control = self.ordinary.max(self.hunt.saturating_add(hunt));
                             let fresh = self
-                                .base
-                                .saturating_add(control)
+                                .controlled_base(total, hunters + t.hunters)
                                 .saturating_add(gain)
                                 .saturating_add(t.gain);
                             let rate = self
@@ -345,14 +347,8 @@ mod gold_requirement {
             }
             for extra in 0..=counts[1].min(left) {
                 let other = (left - extra).min(counts[0]);
-                let gain = self
-                    .hunt_per
-                    .saturating_mul(self.hunters.len() as i64)
-                    .saturating_mul((hunters + extra) as i64)
-                    .min(self.hunt_cap);
                 let room = self
-                    .base
-                    .saturating_add(self.ordinary.max(self.hunt.saturating_add(gain)))
+                    .controlled_base(self.hunters.len(), hunters + extra)
                     .saturating_add(own)
                     .saturating_add(best[0][other])
                     .saturating_add(best[1][extra]);
@@ -430,116 +426,12 @@ mod gold_requirement {
         false
     }
 
-    pub(super) fn necessary(
+    fn crew_profiles(
         bound: &rules::room_speed::GoldCrewBound,
         pool: &[i64],
-        rate: i64,
-    ) -> Option<GoldRequirement> {
-        if rate <= bound.prior_peak || pool.binary_search(&bound.hunt_holder).is_err() {
-            return None;
-        }
-        let rates: BTreeMap<_, _> = bound
-            .workers
-            .iter()
-            .map(|&(id, value, hunter)| (id, (value, hunter)))
-            .collect();
-        let mut ordinary = Vec::new();
-        let mut nonhunter = Vec::new();
-        let mut hunters = Vec::new();
-        let mut ids = BTreeSet::new();
-        for &id in pool.iter().filter(|&&id| id > 0) {
-            let &(value, hunter) = rates.get(&id)?;
-            ordinary.push((value, false));
-            if id == bound.hunt_holder {
-                continue;
-            }
-            if hunter {
-                ids.insert(id);
-                hunters.push((value, true));
-            } else {
-                nonhunter.push((value, false));
-            }
-        }
-        // 共九个岗位，每类保留前九名就能替代所有入选的同类低速干员。
-        let clip = |w: &mut Vec<(i64, bool)>| {
-            w.sort_unstable_by_key(|&(rate, _)| std::cmp::Reverse(rate));
-            w.truncate(9);
-        };
-        clip(&mut ordinary);
-        let base = bound.base.saturating_add(bound.ordinary_control);
-        let ordinary: Vec<_> = teams(&ordinary)
-            .into_iter()
-            .filter(|t| base.saturating_add(t.gain) >= rate)
-            .collect();
-        if can_pack_three_disjoint_teams(&ordinary, None) {
-            return None;
-        }
-        clip(&mut hunters);
-        clip(&mut nonhunter);
-        nonhunter.extend(hunters);
-        let hunt_teams = teams(&nonhunter);
-        let viable = (0..=ids.len().min(9)).find(|&count| {
-            let qualifying: Vec<_> = hunt_teams
-                .iter()
-                .copied()
-                .filter(|t| {
-                    let local = bound
-                        .hunt_per
-                        .saturating_mul(count as i64)
-                        .saturating_mul(t.hunters as i64)
-                        .min(bound.hunt_cap);
-                    let controller = bound
-                        .ordinary_control
-                        .max(bound.hunt_control.saturating_add(local));
-                    bound.base.saturating_add(controller).saturating_add(t.gain) >= rate
-                })
-                .collect();
-            can_pack_three_disjoint_teams(&qualifying, Some(count))
-        })?;
-        let mut ranked: [Vec<(i64, i64)>; 2] = [Vec::new(), Vec::new()];
-        for &id in pool.iter().filter(|&&id| id > 0 && id != bound.hunt_holder) {
-            let &(r, hunter) = rates.get(&id)?;
-            ranked[usize::from(hunter)].push((id, r));
-        }
-        // 排除其他岗位的预留干员后，可能需要原排名九名以外的替补。
-        for list in &mut ranked {
-            list.sort_unstable_by_key(|&(id, value)| (std::cmp::Reverse(value), id));
-        }
-        Some(GoldRequirement {
-            controller: bound.hunt_holder,
-            hunters: ids,
-            min_hunters: viable,
-            first_rate: rate,
-            first_premium: None,
-            production: None,
-            historical_first_rates: None,
-            production_impossible: false,
-            paid_trade_work: None,
-            paid_trade_work_unavailable: None,
-            first_trade_factory_footprints: None,
-            station_roles: None,
-            workers: rates,
-            ranked,
-            base: bound.base,
-            ordinary: bound.ordinary_control,
-            hunt: bound.hunt_control,
-            hunt_per: bound.hunt_per,
-            hunt_cap: bound.hunt_cap,
-        })
-    }
-
-    /// As in necessary(), the caller's GoldCrewBound has excluded an initial
-    /// hunt holder in control and hunters initially in factories. Canonical
-    /// whole-room assignment then cannot create an unrecorded temporary hunt
-    /// crew while the eventual ordinary-only block is taking effect.
-    pub(super) fn necessary_from_joint_batches(
-        bound: &rules::room_speed::GoldCrewBound,
-        pool: &[i64],
-        rate: i64,
-        production: GoldBatchNeed,
-        history: [i64; 3],
-    ) -> Option<GoldRequirement> {
-        if pool.binary_search(&bound.hunt_holder).is_err() || history.iter().any(|&h| h < 0) {
+        first_rate: i64,
+    ) -> Option<(GoldRequirement, Vec<(i64, bool)>)> {
+        if pool.binary_search(&bound.hunt_holder).is_err() {
             return None;
         }
         let workers: BTreeMap<_, _> = bound
@@ -552,9 +444,6 @@ mod gold_requirement {
         let mut ranked: [Vec<(i64, i64)>; 2] = Default::default();
         for &id in pool.iter().filter(|&&id| id > 0) {
             let &(gain, hunter) = workers.get(&id)?;
-            if gain < 0 {
-                return None;
-            }
             ordinary.push((gain, false));
             if id != bound.hunt_holder {
                 if hunter {
@@ -563,50 +452,14 @@ mod gold_requirement {
                 ranked[usize::from(hunter)].push((id, gain));
             }
         }
-        ordinary.sort_unstable_by_key(|&(gain, _)| std::cmp::Reverse(gain));
-        ordinary.truncate(9);
-        let mut ordinary_teams = teams(&ordinary);
-        ordinary_teams.sort_unstable_by_key(|team| std::cmp::Reverse(team.gain));
-        let base = bound.base.saturating_add(bound.ordinary_control);
-        let crew_rate = |room: usize, t: Team| history[room].max(base.saturating_add(t.gain));
-        // With no hunt controller, still grant each station its full safe
-        // retained rate. The ordinary profile lets *any* operator work. If
-        // no three disjoint relaxed crews can meet the joint two-period batch
-        // target, merely attaining the weaker individual floors is irrelevant.
-        for &a in &ordinary_teams {
-            let ra = crew_rate(0, a);
-            if ra < production.min_rate[0] {
-                continue;
-            }
-            for &b in &ordinary_teams {
-                let rb = crew_rate(1, b);
-                if rb < production.min_rate[1] || a.used & b.used != 0 {
-                    continue;
-                }
-                let Some(c) = ordinary_teams
-                    .iter()
-                    .copied()
-                    .find(|t| t.used & (a.used | b.used) == 0)
-                else {
-                    continue;
-                };
-                let rc = crew_rate(2, c);
-                if rc >= production.min_rate[2] && production.possible([ra, rb, rc]) {
-                    return None;
-                }
-            }
-        }
-        for list in &mut ranked {
-            list.sort_unstable_by_key(|&(_, value)| std::cmp::Reverse(value));
-        }
-        let mut result = GoldRequirement {
+        let requirement = GoldRequirement {
             controller: bound.hunt_holder,
             hunters,
             min_hunters: 0,
-            first_rate: rate,
+            first_rate,
             first_premium: None,
-            production: Some(production),
-            historical_first_rates: Some(history),
+            production: None,
+            historical_first_rates: None,
             production_impossible: false,
             paid_trade_work: None,
             paid_trade_work_unavailable: None,
@@ -620,6 +473,101 @@ mod gold_requirement {
             hunt_per: bound.hunt_per,
             hunt_cap: bound.hunt_cap,
         };
+        Some((requirement, ordinary))
+    }
+
+    fn ordinary_teams(mut workers: Vec<(i64, bool)>) -> Vec<Team> {
+        // 不启用猎人中控时，所有干员可互相替代，九个岗位只需保留前九名。
+        workers.sort_unstable_by_key(|&(gain, _)| std::cmp::Reverse(gain));
+        workers.truncate(9);
+        teams(&workers)
+    }
+
+    pub(super) fn necessary(
+        bound: &rules::room_speed::GoldCrewBound,
+        pool: &[i64],
+        rate: i64,
+    ) -> Option<GoldRequirement> {
+        if rate <= bound.prior_peak {
+            return None;
+        }
+        let (mut result, workers) = crew_profiles(bound, pool, rate)?;
+        let base = bound.base.saturating_add(bound.ordinary_control);
+        let mut ordinary = ordinary_teams(workers);
+        ordinary.retain(|t| base.saturating_add(t.gain) >= rate);
+        if can_pack_three_disjoint_teams(&ordinary, None) {
+            return None;
+        }
+        // 排除其他岗位的预留干员后，可能需要原排名九名以外的替补。
+        for list in &mut result.ranked {
+            list.sort_unstable_by_key(|&(id, value)| (std::cmp::Reverse(value), id));
+        }
+        let hunt_teams = teams(&result.packing_key(&Default::default())?.workers);
+        result.min_hunters = (0..=result.hunters.len().min(9)).find(|&count| {
+            let qualifying: Vec<_> = hunt_teams
+                .iter()
+                .copied()
+                .filter(|t| result.controlled_base(count, t.hunters).saturating_add(t.gain) >= rate)
+                .collect();
+            can_pack_three_disjoint_teams(&qualifying, Some(count))
+        })?;
+        Some(result)
+    }
+
+    /// As in necessary(), the caller's GoldCrewBound has excluded an initial
+    /// hunt holder in control and hunters initially in factories. Canonical
+    /// whole-room assignment then cannot create an unrecorded temporary hunt
+    /// crew while the eventual ordinary-only block is taking effect.
+    pub(super) fn necessary_from_joint_batches(
+        bound: &rules::room_speed::GoldCrewBound,
+        pool: &[i64],
+        rate: i64,
+        production: GoldBatchNeed,
+        history: [i64; 3],
+    ) -> Option<GoldRequirement> {
+        if history.iter().any(|&h| h < 0) {
+            return None;
+        }
+        let (mut result, workers) = crew_profiles(bound, pool, rate)?;
+        if workers.iter().any(|&(gain, _)| gain < 0) {
+            return None;
+        }
+        let mut ordinary = ordinary_teams(workers);
+        ordinary.sort_unstable_by_key(|team| std::cmp::Reverse(team.gain));
+        let base = bound.base.saturating_add(bound.ordinary_control);
+        let crew_rate = |room: usize, t: Team| history[room].max(base.saturating_add(t.gain));
+        // With no hunt controller, still grant each station its full safe
+        // retained rate. The ordinary profile lets *any* operator work. If
+        // no three disjoint relaxed crews can meet the joint two-period batch
+        // target, merely attaining the weaker individual floors is irrelevant.
+        for &a in &ordinary {
+            let ra = crew_rate(0, a);
+            if ra < production.min_rate[0] {
+                continue;
+            }
+            for &b in &ordinary {
+                let rb = crew_rate(1, b);
+                if rb < production.min_rate[1] || a.used & b.used != 0 {
+                    continue;
+                }
+                let Some(c) = ordinary
+                    .iter()
+                    .copied()
+                    .find(|t| t.used & (a.used | b.used) == 0)
+                else {
+                    continue;
+                };
+                let rc = crew_rate(2, c);
+                if rc >= production.min_rate[2] && production.possible([ra, rb, rc]) {
+                    return None;
+                }
+            }
+        }
+        for list in &mut result.ranked {
+            list.sort_unstable_by_key(|&(_, value)| std::cmp::Reverse(value));
+        }
+        result.production = Some(production);
+        result.historical_first_rates = Some(history);
         let empty: [Vec<i64>; 3] = Default::default();
         let key = result.packing_key(&empty)?;
         if let Some(minimum) = result.packing_min_hunters(&key) {
@@ -638,12 +586,99 @@ mod seed_seat {
     use super::*;
     use anyhow::Context as _;
 
-    pub(super) struct Refined {
-        pub(super) node: Node,
+    #[derive(Default)]
+    pub(super) struct SeedSeatStats {
         pub(super) evaluated: usize,
         pub(super) terminal_alternatives_evaluated: usize,
         pub(super) improved_seats: usize,
         pub(super) all_requested_seats_checked: bool,
+    }
+
+    pub(super) struct Refined {
+        pub(super) node: Node,
+        pub(super) stats: SeedSeatStats,
+        rank: candidates::Rank,
+    }
+
+    impl Refined {
+        fn new(model: &Model<'_>, node: Node) -> Self {
+            Self {
+                rank: model.rank(&node, true),
+                node,
+                stats: SeedSeatStats {
+                    all_requested_seats_checked: true,
+                    ..Default::default()
+                },
+            }
+        }
+
+        fn evaluate_terminal(
+            &mut self,
+            model: &mut Model<'_>,
+            frame: &Frame,
+            choice: Choice,
+            shift: Shift,
+        ) -> Result<()> {
+            self.stats.terminal_alternatives_evaluated += 1;
+            let Some(candidate) = frame.evaluate(model, choice, shift, 0)? else {
+                return Ok(());
+            };
+            if !model.meets_targets(&candidate) {
+                return Ok(());
+            }
+            let rank = model.rank(&candidate, true);
+            if rank > self.rank {
+                self.rank = rank;
+                self.node = candidate;
+            }
+            Ok(())
+        }
+    }
+
+    fn swap_into(teams: &[Vec<i64>], target: usize, seat: usize, id: i64) -> Vec<Vec<i64>> {
+        let mut desired = teams.to_vec();
+        if id > 0 {
+            for member in desired.iter_mut().flatten() {
+                if *member == id {
+                    *member = teams[target][seat];
+                }
+            }
+        }
+        desired[target][seat] = id;
+        desired
+    }
+
+    fn requested_seats(
+        frame: &Frame,
+        requested: &[String],
+        first: bool,
+    ) -> Result<Vec<(usize, usize)>> {
+        requested
+            .iter()
+            .map(|spec| {
+                let (slot, number) = if first {
+                    spec.strip_prefix("1/")
+                        .and_then(|s| s.split_once(':'))
+                        .context("expected 1/room:seat")?
+                } else {
+                    spec.split_once(':').context("expected room:seat")?
+                };
+                let seat = number
+                    .parse::<usize>()?
+                    .checked_sub(1)
+                    .context("seat numbers start at one")?;
+                let room = frame
+                    .rooms
+                    .iter()
+                    .position(|r| r.id == slot && seat < r.current.len());
+                let room = if first {
+                    room.context("invalid first-visit seat")?
+                } else {
+                    room.with_context(|| format!("unavailable terminal witness seat {spec}"))?
+                };
+                Ok((room, seat))
+            })
+            .collect()
     }
 
     /// A legal edit of the opening crew is replayed through *both* visits.
@@ -652,7 +687,7 @@ mod seed_seat {
     pub(super) fn first_seats(
         model: &mut Model<'_>,
         opening: &Node,
-        mut best: Node,
+        best: Node,
         shifts: &[Shift],
         pool: &[i64],
         requested: &[String],
@@ -675,30 +710,8 @@ mod seed_seat {
             "first-seat refinement requires two continuous planning visits and no drones or orundum"
         );
         let frame = Frame::new(model, opening.fork(), pool, first, false)?;
-        let specs = requested
-            .iter()
-            .map(|spec| {
-                let (slot, number) = spec
-                    .strip_prefix("1/")
-                    .context("expected 1/room:seat")?
-                    .split_once(':')
-                    .context("expected 1/room:seat")?;
-                let pos = number
-                    .parse::<usize>()?
-                    .checked_sub(1)
-                    .context("seat numbers start at one")?;
-                let room = frame
-                    .rooms
-                    .iter()
-                    .position(|r| r.id == slot && pos < r.current.len())
-                    .context("invalid first-visit seat")?;
-                Ok((room, pos))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut evaluated = 0;
-        let mut terminal_alternatives_evaluated = 0;
-        let mut improved_seats = 0;
-        let mut all_requested_seats_checked = true;
+        let specs = requested_seats(&frame, requested, true)?;
+        let mut refined = Refined::new(model, best);
         let slots = specs.len();
         for (number, (target, seat)) in specs.into_iter().enumerate() {
             let local_deadline = deadline.map(|end| {
@@ -706,10 +719,11 @@ mod seed_seat {
                 now + end.saturating_duration_since(now) / (slots - number) as u32
             });
             if expired(deadline) {
-                all_requested_seats_checked = false;
+                refined.stats.all_requested_seats_checked = false;
                 break;
             }
-            let path = best
+            let path = refined
+                .node
                 .witness
                 .choices()
                 .into_iter()
@@ -725,8 +739,7 @@ mod seed_seat {
             let old_last = teams(&terminal_frame, terminal, pool);
             let old_teams = teams(&frame, initial, pool);
             let keep = old_teams[target][seat];
-            let mut before = model.rank(&best, true);
-            let mut improved = false;
+            let before = refined.rank;
             let mut priority = pool
                 .iter()
                 .copied()
@@ -766,25 +779,15 @@ mod seed_seat {
             }
             for id in priority {
                 if expired(local_deadline) {
-                    all_requested_seats_checked = false;
+                    refined.stats.all_requested_seats_checked = false;
                     break;
                 }
-                let mut desired = old_teams.clone();
-                if id > 0 {
-                    for room in &mut desired {
-                        for member in room {
-                            if *member == id {
-                                *member = keep;
-                            }
-                        }
-                    }
-                }
-                desired[target][seat] = id;
-                let first_choice = for_teams(&frame, initial, &desired, pool);
+                let desired = swap_into(&old_teams, target, seat, id);
+                let first_choice = for_teams(&frame, initial, desired, pool);
                 if !frame.accepts(&first_choice, pool, model.staff_limit(&frame.node)) {
                     continue;
                 }
-                evaluated += 1;
+                refined.stats.evaluated += 1;
                 let Some(middle) = frame.evaluate(model, first_choice, first, 0)? else {
                     continue;
                 };
@@ -810,59 +813,25 @@ mod seed_seat {
                     .iter()
                     .position(|r| &r.id == room && seat < r.current.len())
                 {
-                    let replaced = old_last[last_target][seat];
-                    if replaced != id {
-                        let mut matched = old_last.clone();
-                        if id > 0 {
-                            for team in &mut matched {
-                                for member in team {
-                                    if *member == id {
-                                        *member = replaced;
-                                    }
-                                }
-                            }
-                        }
-                        matched[last_target][seat] = id;
-                        alternatives.push(matched);
+                    if old_last[last_target][seat] != id {
+                        alternatives.push(swap_into(&old_last, last_target, seat, id));
                     }
                 }
                 for desired_last in alternatives {
                     if expired(local_deadline) {
-                        all_requested_seats_checked = false;
+                        refined.stats.all_requested_seats_checked = false;
                         break;
                     }
-                    let last_choice = for_teams(&next, terminal, &desired_last, pool);
+                    let last_choice = for_teams(&next, terminal, desired_last, pool);
                     if !next.accepts(&last_choice, pool, model.staff_limit(&next.node)) {
                         continue;
                     }
-                    terminal_alternatives_evaluated += 1;
-                    let Some(candidate) = next.evaluate(model, last_choice, second, 0)? else {
-                        continue;
-                    };
-                    if model
-                        .targets(&candidate)
-                        .iter()
-                        .any(|(_, goal, got)| got < goal)
-                    {
-                        continue;
-                    }
-                    let rank = model.rank(&candidate, true);
-                    if rank > before {
-                        before = rank;
-                        best = candidate;
-                        improved = true;
-                    }
+                    refined.evaluate_terminal(model, &next, last_choice, second)?;
                 }
             }
-            improved_seats += usize::from(improved);
+            refined.stats.improved_seats += usize::from(refined.rank > before);
         }
-        Ok(Refined {
-            node: best,
-            evaluated,
-            terminal_alternatives_evaluated,
-            improved_seats,
-            all_requested_seats_checked,
-        })
+        Ok(refined)
     }
 
     fn teams(frame: &Frame, template: &Choice, pool: &[i64]) -> Vec<Vec<i64>> {
@@ -882,7 +851,7 @@ mod seed_seat {
             .collect()
     }
 
-    fn for_teams(frame: &Frame, template: &Choice, desired: &[Vec<i64>], pool: &[i64]) -> Choice {
+    fn for_teams(frame: &Frame, template: &Choice, desired: Vec<Vec<i64>>, pool: &[i64]) -> Choice {
         let mut changed = frame
             .rooms
             .iter()
@@ -893,7 +862,7 @@ mod seed_seat {
                     .iter()
                     .map(|&i| pool[i])
                     .eq(team.iter().copied()))
-                .then(|| Action::Assign(room.id.clone(), team.clone()))
+                .then(|| Action::Assign(room.id.clone(), team))
             })
             .collect::<Vec<_>>();
         changed.sort_unstable();
@@ -914,7 +883,7 @@ mod seed_seat {
     pub(super) fn last_seats(
         model: &mut Model<'_>,
         opening: &Node,
-        mut best: Node,
+        best: Node,
         shifts: &[Shift],
         pool: &[i64],
         requested: &[String],
@@ -930,84 +899,36 @@ mod seed_seat {
                 && model.options.orundum.is_none(),
             "witness seat refinement requires no drones or orundum"
         );
-        let path = best
-            .witness
-            .choices()
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut refined = Refined::new(model, best);
+        let path = refined.node.witness.choices();
         let (last, earlier) = shifts.split_last().context("missing witness periods")?;
         ensure!(
             last.can_plan() && last.visit_at_end && path.len() == shifts.len(),
             "terminal witness must have a planning visit"
         );
         let mut parent = opening.fork();
-        let final_visit = shifts.iter().rposition(|shift| shift.visit_at_end);
-        for (i, (&shift, choice)) in earlier.iter().zip(&path).enumerate() {
+        for (&shift, choice) in earlier.iter().zip(path) {
             if expired(deadline) {
-                return Ok(Refined {
-                    node: best,
-                    evaluated: 0,
-                    terminal_alternatives_evaluated: 0,
-                    improved_seats: 0,
-                    all_requested_seats_checked: false,
-                });
+                refined.stats.all_requested_seats_checked = false;
+                return Ok(refined);
             }
-            let frame = Frame::new(model, parent, pool, shift, final_visit == Some(i))?;
+            let frame = Frame::new(model, parent, pool, shift, false)?;
             parent = frame
                 .evaluate(model, choice.clone(), shift, 0)?
                 .context("witness prefix failed before seat refinement")?;
         }
         let frame = Frame::new(model, parent, pool, *last, true)?;
         let staff_limit = model.staff_limit(&frame.node);
-        let specs = requested
-            .iter()
-            .map(|spec| {
-                let (slot, number) = spec.split_once(':').context("expected room:seat")?;
-                let seat = number
-                    .parse::<usize>()?
-                    .checked_sub(1)
-                    .context("seat numbers start at one")?;
-                let room = frame
-                    .rooms
-                    .iter()
-                    .position(|r| r.id == slot && seat < r.current.len())
-                    .with_context(|| format!("unavailable terminal witness seat {spec}"))?;
-                Ok((room, seat))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut evaluated = 0;
-        let mut terminal_alternatives_evaluated = 0;
-        let mut improved_seats = 0;
-        let mut all_requested_seats_checked = true;
-        'requested: for (target, seat) in specs {
-            let last_choice = best
+        for (target, seat) in requested_seats(&frame, requested, false)? {
+            let last_choice = refined
+                .node
                 .witness
                 .choices()
                 .last()
                 .copied()
                 .context("missing last witness")?
                 .clone();
-            let prefix: Vec<_> = last_choice
-                .actions
-                .iter()
-                .filter(|a| !matches!(a, Action::Assign(..)))
-                .cloned()
-                .collect();
-            let desired = frame
-                .rooms
-                .iter()
-                .map(|r| {
-                    last_choice
-                        .actions
-                        .iter()
-                        .find_map(|a| match a {
-                            Action::Assign(slot, ids) if slot == &r.id => Some(ids.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_else(|| r.current.iter().map(|&id| pool[id]).collect())
-                })
-                .collect::<Vec<_>>();
+            let desired = teams(&frame, &last_choice, pool);
             let mut locations = BTreeMap::new();
             for (room, team) in desired.iter().enumerate() {
                 for (position, &id) in team.iter().enumerate() {
@@ -1020,71 +941,30 @@ mod seed_seat {
                 }
             }
             let old = desired[target][seat];
-            let mut before_rank = model.rank(&best, true);
-            let mut improved = false;
+            let before = refined.rank;
             for &id in pool.iter().filter(|&&id| id != old) {
                 if expired(deadline) {
-                    improved_seats += usize::from(improved);
-                    all_requested_seats_checked = false;
-                    break 'requested;
+                    refined.stats.all_requested_seats_checked = false;
+                    break;
                 }
                 let mut teams = desired.clone();
                 if let Some(&(room, position)) = locations.get(&id) {
                     teams[room][position] = old;
                 }
                 teams[target][seat] = id;
-                let mut assignment = frame
-                    .rooms
-                    .iter()
-                    .zip(teams)
-                    .filter_map(|(room, team)| {
-                        (!room
-                            .current
-                            .iter()
-                            .map(|&i| pool[i])
-                            .eq(team.iter().copied()))
-                        .then(|| Action::Assign(room.id.clone(), team))
-                    })
-                    .collect::<Vec<_>>();
-                assignment.sort_unstable();
-                let mut actions = prefix.clone();
-                actions.extend(assignment);
-                let choice = Choice {
-                    actions,
-                    orundum_active: last_choice.orundum_active,
-                    delivery_floor: last_choice.delivery_floor,
-                };
+                let choice = for_teams(&frame, &last_choice, teams, pool);
                 if !frame.accepts(&choice, pool, staff_limit) {
                     continue;
                 }
-                evaluated += 1;
-                terminal_alternatives_evaluated += 1;
-                let Some(candidate) = frame.evaluate(model, choice, *last, 0)? else {
-                    continue;
-                };
-                if model
-                    .targets(&candidate)
-                    .iter()
-                    .any(|(_, goal, got)| got < goal)
-                {
-                    continue;
-                }
-                let rank = model.rank(&candidate, true);
-                if rank > before_rank {
-                    before_rank = rank;
-                    best = candidate;
-                    improved = true;
-                }
+                refined.stats.evaluated += 1;
+                refined.evaluate_terminal(model, &frame, choice, *last)?;
             }
-            improved_seats += usize::from(improved);
+            refined.stats.improved_seats += usize::from(refined.rank > before);
+            if !refined.stats.all_requested_seats_checked {
+                break;
+            }
         }
-        Ok(Refined {
-            node: best,
-            evaluated,
-            terminal_alternatives_evaluated,
-            improved_seats,
-            all_requested_seats_checked,
-        })
+        Ok(refined)
     }
 }
 

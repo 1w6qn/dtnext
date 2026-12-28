@@ -161,15 +161,10 @@ fn build_pool(
     condition: &SearchCondition,
 ) -> Vec<DailyMission> {
     // 初次通关也会刷新候选表，种子只使用 WAL 可还原的业务时间和存档值。
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    let seed = uid
-        .bytes()
-        .chain(activity.id.bytes())
-        .chain(now.to_le_bytes())
-        .chain(desk.random.to_le_bytes())
-        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    let uid = state.uid().unwrap_or_default();
+    let seed = crate::random::fnv1a(&[
+        uid.as_bytes(), activity.id.as_bytes(), &now.to_le_bytes(), &desk.random.to_le_bytes(),
+    ]);
     let mut rng = StdRng::seed_from_u64(seed);
     let mut pool = Vec::new();
     for (mission_id, daily) in &activity.daily {

@@ -1,7 +1,7 @@
 import { get, latestRead } from "./api.js";
 import { createBridgePanel } from "./bridge.js";
 import {
-  $, cell, formatDateTime, formatUptime, onSubmit, pager, putFields,
+  $, cell, formatDateTime, formatUptime, node, onSubmit, pager, putFields,
   renderRows, setText, tableRow, timeFormat,
 } from "./ui.js";
 
@@ -44,9 +44,8 @@ export function createCatalogPage() {
 
   function showLoading(module) {
     const headings = schemas[module].map((label) => {
-      const th = document.createElement("th");
+      const th = node("th", label);
       th.scope = "col";
-      th.textContent = label;
       return th;
     });
     $("catalogColumns").replaceChildren(...headings);

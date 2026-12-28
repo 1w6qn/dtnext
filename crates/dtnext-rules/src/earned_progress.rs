@@ -2,7 +2,7 @@
 
 use dtnext_rules_core::prelude::*;
 use serde::Serialize;
-use crate::{progression::medal::{MEDAL_CONTAINER, MEDAL_TABLE}, RuleError};
+use crate::RuleError;
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +34,7 @@ fn claim_unambiguous_medals(state: &mut PlayerState, package: &Package, now: i64
     let ids = state.object_keys(&["medal", "medals"]).unwrap_or_default();
     let mut settled = 0;
     for id in ids {
-        let Some(groups) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id)
+        let Some(groups) = package.medal(&id)
             .and_then(|medal| medal.list("MedalRewardGroup")) else { continue; };
         // A choice of reward groups is the player's decision.
         if groups.len() != 1 { continue; }

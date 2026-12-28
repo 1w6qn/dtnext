@@ -1,4 +1,3 @@
-use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{

@@ -1,10 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, RwLock, Weak};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{
-    skill_unlock_requirement, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
-use dtnext_rules_core::tables::UNIEQUIP_TABLE;
+use dtnext_rules_core::character::skill_unlock_requirement;
 use super::data::AutoChessData;
 
 pub(in crate::multiplayer) const OWN: i64 = 0;
@@ -83,9 +80,9 @@ pub(crate) fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Va
 
 pub(crate) fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option<Record<'a>> {
     if template.is_empty() || template == char_id {
-        package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        package.character(char_id)
     } else {
-        package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template)
+        package.character_patch(template)
     }
 }
 
@@ -145,7 +142,7 @@ pub(crate) fn skill_at_level(
 }
 
 pub(crate) fn equip_matches(package: &Package, char_id: &str, template: &str, equip_id: &str) -> bool {
-    package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).is_some_and(|equip| {
+    package.equipment(equip_id).is_some_and(|equip| {
         equip.str("CharId") == Some(char_id)
             && template_matches(equip.str("TmplId").unwrap_or_default(), template, char_id)
     })

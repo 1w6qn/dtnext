@@ -524,8 +524,7 @@ pub(super) fn battle_progress(
             for rune in strings(&ctx.save["buff"]["rune"]["node"][node]) {
                 if rune.starts_with("node_upgrade_") {
                     let key = json!([node, rune]);
-                    if !list(&ctx.private["riftUpgrades"]).contains(&key) {
-                        append_once(&mut ctx.private["riftUpgrades"], key);
+                    if append_once(&mut ctx.private["riftUpgrades"], key) {
                         count += 1;
                     }
                 }

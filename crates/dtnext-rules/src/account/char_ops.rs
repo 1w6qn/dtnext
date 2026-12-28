@@ -6,7 +6,7 @@ pub use dtnext_rules_core::character::{
 use dtnext_rules_core::character::{
     built_in_skin_allowed, char_key, char_object, char_row, character_rarity, ProfileRow,
     initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
-    set_char_value, GAME_DATA_TABLE,
+    set_char_value, AMIYA, GAME_DATA_TABLE,
 };
 use dtnext_data::record::strings;
 use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_TABLE};
@@ -77,7 +77,7 @@ pub(crate) fn skill_upgrade_plan(
     from_level: i64,
     target_level: i64,
 ) -> Option<SkillUpgradePlan> {
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let record = package.character(char_id)?;
     let levels = record.list("AllSkillLvlup")?;
     if from_level < 1 || target_level <= from_level || (target_level - 2) as usize >= levels.len() {
         return None;
@@ -168,7 +168,7 @@ pub fn change_char_skin(
     let Some(profile) = ProfileRow::active(operator) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
+    let Some(skin) = package.skin(skin_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let base = profile.base_id.as_ref();
@@ -235,7 +235,7 @@ pub fn change_char_template(
         RuleError::reject_if(pending, "专精训练中或待领取时不能切换职业")?;
     }
     let package = package.or_internal("内容包缺失，无法校验异格模板表")?;
-    let Some(patch) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id) else {
+    let Some(patch) = package.patch_info(&char_id) else {
         if target == char_id {
             let changed = set_char_value(state, char_inst_id, "currentTmpl", Value::Null)?;
             return Ok(CharOutcome { changed, result: 1, char_inst_id });
@@ -257,7 +257,7 @@ pub fn change_char_template(
             let Some(mut entry) = initial_template_profile(package, &char, &char_id, id) else {
                 return Err(RuleError::internal(format!("缺少职业初始化数据: {id}")));
             };
-            if char_id == crate::char_growth::AMIYA_CASTER && id == char_id.as_str() {
+            if char_id == AMIYA && id == char_id.as_str() {
                 // 初始化保留旧本体的装备进度，但不能沿用精二前的基础模组占位状态。
                 let infos = crate::equip::catalog::char_equips(package, &char_id);
                 let evolve = char.field_i64("evolvePhase").unwrap_or(0);
@@ -293,7 +293,7 @@ pub fn change_skin_sp_state(
     is_special: bool,
 ) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法校验皮肤表")?;
-    let skin = some_or!(package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id), return Ok(CharOutcome::empty(-1)));
+    let skin = some_or!(package.skin(skin_id), return Ok(CharOutcome::empty(-1)));
     if !["DynIllustId", "SpDynIllustId"]
         .iter()
         .any(|field| skin.str(field).is_some_and(|asset| !asset.is_empty()))
@@ -336,7 +336,7 @@ pub(crate) fn potential_ranks(
 ) -> Option<(i64, i64)> {
     let character = char_row(state, inst_id)?;
     let char_id = character.get_str("charId")?;
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)?;
+    let record = package.character(&char_id)?;
     Some((
         character.get_i64("potentialRank").unwrap_or(0),
         max_potential_rank(&record)?,
@@ -354,7 +354,7 @@ pub fn boost_potential(
     let package = package.or_internal("内容包缺失，无法读取潜能配置")?;
     let char = some_or!(char_row(state, char_inst_id), return Ok(CharOutcome::empty(char_inst_id)));
     let char_id = some_or!(char.get_str("charId"), return Ok(CharOutcome::empty(char_inst_id)));
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
+    let Some(record) = package.character(&char_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let max = max_potential_rank(&record).or_internal("内容包缺少该干员的潜能配置")?;

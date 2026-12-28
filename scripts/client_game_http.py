@@ -4,6 +4,8 @@ import http.client
 import json
 import time
 
+from client_common import elapsed
+
 
 class GameHTTPError(ValueError):
     def __init__(self, path, status, message):
@@ -42,7 +44,7 @@ class GameHTTP:
             return result
         finally:
             conn.close()
-            row["ms"] = round((time.monotonic() - start) * 1000)
+            row["ms"] = elapsed(start)
 
     def login(self):
         reply = self.post("/account/login", {"token": self.uid})

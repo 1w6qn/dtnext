@@ -18,7 +18,6 @@ use crate::activities::shared::sidestory::SideStory;
 use crate::{ConfigBlobs, PlayerEdit};
 use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
 use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleared};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{matching_replication_items, replication_entries};
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
@@ -711,7 +710,7 @@ fn local_act9d0_good_supported(
                         // for an edition with its own duplicate-conversion definition.
                         use dtnext_rules_core::tables::BUILDING_TABLE;
                         return package
-                            .record("replicate_table", "Replications", edition)
+                            .replication(edition)
                             .is_none()
                             && reward["count"].as_i64() == Some(1)
                             && good["availCount"].as_i64() == Some(1)
@@ -748,7 +747,7 @@ fn local_act9d0_good_supported(
         Some("PROGRESS") => {
             let Some(character) = shop["dtnextAct9d0ProgressCharacter"]
                 .as_str()
-                .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
+                .and_then(|id| package.character(id))
             else {
                 return false;
             };
@@ -812,7 +811,7 @@ pub(crate) fn grant_template_rewards(
             RuleError::internal_if(
                 reward.count > super::grant::MAX_CHAR_GRANTS_PER_BUNDLE
                     || package
-                        .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
+                        .character(&reward.id)
                         .is_none(),
                 "模板商店干员奖励无效",
             )?;

@@ -305,9 +305,7 @@ pub(super) fn record_photo(
     let templates = some_or!(season.data["PhotoTypeDataDict"].as_object(), return Ok(None));
     let mut ids: Vec<_> = templates.keys().collect();
     ids.sort_unstable();
-    let seed = scene.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
+    let seed = crate::random::fnv1a(&[scene.as_bytes()]);
     let mut random = StdRng::seed_from_u64(seed);
     let template = some_or!(ids.choose(&mut random).map(|id| id.as_str()), return Ok(None));
     let mut slots: Vec<_> =

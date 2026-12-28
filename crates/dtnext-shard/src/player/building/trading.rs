@@ -37,7 +37,7 @@ impl PlayerWorker {
         }
         let delivered_bytes = serde_json::to_vec(&map)?;
         tracing::info!(rooms, "deliveryBatchOrder");
-        Ok(self.delta_reply(|delta| response::delivery_batch_order_body(&delivered_bytes, delta)))
+        Ok(self.delta_reply(|delta| response::building_delivery_batch_order_body(&delivered_bytes, delta)))
     }
 
     pub(crate) fn edit_order<T>(

@@ -2,7 +2,6 @@
 use crate::rlv2::{
     choice,
     common::RunState,
-    content::RogueTables,
     development::{self, effects::{self as native_growth, Effect as Growth}},
     economy::{NativeResource, RunRewards},
     has_relic, mercenary, push, recruit,

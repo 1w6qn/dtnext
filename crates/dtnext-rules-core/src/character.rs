@@ -1,4 +1,7 @@
-pub use dtnext_data::tables::{CHARACTER_TABLE, CHAR_PATCH_TABLE, GAME_DATA_TABLE, SKIN_TABLE};
+pub use dtnext_data::tables::{
+    CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER,
+    PATCH_INFOS_CONTAINER, SKINS_CONTAINER, SKIN_TABLE,
+};
 use crate::prelude::*;
 use dtnext_data::List;
 use crate::activity::stage_state;
@@ -10,10 +13,17 @@ pub use appearance::{require_skin_inventory, resolve_owned_skin};
 mod profile;
 pub use profile::{char_row, clear_skill_training, ProfileRef, ProfileRow, ProfileSlot, SkillEdit};
 
-pub const CHARS_CONTAINER: &str = "Characters";
-pub const SKINS_CONTAINER: &str = "CharSkins";
-pub const PATCH_CHARS_CONTAINER: &str = "PatchChars";
-pub const PATCH_INFOS_CONTAINER: &str = "Infos";
+pub const AMIYA: &str = "char_002_amiya";
+pub const AMIYA_GUARD: &str = "char_1001_amiya2";
+const AMIYA_MEDIC: &str = "char_1037_amiya3";
+
+pub fn base_char_id(id: &str) -> &str {
+    match id {
+        AMIYA_GUARD | AMIYA_MEDIC => AMIYA,
+        _ => id,
+    }
+}
+
 pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 
@@ -28,6 +38,10 @@ pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
 pub fn character_rarity(record: &Record<'_>) -> Option<i64> {
     (record.class_name() == "clz_Torappu_CharacterData").then_some(())?;
     record.enum_value("Rarity").filter(|value| (0..6).contains(value))
+}
+
+pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
+    character_rarity(&package.character(char_id)?)
 }
 
 pub fn max_potential_rank(record: &Record<'_>) -> Option<i64> {
@@ -47,9 +61,7 @@ pub fn record_profession<'a>(package: &'a Package, record: &dtnext_data::Record<
 }
 
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let record = package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .or_else(|| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id))?;
+    let record = package.character_or_patch(char_id)?;
     record_profession(package, &record).map(str::to_owned)
 }
 
@@ -63,7 +75,7 @@ pub fn skill_unlock_requirement(skill: &Record<'_>) -> Option<(i64, i64)> {
 }
 
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
-    let record = some_or!(package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id), return Vec::new());
+    let record = some_or!(package.character(char_id), return Vec::new());
     record.records("Skills").filter_map(|skill| {
         let (phase, _) = skill_unlock_requirement(&skill)?;
         Some((skill.nonempty_str("SkillId")?.to_owned(), phase))
@@ -95,7 +107,7 @@ pub fn patch_default_skin(package: &Package, base: &str, template: &str) -> Opti
     // 部分内容包不带内置皮肤映射，退回到实际皮肤表中的同模板立绘。
     ["#2", "#1"].into_iter().find_map(|suffix| {
         let id = format!("{template}{suffix}");
-        let skin = package.record(SKIN_TABLE, SKINS_CONTAINER, &id)?;
+        let skin = package.skin(&id)?;
         (skin.str("CharId") == Some(base) && skin.str("TmplId") == Some(template)).then_some(id)
     })
 }
@@ -129,9 +141,9 @@ pub fn initial_template_profile(
     template: &str,
 ) -> Option<Map<String, Value>> {
     let definition = if template == base {
-        package.record(CHARACTER_TABLE, CHARS_CONTAINER, base)?
+        package.character(base)?
     } else {
-        package.record(CHAR_PATCH_TABLE, "PatchChars", template)?
+        package.character_patch(template)?
     };
     let phase = char.field_i64("evolvePhase").unwrap_or(0);
     let level = char.field_i64("level").unwrap_or(1);
@@ -174,7 +186,7 @@ pub fn initial_template_profile(
             }
         }
         if let Some(existing) = char.field_str("skin").filter(|id| !id.is_empty()) {
-            if package.record(SKIN_TABLE, SKINS_CONTAINER, existing).is_some_and(|skin| {
+            if package.skin(existing).is_some_and(|skin| {
                 skin.str("CharId") == Some(base)
                     && skin.nonempty_str("TmplId").unwrap_or(base) == base
             }) {

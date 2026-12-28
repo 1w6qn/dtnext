@@ -1,10 +1,9 @@
-use dtnext_rules_core::character::{character_rarity, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{char_rarity, character_rarity, CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::CharGetOutcome;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -391,16 +390,6 @@ fn validate_detail(package: &Package, pool: &PoolInfo, detail: &Value) -> Option
         }
     }
     Some(base)
-}
-
-pub fn char_exists(package: &Package, char_id: &str) -> bool {
-    package
-        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .is_some()
-}
-
-pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
-    character_rarity(&package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?)
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
@@ -811,7 +800,7 @@ pub fn choose_pool_up(
     }
     if up_all_chars(choose_char)
         .iter()
-        .any(|id| !char_exists(package, id))
+        .any(|id| package.character(id).is_none())
     {
         return Ok(false);
     }
@@ -839,7 +828,7 @@ pub fn claim_free_char_v4(
     if now < pool.open_time || now > pool.end_time {
         return Ok(None);
     }
-    if pool.limited_char_id.is_empty() || !char_exists(package, &pool.limited_char_id) {
+    if pool.limited_char_id.is_empty() || package.character(&pool.limited_char_id).is_none() {
         return Err(RuleError::internal("限定赠送干员配置缺失或无效"));
     }
     let count = state.get_i64_or_zero(&["gacha", "limit", pool_id, "poolCnt"]);

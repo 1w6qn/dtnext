@@ -9,34 +9,34 @@ name = "data-package"
 path = "src/main.rs"
 
 [dependencies]
-il2cpp-metadata = { path = "../il2cpp/metadata" }
-dtnext-rules = { path = "../../crates/dtnext-rules" }
-dtnext-ops = { path = "../../crates/dtnext-ops" }
-zeroize = "1"
-regex = "1"
+il2cpp-metadata.workspace = true
+dtnext-rules.workspace = true
+dtnext-ops.workspace = true
+zeroize.workspace = true
+regex.workspace = true
 dtnext-log = { workspace = true, features = ["runtime"] }
-aes = { workspace = true }
-anyhow = { workspace = true }
-base64 = { workspace = true }
-cbc = { workspace = true }
-clap = { workspace = true }
-dtnext-unityfs = { path = "../../crates/dtnext-unityfs" }
-serde = { workspace = true }
-serde_json = { workspace = true }
-dtnext-json = { workspace = true }
-sha1 = { workspace = true }
-sha2 = { workspace = true }
-zip = { workspace = true }
-toml = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "gzip"] }
-fs2 = "0.4"
-ring = "0.17.14"
-md-5 = "0.10"
-dtnext-data = { path = "../../crates/dtnext-data" }
-tempfile = "3"
+aes.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+cbc.workspace = true
+clap.workspace = true
+dtnext-unityfs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dtnext-json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+zip.workspace = true
+toml.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json", "gzip"] }
+fs2.workspace = true
+ring.workspace = true
+md-5.workspace = true
+dtnext-data.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "redox"))'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }

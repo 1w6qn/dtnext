@@ -218,11 +218,10 @@ pub(super) mod evaluation {
     use dtnext_rules_core::some_or;
     use dtnext_rules_core::character::assist_rarity_limit;
     use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
-    use dtnext_rules_core::tables::UNIEQUIP_TABLE;
     use super::super::*;
 
     fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
-        let rec = some_or!(pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id), return 0);
+        let rec = some_or!(pkg.character(char_id), return 0);
         // 内容包的 Rarity 是整数枚举（TIER_1=0 … TIER_6=5），任务参数用 1 基星级（4/5/6）。
         if let Some(rarity) = rec.i64("Rarity") {
             return rarity + 1;
@@ -281,7 +280,7 @@ pub(super) mod evaluation {
                 if entry.field_i64("locked") != Some(0) {
                     continue;
                 }
-                let def = some_or!(pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id), continue);
+                let def = some_or!(pkg.equipment(equip_id), continue);
                 // INITIAL 是精二默认的干员证章；只有真正解锁的 ADVANCED 模组才计数。
                 if def.i64("Type") != Some(1) || def.str("CharId") != Some(char_id.as_ref()) {
                     continue;

@@ -2,11 +2,9 @@ use super::Event;
 pub(crate) mod stages;
 
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::{
-    activity_row_type, activity_state, activity_window, detail, granted_json,
-    require_type, write_activity, ITEM_ENUM, TABLE,
+    activity_row_type, activity_state, activity_window, detail, granted_json, require_type,
+    write_activity, ITEM_ENUM,
 };
 use dtnext_rules_core::prelude::*;
 
@@ -28,7 +26,7 @@ const FAVOR: &[&str] = &[
 ];
 
 pub(crate) fn active(package: &Package, now: i64) -> bool {
-    package.record(TABLE, "BasicInfo", ID).is_some_and(|row| {
+    package.activity_info(ID).is_some_and(|row| {
         row.str("Id") == Some(ID)
             && activity_row_type(package, row) == Some(TYPE)
             && row
@@ -40,7 +38,7 @@ pub(crate) fn active(package: &Package, now: i64) -> bool {
 
 fn eligible_stage(package: &Package, stage_id: &str) -> bool {
     package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+        .stage(stage_id)
         .is_some_and(|stage| {
             let kind = stage.enum_name("StageType", dtnext_data::enums::STAGE_TYPE);
             matches!(kind, Some("MAIN" | "DAILY"))
@@ -53,14 +51,14 @@ fn eligible_stage(package: &Package, stage_id: &str) -> bool {
 
 pub(crate) fn chapter_stage(package: &Package, stage_id: &str) -> bool {
     package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+        .stage(stage_id)
         .and_then(|stage| stage.str("ZoneId"))
         == Some(ZONE_ID)
 }
 
 pub fn chapter_ready(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     if package
-        .record(TABLE, "BasicInfo", ID)
+        .activity_info(ID)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| now < start)
     {
@@ -160,7 +158,7 @@ pub(crate) fn record_ap(
     if !eligible_stage(package, stage_id)
         && !(is_retro
             && package
-                .record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
+                .retro_stage(stage_id)
                 .is_some())
     {
         return Ok(false);

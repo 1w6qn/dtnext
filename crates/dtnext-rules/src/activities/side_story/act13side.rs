@@ -9,7 +9,6 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::PlayerEdit;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
@@ -59,12 +58,12 @@ pub(crate) fn zone_open(package: &Package, now: i64, stage_id: &str) -> Option<b
         return Some(false);
     }
     let zone = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
+        .stage(stage_id)?
         .str("ZoneId")?;
     let (_, suffix) = zone.split_once('_')?;
     let zone = format!("{id}_{suffix}");
     let start = package
-        .record("zone_table", "ZoneValidInfo", &zone)?
+        .zone_valid_info(&zone)?
         .i64("StartTs")?;
     Some(now >= start)
 }

@@ -1,7 +1,6 @@
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::activities::shared::sidestory::Archive;
 use super::content::{self, TaskKind};
 use super::{
@@ -37,7 +36,7 @@ pub(super) fn seed_stage_entries(
 pub(crate) fn escort_stage(package: &Package, id: &str) -> bool {
     stage_belongs(id)
         && package
-            .record(STAGE_TABLE, STAGES_CONTAINER, id)
+            .stage(id)
             .is_some_and(|row| row.str("Code") == Some("IS-QT"))
 }
 

@@ -409,11 +409,7 @@ pub(super) fn seat(
             );
         }
         let Some(child) = child else { continue };
-        if model
-            .targets(&child)
-            .iter()
-            .any(|(_, goal, got)| got < goal)
-        {
+        if !model.meets_targets(&child) {
             continue;
         }
         feasible += 1;

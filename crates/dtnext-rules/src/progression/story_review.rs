@@ -1,15 +1,13 @@
-pub use dtnext_data::tables::{STORY_REVIEW_TABLE, STORY_TABLE};
+pub use dtnext_data::tables::{REVIEWS_CONTAINER, STORIES_CONTAINER, STORY_REVIEW_TABLE, STORY_TABLE};
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPeriod};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE, HANDBOOK_TABLE};
+use dtnext_rules_core::tables::{ACTIVITY_ENUM, HANDBOOK_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_rewards;
 use crate::retro::{RestoreRewardOutcome, grant_restore_reward};
 use crate::reward_claim::Selection;
 
-pub const REVIEWS_CONTAINER: &str = "StoryReviews";
-pub const STORIES_CONTAINER: &str = "Stories";
 pub use dtnext_rules_core::tables::STORY_REVIEW_META_TABLE;
 pub const MINI_ACT_TRIAL_DATA: &str = "MiniActTrialData";
 pub const MINI_ACT_TRIAL_MAP: &str = "MiniActTrialDataMap";
@@ -252,7 +250,7 @@ fn story_can_seed<'a>(
 pub(crate) fn seed_authored_template_plot(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
 ) -> RuleResult<bool> {
-    let group = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
+    let group = some_or!(package.story_review(group_id), return Ok(false));
     let kind = story_review_entry_type(&group);
     if !matches!(kind, Some("MAINLINE" | "ACTIVITY"))
         || !review_group_available(state, package, group_id, &group, now)
@@ -263,7 +261,7 @@ pub(crate) fn seed_authored_template_plot(
         return Ok(false);
     }
     if kind == Some("ACTIVITY") {
-        let row = some_or!(package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, group_id), return Ok(false));
+        let row = some_or!(package.activity_info(group_id), return Ok(false));
         if !ActivityPeriod::Play.contains_with_positive_start(row, now) { return Ok(false); }
     }
     let Some(plot) = story_in_group(&group, story_id) else { return Ok(false); };
@@ -282,7 +280,7 @@ pub(crate) fn seed_authored_template_plot(
         return Ok(false);
     }
     let Some(script) = plot.nonempty_str("StoryTxt") else { return Ok(false); };
-    let authored = some_or!(package.record(STORY_TABLE, STORIES_CONTAINER, script), return Ok(false));
+    let authored = some_or!(package.story(script), return Ok(false));
     if authored.require_bool("Disabled")?
         || authored.table("Condition").and_then(|condition| condition.list("ExcludedFlags"))
             .is_some_and(|flags| !flags.is_empty())
@@ -323,7 +321,7 @@ pub(crate) fn settle_template_collection_archives(
     let mut ids = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default();
     ids.sort_unstable();
     for group_id in ids {
-        let group = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_id), continue);
+        let group = some_or!(package.story_review(&group_id), continue);
         if !is_story_collection(&group)
             || !collection_archive_open(&group_id, &group, now)
             || !review_exchange_available(state, package, &group_id, &group, now)
@@ -417,7 +415,7 @@ pub(crate) fn unlock_collection_story(
     group_id: &str,
     story_id: &str,
 ) -> RuleResult<bool> {
-    let definition = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
+    let definition = some_or!(package.story_review(group_id), return Ok(false));
     if !is_story_collection(&definition) || story_in_group(&definition, story_id).is_none() {
         return Ok(false);
     }
@@ -447,7 +445,7 @@ pub(crate) fn record_completed_activity_plot(
     // and scene definition below prove the association before any state is changed.
     let (group_id, _) = some_or!(stage_id.split_once('_'), return Ok(false));
     let code = some_or!(stage.nonempty_str("Code"), return Ok(false));
-    let chapter = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(false));
+    let chapter = some_or!(package.story_review(group_id), return Ok(false));
     if story_review_entry_type(&chapter) != Some("ACTIVITY")
         || !chapter.i64("StartShowTime").is_some_and(|start| {
             start > 0 && chapter.i64("StartTime").is_some_and(|play| play > 0 && start > play)
@@ -476,7 +474,7 @@ pub(crate) fn record_completed_activity_plot(
     }
     let story_id = some_or!(story.nonempty_str("StoryId"), return Ok(false));
     let story_txt = some_or!(story.nonempty_str("StoryTxt"), return Ok(false));
-    let authored = some_or!(package.record(STORY_TABLE, STORIES_CONTAINER, story_txt), return Ok(false));
+    let authored = some_or!(package.story(story_txt), return Ok(false));
     if authored.require_bool("Disabled")?
         || (authored.require_bool("NeedCommit")?
             && !state.get(&["status", "flags"]).is_some_and(|flags| {
@@ -526,7 +524,7 @@ pub fn read_story(
 ) -> RuleResult<Option<i64>> {
     if let Some((id @ "act45side", _)) = story_id.split_once('_') {
         if package
-            .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, id))
+            .and_then(|pkg| pkg.story_review(id))
             .and_then(|row| row.i64("StartShowTime"))
             .is_none()
         {
@@ -535,7 +533,7 @@ pub fn read_story(
     }
     let key = group_key_of(state, story_id);
     if let Some(pkg) = package {
-        if let Some(group) = pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &key) {
+        if let Some(group) = pkg.story_review(&key) {
             if !chapter_archive_available(&group, now)
                 || (story_review_entry_type(&group) == Some("NONE")
                     && character_story_unlocked(state, pkg, &key, now) == Some(false))
@@ -617,7 +615,7 @@ pub fn reward_group(
         return Ok(Vec::new());
     }
     let package = package.or_internal("内容包未加载，无法发放剧情回顾奖励")?;
-    let definition = some_or!(package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id), return Ok(Vec::new()));
+    let definition = some_or!(package.story_review(group_id), return Ok(Vec::new()));
     if is_story_collection(&definition)
         && !review_exchange_available(state, package, group_id, &definition, now)
     {
@@ -659,7 +657,7 @@ pub fn trail_reward(
         return Ok(RestoreRewardOutcome::default());
     }
     let reward_defs = some_or!(trial.list("RewardList"), return Ok(RestoreRewardOutcome::default()));
-    let Some(definition) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
+    let Some(definition) = package.story_review(group_id) else {
         return Ok(RestoreRewardOutcome::default());
     };
     if !collection_archive_open(group_id, &definition, now) {
@@ -769,7 +767,7 @@ fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> RuleResu
         return Ok(true);
     }
     let id = trigger.require_str("Key")?;
-    let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id).or_internal("剧情公告缺少活动配置")?;
+    let row = package.activity_info(id).or_internal("剧情公告缺少活动配置")?;
     Ok(match row.require_enum("Type", ACTIVITY_ENUM)? {
         "AVG_ONLY" => {
             ActivityPeriod::Play.contains_with_positive_start(row, now)
@@ -793,7 +791,7 @@ pub fn finish_story(
     story_id: &str,
 ) -> RuleResult<Vec<GrantedItem>> {
     let package = package.or_internal("内容包未加载，无法校验剧情")?;
-    let Some(story) = package.record(STORY_TABLE, STORIES_CONTAINER, story_id) else {
+    let Some(story) = package.story(story_id) else {
         return Err(RuleError::bad_request(format!("未知剧情：{story_id}")));
     };
     let mut flags = state

@@ -625,14 +625,7 @@ fn rival_price(seed: u64, good: &Good, shop: &str) -> i64 {
 }
 
 fn rival_roll(seed: u64, good: &Good, shop: &str, salt: u64) -> u64 {
-    let hash = good
-        .id
-        .bytes()
-        .chain([0])
-        .chain(shop.bytes())
-        .fold(seed ^ salt, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-        });
+    let hash = random::fnv1a_from(seed ^ salt, &[good.id.as_bytes(), &[0], shop.as_bytes()]);
     random::splitmix64(hash)
 }
 

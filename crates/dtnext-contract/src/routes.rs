@@ -1,115 +1,21 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Method {
-    Get,
-    Post,
-}
-
-impl Method {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Method::Get => "GET",
-            Method::Post => "POST",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnvelopeKind {
-    Plain,
-    Delta,
-    Init,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Route {
-    Get(GetRoute),
-    Post(PostRoute),
-}
-
 #[derive(Debug)]
-pub struct Endpoint {
-    pub service: &'static str,
+pub struct Endpoint<R> {
     pub path: &'static str,
-    pub method: Method,
-    pub request: Option<&'static str>,
-    pub response: &'static str,
-    pub envelope: EnvelopeKind,
-    pub priority: u8,
     pub status: u16,
-    pub implemented: bool,
-    pub source: &'static str,
-    pub route: Option<Route>,
     pub auth: bool,
-    pub client_surface: bool,
-    pub client_types: bool,
+    pub route: R,
 }
 
-impl Endpoint {
-    pub fn post_route(&self) -> Option<PostRoute> {
-        match self.route {
-            Some(Route::Post(post)) => Some(post),
-            _ => None,
-        }
-    }
+fn lookup<R: 'static>(table: &'static [Endpoint<R>], path: &str) -> Option<&'static Endpoint<R>> {
+    table.binary_search_by_key(&path, |entry| entry.path).ok().map(|index| &table[index])
 }
 
-pub fn all() -> &'static [Endpoint] {
-    ENDPOINTS
+pub fn find_get(path: &str) -> Option<&'static Endpoint<GetRoute>> {
+    lookup(GET, path)
 }
 
-pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {
-    ENDPOINTS
-        .binary_search_by(|e| e.path.cmp(path))
-        .ok()
-        .map(|i| &ENDPOINTS[i])
-}
-
-pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {
-    let i = ENDPOINTS.partition_point(|e| (e.path, e.method) < (path, method));
-    ENDPOINTS.get(i).filter(|e| e.path == path && e.method == method)
-}
-
-pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {
-    if service.starts_with('/') {
-        ENDPOINTS.iter().find(|e| e.service == service)
-    } else {
-        ENDPOINTS.iter().find(|e| e.service.strip_prefix('/') == Some(service))
-    }
-}
-
-pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {
-    ENDPOINTS.iter().filter(|e| e.implemented)
-}
-
-macro_rules! endpoint {
-    (@route Get $variant:ident) => { Some(Route::Get(GetRoute::$variant)) };
-    (@route Post $domain:ident::$variant:ident) => {
-        Some(Route::Post(PostRoute::$domain(handler::$domain::$variant)))
-    };
-    (@route $method:ident) => { None };
-    ($path:literal, $method:ident $($route:ident)::*, $request:expr, $response:literal,
-     $envelope:ident, $priority:literal, $source:literal $(, $key:ident: $value:expr)*) => {{
-        let route = endpoint!(@route $method $($route)::*);
-        Endpoint {
-            $($key: $value,)*
-            ..Endpoint {
-                service: $path,
-                path: $path,
-                method: Method::$method,
-                request: $request,
-                response: $response,
-                envelope: EnvelopeKind::$envelope,
-                priority: $priority,
-                status: 200,
-                implemented: route.is_some(),
-                source: $source,
-                route,
-                auth: true,
-                client_surface: true,
-                client_types: true,
-            }
-        }
-    }};
+pub fn find_post(path: &str) -> Option<&'static Endpoint<PostRoute>> {
+    lookup(POST, path)
 }
 
 macro_rules! get_routes {

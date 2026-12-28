@@ -5,38 +5,38 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-base64 = { workspace = true }
-bytes = { workspace = true }
-http = { workspace = true }
-hyper = { workspace = true }
-hyper-util = { workspace = true }
-http-body-util = { workspace = true }
+base64.workspace = true
+bytes.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
 tokio = { workspace = true, features = ["io-util", "fs"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-anyhow = { workspace = true }
-rand = { workspace = true }
-tracing = { workspace = true }
-dtnext-config = { path = "../dtnext-config" }
-dtnext-ops = { path = "../dtnext-ops" }
-dtnext-plugins = { path = "../dtnext-plugins" }
-dtnext-match = { path = "../dtnext-match" }
-dtnext-contract = { path = "../dtnext-contract", features = ["routes"] }
-dtnext-shard = { path = "../dtnext-shard" }
-dtnext-social = { path = "../dtnext-social" }
-dtnext-rules = { path = "../dtnext-rules" }
-dtnext-store = { path = "../dtnext-store" }
-flate2 = { workspace = true }
-serde = { workspace = true }
+anyhow.workspace = true
+rand.workspace = true
+tracing.workspace = true
+dtnext-config.workspace = true
+dtnext-ops.workspace = true
+dtnext-plugins.workspace = true
+dtnext-match.workspace = true
+dtnext-contract = { workspace = true, features = ["routes"] }
+dtnext-shard.workspace = true
+dtnext-social.workspace = true
+dtnext-rules.workspace = true
+dtnext-store.workspace = true
+flate2.workspace = true
+serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-dtnext-json = { workspace = true }
-zip = { workspace = true }
+dtnext-json.workspace = true
+zip.workspace = true
 url = "2"
 
 # 外部支付：TLS 客户端、RSA2 签名、微信 API v3 通知解密。
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-rsa = { workspace = true }
-sha2 = { workspace = true }
-ring = "0.17"
+reqwest = { workspace = true, features = ["json"] }
+rsa.workspace = true
+sha2.workspace = true
+ring.workspace = true
 subtle = "2.6"
 pem-rfc7468 = { version = "0.7", features = ["alloc"] }
-zeroize = "1"
+zeroize.workspace = true

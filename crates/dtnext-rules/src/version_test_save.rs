@@ -1,8 +1,8 @@
 //! 由当前内容表构造独立测试服的初始存档；不借用玩家数据或发放真实购买凭证。
 
 use dtnext_rules_core::character::{
-    CHAR_PATCH_TABLE, CHARACTER_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER, load_max_favor,
-    max_potential_rank, patch_default_skin, skill_unlock_requirement,
+    AMIYA, CHARACTER_TABLE, CHARS_CONTAINER, load_max_favor, max_potential_rank, patch_default_skin,
+    skill_unlock_requirement,
 };
 use dtnext_rules_core::equipment::{self, EquipInfo};
 use dtnext_rules_core::prelude::*;
@@ -135,7 +135,7 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
     let favor = load_max_favor(package).or_internal("满配模板缺少内容包信赖上限")?;
     for id in keys.into_iter().filter(|id| id.starts_with("char_")) {
         let def = some_or!(
-            package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id),
+            package.character(&id),
             continue
         );
         if def.bool("IsNotObtainable") == Some(true) {
@@ -165,7 +165,7 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
         )?;
         let mut templates = Map::new();
         if let Some(list) = package
-            .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &id)
+            .patch_info(&id)
             .and_then(|patch| patch.list("TmplIds"))
         {
             for template in (0..list.len())
@@ -173,7 +173,7 @@ fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>>
                 .filter(|key| *key != id)
             {
                 let def = package
-                    .record(CHAR_PATCH_TABLE, "PatchChars", template)
+                    .character_patch(template)
                     .ok_or_else(|| RuleError::internal(format!("缺少升变模板 {template}")))?;
                 let skin = patch_default_skin(package, &id, template)
                     .ok_or_else(|| RuleError::internal(format!("缺少升变默认立绘 {template}")))?;
@@ -276,8 +276,8 @@ fn maxed_seed(
         dex.insert(id, json!({"charInstId":instance,"count":1}));
         chars.insert(instance.to_string(), operator);
     }
-    let secretary = if dex.contains_key("char_002_amiya") {
-        "char_002_amiya"
+    let secretary = if dex.contains_key(AMIYA) {
+        AMIYA
     } else {
         dex.keys().next().or_internal("测试账号没有可获取干员")?
     };

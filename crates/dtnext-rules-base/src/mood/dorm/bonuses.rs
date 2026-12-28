@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 
 use super::{
@@ -239,7 +238,7 @@ impl DormRecovery<'_> {
 
     fn character(&self, inst: i64) -> Option<Record<'_>> {
         let id = self.census.char_ids.get(&inst)?;
-        self.package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+        self.package.character(id)
     }
 
     fn team_bonuses(

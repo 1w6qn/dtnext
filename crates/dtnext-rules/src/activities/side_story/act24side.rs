@@ -444,7 +444,7 @@ fn convert_repeat(
         return Ok(reward.clone());
     }
     let Some(entries) = package
-        .record("replicate_table", "Replications", id)
+        .replication(id)
         .and_then(|row| row.list("ReplicateList"))
     else {
         return Ok(reward.clone());

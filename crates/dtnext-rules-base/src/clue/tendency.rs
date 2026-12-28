@@ -1,7 +1,6 @@
 //! 定时线索的倾向。技能作用域和触发取内容包；权重换算是本服策略，不是官服概率表。
 
 use crate::building_timeline::ActivationFlag;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_TABLE};
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::room::{seats, RoomSlot};
@@ -297,7 +296,7 @@ fn named_faction<'a>(package: &'a Package, desc: &str) -> Option<&'a str> {
 }
 
 fn own_faction(package: &Package, constants: &ClueConstants, id: &str) -> Option<usize> {
-    let row = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
+    let row = package.character(id)?;
     ["GroupId", "TeamId", "NationId"]
         .into_iter()
         .find_map(|field| {
@@ -474,7 +473,7 @@ fn choose(
         }
     }
     let faction = guaranteed.map(str::to_owned).unwrap_or_else(|| {
-        let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
+        let uid = state.uid().unwrap_or_default();
         let mut ticket = roll(&uid, seed_time, salt) * weights.iter().sum::<f64>();
         for (weight, faction) in weights.iter().zip(&constants.factions) {
             if ticket < *weight {
@@ -543,7 +542,7 @@ pub(super) fn complete(
             // 启用前已完成的线索没有派系快照，不给当前工位补计未命中。
             return Ok(None);
         }
-        let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
+        let uid = state.uid().unwrap_or_default();
         return Ok(Some(guaranteed.map(str::to_owned).unwrap_or_else(|| {
             super::pick_faction(constants, &uid, seed_time, salt)
         })));

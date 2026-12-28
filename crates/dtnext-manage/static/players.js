@@ -4,7 +4,7 @@ import { createMailPanel } from "./player-mail.js";
 import { playerPath } from "./player-panel.js";
 import { createTimelinePanel, renderPartition } from "./player-timeline.js";
 import {
-  $, actionCell, cell, confirmAction, formatBytes, numberFormat, onRow, onSubmit,
+  $, actionCell, cell, confirmAction, formatBytes, node, numberFormat, onRow, onSubmit,
   renderRows, selectRow, setText, tableRow, toast,
 } from "./ui.js";
 
@@ -176,25 +176,15 @@ export function createPlayerPage() {
     const entries = [...partitionGroups.map(([name]) => name), "其他分区"].flatMap((name) => {
       const keys = partitions.filter((key) => (groupByPartition.get(key) || "其他分区") === name);
       if (!keys.length) return [];
-      const heading = document.createElement("li");
-      heading.className = "partition-group muted";
-      heading.textContent = name;
-      return [heading, ...keys.map(partitionButton)];
+      return [node("li", name, "partition-group muted"), ...keys.map(partitionButton)];
     });
-    if (!entries.length) {
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = "暂无分区";
-      entries.push(li);
-    }
+    if (!entries.length) entries.push(node("li", "暂无分区", "muted"));
     $("partitionList").replaceChildren(...entries);
   }
 
   function partitionButton(key) {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = key;
+    const li = node("li");
+    const button = node("button", key);
     button.dataset.key = key;
     button.setAttribute("aria-pressed", "false");
     li.append(button);

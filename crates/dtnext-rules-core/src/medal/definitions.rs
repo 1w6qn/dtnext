@@ -33,7 +33,7 @@ impl StageList {
 }
 
 pub fn story_ids(pkg: &Package, group: &str) -> Option<HashSet<String>> {
-    let review = pkg.record("story_review_table", "StoryReviews", group)?;
+    let review = pkg.story_review(group)?;
     let stories = review.list("InfoUnlockDatas")?;
     Some(
         stories

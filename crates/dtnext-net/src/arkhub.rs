@@ -25,36 +25,21 @@ use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use dtnext_shard::ShardResult;
 use serde_json::Value;
 
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
-
+use crate::listeners::GameListener;
 use crate::{user_accounts::GameSession, ServerState};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_CONNECTIONS: usize = 512;
 
-pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(address = %listener.local_addr()?, "ArkHub TCP listener ready");
+pub(super) async fn serve(listener: GameListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let context = Arc::new(Context { state, clock });
-    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let mut connections = JoinSet::new();
-    loop {
-        tokio::select! {
-            accepted = crate::accept(&listener) => {
-                let (stream, peer) = accepted?;
-                let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else { continue };
-                let context = Arc::clone(&context);
-                connections.spawn(async move {
-                    let _permit = permit;
-                    if let Err(error) = connection::run(stream, &context).await {
-                        tracing::debug!(%peer, %error, "ArkHub connection closed");
-                    }
-                });
-            }
-            _ = connections.join_next(), if !connections.is_empty() => {}
-        }
-    }
+    listener.run(
+        |stream, _| {
+            let context = Arc::clone(&context);
+            async move { connection::run(stream, &context).await }
+        },
+        std::future::pending(),
+    )
+    .await
 }
 
 struct Context {

@@ -1,12 +1,12 @@
 """Exercise exploration policies against an isolated local game server."""
 
 import argparse
-import json
 import sys
 import time
 from pathlib import Path
 
-from client_battle_checks import battle_report, require
+from client_battle_checks import battle_report
+from client_common import elapsed, read_json, require, write_json
 from client_game_http import GameHTTP
 
 
@@ -29,7 +29,7 @@ class Exploration:
         reply = self.submit(action, body)
         self.user = self.game.sync()
         row = {"op": action, "from": before, "to": self.state(),
-               "ms": round((time.monotonic() - started) * 1000)}
+               "ms": elapsed(started)}
         self.steps.append(row)
         return reply
 
@@ -39,7 +39,7 @@ class Exploration:
         self.user = self.game.relogin()
         require(self.save() == before, "重新登录后玩法存档发生变化")
         self.steps.append({"op": "relogin", "sameSave": True, "state": self.state(),
-                           "ms": round((time.monotonic() - started) * 1000)})
+                           "ms": elapsed(started)})
 
     def report(self, battle_id, **fields):
         require(battle_id, "服务端未返回战斗编号")
@@ -303,7 +303,7 @@ def run(scenario, game_port, uid="1"):
         report["pass"] = True
     except Exception as error:
         report["error"] = f"{type(error).__name__} {error}"
-    report["ms"] = round((time.monotonic() - start) * 1000)
+    report["ms"] = elapsed(start)
     return report
 
 
@@ -322,9 +322,8 @@ bands、choices 是偏好顺序，古堡还可配置 grade 和 operators。
     parser.add_argument("--game-port", type=int, required=True)
     parser.add_argument("--uid", default="1")
     args = parser.parse_args()
-    report = run(json.loads(args.plan.read_bytes()), args.game_port, args.uid)
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    report = run(read_json(args.plan), args.game_port, args.uid)
+    write_json(args.report, report)
     print("PASS" if report["pass"] else "FAIL", report["name"], report["ms"], "ms", report.get("error", ""))
     return int(not report["pass"])
 

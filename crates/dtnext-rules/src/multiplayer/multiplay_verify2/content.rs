@@ -1,7 +1,5 @@
 use std::{collections::BTreeMap, sync::Arc};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::Deserialize;
 use super::{FAMILY, ID, stage_score};
 
@@ -12,7 +10,7 @@ pub(super) struct Window {
 }
 
 pub(super) fn window(package: &Package) -> Option<Window> {
-    let activity = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
+    let activity = package.activity_info(ID)?;
     if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity.i64("Type")?)? != FAMILY {
         return None;
     }
@@ -157,7 +155,7 @@ impl Content {
     pub(super) fn stage_open(&self, package: &Package, stage: &str, now: i64) -> bool {
         self.map_datas.contains_key(stage)
             && package
-                .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
+                .stage_valid_info(stage)
                 .is_some_and(|row| {
                     row.i64("StartTs").is_some_and(|start| start <= now)
                         && row.i64("EndTs").is_some_and(|end| now <= end)

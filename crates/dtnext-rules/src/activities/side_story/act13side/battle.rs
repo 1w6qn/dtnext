@@ -1,23 +1,10 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
-use crate::activities::shared::sidestory::battle::clear_currency;
 
-const ORIGINAL_TOKEN: &str = "act13side_token_model";
-const RERUN_TOKEN: &str = "act13side_token_model_rep_1";
-
-pub(crate) fn adjust_stage_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    drops: &mut Drops,
-) {
-    if !stage.stage_id.starts_with("act13side_") {
-        return;
-    }
-    clear_currency(&mut drops.first, &mut drops.normal, |id| {
-        matches!(id, ORIGINAL_TOKEN | RERUN_TOKEN)
+pub(crate) fn adjust_stage_drops(round: DropRound<'_>, drops: &mut Drops) {
+    drops.authored_edition_currency(round, "act13side_", super::CURRENCIES, || {
+        super::playing_id(round.package, round.started_at)
     });
-    let Some(edition) = super::playing_id(package, started_at) else { return };
-    let token = if edition == super::ORIGINAL { ORIGINAL_TOKEN } else { RERUN_TOKEN };
-    drops.authored_currency(package, edition, &stage.stage_id, rank, token);
 }
 
 pub(crate) fn record_win(

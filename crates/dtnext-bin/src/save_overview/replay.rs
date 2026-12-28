@@ -94,8 +94,8 @@ fn check_resources(root: &Path, origin: &Value, stage: &str) -> Result<()> {
         "录像资源身份不符或含额外自定义内容"
     );
     ensure!(
-        pkg.record("stage_table", "Stages", stage).is_some()
-            || pkg.record("retro_table", "StageList", stage).is_some(),
+        pkg.stage(stage).is_some()
+            || pkg.retro_stage(stage).is_some(),
         "资源包缺少录像关卡"
     );
     Ok(())

@@ -135,7 +135,7 @@ pub(super) fn index_stages(
     let mut entries = BTreeMap::new();
     for id in pkg.keys("stage_table", "Stages").context("缺少关卡表")? {
         let row = pkg
-            .record("stage_table", "Stages", &id)
+            .stage(&id)
             .context("关卡记录无效")?;
         let entry = Entry::from_record(&id, row, None, levels);
         inventory.count_stage(&entry);

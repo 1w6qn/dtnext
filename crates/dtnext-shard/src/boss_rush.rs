@@ -36,11 +36,7 @@ impl ShardWorker {
                             assist: &assist_friend,
                         },
                     )?;
-                    response::boss_rush_battle_start_body(
-                        0,
-                        &to_vec(&battle_id)?,
-                        player.take_delta_part().as_bytes(),
-                    )
+                    player.json_delta_body(&battle_id, response::boss_rush_battle_start_body)?
                 }
                 BossRushCommand::Finish { data, battle_data } => {
                     let out =
@@ -51,21 +47,9 @@ impl ShardWorker {
                     let push = push::encode(push::medal_finish(&out.medals))?;
                     response::boss_rush_battle_finish_body(
                         i64::from(!out.accepted),
-                        0,
-                        b"0",
-                        b"0",
-                        b"[]",
                         &rewards,
                         &first_rewards,
                         &unlocked,
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        false,
                         out.wave,
                         out.milestone_before,
                         out.milestone_add,

@@ -131,7 +131,7 @@ impl ShardWorker {
         part: &str,
     ) -> ShardReply {
         if act24 {
-            return ShardReply::plain(response::act24side_battle_start_body(
+            return ShardReply::plain(response::activity_battle_act24side_battle_start_body(
                 outcome.result,
                 battle_id,
                 outcome.ap_fail_return,
@@ -141,7 +141,7 @@ impl ShardWorker {
                 part.as_bytes(),
             ));
         }
-        ShardReply::plain(response::quest_battle_start_body(
+        ShardReply::plain(response::combat_quest_battle_start_body(
             outcome.result,
             battle_id,
             outcome.ap_fail_return,

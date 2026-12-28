@@ -50,15 +50,6 @@ mod budget {
             Self::from_times(Instant::now(), Some(deadline))
         }
 
-        /// Out-of-range durations fail closed. For no time limit use `unlimited`.
-        pub fn for_duration(duration: Duration) -> Self {
-            let started = Instant::now();
-            Self::from_times(
-                started,
-                Some(started.checked_add(duration).unwrap_or(started)),
-            )
-        }
-
         /// Start the clock at request arrival, so decoding and reconstruction
         /// count in both deadline checks and elapsed-time measurements.
         /// Invalid durations and start times in the future fail closed.

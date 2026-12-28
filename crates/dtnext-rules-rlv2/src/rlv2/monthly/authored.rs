@@ -1,6 +1,6 @@
 //! Evidence from accepted exploration acts. No rewards are manufactured from descriptions.
 use super::{month_squad, update_id};
-use crate::rlv2::{common::run_counter_add, content::RogueTables};
+use crate::rlv2::common::run_counter_add;
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -308,7 +308,6 @@ pub(in crate::rlv2) mod objective {
     //! Authored monthly-team objectives over already accepted battle facts.
     use dtnext_rules_core::prelude::*;
     use crate::rlv2::{BattleOutcome, starting_character::Member};
-    use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     use std::collections::BTreeSet;
 
     #[derive(Clone)]
@@ -336,7 +335,7 @@ pub(in crate::rlv2) mod objective {
     fn required_skill<'p>(pkg: &'p Package, unit: &Record<'p>, name: &str) -> Option<&'p str> {
         let matches = unit.records("Skills").filter_map(|row| {
             let id = row.nonempty_str("SkillId")?;
-            let skill = pkg.record("skill_table", "Skills", id)?;
+            let skill = pkg.skill(id)?;
             (skill.nonempty_str("SkillId") == Some(id) && skill.records("Levels")
                 .any(|level| level.nonempty_str("Name").is_some_and(|label| quoted(label) == quoted(name))))
                 .then_some(id)
@@ -379,7 +378,7 @@ pub(in crate::rlv2) mod objective {
                         candidates.into_iter().collect::<Vec<_>>()
                     } else {
                         candidates.into_iter().filter(|id| {
-                            pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+                            pkg.character(id)
                                 .and_then(|row| row.nonempty_str("Name")) == Some(name)
                         }).collect()
                     };

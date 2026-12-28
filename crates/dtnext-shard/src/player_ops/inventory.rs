@@ -8,7 +8,7 @@ player_operation! { |uid, now|
             let outcome = rules::buy_ap(package, &mut player.player, now)?;
             let result = if outcome.allowed { 0 } else { 1 };
             operation_info!("player::account", allowed = outcome.allowed, ap = outcome.ap, "buyAp");
-            Ok(player.delta_reply(|delta| response::buy_ap_body(result, delta)))
+            Ok(player.delta_reply(|delta| response::profile_buy_ap_body(result, delta)))
         });
     ExchangeDiamondShard { count: i64 } [Ordinary] =>
         request(persist::OP_EXCHANGE_DIAMOND_SHARD).commit_action(|player, package| {
@@ -24,7 +24,7 @@ player_operation! { |uid, now|
                 }
                 rules::DiamondShardOutcome::Ok { shard } => {
                     operation_info!("player::account", count = count, shard = shard, "exchangeDiamondShard");
-                    Ok(player.delta_reply(response::exchange_diamond_shard_body))
+                    Ok(player.delta_reply(response::profile_exchange_diamond_shard_body))
                 }
             }
         });
@@ -33,7 +33,7 @@ player_operation! { |uid, now|
             let package = player.package.as_deref().ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
             let req = rules::UseItemRequest::new(item_id, inst_id, count);
             let outcome = rules::use_item(package, &mut player.player, now, &req)?;
-            player.json_delta_reply(&outcome.items, response::use_item_body)
+            player.json_delta_reply(&outcome.items, response::profile_use_item_body)
         });
     UseItems { items: serde_json::Value } [Ordinary] =>
         request(persist::OP_USE_ITEMS).commit_events(|player, package| {
@@ -41,7 +41,7 @@ player_operation! { |uid, now|
             let requests = parse_use_item_requests(&items).ok_or_else(|| rules::RuleError::bad_request("非法参数"))?;
             let outcome = rules::use_items(package, &mut player.player, now, &requests)?;
             operation_info!("player::account", count = outcome.items.len(), "useItems");
-            player.json_delta_reply(&outcome.items, response::use_items_body)
+            player.json_delta_reply(&outcome.items, response::profile_use_items_body)
         });
     Reslock {
         kind: rules::ReslockKind,
@@ -61,10 +61,10 @@ player_operation! { |uid, now|
             )?;
             operation_info!("player::progression", op = kind.wire(), item_id, count = moved, "reslock");
             Ok(player.delta_reply(match kind {
-                rules::ReslockKind::LockInventory => response::reslock_lock_inventory_body,
-                rules::ReslockKind::UnlockInventory => response::reslock_unlock_inventory_body,
-                rules::ReslockKind::LockConsumable => response::reslock_lock_consumable_body,
-                rules::ReslockKind::UnlockConsumable => response::reslock_unlock_consumable_body,
+                rules::ReslockKind::LockInventory => response::inventory_reslock_lock_inventory_body,
+                rules::ReslockKind::UnlockInventory => response::inventory_reslock_unlock_inventory_body,
+                rules::ReslockKind::LockConsumable => response::inventory_reslock_lock_consumable_body,
+                rules::ReslockKind::UnlockConsumable => response::inventory_reslock_unlock_consumable_body,
             }))
         });
     DepotVoucherDetail { item_id: String } [Skip] => depot_voucher_detail(&item_id);

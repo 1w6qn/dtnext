@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
-    character::{CHARACTER_TABLE, CHARS_CONTAINER},
     mission::{load_mission, mission_node, target_of, MissionTarget, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED},
     special_operator::{self as catalog, NODE_TYPE, TABLE},
 };
@@ -133,7 +132,7 @@ fn initialize_weekly(
     let exp_path = ["troop", "chars", &inst, "exp"];
     let phase_path = ["troop", "chars", &inst, "evolvePhase"];
     let Some(phase) = state.get_i64(&phase_path).and_then(|phase| usize::try_from(phase).ok()) else { return Ok(None); };
-    let Some(cap) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &recipient)
+    let Some(cap) = package.character(&recipient)
         .and_then(|def| def.list("Phases")).and_then(|phases| phases.table(phase))
         .and_then(|row| row.i64("MaxLevel")).filter(|&level| level > 1)
     else { return Ok(None); };

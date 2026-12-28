@@ -1,6 +1,5 @@
 use super::*;
 use crate::reward_claim::Batch;
-use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 
 impl Ledger {
     pub(super) fn claim_prizes(
@@ -94,7 +93,7 @@ pub(super) fn grant_rewards(
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else if reward.item_type == "EMOTICON_SET" {
             let configured_type = package
-                .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
+                .item(&reward.id)
                 .and_then(|item| item.i64("ItemType"))
                 .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
             RuleError::internal_if(

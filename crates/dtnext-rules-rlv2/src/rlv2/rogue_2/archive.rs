@@ -494,7 +494,7 @@ pub(in crate::rlv2) fn drifter_escapes(report: &Value) -> i64 {
 }
 
 pub(in crate::rlv2) mod links {
-    use crate::rlv2::{buffs::View, content::RogueTables};
+    use crate::rlv2::buffs::View;
     use dtnext_data::record::key_values;
     use dtnext_rules_core::prelude::*;
     use std::{collections::BTreeMap, sync::Arc};

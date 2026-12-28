@@ -1,7 +1,6 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, resolve_stage, stage_conditions_satisfied};
 
@@ -27,7 +26,7 @@ const HX_STAGES: [&str; 6] = [
 ];
 
 fn basic(package: &Package) -> Option<Record<'_>> {
-    let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
+    let record = package.activity_info(ID)?;
     (record.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE) == Some("DEFAULT"))
         .then_some(record)
 }

@@ -5,10 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
-dtnext-multiplay-types = { path = "../dtnext-multiplay-types" }
-dtnext-store = { path = "../dtnext-store" }
-serde = { workspace = true }
-serde_json = { workspace = true }
-rand = { workspace = true }
-tokio = { workspace = true }
+anyhow.workspace = true
+dtnext-multiplay-types.workspace = true
+dtnext-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+tokio.workspace = true

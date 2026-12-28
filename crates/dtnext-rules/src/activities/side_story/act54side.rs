@@ -1,6 +1,5 @@
 //! 「月行水上」的塔罗牌盒、固定牌阵和日常占卜。
 
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::PlayerEdit;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
@@ -131,7 +130,7 @@ pub fn compile(package: &Package) -> Option<Config> {
     let constants = row.table("ConstData")?;
     let entry = constants.str("DivinationUnlockStageId")?;
     let drop_zone = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, entry)?
+        .stage(entry)?
         .str("ZoneId")?;
     let cards: BTreeMap<_, _> = row.list("Cards")?.records()
         .map(|entry| {

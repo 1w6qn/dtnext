@@ -1,8 +1,6 @@
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
-use dtnext_rules_core::character::{
-    char_key, char_row, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
-};
+use dtnext_rules_core::character::{char_key, char_row, set_char_value};
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::merge_item;
@@ -127,7 +125,7 @@ pub fn seed_history_roster<'a>(
     let mut inst = 1;
     for id in ids {
         if package
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+            .character(id)
             .is_none()
         {
             continue;
@@ -205,7 +203,7 @@ pub(crate) fn grant_char_by_pool(
     char_id: &str,
     classic: bool,
 ) -> RuleResult<CharGetOutcome> {
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+    let Some(record) = package.character(char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
     let rarity = dtnext_rules_core::character::character_rarity(&record)

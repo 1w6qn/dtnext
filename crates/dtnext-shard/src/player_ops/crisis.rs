@@ -27,10 +27,7 @@ player_operation! { |worker, uid, now|
                 stage_type, start_ts,
             };
             dtnext_rules::crisis::v1_battle_start_live(&mut player.player, &tables, now, request)?;
-            let id = to_vec(&battle_id)?;
-            Ok(player.delta_reply(|delta| {
-                response::crisis_battle_start_body(0, &id, br#""""#, delta)
-            }))
+            player.json_delta_reply(&battle_id, response::crisis_battle_start_body)
         })
     }
     BattleFinish { data: String } [Skip] => {
@@ -45,7 +42,7 @@ player_operation! { |worker, uid, now|
                 "unlocked": out.unlocked,
             }))?;
             Ok(player.delta_reply(|delta| {
-                response::crisis_battle_finish_body(0, out.score, &update, out.ts, delta)
+                response::crisis_battle_finish_body(out.score, &update, out.ts, delta)
             }))
         })
     }
@@ -125,8 +122,7 @@ player_operation! { |worker, uid, now|
                 assist: &assist, battle_id: &battle_id,
             };
             dtnext_rules::crisis::v2_battle_start_live(&mut player.player, tables, now, request)?;
-            let id = to_vec(&battle_id)?;
-            Ok(player.delta_reply(|delta| response::crisis_v2_battle_start_body(0, &id, delta)))
+            player.json_delta_reply(&battle_id, response::crisis_v2_battle_start_body)
         })
     }
     V2BattleFinish { encrypted: String, battle_data: serde_json::Value } [Ordinary] => {
@@ -135,7 +131,6 @@ player_operation! { |worker, uid, now|
                 &mut player.player, package, tables, now, &encrypted, Some(&battle_data),
             )?;
             Ok(ShardReply::plain(response::crisis_v2_battle_finish_body(
-                0,
                 &to_vec(&out.map_id)?,
                 &to_vec(&out.rune_ids)?,
                 out.is_new_record,

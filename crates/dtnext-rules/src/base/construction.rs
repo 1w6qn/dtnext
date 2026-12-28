@@ -1,6 +1,7 @@
 use dtnext_data::record::key_values;
 use dtnext_rules_core::prelude::*;
 use dtnext_state::{ObjectRow, ObjectSnapshot as Slots};
+use dtnext_rules_base::room::room_slots;
 use crate::ext::{ext_get_i64, ext_set_i64};
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -82,7 +83,7 @@ fn phase_record<'a>(package: &'a Package, room_id: &str, level: i64) -> Option<R
     if level < 1 {
         return None;
     }
-    let room = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?;
+    let room = package.building_room(room_id)?;
     room.list("Phases")?.table((level - 1) as usize)
 }
 
@@ -236,7 +237,7 @@ pub fn build_room(
     room_id: &str,
     now: i64,
 ) -> RuleResult<BuildRoomOutcome> {
-    let slots = slots(state);
+    let slots = room_slots(state);
     RuleError::reject_if(slots.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
     let room_count_before = occupied_count(&slots);
     let rejected = |reason| BuildRoomOutcome::new(room_count_before, Some(reason));
@@ -326,7 +327,7 @@ impl RoomFootprint {
     }
 
     pub(super) fn for_room(package: &Package, room_id: &str) -> Option<Self> {
-        Self::read(package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?)
+        Self::read(package.building_room(room_id)?)
     }
 
     pub(super) fn accepts(&self, room: &Self) -> bool {
@@ -339,10 +340,10 @@ impl RoomFootprint {
 
 /// 房型数量是上限；当前模板布局实际能容纳的宿舍可能更少。
 pub(crate) fn maxed_dorm_capacity(package: &Package, layout: &str) -> Option<usize> {
-    let room = package.record(BUILDING_TABLE, ROOMS_CONTAINER, "DORMITORY")?;
+    let room = package.building_room("DORMITORY")?;
     let limit = room.i64("MaxCount")?;
     let footprint = RoomFootprint::read(room)?;
-    let slots = package.record(BUILDING_TABLE, "Layouts", layout)?.list("Slots")?;
+    let slots = package.building_layout(layout)?.list("Slots")?;
     let mut matching = 0;
     for entry in slots.records() {
         let slot = entry.table("Value")?;
@@ -364,7 +365,7 @@ fn layout_id(state: &mut PlayerState, package: &Package) -> Option<String> {
 
 fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
     let layout_id = some_or!(layout_id(state, package), return false);
-    let layout = some_or!(package.record(BUILDING_TABLE, "Layouts", &layout_id), return false);
+    let layout = some_or!(package.building_layout(&layout_id), return false);
     let slot = layout.dict_record("Slots", slot_id).and_then(RoomFootprint::read);
     slot.zip(RoomFootprint::for_room(package, room_id))
         .is_some_and(|(slot, room)| slot.accepts(&room))
@@ -426,7 +427,7 @@ fn clean_room_plan(
     use CleanRoomReject::*;
     let root = package.root(BUILDING_TABLE).ok_or(MissingLayoutData)?;
     let layout = package
-        .record(BUILDING_TABLE, "Layouts", &layout_id(state, package).ok_or(MissingLayoutData)?)
+        .building_layout(&layout_id(state, package).ok_or(MissingLayoutData)?)
         .ok_or(MissingLayoutData)?;
     let slots = layout.list("Slots").ok_or(MissingLayoutData)?;
     let target = layout.dict_record("Slots", room_slot_id)
@@ -528,7 +529,7 @@ pub fn clean_room_slot(
     room_slot_id: &str,
 ) -> RuleResult<Option<CleanRoomReject>> {
     let package = some_or!(package, return Ok(Some(CleanRoomReject::MissingLayoutData)));
-    let existing = slots(state);
+    let existing = room_slots(state);
     RuleError::reject_if(existing.is_empty(), "当前原包缺少新手基建首次解锁触发资料")?;
     let (cost, provided, passage) = match clean_room_plan(state, package, room_slot_id, &existing) {
         Ok(plan) => plan,
@@ -572,7 +573,7 @@ pub(crate) fn seed_maxed_slots(state: &mut PlayerState, package: &Package, now: 
     let root = package.root(BUILDING_TABLE).or_internal("满配基建缺少基建表")?;
     let control = root.require_str("ControlSlotId")?;
     let layout = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
-    let slots = package.record(BUILDING_TABLE, "Layouts", &layout)
+    let slots = package.building_layout(&layout)
         .and_then(|row| row.list("Slots"))
         .or_internal("满配基建缺少房间槽位")?;
     let max_control = room_max_level(package, "CONTROL")
@@ -644,12 +645,12 @@ fn plan_maxed_base_layout(
     package: &Package,
     meeting: &str,
 ) -> RuleResult<Vec<(&'static str, String)>> {
-    let mut empty: Vec<_> = slots(state).entries().filter_map(|(id, slot)| {
+    let mut empty: Vec<_> = room_slots(state).entries().filter_map(|(id, slot)| {
         (slot.get_i64("state") == Some(0) && slot.get_str("roomId").as_deref() == Some("NONE"))
             .then(|| id.to_owned())
     }).collect();
     let layout_id = layout_id(state, package).or_internal("满配基建缺少唯一原生房间布局")?;
-    let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id)
+    let layout = package.building_layout(&layout_id)
         .and_then(|layout| layout.list("Slots")).or_internal("满配基建缺少原生房间布局")?;
     let mut footprints = std::collections::BTreeMap::new();
     let mut order = std::collections::BTreeMap::new();
@@ -712,10 +713,6 @@ fn plan_maxed_base_layout(
     Ok(plan)
 }
 
-fn slots(state: &mut PlayerState) -> Slots {
-    state.object_snapshot(&["building", "roomSlots"]).unwrap_or_default()
-}
-
 #[derive(Clone, Copy)]
 struct Layout<'a> {
     slots: &'a Slots,
@@ -745,7 +742,7 @@ fn occupied_count(slots: &Slots) -> i64 {
 
 // 电梯和走廊等房型以负数表示不限数量。
 fn room_max_count(package: &Package, room_id: &str) -> RuleResult<Option<i64>> {
-    let max = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)
+    let max = package.building_room(room_id)
         .or_internal("内容包缺少房间配置")?
         .require_i64("MaxCount")?;
     Ok((max >= 0).then_some(max))
@@ -808,7 +805,7 @@ fn empty_training_runtime() -> Value {
 }
 
 pub fn repair_empty_training_room(state: &mut PlayerState) -> RuleResult<bool> {
-    let layout = slots(state);
+    let layout = room_slots(state);
     let mut matches = layout.entries().filter(|(_, room)| room.get_str("roomId").as_deref() == Some("TRAINING"));
     let Some((slot, row)) = matches.next() else { return Ok(false) };
     if matches.next().is_some() || row.get_i64("state") != Some(2)
@@ -884,12 +881,12 @@ fn write_manufacture_capacity(
 }
 
 pub fn room_max_level(package: &Package, room_id: &str) -> Option<i64> {
-    let room = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?;
+    let room = package.building_room(room_id)?;
     Some(room.list("Phases")?.len() as i64)
 }
 
 pub fn room_can_level_down(package: &Package, room_id: &str) -> Option<bool> {
-    package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?.bool("CanLevelDown")
+    package.building_room(room_id)?.bool("CanLevelDown")
 }
 
 pub fn upgrade_room(
@@ -899,7 +896,7 @@ pub fn upgrade_room(
     room_slot_id: &str,
     target_level: i64,
 ) -> RuleResult<UpgradeOutcome> {
-    let slots = slots(state);
+    let slots = room_slots(state);
     let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {
         tracing::warn!(slot = room_slot_id, "upgradeRoom: unknown room slot");
         return UpgradeOutcome::new(0, Some(UpgradeReject::UnknownRoomSlot));
@@ -999,7 +996,7 @@ pub fn complete_upgrade_room(
     package: Option<&Package>,
     now: i64,
 ) -> RuleResult<CompleteOutcome> {
-    let slots = slots(state);
+    let slots = room_slots(state);
     let mut due: Vec<_> = slots.entries()
         .filter(|(_, slot)| construction_due(*slot, now))
         .collect();
@@ -1024,7 +1021,7 @@ pub fn complete_upgrade_room_targeted(
         completed: Vec::new(),
         event_building: state.get_i64_or_zero(&["event", "building"]),
     };
-    let layout = slots(state);
+    let layout = room_slots(state);
     let slot = some_or!(layout.get(room_slot_id), return Ok(unchanged));
     let room_id = some_or!(slot.get_str("roomId").filter(|id| !id.is_empty()), return Ok(unchanged));
     let level = some_or!(slot.get_i64("level").filter(|n| *n > 0), return Ok(unchanged));
@@ -1069,7 +1066,7 @@ pub fn degrade_room_with_refund(
 ) -> RuleResult<(bool, Vec<crate::GrantedItem>)> {
     let rejected = || Ok((false, Vec::new()));
     let package = some_or!(package, return rejected());
-    let layout = slots(state);
+    let layout = room_slots(state);
     let slot = some_or!(layout.get(room_slot_id), return rejected());
     // 2.7.91 的 targetLevel 实际携带当前等级，用它拒绝过期或重复的降级请求。
     let level = some_or!(slot.get_i64("level"), return rejected());
@@ -1101,7 +1098,7 @@ pub fn degrade_room(
     package: Option<&Package>,
     room_slot_id: &str,
 ) -> RuleResult<DegradeOutcome> {
-    let slots = slots(state);
+    let slots = room_slots(state);
     let rejected = |level, reason| Ok(DegradeOutcome { degraded: false, reject: Some(reason), level });
     let Some(slot) = slots.get(room_slot_id).filter(ObjectRow::is_object) else {
         tracing::warn!(slot = room_slot_id, "degradeRoom: unknown room slot");
@@ -1161,7 +1158,7 @@ pub fn demolish_empty_room(
     id: &str,
 ) -> RuleResult<bool> {
     let Some(package) = package else { return Ok(false); };
-    let slots = slots(state);
+    let slots = room_slots(state);
     let Some(slot) = slots.get(id) else { return Ok(false); };
     let room = slot.get_str("roomId");
     let Some(room) = room.as_deref().filter(|room| super::inspection::REMOVABLE.contains(room)) else {

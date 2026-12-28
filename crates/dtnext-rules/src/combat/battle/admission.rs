@@ -158,9 +158,9 @@ pub mod policy {
 
 pub mod compatibility {
     use super::super::{
-        COMPLETE_STATE, PENDING_BATTLE, STAGE_TABLE, STAGES_CONTAINER, StandardBattleFinishOutcome,
-        StandardBattleStage, ext_set, grant_rewards, resolve_player_stage_at, resolve_stage_at,
-        stage_conditions_satisfied, stage_progress,
+        COMPLETE_STATE, PENDING_BATTLE, STAGE_TABLE, StandardBattleFinishOutcome, StandardBattleStage,
+        ext_set, grant_rewards, resolve_player_stage_at, resolve_stage_at, stage_conditions_satisfied,
+        stage_progress,
     };
     use dtnext_rules_core::activity::stage_state;
     use dtnext_rules_core::prelude::*;
@@ -210,7 +210,7 @@ pub mod compatibility {
     fn authored_lower(
         package: &Package, selected: &StandardBattleStage, now: i64,
     ) -> Option<StandardBattleStage> {
-        let selected_row = package.record(STAGE_TABLE, STAGES_CONTAINER, &selected.stage_id)?;
+        let selected_row = package.stage(&selected.stage_id)?;
         let selected_rank = selected_row.enum_name("DiffGroup", DIFFICULTY_ENUM)?;
         if !matches!(selected_rank, "NORMAL" | "TOUGH") {
             return None;
@@ -226,7 +226,7 @@ pub mod compatibility {
         if link.selected_rank != selected_rank {
             return None;
         }
-        let row = package.record(STAGE_TABLE, STAGES_CONTAINER, &link.lower)?;
+        let row = package.stage(&link.lower)?;
         let eligible_row = |row: Record<'_>| {
             row.enum_name("StageType", dtnext_data::enums::STAGE_TYPE)
                 .is_some_and(|kind| matches!(kind, "MAIN" | "SUB"))

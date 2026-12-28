@@ -1,1432 +1,483 @@
 {
   "economy": [
     {
-      "service": "depot/getCharGachaVoucherDetail",
       "path": "/depot/getCharGachaVoucherDetail",
       "method": "POST",
       "request": "VoucherCharDetailRequest",
       "response": "VoucherCharDetailResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "inventory::get_char_gacha_voucher_detail",
-      "auth": true
+      "body": {"mode": "optional-object", "fields": ["item_id"]},
+      "handler": "inventory::get_char_gacha_voucher_detail"
     },
     {
-      "service": "depot/getMaterialVoucherDetail",
       "path": "/depot/getMaterialVoucherDetail",
       "method": "POST",
       "request": "VoucherItemDetailRequest",
       "response": "VoucherItemDetailResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "inventory::get_material_voucher_detail",
-      "auth": true
+      "body": {"mode": "optional-object", "fields": ["item_id"]},
+      "handler": "inventory::get_material_voucher_detail"
     },
     {
-      "service": "depot/getVoucherDetail",
       "path": "/depot/getVoucherDetail",
       "method": "POST",
       "request": "GetVoucherDetailRequest",
       "response": "GetVoucherDetailResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "command": { "via": "skip" },
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false,
-            "source": "client"
-          }
+          "item_id",
+          {"name": "inst_id", "command": {"via": "skip"}, "wire": ["instId"], "ty": "string-or-number"}
         ]
       },
-      "handler": "inventory::get_voucher_detail",
-      "auth": true
+      "handler": "inventory::get_voucher_detail"
     },
     {
-      "service": "depot/useCharGachaVoucher",
       "path": "/depot/useCharGachaVoucher",
       "method": "POST",
       "request": "UseCharGachaVoucherRequest",
       "response": "UseCharGachaVoucherResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["item_id", "numeric_or_string_inst_id"]},
       "handler": "inventory::use_char_gacha_voucher",
-      "auth": true,
-      "response_layout": {
-        "encoder": "use_char_gacha_voucher",
-        "fields": [
-          {
-            "name": "char_get",
-            "kind": "json",
-            "wire": "charGet"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["char_get", "delta"]
     },
     {
-      "service": "depot/useFullPotentialItem",
       "path": "/depot/useFullPotentialItem",
       "method": "POST",
       "request": "UseFullPotentialItemRequest",
       "response": "UseFullPotentialItemResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "char_inst_id",
-            "wire": [
-              "charInstId"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "compat"
-          },
+          "item_id",
+          {"name": "char_inst_id", "wire": ["charInstId"], "ty": "i64", "source": "compat"},
           {
             "name": "target_rank",
-            "command": { "via": "skip" },
-            "wire": [
-              "targetRank"
-            ],
+            "command": {"via": "skip"},
+            "wire": ["targetRank"],
             "ty": "i64",
-            "required": false,
             "source": "compat"
           }
         ]
       },
       "handler": "inventory::use_full_potential_item",
-      "auth": true,
-      "response_layout": {
-        "encoder": "use_full_potential_item",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["delta"]
     },
     {
-      "service": "depot/useMaterialVoucher",
       "path": "/depot/useMaterialVoucher",
       "method": "POST",
       "request": "UseMaterialVoucherRequest",
       "response": "UseMaterialVoucherResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": ["item_id", "numeric_or_string_inst_id", "optional_count"]
       },
       "handler": "inventory::use_material_voucher",
-      "auth": true,
-      "response_layout": {
-        "encoder": "use_material_voucher",
-        "fields": [
-          {
-            "name": "item_get",
-            "kind": "json",
-            "wire": "itemGet"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["item_get", "delta"]
     },
     {
-      "service": "depot/useOptionVoucher",
       "path": "/depot/useOptionVoucher",
       "method": "POST",
       "request": "UseOptionalVoucherRequest",
       "response": "UseOptionalVoucherResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "voucher_count",
-            "wire": [
-              "voucherCount"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "choices",
-            "wire": [
-              "choices"
-            ],
-            "ty": "json",
-            "required": false,
-            "source": "client"
-          }
+          "item_id",
+          "numeric_or_string_inst_id",
+          {"name": "voucher_count", "wire": ["voucherCount"], "ty": "i64"},
+          {"name": "choices", "wire": ["choices"], "ty": "json"}
         ]
       },
       "handler": "inventory::use_option_voucher",
-      "auth": true,
-      "response_layout": {
-        "encoder": "use_option_voucher",
-        "fields": [
-          {
-            "name": "item_get",
-            "kind": "json",
-            "wire": "itemGet"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["item_get", "delta"]
     },
     {
-      "service": "depot/voucherGacha",
       "path": "/depot/voucherGacha",
       "method": "POST",
       "request": "VoucherGachaDetailRequest",
       "response": "VoucherGachaDetailResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "char_id",
-            "wire": [
-              "charId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["item_id", "numeric_or_string_inst_id", "char_id"]},
       "handler": "inventory::voucher_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "voucher_gacha",
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json",
-            "wire": "items"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["items", "delta"]
     },
     {
-      "service": "gacha/advancedGacha",
       "path": "/gacha/advancedGacha",
       "method": "POST",
       "request": "AdvancedGachaRequest",
       "response": "AdvancedGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "pool_id",
-            "wire": [
-              "poolId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "use_tkt",
-            "wire": [
-              "useTkt"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["pool_id", "use_tkt", "optional_item_id"]},
       "handler": "gacha::advanced_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "advanced_gacha",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "char_get",
-            "kind": "json",
-            "wire": "charGet",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["zero_result", "char_get", "delta"]
     },
     {
-      "service": "gacha/boostNormalGacha",
       "path": "/gacha/boostNormalGacha",
       "method": "POST",
       "request": "BoostNormalGachaRequest",
       "response": "BoostNormalGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
         "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
+          "slot_id",
           {
             "name": "buy",
-            "command": { "via": "skip" },
-            "check": { "min": 0, "max": 0 },
-            "wire": [
-              "buy"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
+            "command": {"via": "skip"},
+            "check": {"min": 0, "max": 0},
+            "wire": ["buy"],
+            "ty": "i64"
           }
         ]
       },
       "handler": "recruit::boost_normal_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "boost_normal_gacha",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["zero_result", "delta"]
     },
     {
-      "service": "gacha/buyRecruitSlot",
       "path": "/gacha/buyRecruitSlot",
       "method": "POST",
       "request": "BuyRecruitSlotRequest",
       "response": "BuyRecruitSlotResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["slot_id"]},
       "handler": "recruit::buy_recruit_slot",
-      "auth": true,
-      "response_layout": {
-        "encoder": "buy_recruit_slot",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["delta"]
     },
     {
-      "service": "gacha/cancelNormalGacha",
       "path": "/gacha/cancelNormalGacha",
       "method": "POST",
       "request": "CancelNormalGachaRequest",
       "response": "CancelNormalGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["slot_id"]},
       "handler": "recruit::cancel_normal_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "cancel_normal_gacha",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["zero_result", "delta"]
     },
     {
-      "service": "gacha/choosePoolUp",
       "path": "/gacha/choosePoolUp",
       "method": "POST",
       "request": "ChoosePoolUpRequest",
       "response": "ChoosePoolUpResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
-        "fields": [
-          {
-            "name": "pool_id",
-            "wire": [
-              "poolId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "choose_char",
-            "wire": [
-              "chooseChar"
-            ],
-            "ty": "json",
-            "required": true,
-            "source": "client"
-          }
-        ]
+        "fields": ["pool_id", {"name": "choose_char", "wire": ["chooseChar"], "ty": "json", "required": true}]
       },
       "handler": "gacha::choose_pool_up",
-      "auth": true,
-      "response_layout": {
-        "encoder": "choose_pool_up",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["result", "delta"]
     },
     {
-      "service": "gacha/finishNormalGacha",
       "path": "/gacha/finishNormalGacha",
       "method": "POST",
       "request": "FinishNormalGachaRequest",
       "response": "FinishNormalGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["slot_id"]},
       "handler": "recruit::finish_normal_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "finish_normal_gacha",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "char_get",
-            "kind": "json",
-            "wire": "charGet",
-            "source": "client"
-          },
-          {
-            "name": "push_message",
-            "wire": "pushMessage",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["zero_result", "char_get", "compat_push_message", "delta"]
     },
     {
-      "service": "gacha/getFreeChar",
       "path": "/gacha/getFreeChar",
       "method": "POST",
       "request": "GetFreeCharRequest",
       "response": "GetFreeCharResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "pool_id",
-            "wire": [
-              "poolId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["pool_id"]},
       "handler": "gacha::get_free_char",
-      "auth": true,
-      "response_layout": {
-        "encoder": "get_free_char",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "gacha/getPoolDetail",
       "path": "/gacha/getPoolDetail",
       "method": "POST",
       "request": "GetDetailGachaRequest",
       "response": "GetDetailGachaResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
         "fields": [
-          {
-            "name": "pool_id",
-            "wire": [
-              "poolId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
+          "pool_id",
           {
             "name": "gacha_obj_group_type",
-            "command": { "name": "group_type" },
-            "wire": [
-              "gachaObjGroupType"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
+            "command": {"name": "group_type"},
+            "wire": ["gachaObjGroupType"],
+            "ty": "i64"
           }
         ]
       },
       "handler": "gacha::get_pool_detail",
-      "auth": true,
-      "response_layout": {
-        "encoder": "get_pool_detail",
-        "fields": [
-          {
-            "name": "detail_info",
-            "kind": "json",
-            "wire": "detailInfo",
-            "source": "client"
-          },
-          {
-            "name": "gacha_obj_group_type",
-            "kind": "i64",
-            "wire": "gachaObjGroupType",
-            "source": "client"
-          },
-          {
-            "name": "has_rate_up",
-            "wire": "hasRateUp",
-            "kind": "bool",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta",
-            "source": "compat"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": [
+        {"name": "detail_info", "kind": "json", "wire": "detailInfo"},
+        {"name": "gacha_obj_group_type", "kind": "i64", "wire": "gachaObjGroupType"},
+        {"name": "has_rate_up", "wire": "hasRateUp", "kind": "bool"},
+        "compat_delta"
+      ]
     },
     {
-      "service": "gacha/normalGacha",
       "path": "/gacha/normalGacha",
       "method": "POST",
       "request": "NormalGachaRequest",
       "response": "NormalGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
         "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "tag_list",
-            "wire": [
-              "tagList"
-            ],
-            "ty": "i64-list",
-            "required": true,
-            "source": "client"
-          },
+          "slot_id",
+          {"name": "tag_list", "wire": ["tagList"], "ty": "i64-list", "required": true},
           {
             "name": "special_tag_id",
-            "command": { "via": "skip" },
-            "check": { "min": -1, "max": 0 },
-            "wire": [
-              "specialTagId"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
+            "command": {"via": "skip"},
+            "check": {"min": -1, "max": 0},
+            "wire": ["specialTagId"],
+            "ty": "i64"
           },
-          {
-            "name": "duration",
-            "wire": [
-              "duration"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
+          {"name": "duration", "wire": ["duration"], "ty": "i64", "required": true}
         ]
       },
       "handler": "recruit::normal_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "normal_gacha",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["delta"]
     },
     {
-      "service": "gacha/refreshTags",
       "path": "/gacha/refreshTags",
       "method": "POST",
       "request": "RefreshTagsGachaRequest",
       "response": "RefreshTagsGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "slot_id",
-            "wire": [
-              "slotId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "strict-object", "fields": ["slot_id"]},
       "handler": "recruit::refresh_tags",
-      "auth": true,
-      "response_layout": {
-        "encoder": "refresh_tags",
-        "fields": [
-          {
-            "name": "push_message",
-            "wire": "pushMessage",
-            "kind": "optional-json",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": ["compat_optional_push_message", "delta"]
     },
     {
-      "service": "gacha/syncNormalGacha",
       "path": "/gacha/syncNormalGacha",
       "method": "POST",
       "request": "SyncNormalGachaRequest",
       "response": "SyncNormalGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "recruit::sync_normal_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "sync_normal_gacha",
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client",
-      "body": {
-        "mode": "strict-object",
-        "fields": []
-      }
+      "response_fields": ["delta"],
+      "body": {"mode": "strict-object"}
     },
     {
-      "service": "gacha/tenAdvancedGacha",
       "path": "/gacha/tenAdvancedGacha",
       "method": "POST",
       "request": "TenAdvancedGachaRequest",
       "response": "TenAdvancedGachaResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "strict-object",
-        "fields": [
-          {
-            "name": "pool_id",
-            "wire": [
-              "poolId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "use_tkt",
-            "wire": [
-              "useTkt"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "item_list",
-            "wire": [
-              "itemList"
-            ],
-            "ty": "json",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": ["pool_id", "use_tkt", {"name": "item_list", "wire": ["itemList"], "ty": "json"}]
       },
       "handler": "gacha::ten_advanced_gacha",
-      "auth": true,
-      "response_layout": {
-        "encoder": "ten_advanced_gacha",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "gacha_result_list",
-            "kind": "json",
-            "wire": "gachaResultList",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "type_source": "client"
+      "response_fields": [
+        "zero_result",
+        {"name": "gacha_result_list", "kind": "json", "wire": "gachaResultList"},
+        "delta"
+      ]
     },
     {
-      "service": "pay/confirmOrder",
       "path": "/pay/confirmOrder",
       "method": "POST",
       "request": "PayConfirmOrderRequest",
       "response": "PayConfirmOrderResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "order_id",
-            "wire": [
-              "orderId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "enter_ts",
-            "command": { "via": "skip" },
-            "wire": [
-              "enterTs"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": [{"name": "order_id", "wire": ["orderId"], "ty": "string", "required": true}, "enter_ts"]
       },
       "handler": "payments::confirm_order",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_confirm_order",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "client"
-          },
-          {
-            "name": "good_id",
-            "wire": "goodId",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "receive_items",
-            "wire": "receiveItems",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "push_message",
-            "wire": "pushMessage",
-            "kind": "optional-json",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": [
+        "result",
+        {"name": "good_id", "wire": "goodId", "kind": "json", "source": "compat"},
+        {"name": "receive_items", "wire": "receiveItems", "kind": "json", "source": "compat"},
+        "compat_optional_push_message",
+        "delta"
+      ]
     },
     {
-      "service": "pay/confirmOrderAppstore",
       "path": "/pay/confirmOrderAppstore",
       "method": "POST",
       "request": "PayConfirmOrderAppstoreRequest",
       "response": "PayConfirmOrderAppstoreResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "lenient",
-        "fields": []
-      },
+      "body": {"mode": "lenient"},
       "handler": "payments::appstore_unavailable",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_confirm_order_appstore",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
+      "response_fields": ["result", "delta"],
       "input": "ignored"
     },
     {
-      "service": "pay/confirmOrderAppstoreNew",
       "path": "/pay/confirmOrderAppstoreNew",
       "method": "POST",
       "request": "PayConfirmOrderAppstoreNewRequest",
       "response": "PayConfirmOrderAppstoreNewResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "lenient",
-        "fields": []
-      },
+      "body": {"mode": "lenient"},
       "handler": "payments::appstore_unavailable",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_confirm_order_appstore_new",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
+      "response_fields": ["result", "delta"],
       "input": "ignored"
     },
     {
-      "service": "pay/createOrder",
       "path": "/pay/createOrder",
       "method": "POST",
       "request": "PayCreateOrderRequest",
       "response": "PayCreateOrderResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "store_id",
-            "wire": [
-              "storeId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "channel",
-            "wire": [
-              "channel"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          },
-          {
-            "name": "request_id",
-            "wire": [
-              "requestId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["store_id", "good_id", "channel", "request_id"]},
       "handler": "payments::create_order",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_create_order",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "order_id",
-            "wire": "orderId",
-            "kind": "json"
-          },
-          {
-            "name": "extension",
-            "kind": "json"
-          },
-          {
-            "name": "order_id_list",
-            "wire": "orderIdList",
-            "kind": "json"
-          },
-          {
-            "name": "alert_minor",
-            "wire": "alertMinor",
-            "kind": "bool"
-          },
-          {
-            "name": "err_msg",
-            "wire": "errMsg",
-            "kind": "json"
-          }
-        ]
-      }
+      "response_fields": [
+        "result",
+        "order_id",
+        {"name": "extension", "kind": "json"},
+        "empty_order_id_list",
+        {"name": "alert_minor", "wire": "alertMinor", "kind": "bool", "fixed": false},
+        "err_msg"
+      ]
     },
     {
-      "service": "pay/createOrderAppstore",
       "path": "/pay/createOrderAppstore",
       "method": "POST",
       "request": "PayCreateOrderAppstoreRequest",
       "response": "PayCreateOrderAppstoreResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "lenient",
-        "fields": []
-      },
+      "body": {"mode": "lenient"},
       "handler": "payments::appstore_unavailable",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_create_order_appstore",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
+      "response_fields": ["result", "delta"],
       "input": "ignored"
     },
     {
-      "service": "pay/createOrderV2",
       "path": "/pay/createOrderV2",
       "method": "POST",
       "request": "PayCreateOrderV2Request",
       "response": "PayCreateOrderV2Response",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "store_id",
-            "wire": [
-              "storeId"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "channel",
-            "wire": [
-              "channel"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          },
-          {
-            "name": "request_id",
-            "wire": [
-              "requestId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["store_id", "good_id", "channel", "request_id"]},
       "handler": "payments::create_order_v2",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_create_order_v2",
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "order_id",
-            "wire": "orderId",
-            "kind": "json"
-          },
-          {
-            "name": "sign_params",
-            "wire": "signParams",
-            "kind": "json"
-          },
-          {
-            "name": "order_id_list",
-            "wire": "orderIdList",
-            "kind": "json"
-          },
-          {
-            "name": "alert_minor",
-            "wire": "alertMinor",
-            "kind": "i64"
-          },
-          {
-            "name": "err_msg",
-            "wire": "errMsg",
-            "kind": "json"
-          }
-        ]
-      }
+      "response_fields": [
+        "result",
+        "order_id",
+        {"name": "sign_params", "wire": "signParams", "kind": "json"},
+        "empty_order_id_list",
+        {"name": "alert_minor", "wire": "alertMinor", "kind": "i64", "fixed": 0},
+        "err_msg"
+      ]
     },
     {
-      "service": "pay/pollUnconfirmedOrders",
       "path": "/pay/pollUnconfirmedOrders",
       "method": "POST",
       "request": "PayPollUnconfirmedOrdersRequest",
       "response": "PayPollUnconfirmedOrdersResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
+      "body": {"mode": "optional-object"},
       "handler": "payments::poll_unconfirmed_orders",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_poll_unconfirmed_orders",
-        "fields": [
-          {
-            "name": "order_list",
-            "wire": "orderList",
-            "kind": "json"
-          }
-        ]
-      }
+      "response_fields": [{"name": "order_list", "wire": "orderList", "kind": "json"}]
     },
     {
-      "service": "/pay/external/create",
       "path": "/pay/external/create",
       "method": "POST",
       "response": "PayExternalCreateResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "server-defined",
       "surface": "generic",
       "type_source": "internal",
       "handler": "payments::external_create",
-      "auth": true,
       "input": "raw"
     },
     {
-      "service": "/pay/external/notify/alipay",
       "path": "/pay/external/notify/alipay",
       "method": "POST",
       "response": "PayExternalNotifyAlipayResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "server-defined",
       "surface": "generic",
@@ -1436,13 +487,11 @@
       "input": "raw"
     },
     {
-      "service": "/pay/external/notify/wechat",
       "path": "/pay/external/notify/wechat",
       "method": "POST",
       "response": "PayExternalNotifyWechatResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "server-defined",
       "surface": "generic",
@@ -1452,1441 +501,546 @@
       "input": "raw"
     },
     {
-      "service": "/pay/external/status",
       "path": "/pay/external/status",
       "method": "POST",
       "response": "PayExternalStatusResponse",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "server-defined",
       "surface": "generic",
       "type_source": "internal",
       "handler": "payments::external_status",
-      "auth": true,
       "input": "raw"
     },
     {
-      "service": "pay/getUnconfirmedOrderIdList",
       "path": "/pay/getUnconfirmedOrderIdList",
       "method": "POST",
       "request": "PayGetUnconfirmedOrderIdListRequest",
       "response": "PayGetUnconfirmedOrderIdListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
+      "body": {"mode": "optional-object"},
       "handler": "payments::get_unconfirmed",
-      "auth": true,
-      "response_layout": {
-        "encoder": "pay_get_unconfirmed_order_id_list",
-        "fields": [
-          {
-            "name": "order_id_list",
-            "wire": "orderIdList",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": [
+        {"name": "order_id_list", "wire": "orderIdList", "kind": "json", "source": "compat"},
+        "delta"
+      ]
     }
   ],
   "shop": [
     {
-      "service": "shop/buyCashGood",
       "path": "/shop/buyCashGood",
       "method": "POST",
       "request": "BuyCashGoodRequest",
       "response": "BuyCashGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id"]},
       "handler": "shop::buy_cash_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["items", "delta"]
     },
     {
-      "service": "shop/buyClassicGood",
       "path": "/shop/buyClassicGood",
       "method": "POST",
       "request": "BuyClassicGoodRequest",
       "response": "BuyClassicGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_classic_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyEPGSGood",
       "path": "/shop/buyEPGSGood",
       "method": "POST",
       "request": "BuyEPGSGoodRequest",
       "response": "BuyEPGSGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_epgs_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyExtraGood",
       "path": "/shop/buyExtraGood",
       "method": "POST",
       "request": "BuyExtraGoodRequest",
       "response": "BuyExtraGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_extra_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyFurniGood",
       "path": "/shop/buyFurniGood",
       "method": "POST",
       "request": "BuildingBuyFurnitureGoodRequest",
       "response": "BuildingBuyFurnitureGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "compat"
-          },
-          {
-            "name": "buy_count",
-            "wire": [
-              "buyCount"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "compat"
-          },
-          {
-            "name": "cost_type",
-            "wire": [
-              "costType"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          }
+          "compat_good_id",
+          {"name": "buy_count", "wire": ["buyCount"], "ty": "i64", "required": true, "source": "compat"},
+          "cost_type"
         ]
       },
       "handler": "shop::buy_furni_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyFurniGroup",
       "path": "/shop/buyFurniGroup",
       "method": "POST",
       "request": "BuyFurnGroupRequest",
       "response": "BuyFurnGroupResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "group_id",
-            "wire": [
-              "groupId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          },
-          {
-            "name": "goods",
-            "wire": [
-              "goods"
-            ],
-            "ty": "json",
-            "required": false,
-            "source": "compat"
-          },
-          {
-            "name": "cost_type",
-            "wire": [
-              "costType"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "compat"
-          }
+          {"name": "group_id", "wire": ["groupId"], "ty": "string", "source": "compat"},
+          {"name": "goods", "wire": ["goods"], "ty": "json", "source": "compat"},
+          "cost_type"
         ]
       },
       "handler": "shop::buy_furni_group",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyGPGood",
       "path": "/shop/buyGPGood",
       "method": "POST",
       "request": "BuyGPGoodRequest",
       "response": "BuyGPGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "enter_ts",
-            "command": { "via": "skip" },
-            "wire": [
-              "enterTs"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "enter_ts"]},
       "handler": "shop::buy_gp_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["items", "delta"]
     },
     {
-      "service": "shop/buyGPGoodWithTicket",
       "path": "/shop/buyGPGoodWithTicket",
       "method": "POST",
       "request": "BuyGpGoodWithTicketRequest",
       "response": "BuyGpGoodWithTicketResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "ticket_id",
-            "wire": [
-              "ticketId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
+        "fields": ["good_id", {"name": "ticket_id", "wire": ["ticketId"], "ty": "string", "required": true}]
       },
       "handler": "shop::buy_gp_good_with_ticket",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyGachaSkinGood",
       "path": "/shop/buyGachaSkinGood",
       "method": "POST",
       "request": "BuyBlindboxRequest",
       "response": "BuyBlindboxResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id"]},
       "handler": "shop::buy_gacha_skin_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "skin_id",
-            "wire": "skinId",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": [
+        {"name": "skin_id", "wire": "skinId", "kind": "json", "source": "compat"},
+        "items",
+        "delta"
+      ]
     },
     {
-      "service": "shop/buyHighGood",
       "path": "/shop/buyHighGood",
       "method": "POST",
       "request": "BuyHighGoodRequest",
       "response": "BuyHighGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_high_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyLMTGSGood",
       "path": "/shop/buyLMTGSGood",
       "method": "POST",
       "request": "BuyLMTGSGoodRequest",
       "response": "BuyLMTGSGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_lmtgs_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyLowGood",
       "path": "/shop/buyLowGood",
       "method": "POST",
       "request": "BuyLowGoodRequest",
       "response": "BuyLowGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_low_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buyRepGood",
       "path": "/shop/buyRepGood",
       "method": "POST",
       "request": "BuyREPGoodRequest",
       "response": "BuyREPGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_rep_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/buySkinGood",
       "path": "/shop/buySkinGood",
       "method": "POST",
       "request": "BuySkinGoodRequest",
       "response": "BuySkinGoodRepsonse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "is_special",
-            "command": { "via": "skip" },
-            "wire": [
-              "isSpecial"
-            ],
-            "ty": "json",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "enter_ts",
-            "command": { "via": "skip" },
-            "wire": [
-              "enterTs"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          }
+          "good_id",
+          {"name": "is_special", "command": {"via": "skip"}, "wire": ["isSpecial"], "ty": "json"},
+          "enter_ts"
         ]
       },
       "handler": "shop::buy_skin_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["delta"]
     },
     {
-      "service": "shop/buySocialGood",
       "path": "/shop/buySocialGood",
       "method": "POST",
       "request": "BuySocialGoodRequest",
       "response": "BuySocialGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["good_id", "count"]},
       "handler": "shop::buy_social_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["compat_result", "items", "delta"]
     },
     {
-      "service": "shop/checkForbidden",
       "path": "/shop/checkForbidden",
       "method": "POST",
       "request": "PlayerSyncParam",
       "response": "PlayerCheckForbiddenResult",
       "envelope": "plain",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::check_forbidden",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::check_forbidden"
     },
     {
-      "service": "shop/decomposeClassicPotentialItem",
       "path": "/shop/decomposeClassicPotentialItem",
       "method": "POST",
       "request": "DecomposeClassicPotentialItemRequest",
       "response": "DecomposeClassicPotentialItemResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "char_inst_id_list",
-            "command": { "name": "char_inst_ids" },
-            "wire": [
-              "charInstIdList"
-            ],
-            "ty": "string-list",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["char_inst_id_list"]},
       "handler": "shop::decompose_classic_potential_item",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["items", "delta"]
     },
     {
-      "service": "shop/decomposePotentialItem",
       "path": "/shop/decomposePotentialItem",
       "method": "POST",
       "request": "DecomposePotentialItemRequest",
       "response": "DecomposePotentialItemResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "char_inst_id_list",
-            "command": { "name": "char_inst_ids" },
-            "wire": [
-              "charInstIdList"
-            ],
-            "ty": "string-list",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["char_inst_id_list"]},
       "handler": "shop::decompose_potential_item",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["items", "delta"]
     },
     {
-      "service": "shop/getCashGoodList",
       "path": "/shop/getCashGoodList",
       "method": "POST",
       "request": "GetCashGoodListRequest",
       "response": "GetCashGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::cash_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::cash_good_list"
     },
     {
-      "service": "shop/getCashGoodPurchaseResult",
       "path": "/shop/getCashGoodPurchaseResult",
       "method": "POST",
       "request": "ShopCashGoodPurchaseRequest",
       "response": "ShopCashGoodPurchaseResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::cash_purchase_result",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::cash_purchase_result"
     },
     {
-      "service": "shop/getClassicGoodList",
       "path": "/shop/getClassicGoodList",
       "method": "POST",
       "request": "GetClassicGoodListRequest",
       "response": "GetClassicGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::classic_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::classic_good_list"
     },
     {
-      "service": "shop/getEPGSGoodList",
       "path": "/shop/getEPGSGoodList",
       "method": "POST",
       "request": "GetEPGSGoodListRequest",
       "response": "GetEPGSGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::epgs_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::epgs_good_list"
     },
     {
-      "service": "shop/getExtraGoodList",
       "path": "/shop/getExtraGoodList",
       "method": "POST",
       "request": "GetExtraGoodListRequest",
       "response": "GetExtraGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::extra_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::extra_good_list"
     },
     {
-      "service": "shop/getFurniGoodList",
       "path": "/shop/getFurniGoodList",
       "method": "POST",
       "request": "GetFurniGoodListRequest",
       "response": "BuildingGetFurnitureGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::furni_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::furni_good_list"
     },
     {
-      "service": "shop/getGPGoodList",
       "path": "/shop/getGPGoodList",
       "method": "POST",
       "request": "GetGPGoodListRequest",
       "response": "GetGPGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::gp_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::gp_good_list"
     },
     {
-      "service": "shop/getGoodPurchaseState",
       "path": "/shop/getGoodPurchaseState",
       "method": "POST",
       "request": "GetGoodPurchaseStateRequest",
       "response": "GetGoodPurchaseStateResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "good_id_map",
-            "wire": [
-              "goodIdMap"
-            ],
-            "ty": "json",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": [{"name": "good_id_map", "wire": ["goodIdMap"], "ty": "json"}]
       },
-      "handler": "shop::good_purchase_state",
-      "auth": true
+      "handler": "shop::good_purchase_state"
     },
     {
-      "service": "shop/getHighGoodList",
       "path": "/shop/getHighGoodList",
       "method": "POST",
       "request": "GetHighGoodListRequest",
       "response": "GetHighGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::high_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::high_good_list"
     },
     {
-      "service": "shop/getLMTGSGoodList",
       "path": "/shop/getLMTGSGoodList",
       "method": "POST",
       "request": "GetLMTGSGoodListRequest",
       "response": "GetLMTGSGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::lmtgs_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::lmtgs_good_list"
     },
     {
-      "service": "shop/getLowGoodList",
       "path": "/shop/getLowGoodList",
       "method": "POST",
       "request": "GetLowGoodListRequest",
       "response": "GetLowGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::low_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::low_good_list"
     },
     {
-      "service": "shop/getRepGoodList",
       "path": "/shop/getRepGoodList",
       "method": "POST",
       "request": "GetREPGoodListRequest",
       "response": "GetREPGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::rep_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::rep_good_list"
     },
     {
-      "service": "shop/getSkinGoodList",
       "path": "/shop/getSkinGoodList",
       "method": "POST",
       "request": "GetSkinGoodListRequest",
       "response": "GetSkinGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "char_id_list",
-            "command": { "via": "skip" },
-            "wire": [
-              "charIdList"
-            ],
-            "ty": "string-list",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": [{"name": "char_id_list", "command": {"via": "skip"}, "wire": ["charIdList"], "ty": "string-list"}]
       },
-      "handler": "shop::skin_good_list",
-      "auth": true
+      "handler": "shop::skin_good_list"
     },
     {
-      "service": "shop/getSocialGoodList",
       "path": "/shop/getSocialGoodList",
       "method": "POST",
       "request": "GetSocialGoodListRequest",
       "response": "GetSocialGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::social_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::social_good_list"
     },
     {
-      "service": "shop/getVoucherSkinGoodList",
       "path": "/shop/getVoucherSkinGoodList",
       "method": "POST",
       "request": "GetVoucherSkinGoodListRequest",
       "response": "VoucherSkinGetGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "shop::voucher_skin_good_list",
-      "auth": true
+      "body": {"mode": "optional-object"},
+      "handler": "shop::voucher_skin_good_list"
     },
     {
-      "service": "shop/useVoucherSkin",
       "path": "/shop/useVoucherSkin",
       "method": "POST",
       "request": "VoucherSkinUseRequest",
       "response": "VoucherSkinUseResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "skin_id",
-            "wire": [
-              "skinId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "i64",
-            "required": false,
-            "source": "client"
-          }
+          "good_id",
+          {"name": "skin_id", "wire": ["skinId"], "ty": "string"},
+          "optional_item_id",
+          "optional_integer_inst_id"
         ]
       },
       "handler": "shop::use_voucher_skin",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
+      "response_fields": ["delta"]
     },
     {
-      "service": "templateShop/buyGood",
       "path": "/templateShop/buyGood",
       "method": "POST",
       "request": "TemplateBuyGoodRequest",
       "response": "TemplateBuyGoodResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "client",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "shop_id",
-            "wire": [
-              "shopId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "good_id",
-            "wire": [
-              "goodId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "count",
-            "wire": [
-              "count"
-            ],
-            "ty": "i64",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["shop_id", "good_id", "count"]},
       "handler": "template_shop::buy_good",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "item_list",
-            "wire": "itemList",
-            "kind": "json",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
+      "response_fields": ["item_list", "delta"],
       "note": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751109–751133：Torappu.UI.TemplateShop.TemplateBuyGoodRequest 声明 shopId:string、goodId:string、count:int；TemplateBuyGoodResponse 继承 PlayerDeltaResponse，仅自有 itemList:List<RewardItemModel>，没有 result。PlayerDeltaResponse 在同文件:124571–124577 声明 playerDataDelta:PlayerDataDelta 与 pushMessage:List<PlayerPushMessage>。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中，显式补全字段。"
     },
     {
-      "service": "templateShop/getGoodList",
       "path": "/templateShop/getGoodList",
       "method": "POST",
       "request": "TemplateGetGoodListRequest",
       "response": "TemplateGetGoodListResponse",
       "envelope": "delta",
       "priority": 1,
-      "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "shop_id",
-            "wire": [
-              "shopId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
+      "body": {"mode": "optional-object", "fields": ["shop_id"]},
       "handler": "template_shop::get_good_list",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "data",
-            "kind": "json",
-            "source": "client"
-          },
-          {
-            "name": "next_sync_time",
-            "wire": "nextSyncTime",
-            "kind": "i64",
-            "source": "client"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta",
-            "source": "compat"
-          }
-        ]
-      },
+      "response_fields": ["data", "next_sync_time", "compat_delta"],
       "note": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751085–751107：Torappu.UI.TemplateShop.TemplateGetGoodListRequest 仅 shopId:string；TemplateGetGoodListResponse 无基类，仅 data:TemplateShopData、nextSyncTime:long。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中。历史官服 reference/tmp/templateShop/getGoodList/1020.json:561–562 含 nextSyncTime 与 playerDataDelta；原生 DTO 仍按 plain/无基类记录，端点另保留抓包证实的 delta 信封，不能虚构 PlayerDeltaResponse 继承。 type_source=internal 仅隔离 DTO plain 与抓包 delta 的信封差异；请求与 data/nextSyncTime 仍是原生字段。"
     }
   ]

@@ -1,4 +1,4 @@
-use crate::game_modes::sandbox::ConfigValue;
+use crate::game_modes::sandbox::{flag as on, required_text as name, ConfigValue};
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
@@ -31,17 +31,6 @@ fn rate(row: &Value, key: &str) -> Result<f64> {
     row[key].as_f64()
         .filter(|value| *value >= 0.0)
         .with_context(|| format!("生息演算倍率 {key} 缺失或无效"))
-}
-
-fn on(value: &Value) -> bool {
-    value.as_bool().unwrap_or_else(|| number(value) != 0)
-}
-
-fn name<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
-    value[key]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .with_context(|| format!("缺少 {key}"))
 }
 
 fn count(value: &Value) -> Result<i64> {

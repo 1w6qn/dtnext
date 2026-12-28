@@ -162,10 +162,9 @@ impl Projection<'_> {
         let efficiency = RoomEfficiency {
             members: staff.speed_members(),
             families,
-            active: self.active,
             pool: self.pool,
             dorm_levels: self.dorm_levels,
-            room_gold: Some(self.gold.lines_for_slot(slot)),
+            room_gold: self.gold.lines_for_slot(slot),
             facility: FacilityCounts {
                 power: self.power_rooms,
                 trading: self.trading_rooms,
@@ -176,7 +175,7 @@ impl Projection<'_> {
             trade_stock,
             trade_stock_limit,
             warmup_secs: &warmup_secs,
-            context: Some(&context),
+            context: &context,
         };
         let mut outcome = efficiency.evaluate(base, central_bonus + power_bonus, abyssal_bonus)?;
         if room == "HIRE" {

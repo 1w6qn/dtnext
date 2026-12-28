@@ -4,7 +4,7 @@ mod references;
 
 use std::sync::OnceLock;
 use anyhow::{bail, Context, Result};
-use dtnext_rules_core::character::{clear_skill_training, ProfileRef, ProfileSlot};
+use dtnext_rules_core::character::{clear_skill_training, ProfileRef, ProfileSlot, AMIYA};
 use dtnext_rules_core::prelude::*;
 use dtnext_state::{STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
 
@@ -356,7 +356,6 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
         }
     }
 
-    const AMIYA: &str = "char_002_amiya";
     let minimal = root.get("dnExt").and_then(|ext| ext.pointer("/gacha/freshOriginV3")).and_then(Value::as_i64) == Some(1)
         && registered == 1_700_000_000
         && root["status"]["mainStageProgress"] == "main_00-01"

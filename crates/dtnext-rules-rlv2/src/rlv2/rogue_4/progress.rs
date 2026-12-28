@@ -313,33 +313,3 @@ fn increment(slot: &mut Value, count: i64) {
         *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(count));
     }
 }
-
-pub(in crate::rlv2) fn opening_relics(
-    pkg: &Package, detail: &Record<'_>, mode: &str, id: &str,
-) -> RuleResult<Vec<String>> {
-    if mode == "CHALLENGE" {
-        let items = super::super::opening::challenge_holdings(pkg, detail, THEME, id)?.items;
-        if id == "rogue_4_challenge_03" && items.is_empty() {
-            // The original description specifies four cursed relics, not their identities.
-            return Ok(["rogue_4_relic_curse_1", "rogue_4_relic_curse_3",
-                "rogue_4_relic_curse_4", "rogue_4_relic_curse_5"].map(str::to_owned).to_vec());
-        }
-        return Ok(items);
-    }
-    let monthly: &[&str] = if mode == "MONTH_TEAM" {
-        match id {
-            "month_team_1" => &["rogue_4_relic_fight_11"],
-            "month_team_2" => &["rogue_4_relic_fight_5"],
-            "month_team_3" => &["rogue_4_relic_fight_2"],
-            "month_team_4" => &["rogue_4_relic_legacy_149"],
-            "month_team_5" => &["rogue_4_relic_legacy_76"],
-            "month_team_6" => &["rogue_4_relic_fight_19"],
-            "month_team_7" => &["rogue_4_relic_fight_3"],
-            "month_team_8" => &["rogue_4_relic_fight_15"],
-            _ => &[],
-        }
-    } else {
-        &[]
-    };
-    Ok(monthly.iter().map(|id| (*id).to_owned()).collect())
-}

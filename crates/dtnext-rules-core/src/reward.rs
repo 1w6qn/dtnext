@@ -12,7 +12,7 @@ mod replication {
 
     pub fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
         package
-            .record("replicate_table", "Replications", edition)?
+            .replication(edition)?
             .list("ReplicateList")
     }
 

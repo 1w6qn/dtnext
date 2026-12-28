@@ -16,11 +16,11 @@ impl ShardWorker {
                     &["inventory", WARRANT_ID],
                     &["dungeon", "stages", stage_id],
                 ]);
-                return Ok(ShardReply::plain(response::quest_unlock_stage_fog_body(delta.as_bytes())));
+                return Ok(ShardReply::plain(response::progression_quest_unlock_stage_fog_body(delta.as_bytes())));
             } else {
-                return Ok(ShardReply::plain(response::quest_unlock_stage_fog_body(EMPTY_DELTA)));
+                return Ok(ShardReply::plain(response::progression_quest_unlock_stage_fog_body(EMPTY_DELTA)));
             }
-            Ok(player.delta_reply(response::quest_unlock_stage_fog_body))
+            Ok(player.delta_reply(response::progression_quest_unlock_stage_fog_body))
         })
     }
 }

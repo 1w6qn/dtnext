@@ -43,7 +43,7 @@ impl DropKey {
     fn granted_by_stage(&self, package: &Package, amount: i64) -> bool {
         self.first
             && package
-                .record("stage_table", "Stages", &self.stage)
+                .stage(&self.stage)
                 .and_then(|r| r.table("StageDropInfo"))
                 .is_some_and(|info| {
                     ["FirstCompleteRewards", "FirstPassRewards"]

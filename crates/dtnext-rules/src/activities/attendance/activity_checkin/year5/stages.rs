@@ -13,7 +13,7 @@ pub(crate) fn temporary_drops<'a>(
 ) -> Option<Record<'a>> {
     if !active(package, now)
         || package
-            .record(STAGE_TABLE, "Stages", stage_id)?
+            .stage(stage_id)?
             .str("ZoneId")
             != Some(ZONE_ID)
     {

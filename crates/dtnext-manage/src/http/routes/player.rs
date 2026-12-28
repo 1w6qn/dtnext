@@ -1,8 +1,7 @@
 use super::{unknown_route, AdminRequest, Reply};
 use crate::backend::Backend;
-use crate::http::access::Caller;
-use crate::http::backend_call;
 use crate::http::protocol::{parse_input, ApiError};
+use crate::http::{backend_call, backend_item};
 use dtnext_ops::backup::BackupOperation;
 use hyper::StatusCode;
 use serde_json::json;
@@ -24,10 +23,7 @@ impl<B: Backend> AdminRequest<'_, B> {
             ("friends", None) => {
                 self.authorize_read()?;
                 self.require_local("ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可查看好友")?;
-                let friends = backend_call(backend.friend_list(uid))
-                    .await?
-                    .ok_or_else(|| ApiError::not_found("本机存档尚无此玩家"))?;
-                self.ok(friends)
+                self.ok(backend_item(backend.friend_list(uid), "本机存档尚无此玩家").await?)
             }
             ("friends", Some("edit")) => {
                 self.authorize_write()?;
@@ -35,8 +31,7 @@ impl<B: Backend> AdminRequest<'_, B> {
                 let operation = parse_input(body, "好友操作 JSON 无效")?;
                 backend
                     .friend_edit(uid, ctx.clock, &operation)
-                    .await
-                    .map_err(ApiError::delivery)?
+                    .await?
                     .map_err(ApiError::invalid_param)?;
                 self.ok(json!({"saved": true}))
             }
@@ -116,17 +111,6 @@ impl<B: Backend> AdminRequest<'_, B> {
         }
     }
 
-    fn authorize_read_or_write<'a>(
-        &self,
-        body: &'a [u8],
-    ) -> Result<(Caller<'_>, Option<&'a [u8]>), ApiError> {
-        if self.is_read() {
-            Ok((self.authorize_read()?, None))
-        } else {
-            Ok((self.authorize_write()?, Some(body)))
-        }
-    }
-
     async fn timeline(&self, uid: &str) -> Reply {
         use dtnext_ops::control::timeline::{Path, TimelineQuery, TimelineSource};
         self.authorize_read()?;
@@ -180,9 +164,11 @@ impl<B: Backend> AdminRequest<'_, B> {
         {
             return Err(ApiError::invalid_param("关卡编号无效"));
         }
-        let replay = backend_call(self.state.ctx.backend.read_replay(uid, key))
-            .await?
-            .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
+        let replay = backend_item(
+            self.state.ctx.backend.read_replay(uid, key),
+            "此关卡没有保存作战录像",
+        )
+        .await?;
         self.ok(json!({ "stageId": stage, "recordId": record, "battleReplay": replay }))
     }
 }

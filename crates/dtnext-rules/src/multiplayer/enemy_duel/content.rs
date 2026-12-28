@@ -1,7 +1,5 @@
 use dtnext_data::record::{key_values, strings};
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::{Deserialize, Serialize};
 
 pub(super) const TYPE: &str = "ENEMY_DUEL";
@@ -88,26 +86,17 @@ pub(super) struct Activity<'a> {
 }
 
 pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root(TABLE)
-        .and_then(|root| root.table("Activity"))
-        .into_iter()
-        .flat_map(|row| key_values(row.list("TypeActEnemyDuelData")))
+    dtnext_rules_core::activity::tables::detail_entries(package, "TypeActEnemyDuelData")
 }
 
 pub(super) fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let row = package.record(TABLE, "BasicInfo", id)?;
+    let row = package.activity_info(id)?;
     (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)? == TYPE).then_some(row)
 }
 
 pub(super) fn load<'a>(package: &'a Package, id: &str) -> Option<Activity<'a>> {
     let basic = basic(package, id)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
-    if start <= 0 || start > end || end > reward_end {
-        return None;
-    }
+    let (start, end, reward_end) = dtnext_rules_core::activity::window::validated_times(basic)?;
     let (id, row) = details(package).find(|(key, _)| *key == id)?;
     Some(Activity {
         package,
@@ -150,7 +139,7 @@ impl<'a> Activity<'a> {
         let end = row.i64("EndTs")?.min(self.end);
         strings(row.list("StageIds"))
             .map(|id| {
-                let time = self.package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)?;
+                let time = self.package.stage_valid_info(id)?;
                 Some(StageWindow {
                     stage_id: id.to_owned(),
                     start: time.i64("StartTs")?.max(start),

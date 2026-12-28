@@ -1,7 +1,6 @@
 use crate::activities::shared::content::rows as tables;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::List;
@@ -10,7 +9,7 @@ use super::market::{Good, Offer};
 use super::{ORIGINAL, RERUN, TYPE};
 
 fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
-    let row = package.record(TABLE, "BasicInfo", id)?;
+    let row = package.activity_info(id)?;
     if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)? != TYPE {
         return None;
     }

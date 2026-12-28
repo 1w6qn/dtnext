@@ -302,20 +302,7 @@ pub fn decompose_furniture(
 }
 
 fn decompose_seed(counter: i64, furni_id: &str, times: i64) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    for byte in (counter as u64).to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    for byte in furni_id.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    for byte in times.to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    hash
+    crate::random::fnv1a(&[&counter.to_le_bytes(), furni_id.as_bytes(), &times.to_le_bytes()])
 }
 
 fn weighted_byproduct(rng: &mut SeededRng, group: &[ByProductItem]) -> Option<(String, i64)> {

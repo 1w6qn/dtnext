@@ -227,7 +227,7 @@ impl Native {
                     || id.starts_with("voucher_class_")
                 {
                     vouchers.insert(id.into(), item.name.clone());
-                    if let Some(r) = p.record("item_table", "Items", id) {
+                    if let Some(r) = p.item(id) {
                         identity.insert(
                             id.into(),
                             (

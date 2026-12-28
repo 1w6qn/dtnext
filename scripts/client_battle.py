@@ -7,7 +7,8 @@ import json
 import time
 import zipfile
 
-from client_battle_checks import replay_data, require, snapshot, verify
+from client_battle_checks import replay_data, snapshot, verify
+from client_common import elapsed, pick_fields, read_json, require, write_json
 
 
 def prepare_battle(spec, base):
@@ -22,7 +23,7 @@ def prepare_battle(spec, base):
     if strategy != "replay":
         plan = spec["plan"]
         if isinstance(plan, str):
-            spec["plan"] = plan = json.loads((base / plan).read_bytes())
+            spec["plan"] = plan = read_json(base / plan)
         require(plan["stage_name"] == stage and plan.get("actions"), f"{stage} 作业关卡不匹配或没有动作")
         if spec["outcome"] == "win":
             require(any(a.get("type") in ("Deploy", "部署") for a in plan["actions"]), "胜利作业必须部署干员")
@@ -43,7 +44,6 @@ def inspect_replay(data, stage):
 
 def archive_battle(directory, spec, evidence, data):
     folder = directory / evidence["replayHash"]
-    folder.mkdir(parents=True, exist_ok=True)
     replay = {k: v for k, v in spec.items() if k not in ("plan", "replay")}
     replay.update(strategy="replay", replayHash=evidence["replayHash"])
     name = evidence["stageId"]
@@ -52,7 +52,7 @@ def archive_battle(directory, spec, evidence, data):
     if "plan" in spec:
         bundle["plan"] = spec["plan"]
     path = folder / f"{digest(evidence['battleId'])}.json"
-    path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(path, bundle)
     evidence["archive"] = str(path)
 
 
@@ -146,8 +146,8 @@ def monitor(client, deadline, spec, evidence):
         key = phase, state.get("index"), status
         if key != last:
             last = key
-            item = {k: state[k] for k in ("phase", "index", "status", "message") if k in state}
-            evidence["trace"].append(dict(item, ms=round((time.monotonic() - mark) * 1000)))
+            item = pick_fields(state, "phase", "index", "status", "message")
+            evidence["trace"].append(dict(item, ms=elapsed(mark)))
         if (not replay and spec["outcome"] == "loss" and phase == "battle" and status == "running"
                 and (spec.get("retreat") or state["index"] > state["total"])
                 and client.call("battle_state", {}, deadline).get("playing")):

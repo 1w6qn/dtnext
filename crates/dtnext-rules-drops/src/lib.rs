@@ -211,7 +211,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
         zones: BTreeMap<String, String>,
         retro: BTreeMap<String, BTreeSet<String>>,
     }
-    let Some(scope) = pkg.record("activity_table", "BasicInfo", edition) else {
+    let Some(scope) = pkg.activity_info(edition) else {
         return false;
     };
     if scope.str("Id") != Some(edition)
@@ -224,7 +224,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
     {
         return false;
     }
-    let Some(native) = pkg.record("stage_table", "Stages", stage) else {
+    let Some(native) = pkg.stage(stage) else {
         return false;
     };
     if native.str("StageId") != Some(stage) {
@@ -259,7 +259,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
                 let Some((z, a)) = r.str("Key").zip(r.str("Value")) else {
                     continue;
                 };
-                if let Some(info) = pkg.record("retro_table", "RetroActList", a) {
+                if let Some(info) = pkg.retro_activity(a) {
                     let list = dtnext_data::record::strings(info.list("LinkedActId"))
                         .map(str::to_owned)
                         .collect::<BTreeSet<_>>();
@@ -271,7 +271,7 @@ pub fn stage_scope(pkg: &Package, edition: &str, stage: &str, item: &str) -> boo
     });
     links.zones.get(zone).is_some_and(|a| a == edition)
         || pkg
-            .record("retro_table", "StageList", stage)
+            .retro_stage(stage)
             .and_then(|r| r.str("ZoneId"))
             .and_then(|z| links.retro.get(z))
             .is_some_and(|set| set.contains(edition))

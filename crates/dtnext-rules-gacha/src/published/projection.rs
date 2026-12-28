@@ -2,10 +2,7 @@ use dtnext_rules_core::prelude::*;
 use serde::Serialize;
 
 use super::{Kind, Members, Projection, Published, Scope};
-use crate::{
-    character_rarity, native_text, PoolInfo, CHARACTER_TABLE, CHARS_CONTAINER, FIVE_STAR,
-    ITEMS_CONTAINER, ITEM_TABLE, SIX_STAR,
-};
+use crate::{character_rarity, native_text, PoolInfo, FIVE_STAR, SIX_STAR};
 
 impl Projection {
     pub(super) fn new(scope: Scope, members: Members) -> Self {
@@ -61,7 +58,7 @@ impl Projection {
                 return None;
             }
             for id in ids {
-                let row = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
+                let row = package.character(id)?;
                 if character_rarity(&row) != Some(*rank)
                     || row.bool("IsNotObtainable") == Some(true)
                 {
@@ -69,7 +66,7 @@ impl Projection {
                 }
                 if classic {
                     let token = row.nonempty_str("ClassicPotentialItemId")?;
-                    package.record(ITEM_TABLE, ITEMS_CONTAINER, token)?;
+                    package.item(token)?;
                 }
             }
         }

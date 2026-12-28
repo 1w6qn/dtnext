@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
-use crate::random::{fnv1a_add, RandomSource};
+use crate::random::RandomSource;
+pub use crate::random::batch_seed as synthesis_seed;
 use dtnext_rules_core::prelude::*;
 use crate::construction::ITEM_TYPE_GOLD;
 use crate::building_skills::{buff_group_key, ActiveBuff};
@@ -470,16 +471,6 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
         });
     }
     None
-}
-
-pub fn synthesis_seed(uid: &str, seq: u64, ts: i64, formula_id: &str, times: i64) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    fnv1a_add(&mut hash, uid.as_bytes());
-    fnv1a_add(&mut hash, &seq.to_le_bytes());
-    fnv1a_add(&mut hash, &ts.to_le_bytes());
-    fnv1a_add(&mut hash, formula_id.as_bytes());
-    fnv1a_add(&mut hash, &times.to_le_bytes());
-    hash
 }
 
 /// F_* 配方类型（由 BuffType 的 W_ 前缀推导，真实数据一一对应）。

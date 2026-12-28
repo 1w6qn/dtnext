@@ -1,7 +1,6 @@
-use dtnext_rules_core::item::{is_consumable_type, status_field};
+use dtnext_rules_core::item::is_direct_reward_type;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-use dtnext_rules_core::tables::ITEM_TABLE;
 
 use super::missions::MissionKind;
 use super::{invalid_reward, COIN_ID, COIN_TYPE};
@@ -74,9 +73,8 @@ impl NodeRewards<'_> {
             return self.expand_collection(&reward, depth);
         }
         RuleError::internal_if(reward.item_type == "CHAR", "危机合约 V2 暂不支持干员奖励")?;
-        if !direct_reward_type(&reward.item_type)
-            || ((reward.item_type == COIN_TYPE) != (reward.id == COIN_ID))
-        {
+        let coin = reward.item_type == COIN_TYPE;
+        if coin != (reward.id == COIN_ID) || (!coin && !is_direct_reward_type(&reward.item_type)) {
             return Err(invalid_reward());
         }
         self.items.push(reward);
@@ -87,7 +85,7 @@ impl NodeRewards<'_> {
     fn expand_collection(&mut self, reward: &RewardBundle, depth: usize) -> RuleResult {
         let package = self.package.ok_or_else(invalid_reward)?;
         let list = package
-            .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
+            .collection_info(&reward.id)
             .and_then(|row| row.list("UniqueItem"))
             .filter(|list| !list.is_empty())
             .ok_or_else(invalid_reward)?;
@@ -110,29 +108,4 @@ impl NodeRewards<'_> {
         }
         Ok(())
     }
-}
-
-// 只接受有明确存储语义的类型，避免未知类型落入通用 inventory 分支。
-fn direct_reward_type(ty: &str) -> bool {
-    status_field(ty).is_some()
-        || is_consumable_type(ty)
-        || matches!(
-            ty,
-            COIN_TYPE
-                | "MATERIAL"
-                | "CARD_EXP"
-                | "ACTIVITY_COIN"
-                | "ACTIVITY_ITEM"
-                | "PLOT_ITEM"
-                | "TKT_GACHA_PRSV"
-                | "EPGS_COIN"
-                | "REP_COIN"
-                | "VOUCHER_FULL_POTENTIAL"
-                | "SO_CHAR_EXP"
-                | "AP_GAMEPLAY"
-                | "FURN"
-                | "CHAR_SKIN"
-                | "HOME_BACKGROUND"
-                | "PLAYER_AVATAR"
-        )
 }

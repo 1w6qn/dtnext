@@ -1,7 +1,6 @@
 use crate::battle::activity::{DropRound, Drops};
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
@@ -39,20 +38,10 @@ pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<
     if !stage_belongs(stage_id) {
         return None;
     }
-    if let Some(edition) = active_id(package, now) {
-        let zone = package
-            .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
-            .and_then(|stage| stage.str("ZoneId"))
-            .and_then(|zone| sidestory::edition_suffix(zone, RERUN, ORIGINAL));
-        let open = zone
-            .and_then(|zone| {
-                package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}"))
-            })
-            .and_then(|range| range.i64("StartTs").zip(range.i64("EndTs")))
-            .is_some_and(|(start, end)| (start..=end).contains(&now));
-        return Some(open);
-    }
-    Some(retro_stage(package, stage_id, now))
+    Some(match active_id(package, now) {
+        Some(edition) => sidestory::edition_zone_open(package, stage_id, edition, RERUN, ORIGINAL, now),
+        None => sidestory::archive_open(package, RETRO, now),
+    })
 }
 
 pub(crate) fn player_stage_open(
@@ -65,10 +54,7 @@ pub(crate) fn player_stage_open(
         return true;
     }
     if retro_stage(package, stage_id, now) {
-        return matches!(
-            state.get(&["retro", "block", RETRO, "open"]),
-            Some(Value::Bool(true))
-        ) || state.get_i64(&["retro", "block", RETRO, "open"]) == Some(1);
+        return sidestory::archive_unlocked(state, RETRO);
     }
     fog::require_unlocked(state, package, stage_id, now).is_ok()
 }
@@ -101,16 +87,12 @@ pub(crate) fn replicate_furniture(
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    drops: &mut Drops,
-) {
-    let Some((_, edition, coin)) = drops.edition_currency(
-        &stage.stage_id, "act11d0_", CURRENCIES, || active_id(package, started_at),
-    ) else { return };
-    crate::act9d0::append_coin_drops(
-        &mut drops.first, &mut drops.normal, package, edition, &stage.stage_id, rank, coin, "ACTIVITY_COIN",
-    );
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    if let Some((edition, coin)) = drops.edition_currency(
+        &round.stage.stage_id, "act11d0_", CURRENCIES, || active_id(round.package, round.started_at),
+    ) {
+        drops.append_coin_drops(round, edition, coin, "ACTIVITY_COIN");
+    }
 }
 
 pub(crate) fn favor_gain(

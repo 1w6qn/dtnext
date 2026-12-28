@@ -59,7 +59,7 @@ pub mod battle {
                 REISSUE => REISSUE_COMPASS,
                 _ => return,
             };
-            drops.authored_currency(round.package, self.group, &round.stage.stage_id, round.rank, compass);
+            drops.authored_currency(round, self.group, compass);
         }
 
         pub(crate) fn apply_favor(
@@ -245,7 +245,7 @@ pub mod content {
             let (id, detail, retro) = some_or!(details(package).find(|(key, _, _)| *key == id), return Ok(None));
             let (source, mission_group_id) = if retro {
                 let row = package
-                    .record(RETRO_TABLE, "RetroActList", id)
+                    .retro_activity(id)
                     .filter(|row| row.i64("CustomActType") == Some(ACTIVITY_TYPE_ID))
                     .ok_or_else(invalid)?;
                 let start = row
@@ -258,7 +258,7 @@ pub mod content {
                 )
             } else {
                 let row = package
-                    .record(ACTIVITY_TABLE, "BasicInfo", id)
+                    .activity_info(id)
                     .filter(|row| row.i64("Type") == Some(ACTIVITY_TYPE_ID))
                     .ok_or_else(invalid)?;
                 let (start, end, reward_end) =
@@ -291,7 +291,7 @@ pub mod content {
                     Source::Activity { start, end, .. } => {
                         (start..=end).contains(&now)
                             && package
-                                .record("zone_table", "ZoneValidInfo", zone_id)
+                                .zone_valid_info(zone_id)
                                 .is_some_and(|row| window_open(row, now))
                     }
                     Source::Retro { start } => now >= start,
@@ -452,7 +452,6 @@ pub mod content {
 
 pub(crate) mod mission_rules {
     use dtnext_rules_core::prelude::*;
-    use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
     use crate::activities::missions::*;
 
     const DEEPSEA_ORIGINAL: &str = "act17side";
@@ -519,11 +518,11 @@ pub(crate) mod mission_rules {
     ) -> RuleResult<usize> {
         let group_id = some_or!(deepsea_mission_group(activity_id), return Ok(0));
         let in_window = if activity_id == DEEPSEA_RETRO {
-            pkg.record(RETRO_TABLE, RETRO_ACT_LIST, activity_id)
+            pkg.retro_activity(activity_id)
                 .and_then(|act| act.i64("StartTime"))
                 .is_some_and(|start| start >= 0 && now >= start)
         } else {
-            pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
+            pkg.activity_info(activity_id)
                 .is_some_and(|act| {
                     matches!((act.i64("StartTime"), act.i64("EndTime")),
                         (Some(start), Some(end)) if start >= 0 && start <= now && now <= end)

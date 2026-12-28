@@ -24,7 +24,7 @@ impl Bulletin {
 pub fn bulletins(package: &Package) -> Option<Vec<Bulletin>> {
     let mut rows = Vec::new();
     for key in package.keys("activity_table", "BasicInfo")? {
-        let Some(row) = package.record("activity_table", "BasicInfo", &key) else {
+        let Some(row) = package.activity_info(&key) else {
             continue;
         };
         if row.bool("DisplayOnHome") != Some(true) {

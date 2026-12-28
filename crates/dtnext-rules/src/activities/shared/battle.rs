@@ -10,6 +10,10 @@ use crate::{
     football, vec_break, GrantedItem,
 };
 
+pub struct BattleStarted {
+    pub battle_id: String,
+}
+
 pub(in crate::activities) struct BattleSlot<'a, const N: usize = 2> {
     pending: [&'a str; N],
     receipt: [&'a str; N],

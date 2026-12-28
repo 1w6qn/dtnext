@@ -11,11 +11,11 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from client_battle_checks import battle_report, require
+from client_battle_checks import battle_report
+from client_common import ROOT, elapsed, read_json, require, write_json
 from client_game_http import GameHTTP
 
 
-ROOT = Path(__file__).resolve().parents[1]
 SHOP = "/templateShop/getGoodList"
 
 
@@ -244,12 +244,12 @@ def run(args, plan):
                             require(game.headers["secret"] == secret, "当前端口不属于本次隔离服")
                             activity.phase(game, now, step)
                     finally:
-                        step["ms"] = round((time.monotonic() - mark) * 1000)
+                        step["ms"] = elapsed(mark)
             case["pass"] = True
         except Exception as error:
             case["error"] = f"{type(error).__name__} {error}"
         print("PASS" if case["pass"] else "FAIL", case["id"], case.get("error", ""), flush=True)
-    report.update(ms=round((time.monotonic() - start) * 1000))
+    report["ms"] = elapsed(start)
     report["pass"] = all(case["pass"] for case in report["cases"])
     return report
 
@@ -264,9 +264,8 @@ def main():
     parser.add_argument("--game-port", type=int, default=18466)
     args = parser.parse_args()
     args.server = args.server.resolve(strict=True)
-    report = run(args, json.loads(args.plan.read_bytes()))
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    report = run(args, read_json(args.plan))
+    write_json(args.report, report)
     return int(not report["pass"])
 
 

@@ -4,7 +4,7 @@ mod squad;
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
-use dtnext_rules_core::stage::{stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use dtnext_rules_core::stage::stage_conditions_satisfied;
 use dtnext_rules_core::medal::stat_number;
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use serde::{Deserialize, Serialize};
@@ -252,7 +252,7 @@ fn stage_open(
             && stage_conditions_satisfied(state, &stage.prerequisites);
     }
     if package
-        .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)
+        .stage_valid_info(id)
         .is_some_and(|row| {
             row.i64("StartTs").zip(row.i64("EndTs")).is_none_or(|(start, end)| {
                 let end = if end > 0 { end } else { season.end };

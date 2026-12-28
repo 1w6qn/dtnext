@@ -133,7 +133,7 @@ mod roster_sample {
                 continue;
             }
             let row = package
-                .record("character_table", "Characters", &key)
+                .character(&key)
                 .context("indexed character missing")?;
             if row.bool("IsNotObtainable") == Some(true) {
                 excluded_unobtainable += 1;
@@ -153,7 +153,7 @@ mod roster_sample {
                 continue;
             };
             if let Some(templates) = package
-                .record("char_patch_table", "Infos", &key)
+                .patch_info(&key)
                 .and_then(|p| p.list("TmplIds"))
             {
                 for template in (0..templates.len())
@@ -239,7 +239,7 @@ mod roster_sample {
         let production = dtnext_rules_base::building_timeline::ProductionTables::load(package);
         let experience_value = |item: &str| {
             package
-                .record("item_table", "ExpItems", item)
+                .exp_item(item)
                 .and_then(|r| r.i64("GainExp"))
                 .filter(|&v| v > 0)
         };

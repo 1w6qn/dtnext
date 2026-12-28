@@ -1,8 +1,4 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::{
-    reward::RewardBundle,
-    stage::{STAGES_CONTAINER, STAGE_TABLE},
-};
 
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
@@ -45,7 +41,7 @@ pub(super) fn grant_first_clear(
     stage: &str,
 ) -> RuleResult<Option<GrantedItem>> {
     let Some(count) = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
+        .stage(stage)
         .and_then(|row| row.i64("DiamondOnceDrop"))
         .filter(|&count| count > 0)
     else {

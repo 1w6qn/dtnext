@@ -10,7 +10,6 @@ use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::stage::{
     resolve_stage, stage_conditions_satisfied, COMPLETE_STATE, STAGE_TABLE,
 };
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
 pub mod legacy {
     use dtnext_rules_core::prelude::*;
@@ -129,7 +128,7 @@ pub mod legacy {
     }
 
     fn story_log_id<'a>(package: &'a Package, activity_id: &str, story_txt: &str) -> Option<&'a str> {
-        let group = package.record("story_review_table", "StoryReviews", activity_id)?;
+        let group = package.story_review(activity_id)?;
         group.records("InfoUnlockDatas")
             .find(|story| story.str("StoryTxt") == Some(story_txt))?
             .str("StoryId")
@@ -244,7 +243,7 @@ pub mod legacy {
 const DISPLAY_TYPE: &str = "enum__Torappu_ActivityDisplayType";
 
 fn reward_window(package: &Package, id: &str) -> Option<std::ops::RangeInclusive<i64>> {
-    let basic = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+    let basic = package.activity_info(id)?;
     if package.enum_name(DISPLAY_TYPE, basic.i64("DisplayType")?) != Some(TYPE) {
         return None;
     }
@@ -398,7 +397,7 @@ pub(crate) fn battle_favor<'a>(
     stage: &str,
 ) -> RuleResult<Vec<&'a str>> {
     let package = some_or!(package, return Ok(Vec::new()));
-    let record = some_or!(package.record(STAGE_TABLE, "Stages", stage), return Ok(Vec::new()));
+    let record = some_or!(package.stage(stage), return Ok(Vec::new()));
     let zone = record.str("ZoneId");
     let mut boosted = Vec::new();
     for row in detail_rows(package) {

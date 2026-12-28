@@ -3,7 +3,6 @@ use super::{
     binary_progress, mission_node, stage_cleared, state_path, write_mission_node,
 };
 use crate::open_server::v3;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::{GrantOutcome, merge_items};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
@@ -116,7 +115,7 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
                             && character
                                 .get_str("charId")
                                 .and_then(|id| {
-                                    package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id)
+                                    package.character(&id)
                                 })
                                 .and_then(|record| record.list("Phases"))
                                 .is_some_and(|phases| {
@@ -170,7 +169,7 @@ impl GuideStages {
                         continue;
                     };
                     if package
-                        .record(STAGE_TABLE, STAGES_CONTAINER, hard)
+                        .stage(hard)
                         .is_some_and(|target| {
                             target.str("ZoneId") == Some(zone)
                                 && super::battle::stage_type(target) == Some("MAIN")
@@ -223,7 +222,7 @@ fn challenge_done(
     else {
         return false;
     };
-    let Some(anchor) = package.record(STAGE_TABLE, STAGES_CONTAINER, place) else {
+    let Some(anchor) = package.stage(place) else {
         return false;
     };
     if super::battle::stage_type(anchor) != Some("MAIN") {
@@ -330,7 +329,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                 .or_else(|| description.strip_prefix("继续推进主题曲，通关"))
             {
                 package
-                    .record(STAGE_TABLE, STAGES_CONTAINER, place)
+                    .stage(place)
                     .is_some_and(|stage| {
                         super::battle::stage_type(stage) == Some("MAIN")
                             && stage.nonempty_str("Code") == Some(code)

@@ -1,14 +1,14 @@
 """Run ordered special-mode scenarios on an isolated local server using synthetic reports."""
 
 import argparse
-import json
 import sys
 import time
 from pathlib import Path
 
-from client_battle_checks import battle_report, require
+from client_battle_checks import battle_report
+from client_common import elapsed, read_json, require, write_json
 from client_game_http import GameHTTP
-from client_test import Admin, elapsed
+from client_test import Admin
 
 
 class Session:
@@ -190,7 +190,7 @@ MODES = {"crisisV2": crisis, "tower": tower, "campaignV2": campaign}
 
 
 def run(args):
-    cases = json.loads(args.plan.read_bytes())["cases"]
+    cases = read_json(args.plan)["cases"]
     require(cases, "缺少待执行的玩法")
     game = GameHTTP(args.game_port, args.uid)
     report = {"source": "local-http", "simulatedBattleReports": True, "cases": [],
@@ -222,8 +222,7 @@ def run(args):
         report["error"] = f"{type(error).__name__} {error}"
     finally:
         report["ms"] = elapsed(started)
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json(args.report, report)
     return report
 
 

@@ -26,11 +26,11 @@ impl PlayerWorker {
         let push = push::encode(push::medal_finish(medals))?;
         let delta = self.take_delta_part();
         Ok(if claim_all {
-            response::activity_reward_all_milestone_body(
+            response::arcade_activity_reward_all_milestone_body(
                 &to_vec(milestones)?, &items, push.as_deref(), delta.as_bytes(),
             )
         } else {
-            response::activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
+            response::arcade_activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
         })
     }
 }

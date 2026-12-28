@@ -2,7 +2,6 @@ use dtnext_data::record::{rows, strings};
 use crate::prelude::*;
 use super::is_boss_rush;
 use crate::reward::ITEM_TYPE_ENUM;
-use crate::tables::ACTIVITY_TABLE as TABLE;
 
 pub const TYPE: &str = "BOSS_RUSH";
 
@@ -14,31 +13,16 @@ pub struct Season<'a> {
     pub reward_end: i64,
 }
 
-fn details(package: &Package) -> impl Iterator<Item = Record<'_>> {
-    rows(
-        package
-            .root(TABLE)
-            .and_then(|root| root.table("Activity"))
-            .and_then(|activity| activity.list("DefaultBossRushData")),
-    )
-}
-
 pub fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
-    details(package).filter_map(|row| {
-        let id = row.str("Key")?;
+    super::tables::detail_entries(package, "DefaultBossRushData").filter_map(|(id, detail)| {
         if !is_boss_rush(package, id) {
             return None;
         }
-        let basic = package.record(TABLE, "BasicInfo", id)?;
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
-        if start <= 0 || start > end || end > reward_end {
-            return None;
-        }
+        let basic = package.activity_info(id)?;
+        let (start, end, reward_end) = super::window::validated_times(basic)?;
         Some(Season {
             id,
-            detail: row.table("Value")?,
+            detail,
             start,
             end,
             reward_end,

@@ -4,24 +4,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-stronghold-npc-lab = []
-
 [dependencies]
-dtnext-json = { workspace = true }
-anyhow = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-dtnext-data = { path = "../dtnext-data" }
-dtnext-state = { path = "../dtnext-state" }
-tracing = { workspace = true }
-base64 = { workspace = true }
-rand = { workspace = true }
-zip = { workspace = true }
-dtnext-multiplay-types = { path = "../dtnext-multiplay-types" }
-dtnext-rules-core = { path = "../dtnext-rules-core", features = ["battle-report"] }
-dtnext-rules-drops = { path = "../dtnext-rules-drops" }
-dtnext-rules-arkhub = { path = "../dtnext-rules-arkhub" }
-dtnext-rules-base = { path = "../dtnext-rules-base" }
-dtnext-rules-gacha = { path = "../dtnext-rules-gacha" }
-dtnext-rules-rlv2 = { path = "../dtnext-rules-rlv2" }
+dtnext-json.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dtnext-data.workspace = true
+dtnext-state.workspace = true
+tracing.workspace = true
+base64.workspace = true
+rand.workspace = true
+zip.workspace = true
+dtnext-multiplay-types.workspace = true
+dtnext-rules-core = { workspace = true, features = ["battle-report"] }
+dtnext-rules-drops.workspace = true
+dtnext-rules-arkhub.workspace = true
+dtnext-rules-base.workspace = true
+dtnext-rules-gacha.workspace = true
+dtnext-rules-rlv2.workspace = true

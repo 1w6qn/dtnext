@@ -112,7 +112,7 @@ pub(crate) async fn get_others_message_board_content(
     .await;
     match out {
         Some(Ok(reply)) => json_ok(
-            dtnext_contract::response::get_others_message_board_content_body(
+            dtnext_contract::response::building_get_others_message_board_content_body(
                 &reply.bytes,
                 dtnext_contract::encode::EMPTY_DELTA,
             ),

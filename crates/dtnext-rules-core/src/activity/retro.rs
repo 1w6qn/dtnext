@@ -2,11 +2,10 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
-use crate::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 
 pub fn archive_open(package: &Package, retro_id: &str, now: i64) -> bool {
     package
-        .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
+        .retro_activity(retro_id)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start)
 }

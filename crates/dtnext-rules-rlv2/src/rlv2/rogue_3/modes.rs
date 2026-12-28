@@ -1,7 +1,6 @@
 use crate::rlv2::runtime::pending::PendingQueue;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::record::key_values;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 use crate::ext::{ext_get_i64, ext_remove, ext_set, ext_set_i64};
 
@@ -104,22 +103,6 @@ pub(in crate::rlv2) fn check_entry(
     Ok(())
 }
 
-// 初始收藏品按专题目录编号和 ArchiveComp.Relic 对应。
-fn initial_relics(mode: &str, id: &str) -> &'static [&'static str] {
-    match (mode, id) {
-        (INTERVIEW, "month_team_1") => &["166"],
-        (INTERVIEW, "month_team_2") => &["185"],
-        (INTERVIEW, "month_team_3") => &["103"],
-        (INTERVIEW, "month_team_4") => &["211"],
-        (INTERVIEW, "month_team_5") => &["229"],
-        (INTERVIEW, "month_team_6") => &["138"],
-        (INTERVIEW, "month_team_7") => &["230"],
-        (INTERVIEW, "month_team_8") => &["144"],
-        (INVESTIGATION, "rogue_3_challenge_07") => &["071", "074", "077"],
-        _ => &[],
-    }
-}
-
 pub(in crate::rlv2) fn prepare_run(
     state: &mut PlayerState,
     pkg: &Package,
@@ -157,7 +140,13 @@ pub(in crate::rlv2) fn prepare_run(
     let id = current["game"]["predefined"].str_or_empty()
         .to_owned();
     let mut events = Vec::new();
-    let numbers = initial_relics(&mode, &id);
+    // 萨米的开局收藏品按 ArchiveComp.Relic 的目录编号匹配。
+    let interview = opening::month_entry(&id, &["166", "185", "103", "211", "229", "138", "230", "144"]);
+    let numbers: &[&str] = match (mode.as_str(), id.as_str()) {
+        (INTERVIEW, _) => interview.as_slice(),
+        (INVESTIGATION, "rogue_3_challenge_07") => &["071", "074", "077"],
+        _ => &[],
+    };
     let relics = if mode == INVESTIGATION && numbers.is_empty() {
         super::super::opening::challenge_holdings(pkg, detail, THEME, &id)?.items
     } else if !numbers.is_empty() {
@@ -270,7 +259,7 @@ pub(in crate::rlv2) fn battle_exp(
     let mut exp = 0_i64;
     let mut known = 0_i64;
     for (enemy, count) in &outcome.enemy_kills {
-        let row = pkg.record("enemy_handbook_table", "EnemyData", enemy)?;
+        let row = pkg.enemy_data(enemy)?;
         let rank = usize::try_from(row.enum_value("EnemyLevel")?).ok()?;
         known = known.saturating_add(*count);
         exp = exp.saturating_add(count.saturating_mul(*scores.get(rank)?));
@@ -530,7 +519,7 @@ pub(in crate::rlv2) fn challenge_tasks(
                     .filter(|ch| {
                         ch["charId"]
                             .as_str()
-                            .and_then(|id| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id))
+                            .and_then(|id| pkg.character(id))
                             .and_then(|row| row.i64("Rarity"))
                             .is_some_and(|rarity| arg.split(',').any(|id| id.parse() == Ok(rarity)))
                     })

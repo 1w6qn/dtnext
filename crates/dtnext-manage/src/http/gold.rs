@@ -1,9 +1,9 @@
 use super::protocol::{only_post, parse_input, ApiError, Reply};
-use super::{backend_call, AdminRequest};
+use super::{backend_item, AdminRequest};
 use crate::auth;
 use crate::backend::Backend;
 use crate::token::rand_hex;
-use dtnext_ops::gold::{GoldEdit, GoldError};
+use dtnext_ops::gold::GoldEdit;
 use hyper::StatusCode;
 use serde_json::json;
 use std::cell::RefCell;
@@ -86,12 +86,7 @@ impl<B: Backend> AdminRequest<'_, B> {
         if uid.is_empty() || uid.chars().count() > 64 || uid.chars().any(char::is_control) {
             return Err(ApiError::invalid_param("UID 无效"));
         }
-        if backend_call(self.state.ctx.backend.player_meta(uid))
-            .await?
-            .is_none()
-        {
-            return Err(ApiError::not_found("目标玩家不存在"));
-        }
+        backend_item(self.state.ctx.backend.player_meta(uid), "目标玩家不存在").await?;
         let token = self.state.gold_grants.issue(uid)?;
         tracing::info!(
             uid,
@@ -110,14 +105,7 @@ impl<B: Backend> AdminRequest<'_, B> {
         let edit: GoldEdit = parse_input(body, "龙门币请求无效")?;
         self.state.gold_grants.admit(token, uid, &edit)?;
         let preview = edit.expected.is_none().then_some(edit.gold);
-        let result = self
-            .state
-            .ctx
-            .backend
-            .operator_gold(uid, edit, self.rid)
-            .await
-            .map_err(ApiError::delivery)?
-            .map_err(ApiError::from)?;
+        let result = self.state.ctx.backend.operator_gold(uid, edit, self.rid).await??;
         if let Some(after) = preview {
             let before = result["before"]
                 .as_i64()
@@ -127,20 +115,5 @@ impl<B: Backend> AdminRequest<'_, B> {
                 .remember_preview(token, before, after)?;
         }
         self.ok(result)
-    }
-}
-
-impl From<GoldError> for ApiError {
-    fn from(error: GoldError) -> Self {
-        match error {
-            GoldError::Invalid => Self::invalid_param("无效的余额或玩家存档"),
-            GoldError::Missing => Self::not_found("目标玩家不存在"),
-            GoldError::Conflict => Self::new(
-                StatusCode::CONFLICT,
-                "ADMIN_GOLD_CONFLICT",
-                "当前余额已变更，请重新授权并预览",
-            ),
-            GoldError::Storage => Self::shard_unavailable(),
-        }
     }
 }

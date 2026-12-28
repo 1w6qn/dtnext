@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{ensure_obj_child, json_i64, json_str, unlocked, CrisisTables, ONE_DAY_SECONDS};
 pub(super) use battle::pending_current;
 pub use battle::{
-    v1_battle_finish_live, v1_battle_start_live, CrisisBattleStart, CrisisV1Finish, V1BattleRequest,
+    v1_battle_finish_live, v1_battle_start_live, CrisisV1Finish, V1BattleRequest,
 };
 pub(super) use catalog::Rules;
 pub use challenges::{v1_claim_live, V1Claim};
@@ -54,7 +54,6 @@ pub(super) fn check_entry(state: &mut PlayerState) -> RuleResult {
 pub struct CrisisV1Info {
     pub ts: i64,
     pub data: Value,
-    pub changed: bool,
 }
 
 pub fn v1_get_info(
@@ -67,11 +66,10 @@ pub fn v1_get_info(
     let mut root = season.refresh(state, package.is_some());
     root["lst"] = json!(now);
     supplies::queue_season_boxes(package, tables, &mut root, now)?;
-    let changed = progress::store(state, &root)?;
+    progress::store(state, &root)?;
     Ok(CrisisV1Info {
         ts: now,
         data: season.client_data(),
-        changed,
     })
 }
 

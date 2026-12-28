@@ -1,6 +1,5 @@
 pub use dtnext_data::tables::MISSION_TABLE;
 use crate::activity::{stage_cleared, window::ActivityWindow};
-use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::prelude::*;
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
@@ -234,7 +233,7 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
         let phase = if independent {
             // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
             state_of(state, &meta.ty, pre)
-        } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
+        } else if let Some(row) = pkg.mission(pre) {
             let Some(ty) = definitions::mission_type(&row) else { return false };
             state_of(state, ty, pre)
         } else {

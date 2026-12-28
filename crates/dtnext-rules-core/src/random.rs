@@ -1,10 +1,24 @@
 //! 空池和单元素池是否推进随机序列会影响后续抽样。
 
-pub fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {
-    for byte in bytes {
-        *hash ^= u64::from(*byte);
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+pub fn fnv1a_from(mut hash: u64, parts: &[&[u8]]) -> u64 {
+    for &bytes in parts {
+        for &byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
     }
+    hash
+}
+
+pub fn fnv1a(parts: &[&[u8]]) -> u64 {
+    fnv1a_from(FNV_OFFSET, parts)
+}
+
+pub fn batch_seed(uid: &str, seq: u64, ts: i64, id: &str, count: i64) -> u64 {
+    fnv1a(&[
+        uid.as_bytes(), &seq.to_le_bytes(), &ts.to_le_bytes(), id.as_bytes(), &count.to_le_bytes(),
+    ])
 }
 
 pub fn next_u64(state: &mut u64) -> u64 {
@@ -51,10 +65,5 @@ impl RandomSource for SeededRng {
 }
 
 pub fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
-    let index_bytes = (index as u64).to_le_bytes();
-    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
-    fnv1a_add(&mut state, battle_id.as_bytes());
-    fnv1a_add(&mut state, stage_id.as_bytes());
-    fnv1a_add(&mut state, &index_bytes);
-    mix64(state)
+    mix64(fnv1a(&[battle_id.as_bytes(), stage_id.as_bytes(), &(index as u64).to_le_bytes()]))
 }

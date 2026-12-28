@@ -5,7 +5,7 @@ use crate::backend::Backend;
 use crate::session::{Role, Session};
 use crate::token::rand_hex;
 use hyper::header::{HeaderValue, SET_COOKIE};
-use hyper::{Method, StatusCode};
+use hyper::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::RefCell;
@@ -52,10 +52,6 @@ impl Caller<'_> {
 }
 
 impl<B: Backend> AdminRequest<'_, B> {
-    pub(super) fn is_read(&self) -> bool {
-        matches!(*self.method, Method::GET | Method::HEAD)
-    }
-
     fn authenticate(&self) -> Result<Caller<'_>, ApiError> {
         let ctx = &self.state.ctx;
         if let Some(token) = auth::bearer(self.headers) {
@@ -75,6 +71,17 @@ impl<B: Backend> AdminRequest<'_, B> {
     pub(super) fn authorize_read(&self) -> Result<Caller<'_>, ApiError> {
         only_get(self.method)?;
         self.authenticate()
+    }
+
+    pub(super) fn authorize_read_or_write<T>(
+        &self,
+        body: T,
+    ) -> Result<(Caller<'_>, Option<T>), ApiError> {
+        if auth::is_read(self.method) {
+            Ok((self.authenticate()?, None))
+        } else {
+            Ok((self.authorize_write()?, Some(body)))
+        }
     }
 
     fn checked_caller(&self) -> Result<Caller<'_>, ApiError> {

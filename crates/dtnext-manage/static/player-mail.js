@@ -1,12 +1,11 @@
 import { post } from "./api.js";
 import { createPlayerPanel, operationId, playerPath } from "./player-panel.js";
-import { $, confirmAction, formatDateTime, onSubmit, pager, setText, toast } from "./ui.js";
+import { $, actionButton, confirmAction, formatDateTime, node, onSubmit, pager, setText, toast } from "./ui.js";
 
 export function createMailPanel(player) {
   const inbox = createPlayerPanel(player, "mailStatus", "ADMIN_MAIL_CONFLICT", syncControls);
   const pages = pager("mail", load);
   let editing = null;
-  let entries = [];
 
   function syncControls() {
     const {uid} = player.selection;
@@ -51,12 +50,11 @@ export function createMailPanel(player) {
     toast("邮件已撤回 · #" + entry.id);
     if (selection !== player.selection) return;
     if (editing === entry.id) resetForm();
-    if (entries.length <= 1) pages.back();
+    if ($("mailRows").childElementCount <= 1) pages.back();
     load();
   }
 
   function clearEntries() {
-    entries = [];
     $("mailRows").replaceChildren();
     pages.disable();
   }
@@ -77,56 +75,27 @@ export function createMailPanel(player) {
     load();
   }
 
-  function entryActions(entry, index) {
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    actions.hidden = !player.writable;
-    for (const [enabled, label, action] of [
-      [entry.editable, "编辑", "edit"],
-      [entry.revocable, "撤回", "revoke"],
-    ]) {
-      if (!enabled) continue;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.dataset.action = action;
-      button.dataset.index = index;
-      actions.append(button);
-    }
-    return actions;
-  }
-
-  function onAction(event) {
-    const button = event.target.closest("button[data-action]");
-    if (!button) return;
-    const entry = entries[button.dataset.index];
-    if (button.dataset.action === "edit") startEdit(entry);
-    else inbox.run(selection => revoke(selection, entry), load);
-  }
-
-  function renderEntry(entry, index) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    const body = document.createElement("p");
-    const meta = document.createElement("p");
-    summary.textContent = "#" + entry.id + " · " + entry.subject + " · " +
+  function renderEntry(entry) {
+    const details = node("details");
+    const summary = "#" + entry.id + " · " + entry.subject + " · " +
       (entry.expired ? "已过期" : entry.received ? "已领取" : "未领取");
-    body.textContent = entry.content || "（无正文）";
-    meta.className = "muted";
-    meta.textContent = (entry.from || "系统") + " · " + formatDateTime(entry.createdAt) +
+    const meta = (entry.from || "系统") + " · " + formatDateTime(entry.createdAt) +
       (entry.expiresAt > 0 ? " · 截止 " + formatDateTime(entry.expiresAt) : "") +
       (entry.items.length ? " · 附件：" + entry.items.map(item => item.id + " × " + item.count).join("、") : "");
-    details.append(summary, body, meta);
+    details.append(node("summary", summary), node("p", entry.content || "（无正文）"), node("p", meta, "muted"));
     if (entry.editable || entry.revocable) {
-      details.append(entryActions(entry, index));
+      const actions = node("div", "", "actions");
+      actions.hidden = !player.writable;
+      if (entry.editable) actions.append(actionButton("编辑", () => startEdit(entry)));
+      if (entry.revocable) actions.append(actionButton("撤回", () => inbox.run(selection => revoke(selection, entry), load)));
+      details.append(actions);
     }
     return details;
   }
 
   function renderInbox(data) {
     const {offset} = pages;
-    entries = data.entries;
-    const nodes = entries.map(renderEntry);
+    const nodes = data.entries.map(renderEntry);
     $("mailRows").replaceChildren(...nodes);
     setText("mailStatus", nodes.length ? "共 " + data.total + " 封 · 第 " + (offset + 1) + "–" + (offset + nodes.length) + " 封" : "暂无已入箱邮件");
     pages.update(data.total, data.limit);
@@ -197,7 +166,6 @@ export function createMailPanel(player) {
     if (pending) return send(uid, pending);
   }
 
-  $("mailRows").addEventListener("click", onAction);
   $("mailRefresh").addEventListener("click", load);
   onSubmit("mailForm", () => inbox.run(previewMail));
   $("mailEditCancel").addEventListener("click", resetForm);

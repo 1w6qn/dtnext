@@ -64,7 +64,7 @@ pub async fn request(
     body: Option<Value>,
 ) -> Result<Value> {
     let request = build_request(addr, token_file, method, path, body)?;
-    let read = matches!(*request.method(), Method::GET | Method::HEAD);
+    let read = crate::auth::is_read(request.method());
     let (mut sender, conn) = timeout(TIMEOUT, async {
         let socket = TcpStream::connect(addr)
             .await

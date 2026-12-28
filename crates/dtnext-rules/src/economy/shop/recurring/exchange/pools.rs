@@ -48,7 +48,7 @@ impl PoolOffers<'_> {
         let pkg = self.pkg;
         for (i, slot) in [(0, 1), (1, 2)] {
             let named = terms[i].as_str().filter(|id| {
-                crate::gacha::char_rarity(pkg, id) == Some(if i == 0 { 5 } else { 4 })
+                dtnext_rules_core::character::char_rarity(pkg, id) == Some(if i == 0 { 5 } else { 4 })
             });
             let dynamic = if pool.rule_type == "FESCLASSIC" {
                 pkg.record(

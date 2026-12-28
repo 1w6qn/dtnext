@@ -2,8 +2,7 @@ use dtnext_rules_core::prelude::*;
 use super::economy::{ResourceQuote,SpendKind,policy};
 use super::runtime::{Decision,RunTxn};
 use super::*;
-use dtnext_rules_core::character::GAME_DATA_TABLE;
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER};
+use dtnext_rules_core::character::{AMIYA, GAME_DATA_TABLE};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +27,7 @@ pub(super) use stash::{reward_stashed_recruit_on_floor, stashed_ticket_count};
 pub use stash::{stash_recruit_ticket, use_stashed_ticket};
 pub use assist::{get_ticket_assist_list, recruit_assist_char};
 use candidate::{
-    AMIYA, amiya_ticket_form, band_recruit_effect, base_hope, candidate_effects,
+    amiya_ticket_form, band_recruit_effect, base_hope, candidate_effects,
     difficulty_hope_delta, list_contains_i64, mark_candle_ticket,
     project_amiya_ticket_form, recruit_ticket_info, temporary_chance,
     temporary_pool, temporary_recruit_candidate, temporary_recruit_char,
@@ -186,9 +185,7 @@ pub(in crate::rlv2) const RECRUIT_5:RecruitRules=RecruitRules{
 pub(in crate::rlv2) const RECRUIT_6:RecruitRules=RecruitRules{
     wait_for_initial_group:true,prepare_direct:Some(prepare_band_recruit),
     forced_starting_ticket:Some((ROGUE_6_RANDOM_TICKET,4)),
-    bind:Some(|pkg,current,id,upgrade,result,inst,pushes|{
-        super::rogue_6_relics::bind_recruit(pkg,current,id,upgrade,result,inst,pushes);
-    }),..PLAIN_RECRUIT
+    bind:Some(super::rogue_6_relics::bind_recruit),..PLAIN_RECRUIT
 };
 
 pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
@@ -433,15 +430,35 @@ fn prepare_recruit(current: &mut Value, result: &Value) -> RuleResult<RecruitEnt
 }
 
 impl RecruitOutcome {
-    fn empty() -> Self {
-        Self::default()
+    fn inactive(ticket: &Value) -> Option<Self> {
+        match ticket.field_i64("state") {
+            Some(1) => None,
+            Some(2) if !ticket["result"].is_null() => Some(Self {
+                chars: vec![ticket["result"].clone()],
+                ..Self::default()
+            }),
+            _ => Some(Self::default()),
+        }
     }
 }
 
-/// 官服 res1051 的响应保留候选序号，入队后才按编队顺序分配实例号。
-fn refresh_recruit_progress(state:&mut PlayerState,pkg:&Package)->RuleResult {
-    if let Some(update)=current_theme(state).as_deref().and_then(policy::of).and_then(|p|p.recruit.refresh_progress) {update(state,pkg)?;}
-    Ok(())
+fn resolve_recruit(
+    state: &mut PlayerState,
+    pkg: &Package,
+    apply: impl FnOnce(&mut PlayerState) -> RuleResult<RecruitOutcome>,
+) -> RuleResult<RecruitOutcome> {
+    RunTxn::decide(state, |candidate| {
+        let outcome = apply(candidate)?;
+        if !outcome.changed {
+            return Ok(Decision::Unchanged(outcome));
+        }
+        if let Some(update) = current_theme(candidate).as_deref()
+            .and_then(policy::of).and_then(|rules| rules.recruit.refresh_progress)
+        {
+            update(candidate, pkg)?;
+        }
+        Ok(Decision::Commit(outcome))
+    })
 }
 
 pub fn recruit_char(
@@ -451,11 +468,8 @@ pub fn recruit_char(
     ticket_index: &str,
     option_id: &str,
 ) -> RuleResult<RecruitOutcome> {
-    RunTxn::decide(state,|candidate|{
-        let outcome=recruit_char_inner(candidate,pkg,now,ticket_index,option_id)?;
-        if !outcome.changed { return Ok(Decision::Unchanged(outcome)); }
-        refresh_recruit_progress(candidate,pkg)?;
-        Ok(Decision::Commit(outcome))
+    resolve_recruit(state, pkg, |candidate| {
+        recruit_char_inner(candidate, pkg, now, ticket_index, option_id)
     })
 }
 
@@ -466,48 +480,33 @@ fn recruit_char_inner(
     ticket_index: &str,
     option_id: &str,
 ) -> RuleResult<RecruitOutcome> {
-    RuleError::reject_if(current_theme(state).is_none(), "当前没有进行中的集成战略对局")?;
+    let theme = common::require_theme(state)?;
     let mut current = common::require_current(state)?;
-    let mut inventory = some_or!(current.get("inventory").cloned(), return Ok(RecruitOutcome::empty()));
-    let mut recruit = some_or!(inventory.field_object("recruit").cloned(), return Ok(RecruitOutcome::empty()));
-    let mut ticket = some_or!(recruit.get(ticket_index).cloned(), return Ok(RecruitOutcome::empty()));
-    let ticket_state = ticket.field_i64("state").unwrap_or(0);
-    if ticket_state == 2 {
-        let result = ticket.get("result").cloned().unwrap_or(Value::Null);
-        if result.is_null() {
-            return Ok(RecruitOutcome::empty());
-        }
-        return Ok(RecruitOutcome {
-            chars: vec![result],
-            ..Default::default()
-        });
+    let mut ticket = current["inventory"]["recruit"][ticket_index].clone();
+    if let Some(outcome) = RecruitOutcome::inactive(&ticket) {
+        return Ok(outcome);
     }
-    if ticket_state != 1 {
-        return Ok(RecruitOutcome::empty());
-    }
-    let rules=policy::require(ticket_theme(&current)?)?.recruit;
+    let rules = policy::require(&theme)?.recruit;
     if rules.wait_for_initial_group
         && ticket["from"].as_str() == Some("initial")
         && !rogue_6_initial_ticket_ready(&current, ticket_index)
     {
-        return Ok(RecruitOutcome::empty());
+        return Ok(RecruitOutcome::default());
     }
-    let list = some_or!(ticket.field_array("list"), return Ok(RecruitOutcome::empty()));
-    let Some(mut result) = list
-        .iter()
+    let Some(mut result) = ticket["list"].array_items()
         .find(|item| item.field_str("instId") == Some(option_id))
         .cloned()
     else {
-        return Ok(RecruitOutcome::empty());
+        return Ok(RecruitOutcome::default());
     };
-    let detail = common::theme_detail(pkg, ticket_theme(&current)?)?;
+    let detail = common::theme_detail(pkg, &theme)?;
     let special = rules.special_ticket(&detail, ticket["id"].as_str());
     let candle_only=special.is_some_and(|s|s.effect==TicketEffect::Candle);
     let cure_only=special.is_some_and(|s|s.effect==TicketEffect::Cure);
     let custom_only=special.is_some();
     let upgrade=result["isUpgrade"].as_bool()==Some(true);
     let existing=if let Some(special)=special {
-        let Some(inst)=(special.prepare)(state,&current,&mut result)? else {return Ok(RecruitOutcome::empty())};
+        let Some(inst)=(special.prepare)(state,&current,&mut result)? else {return Ok(RecruitOutcome::default())};
         Some(inst)
     } else if upgrade {
         let inst = result["troopInstId"].str_or_empty()
@@ -515,7 +514,7 @@ fn recruit_char_inner(
         let Some(ch) = current["troop"]["chars"].get(&inst).filter(|ch| {
             ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true)
         }) else {
-            return Ok(RecruitOutcome::empty());
+            return Ok(RecruitOutcome::default());
         };
         let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
         for buff in ch["charBuff"].array_items() {
@@ -530,18 +529,19 @@ fn recruit_char_inner(
         if result["type"] != "THIRD_LOW"
             && result["charId"].as_str().is_some_and(|id| super::mercenary::in_troop(&current, id, false))
         {
-            return Ok(RecruitOutcome::empty());
+            return Ok(RecruitOutcome::default());
         }
         None
     };
     let direct_from_ticket = result["type"].as_str() == Some("UPGRADE_BONUS")
         && ticket["id"].as_str().is_some_and(|id| {
-            activation::native_ticket_direct_upgrade(&detail, current["game"]["theme"].str_or_empty(), id)
+            activation::native_ticket_direct_upgrade(&detail, &theme, id)
         });
     if let Some(prepare) = rules.prepare_direct.filter(|_| !upgrade && !direct_from_ticket) {
         prepare(state, pkg, &current, &mut result)?;
     }
     project_capped_skills(pkg, &mut result);
+    // 官服 res1051 的响应保留候选序号，入队时才按编队顺序分配实例号。
     result["instId"] = json!(option_id);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
         prepare_recruit(&mut current, &result)?;
@@ -550,18 +550,8 @@ fn recruit_char_inner(
         None => next_troop_inst(state, &troop_chars)?.to_string(),
     };
     let mut pushes = Vec::new();
-    if let Some(bind)=rules.bind {
-        current["inventory"]=inventory;
-        bind(
-            pkg,
-            &mut current,
-            ticket["id"].str_or_empty(),
-            upgrade,
-            &mut result,
-            &troop_no,
-            &mut pushes,
-        );
-        inventory = current["inventory"].take();
+    if let Some(bind) = rules.bind {
+        bind(pkg, &mut current, ticket["id"].str_or_empty(), upgrade, &mut result, &troop_no, &mut pushes);
     }
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
@@ -584,9 +574,7 @@ fn recruit_char_inner(
         record_recruit(state, &current, &ticket, &result, cost)?;
     }
     ticket["result"] = result.clone();
-    recruit.insert(ticket_index.to_string(), ticket);
-    inventory["recruit"] = Value::Object(recruit);
-    current["inventory"] = inventory;
+    current["inventory"]["recruit"][ticket_index] = ticket;
     let module_before = current["module"].clone();
     if let Some(track)=rules.recruited.filter(|_|!custom_only&&!upgrade) {track(pkg,&current,&mut player,&result);}
     if let Some(roster)=rules.roster.filter(|_|!cure_only) {roster(state,pkg,&current,&mut player,upgrade)?;}

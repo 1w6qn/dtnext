@@ -73,16 +73,7 @@ impl SceneChoice<'_> {
             && !next.map_changed
             && !self.leaves_node()
         {
-            let advance = advance_after_node_leave(
-                draft.state,
-                self.pkg,
-                self.now,
-                self.theme,
-                self.detail,
-                &mut draft.current,
-                &mut draft.player,
-                self.event_index,
-            )?;
+            let advance = self.node_exit(&mut draft, false)?;
             next.advance(&mut draft, advance);
         }
         for event in &mut next.events {
@@ -231,17 +222,7 @@ impl SceneChoice<'_> {
                     self.event_index,
                 );
             }
-            return advance_after_node_leave(
-                draft.state,
-                self.pkg,
-                self.now,
-                self.theme,
-                self.detail,
-                &mut draft.current,
-                &mut draft.player,
-                self.event_index,
-            )
-            .map(Some);
+            return self.node_exit(draft, false).map(Some);
         }
         Ok(None)
     }

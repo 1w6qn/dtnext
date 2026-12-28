@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 
 use super::{
-    abandoned, child, discard_obsolete_pending, empty_shop, ensure_obj_child, json_i64, json_str,
+    abandoned, child, empty_shop, ensure_obj_child, json_i64, json_str,
     unlocked, CrisisTables, ONE_DAY_SECONDS,
 };
 use crate::game_modes::progress;
@@ -16,7 +16,7 @@ mod season;
 mod snapshot;
 mod squad;
 
-pub(super) use battle::pending_current;
+pub(super) use battle::pending_login;
 pub use battle::{v2_battle_finish, v2_battle_start_live, CrisisV2Finish, V2BattleRequest};
 pub(super) use history::History;
 pub use rewards::{v2_confirm_missions, CrisisEmptyOutcome};

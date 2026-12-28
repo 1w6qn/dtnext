@@ -1,11 +1,9 @@
 use std::collections::BTreeSet;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::squad::SquadSlot;
-use dtnext_rules_core::character::{CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use super::{
-    advance_recruit_mission, at_i64, at_str, detail_const, load_run,
-    store_tower, tower_seed, Rng, ASSIST_USED,
-    CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
+    advance_recruit_mission, at_i64, at_str, detail_const, load_run, store_tower, tower_seed, Rng,
+    ASSIST_USED, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
 use crate::ext::ext_set;
 
@@ -271,7 +269,7 @@ pub(super) fn repair_halftime(
                 })
         });
     if !grouped {
-        let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
+        let uid = state.uid().unwrap_or_default();
         let tag = format!(
             "{}:{}:{}",
             at_str(status, "tower"),
@@ -339,7 +337,7 @@ pub(super) fn card_profession(package: Option<&Package>, card: &Value) -> Option
     let package = package?;
     let patch = card["currentTmpl"]
         .as_str()
-        .and_then(|template| package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, template));
+        .and_then(|template| package.character_patch(template));
     let role = if let Some(record) = patch {
         dtnext_rules_core::character::profession_from_mask(package, record.i64("Profession")?)?.to_owned()
     } else {
@@ -443,7 +441,7 @@ fn candidate(package: Option<&Package>, card: Value) -> Option<Candidate> {
 }
 
 fn npc_card(package: Option<&Package>, char_id: &str) -> Option<Value> {
-    let character = package?.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let character = package?.character(char_id)?;
     let phases = character.list("Phases")?;
     let phase = phases.len().checked_sub(1)?;
     let level = phases.table(phase)?.i64("MaxLevel")?;

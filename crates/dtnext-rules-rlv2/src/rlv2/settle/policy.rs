@@ -27,7 +27,6 @@ mod rogue_1 {
 }
 mod rogue_2 {
     use super::*;
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::rogue_2::{combat, modes, progress, story};
 
     struct Rogue2;
@@ -144,7 +143,6 @@ mod rogue_4 {
 }
 mod rogue_5 {
     use super::*;
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::{development, rogue_5::{mechanics, progress}, training};
 
     struct Rogue5;
@@ -262,7 +260,6 @@ mod rogue_5 {
 }
 mod rogue_6 {
     use super::*;
-    use crate::rlv2::content::RogueTables;
     use crate::rlv2::{
         development::{self, effects::{self as native_growth, Effect as Growth}},
         rogue_6::{opening, progress, relic_archive, story},

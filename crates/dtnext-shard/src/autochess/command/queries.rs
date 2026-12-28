@@ -53,9 +53,8 @@ impl ShardWorker {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             autochess::season::check_entry(&mut player.player, activity)?;
             return Ok(ShardReply::plain(
-                response::auto_chess_get_friend_char_assist_list_body(
+                response::autochess_get_friend_char_assist_list_body(
                     &encode(&args["assistList"])?,
-                    b"[]",
                     dtnext_contract::encode::EMPTY_DELTA,
                 ),
             ));

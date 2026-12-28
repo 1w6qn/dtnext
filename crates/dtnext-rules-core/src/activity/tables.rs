@@ -1,18 +1,14 @@
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_data::record::key_values;
 use dtnext_data::{List, Package, Record};
 
 pub fn verified_basic<'a>(package: &'a Package, id: &str, kind: &str) -> Option<Record<'a>> {
-    let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+    let row = package.activity_info(id)?;
     let name = row.enum_name("Type", dtnext_data::enums::ACTIVITY_TYPE)?;
     (name == kind && row.str("Id") == Some(id)).then_some(row)
 }
 
 pub fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
-    package
-        .root(ACTIVITY_TABLE)?
-        .table("Activity")?
-        .list(field)
+    package.activity_data()?.list(field)
 }
 
 /// 在第一个匹配的键停止；即使缺少 Value，也不改用后面同名的行。

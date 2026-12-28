@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::character::{AMIYA, AMIYA_GUARD};
 
 use super::{
     char_in_faction, matches_described_faction, parse_faction_term, ControlSkills, FactionKind,
@@ -17,7 +18,7 @@ use crate::skill_text::term_member_names;
 const OTHER_FACILITY_ROOMS: [&str; 5] = ["power", "manufacture", "trading", "hire", "meeting"];
 const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
 /// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
-const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
+const MOWANG_CHARS: [&str; 2] = [AMIYA, AMIYA_GUARD];
 
 pub(in super::super) fn control_aegir_personal_rate(
     state: &mut PlayerState,

@@ -80,7 +80,7 @@ pub(in crate::rlv2) mod battle_start {
 pub(in crate::rlv2) mod battle_finish {
     use crate::rlv2::battle::rewards::{RewardPhase, RewardRules};
     use crate::rlv2::battle::policy::finish::*;
-    use crate::rlv2::{content::RogueTables, rogue_4::{challenge, era, mechanics, relics, rescue, story}};
+    use crate::rlv2::{rogue_4::{challenge, era, mechanics, relics, rescue, story}};
 
     pub(in crate::rlv2) struct Rogue4;
     impl FinishRules for Rogue4 {

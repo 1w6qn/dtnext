@@ -375,7 +375,6 @@ pub(super) mod progress {
 }
 
 pub(super) mod snapshot {
-    use dtnext_rules_core::tables::RLV2_TABLE;
     use super::super::*;
 
     fn entries(state: &mut PlayerState, path: &[&str]) -> Map<String, Value> {
@@ -507,7 +506,7 @@ pub(super) mod snapshot {
         if point <= 0 {
             return 0;
         }
-        pkg.record(RLV2_TABLE, "Details", theme).into_iter()
+        pkg.rogue_detail(theme).into_iter()
             .flat_map(|detail| detail.records("Milestones"))
             .filter(|item| item.i64("TokenNum").is_some_and(|n| (0..=point).contains(&n)))
             .filter_map(|item| item.i64("Level"))

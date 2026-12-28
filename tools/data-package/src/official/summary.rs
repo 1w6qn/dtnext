@@ -39,7 +39,7 @@ pub(super) fn summarize(user: &Value, package: Option<&Package>) -> Value {
                 continue;
             };
             let rarity = package
-                .and_then(|package| package.record("character_table", "Characters", id))
+                .and_then(|package| package.character(id))
                 .and_then(|record| record.i64("Rarity"));
             if rarity == Some(5) {
                 six_star += 1;
@@ -57,7 +57,7 @@ pub(super) fn summarize(user: &Value, package: Option<&Package>) -> Value {
                 continue;
             }
             let record =
-                package.and_then(|package| package.record("stage_table", "Stages", stage_id));
+                package.and_then(|package| package.stage(stage_id));
             replays.push(json!({
                 "stageId": stage_id,
                 "code": record.as_ref().and_then(|record| record.str("Code")).unwrap_or(stage_id),
@@ -144,7 +144,7 @@ fn summarize_gacha(user: &Value, package: Option<&Package>) -> Vec<Value> {
                     );
                     let id = text(values, "singleEnsureChar");
                     let name = package
-                        .and_then(|package| package.record("character_table", "Characters", id))
+                        .and_then(|package| package.character(id))
                         .and_then(|record| record.str("Name"))
                         .unwrap_or(id);
                     pool.insert("singleEnsureChar".into(), json!(name));
@@ -192,7 +192,7 @@ fn base_pool(id: &str, package: Option<&Package>) -> Map<String, Value> {
     pool.insert("poolId".into(), json!(id));
     pool.insert("name".into(), json!(id));
     if let Some(record) =
-        package.and_then(|package| package.record("gacha_table", "GachaPoolClient", id))
+        package.and_then(|package| package.gacha_pool(id))
     {
         pool.insert(
             "name".into(),

@@ -120,14 +120,9 @@ impl Effect {
 
 impl RunState {
     fn new(activity: &Activity, stage_id: &str, uid: &str, now: i64) -> Self {
-        let mut rng = now as u64;
-        for byte in uid
-            .bytes()
-            .chain(activity.id.bytes())
-            .chain(stage_id.bytes())
-        {
-            rng = (rng ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
+        let rng = crate::random::fnv1a_from(
+            now as u64, &[uid.as_bytes(), activity.id.as_bytes(), stage_id.as_bytes()],
+        );
         Self {
             rng: rng as i64,
             mining: Mining::NeedsMove,

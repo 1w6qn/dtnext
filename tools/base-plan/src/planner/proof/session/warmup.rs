@@ -137,12 +137,7 @@ impl ProofPlan<'_> {
         let mut upper = bound.rank;
         upper.4 = upper.4.min(-1);
         if let Some(complete) = state {
-            if complete.changes == 0
-                && model
-                    .targets(&complete)
-                    .iter()
-                    .all(|(_, goal, got)| got >= goal)
-            {
+            if complete.changes == 0 && model.meets_targets(&complete) {
                 let zero = model.rank(&complete, true);
                 ensure!(
                     zero <= bound.rank,

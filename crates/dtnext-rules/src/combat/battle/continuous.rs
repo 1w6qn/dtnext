@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::report::report_fields;
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::reward::merge_items;
 use serde::{Deserialize, Serialize};
 use super::{
@@ -179,7 +179,7 @@ pub enum Submission {
 
 fn activity_open(package: &Package, id: &str, now: i64) -> bool {
     package
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)
+        .activity_info(id)
         .is_some_and(|row| {
             row.i64("StartTime").is_some_and(|start| start <= now)
                 && row.i64("EndTime").is_some_and(|end| now <= end)

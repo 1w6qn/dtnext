@@ -27,7 +27,7 @@ impl PlayerWorker {
         }
         let sign_in = serde_json::to_vec(&outcome.sign_in)?;
         let subscription = serde_json::to_vec(&outcome.subscription)?;
-        Ok(self.delta_reply(|delta| response::user_check_in_body(&sign_in, &subscription, delta)))
+        Ok(self.delta_reply(|delta| response::event_routes_user_check_in_body(&sign_in, &subscription, delta)))
     }
 
     pub(crate) fn activity_checkin_response(
@@ -61,7 +61,7 @@ impl PlayerWorker {
             let part = self.take_delta_part_with_forced(forced);
             let awards = serde_json::to_vec(&fields["awards"])?;
             let zone_awards = serde_json::to_vec(&fields["zoneAwards"])?;
-            return Ok(ShardReply::plain(response::activity_float_parade_raffle_body(
+            return Ok(ShardReply::plain(response::checkin_float_parade_raffle_body(
                 &awards,
                 &zone_awards,
                 part.as_bytes(),
@@ -89,7 +89,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let items = dtnext_rules::finish_story(&mut self.player, package, now, story_id)?;
         tracing::info!(story_id, items = items.len(), "finishStory");
-        self.json_delta_reply(&items, response::story_finish_story_body)
+        self.json_delta_reply(&items, response::progression_story_finish_story_body)
     }
 
     pub(crate) fn finish_story_stage_response(
@@ -143,7 +143,7 @@ impl PlayerWorker {
         let push = push::encode(messages)?;
         let part = self.take_delta_part();
         Ok((
-            ShardReply::plain(response::quest_finish_story_stage_body(
+            ShardReply::plain(response::progression_quest_finish_story_stage_body(
                 &rewards,
                 push.as_deref(),
                 part.as_bytes(),

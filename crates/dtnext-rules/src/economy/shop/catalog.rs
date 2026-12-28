@@ -260,7 +260,6 @@ pub mod credit_shop {
         now: i64,
         credit: &super::super::availability::CreditShelf,
     ) -> Result<Value, &'static str> {
-        use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
         let package = package.ok_or("信用交易所缺少对应原包。")?;
         let prefix = social_prefix(now);
         let purchases = char_purchase(state);
@@ -296,7 +295,7 @@ pub mod credit_shop {
                     .get(&tier.unlock)
                     .ok_or("缺少该信用合同门槛的报价。")?;
                 let name = package
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &tier.char_id)
+                    .character(&tier.char_id)
                     .and_then(|row| row.nonempty_str("Name"))
                     .ok_or("信用合同的干员不在当前原包。")?;
                 goods.push(json!({"goodId":format!("{prefix}_T1_{}",tier.char_id),
@@ -305,12 +304,10 @@ pub mod credit_shop {
             }
         }
         let offset = goods.len();
-        // Salted by account and service game day, independent of view order and process restarts.
-        // Official weights are not published: this deterministic local sampler is not an official probability table.
-        use dtnext_rules_core::random::{fnv1a_add, next_u64};
-        let mut seed = day_index(now) as u64;
-        let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-        fnv1a_add(&mut seed, uid.as_bytes());
+        // 官方权重未公布，按账号和业务日固定本地抽样结果。
+        use dtnext_rules_core::random::{fnv1a_from, next_u64};
+        let uid = state.uid().unwrap_or_default();
+        let mut seed = fnv1a_from(day_index(now) as u64, &[uid.as_bytes()]);
         let mut positions: Vec<_> = (0..credit.items.len()).collect();
         for i in (1..positions.len()).rev() {
             let j = (next_u64(&mut seed) % ((i + 1) as u64)) as usize;

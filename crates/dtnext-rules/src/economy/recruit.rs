@@ -9,7 +9,6 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{
     character_rarity, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, GAME_DATA_TABLE,
 };
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::GACHA_TABLE;
 use dtnext_rules_core::item::Resource;
 use dtnext_state::ObjectRow;
@@ -632,7 +631,7 @@ fn check_recruit_slot_unlock(
     match gate {
         slot_rules::Gate::StagePassed { id } => {
             if !stage_cleared(state, id) {
-                let code = package.record(STAGE_TABLE, STAGES_CONTAINER, id)
+                let code = package.stage(id)
                     .and_then(|stage| stage.str("Code"))
                     .unwrap_or(id);
                 return Err(RuleError::bad_request(format!("通关 {code} 后解锁招募位: {slot_id}")));

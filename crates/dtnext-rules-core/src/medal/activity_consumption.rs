@@ -8,7 +8,7 @@ use super::{
     counter_value, param_num, str_list, Derived, MedalDef, MEDAL_CONTAINER, MEDAL_TABLE,
 };
 use crate::activity::{act9d0, window::ActivityPeriod};
-use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
+use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 
 #[derive(Default)]
 pub struct Targets {
@@ -40,7 +40,7 @@ impl Edition {
 
     fn active(&self, package: &Package, now: i64) -> bool {
         package
-            .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, &self.id)
+            .activity_info(&self.id)
             .is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
     }
 }
@@ -56,7 +56,7 @@ impl Targets {
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|id| {
-                    let medal = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id)?;
+                    let medal = package.medal(&id)?;
                     if medal.str("Template") != Some("ActivityCoinCost") {
                         return None;
                     }
@@ -80,7 +80,7 @@ fn unique_row<'a>(
     is_rerun: bool,
 ) -> Option<Record<'a>> {
     let mut matching = ids.iter().filter_map(|id| {
-        let row = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?;
+        let row = package.activity_info(id)?;
         (row.str("MedalGroupId") == Some(group)
             && (row.bool("IsReplicate") == Some(true)) == is_rerun
             && row.str("Id") == Some(id)
@@ -113,7 +113,7 @@ impl Policy {
         if target <= 0 {
             return None;
         }
-        let authored = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, authored_id)?;
+        let authored = package.activity_info(authored_id)?;
         if authored.str("Id") != Some(authored_id.as_str()) {
             return None;
         }
@@ -122,7 +122,7 @@ impl Policy {
             !edition.is_empty() && edition.bytes().all(|byte| byte.is_ascii_digit())
         }) {
             let group = authored.nonempty_str("MedalGroupId");
-            let original_coin = package.record(ITEM_TABLE, ITEMS_CONTAINER, coin);
+            let original_coin = package.item(coin);
             let rerun = if authored.bool("IsReplicate") == Some(true)
                 && act9d0::token(package, authored_id)
                     .is_none_or(|token| token == authored_coin)
@@ -132,7 +132,7 @@ impl Policy {
                 // 活动参数指向首开而代币参数指向复刻。只在同组唯一复刻、
                 // 包内真实存在两个代币且没有反证时解析混合记录。
                 original_coin?;
-                package.record(ITEM_TABLE, ITEMS_CONTAINER, authored_coin)?;
+                package.item(authored_coin)?;
                 unique_row(package, ids, group?, authored_coin, true)?
             };
             let rerun_id = rerun.nonempty_str("Id")?;

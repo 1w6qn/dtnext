@@ -10,8 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{activity, ext};
-use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
-use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MEDAL_CONTAINER, MEDAL_TABLE};
+use dtnext_rules_core::character::char_rarity;
 use dtnext_rules_rlv2::rlv2;
 
 pub use dtnext_rules_core::medal::{
@@ -229,7 +228,7 @@ mod scope {
         let mut all: Vec<_> = ids.collect();
         // 仅展开原始列表一层，进阶章统一排在基础章之后。
         for i in 0..all.len() {
-            if let Some(variant) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, all[i])
+            if let Some(variant) = pkg.medal(all[i])
                 .and_then(|row| row.nonempty_str("AdvancedMedal"))
             {
                 all.push(variant);
@@ -244,7 +243,7 @@ mod scope {
         now: i64,
         activity_id: &str,
     ) -> RuleResult<Vec<String>> {
-        let list = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
+        let list = pkg.activity_info(activity_id)
             .and_then(|record| record.list("UngroupedMedalIds"));
         let ids = with_advanced(pkg, dtnext_data::record::strings(list));
         if ids.is_empty() {
@@ -338,12 +337,6 @@ pub use battle::{record_battle_stats, BattleMedalOutcome, BattleMedalStats};
 
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
-
-// GotChars 的 UnlockParam[1] 与内容包 Rarity 使用相同的零基索引。
-fn char_rarity(pkg: &Package, char_id: &str) -> Option<i64> {
-    let row = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)?;
-    dtnext_rules_core::character::character_rarity(&row)
-}
 
 struct MedalChar {
     id: Option<String>,

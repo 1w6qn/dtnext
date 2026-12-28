@@ -1,8 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use dtnext_rules_core::character::{
-    CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, SKIN_TABLE, SKINS_CONTAINER as SKINS,
-    ProfileRef, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
-};
+use dtnext_rules_core::character::{SKIN_TABLE, ProfileRef};
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     let troop = some_or!(root.get_mut("troop").and_then(Value::as_object_mut), return);
@@ -100,7 +97,7 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
             continue;
         }
         let Some(profile) = ProfileRef::active(character) else { continue };
-        if profile.id() != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
+        if profile.id() != base || package.character(base).is_none() {
             continue;
         }
         let Some(skills) = profile.skills() else { continue };
@@ -121,10 +118,10 @@ fn repair_character(character: &mut Map<String, Value>, base: &str, package: Opt
     }
     let Some(package) = package else { return };
     let known = if target == base {
-        package.record(CHARACTER_TABLE, CHARACTERS, base).is_some()
+        package.character(base).is_some()
     } else {
         package
-            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, target)
+            .character_patch(target)
             .is_some()
     };
     if !known {
@@ -169,7 +166,7 @@ fn repaired_skill_index(value: Option<&Value>, skills: &[Value]) -> i64 {
 
 fn skin_matches(package: &Package, skin_id: &str, base: &str, target: &str) -> bool {
     package
-        .record(SKIN_TABLE, SKINS, skin_id)
+        .skin(skin_id)
         .is_some_and(|skin| {
             skin.str("CharId") == Some(base)
                 && skin.nonempty_str("TmplId")
@@ -214,10 +211,10 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
                     .and_then(|v| v.get(current))
                     .is_some_and(Value::is_object);
             owns && if current == base {
-                package.record(CHARACTER_TABLE, CHARACTERS, base).is_none()
+                package.character(base).is_none()
             } else {
                 package
-                    .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, current)
+                    .character_patch(current)
                     .is_none()
             }
         })
@@ -245,7 +242,7 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
             let inst = key.parse::<i64>().ok().filter(|id| *id > 0)?;
             let character = value.as_object()?;
             let base = character.get("charId")?.as_str()?;
-            package.record(CHARACTER_TABLE, CHARACTERS, base)?;
+            package.character(base)?;
             let skin = default_skin(package, base, base, 0)?;
             Some((inst, base.to_string(), skin))
         })

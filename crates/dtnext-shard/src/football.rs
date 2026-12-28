@@ -32,15 +32,7 @@ impl ShardWorker {
                         &squad,
                         assist_friend.as_deref(),
                     )?;
-                    response::activity_football_battle_start_body(
-                        0,
-                        &to_vec(&battle_id)?,
-                        0,
-                        false,
-                        false,
-                        false,
-                        player.take_delta_part().as_bytes(),
-                    )
+                    player.json_delta_body(&battle_id, response::football_battle_start_body)?
                 }
                 FootballCommand::Finish { data, battle_data } => {
                     let finish = football::finish(state, package, now, activity_id, &data, &battle_data)?;
@@ -51,24 +43,10 @@ impl ShardWorker {
                         })
                     });
                     let push = push::encode(trap_push.chain(push::medal_finish(&finish.medals)))?;
-                    response::activity_football_battle_finish_body(
-                        0,
-                        0,
-                        b"0",
-                        b"0",
-                        b"[]",
+                    response::football_battle_finish_body(
                         &to_vec(&finish.rewards)?,
                         &to_vec(&finish.first_rewards)?,
                         &to_vec(&finish.unlock_stages)?,
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        b"[]",
-                        false,
-                        b"[]",
-                        None,
                         finish.enemy_score,
                         finish.self_score,
                         finish.is_new_record,
